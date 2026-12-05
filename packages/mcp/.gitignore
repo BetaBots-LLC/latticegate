@@ -1,0 +1,7 @@
+# Build output, the documents bundled at build time (scripts/bundle-docs.mjs),
+# and the licence files scripts/finish-build.mjs copies in.
+dist/
+src/generated/
+LICENSE-MIT
+LICENSE-APACHE
+*.tgz

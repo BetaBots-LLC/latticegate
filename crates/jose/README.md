@@ -322,7 +322,9 @@ above the workspace minimum of 1.85, so the `classical` feature does too
 - JWE, and therefore encrypted tokens; COSE.
 - Composite ML-DSA + classical algorithms (an Internet-Draft); HashML-DSA,
   which RFC 9964 deliberately does not register.
-- Fetching JWK Sets over HTTP: you fetch and refresh them, this crate parses.
+- Fetching JWK Sets over HTTP: this crate parses them;
+  [`latticegate-tower`](../tower) fetches, caches and refreshes them
+  (`RemoteJwks`).
 - DPoP (RFC 9449) proof validation, although `Header::with_member("jwk", …)`
   lets you build a proof.
 - Non-integer `exp`, `nbf` and `iat` values (RFC 7519 allows them) are

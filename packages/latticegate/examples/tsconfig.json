@@ -6,5 +6,5 @@
     "rootDirs": [],
     "declaration": false
   },
-  "include": ["quickstart.ts", "type-errors.ts"]
+  "include": ["quickstart.ts", "type-errors.ts", "kit/*.ts"]
 }

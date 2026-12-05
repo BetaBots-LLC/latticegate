@@ -11,8 +11,10 @@
  * @module
  */
 
-import { invalidArgument } from "./errors.js";
-import { civilDate, integer, json, knownOptions, oneOf, run, text } from "./util.js";
+import { invalidArgument, LatticegateError } from "./errors.js";
+import { algorithms as mldsaAlgorithms } from "./mldsa.js";
+import { algorithms as mlkemAlgorithms } from "./mlkem.js";
+import { civilDate, integer, json, knownOptions, nearest, oneOf, run, text } from "./util.js";
 import { policyCheck, policyProfile, policyTokenBudget } from "./wasm/latticegate.js";
 
 /** The built-in profiles. See `docs/profiles.md` in the repository. */
@@ -118,7 +120,62 @@ export async function check(
   const role = oneOf(use, ["sign", "verify", "key-establishment"] as const, "use");
   knownOptions(options, ["date"], "options");
   const date = civilDate(options?.date);
-  return run(() => JSON.parse(policyCheck(spec, name, role, date)) as PolicyDecision);
+  try {
+    return await run(() => JSON.parse(policyCheck(spec, name, role, date)) as PolicyDecision);
+  } catch (error) {
+    throw await withSuggestion(error, name);
+  }
+}
+
+let knownNames: Promise<readonly string[]> | undefined;
+
+/**
+ * Algorithm names to suggest from: the ML-DSA and ML-KEM names and every
+ * algorithm a built-in profile lists. (The registry itself only suggests a
+ * name that differs in letter case.)
+ */
+function algorithmNames(): Promise<readonly string[]> {
+  knownNames ??= (async () => {
+    const names = new Set<string>([...mldsaAlgorithms, ...mlkemAlgorithms]);
+    for (const name of profiles) {
+      const summary = await describe(name);
+      for (const algorithm of [
+        ...summary.signatures.allowed,
+        ...summary.signatures.transitional.flatMap((group) => group.algorithms),
+        ...summary.keyEstablishment.allowed,
+        ...summary.keyEstablishment.transitional.flatMap((group) => group.algorithms),
+      ]) {
+        names.add(algorithm);
+      }
+    }
+    return [...names];
+  })().catch((error: unknown) => {
+    knownNames = undefined;
+    throw error;
+  });
+  return knownNames;
+}
+
+/** `error`, with a did-you-mean added when it is an unknown algorithm name without one. */
+async function withSuggestion(error: unknown, name: string): Promise<unknown> {
+  if (
+    !(error instanceof LatticegateError) ||
+    error.code !== "ERR_UNKNOWN_ALGORITHM" ||
+    /did you mean/i.test(error.message)
+  ) {
+    return error;
+  }
+  const names = await algorithmNames().catch(() => [] as readonly string[]);
+  const squash = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  // Same letters and digits ("mldsa65", "ES-256"), else at most two edits ("RS257").
+  const suggestion = names.find((candidate) => squash(candidate) === squash(name)) ?? nearest(name, names);
+  if (suggestion === undefined) return error;
+  return new LatticegateError(
+    error.code,
+    `${error.message} (did you mean ${JSON.stringify(suggestion)}? names are exact, as JOSE alg values are)`,
+    error.kind,
+    { cause: error },
+  );
 }
 
 /** A token to size up for {@link tokenBudget}. */
@@ -255,7 +312,7 @@ export async function tokenBudget(
     }
     payloadBytes = utf8Length(json(claims, "token.claims"));
   } else if (token.payloadBytes !== undefined) {
-    payloadBytes = integer(token.payloadBytes, "token.payloadBytes");
+    payloadBytes = byteCount(token.payloadBytes, "token.payloadBytes");
   } else {
     return invalidArgument("give claims or payloadBytes");
   }
@@ -267,7 +324,7 @@ export async function tokenBudget(
   if (typ !== false) header.typ = typ;
   const headerExtraBytes = utf8Length(JSON.stringify(header)) - utf8Length('{"alg":""}');
   const optional = (value: number | undefined, name: string) =>
-    value === undefined ? undefined : integer(value, name);
+    value === undefined ? undefined : byteCount(value, name);
   const description = JSON.stringify({
     payloadBytes,
     transport,
@@ -280,11 +337,33 @@ export async function tokenBudget(
     dpopProofPayloadBytes: optional(token.dpopProofPayloadBytes, "token.dpopProofPayloadBytes"),
     requestLineBytes: optional(token.requestLineBytes, "token.requestLineBytes"),
     otherHeaderBytes: optional(token.otherHeaderBytes, "token.otherHeaderBytes"),
-    rsaModulusBits: optional(token.rsaModulusBits, "token.rsaModulusBits"),
+    rsaModulusBits:
+      token.rsaModulusBits === undefined ? undefined : modulusBits(token.rsaModulusBits, "token.rsaModulusBits"),
   });
   knownOptions(options, ["date"], "options");
   const date = civilDate(options?.date);
   return run(() => JSON.parse(policyTokenBudget(spec, description, date)) as TokenBudget);
+}
+
+/** The largest byte count {@link tokenBudget} takes: 1 MiB, far above any header or cookie limit. */
+const MAX_BYTES = 1_048_576;
+
+/** A whole number of bytes from 0 to {@link MAX_BYTES}. */
+function byteCount(value: unknown, name: string): number {
+  const n = integer(value, name);
+  if (n < 0 || n > MAX_BYTES) {
+    invalidArgument(`${name} must be a whole number of bytes from 0 to ${MAX_BYTES} (1 MiB), got ${n}`);
+  }
+  return n;
+}
+
+/** A whole number of bits for an RSA modulus; the profile then applies its own minimum and maximum. */
+function modulusBits(value: unknown, name: string): number {
+  const n = integer(value, name);
+  if (n < 1 || n > 65_536) {
+    invalidArgument(`${name} must be a whole number of bits such as 2048, 3072 or 4096, got ${n}`);
+  }
+  return n;
 }
 
 /** A summary of a profile. */

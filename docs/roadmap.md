@@ -21,6 +21,13 @@ from each section.
 - ML-DSA tokens: JWS, JWT and JWK per RFC 9964, with a verifier built for
   migration.
 - A command-line tool and an npm package built on WebAssembly.
+- The auth kit, so that adopting it is a few lines: an issuer with key
+  rotation, a cached remote JWK Set, an opaque session cookie, and
+  middleware for Hono, Express, Fastify and TanStack Start (npm) and for
+  Tower and axum (`latticegate-tower`).
+- Built to be used correctly by AI coding assistants: `llms.txt`, recipes
+  whose code runs in CI, an error reference, an MCP server and an agent
+  skill ([ai-assistants.md](ai-assistants.md)).
 
 Everything in 0.1 is labelled experimental and unaudited.
 
@@ -37,8 +44,9 @@ Everything in 0.1 is labelled experimental and unaudited.
   where it exists (Node.js, Deno, Bun, Chromium, Cloudflare Workers) and fall
   back to WebAssembly elsewhere, behind the same API
   ([research/12](research/12-frontend-mobile.md)).
-- **Middleware** for the frameworks people actually use: a Tower layer for
-  Rust services; Hono, Express, Fastify and TanStack Start for JavaScript.
+- **More frameworks and languages.** The first middleware shipped in 0.1;
+  next are the adapters people ask for, Python bindings and a signer
+  interface for key-management services (AWS KMS already signs with ML-DSA).
 - **Discovery.** `latticegate scan` to report what a TLS endpoint negotiates,
   and a cryptographic bill of materials (CycloneDX) for configurations and
   token settings. Inventory is the first action in the NSA advisory of
@@ -59,6 +67,13 @@ exchange) for ML-DSA tokens used between internal services. Teams get
 post-quantum service-to-service authentication without leaving their
 provider. Alongside it: plugins for open-source auth frameworks that lack
 ML-DSA today (Better Auth, Keycloak, Ory).
+
+This does not make the provider's own login post-quantum: a forged
+provider token would still be exchanged. It moves everything behind the
+exchange to post-quantum signatures today, and leaves one well-marked
+place to change when the provider catches up.
+
+Then the first release to crates.io and npm, with build provenance.
 
 ## 0.3 — The gateway
 

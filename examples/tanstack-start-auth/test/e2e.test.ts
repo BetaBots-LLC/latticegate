@@ -4,6 +4,7 @@
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { request } from "node:http";
 import { fileURLToPath } from "node:url";
 import { jwk, jwt, type PrivateJwk } from "latticegate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -52,6 +53,15 @@ const serverFnIds = () =>
   readdirSync(ASSETS)
     .filter((name) => name.endsWith(".js"))
     .flatMap((name) => [...readFileSync(`${ASSETS}${name}`, "utf8").matchAll(/`([0-9a-f]{64})`/g)].map((m) => m[1]));
+
+/**
+ * Waits for the server's log to mention `text`: the orders service logs why it
+ * refused a request (its onError), and only there, never in the response.
+ */
+const logged = async (server: Server, text: string) => {
+  for (let i = 0; i < 50 && !server.output().includes(text); i++) await new Promise((r) => setTimeout(r, 20));
+  return server.output().includes(text);
+};
 
 const cookieOf = (response: Response) => /^(__Host-session=[^;]+);/.exec(response.headers.get("set-cookie") ?? "")?.[1];
 
@@ -107,7 +117,8 @@ describe("built server, default profile (pq-web)", () => {
     ).json();
     const demoCall = await fetch(url("/api/orders"), { headers: { authorization: `Bearer ${demo}` } });
     expect(demoCall.status).toBe(401);
-    expect((await demoCall.json()).error.code).toBe("ERR_JWT_UNKNOWN_ISSUER");
+    expect(await demoCall.json()).toEqual({ error: "invalid_token", message: "The access token is not valid." });
+    expect(await logged(server, "ERR_JWT_UNKNOWN_ISSUER")).toBe(true);
 
     const sign = (aud: string) =>
       jwt.sign({ iss: server.origin, sub: "demo-user", aud }, issuerKey, { type: "at+jwt", expiresIn: 60 });
@@ -117,14 +128,15 @@ describe("built server, default profile (pq-web)", () => {
       headers: { authorization: `Bearer ${await sign("billing-api")}` },
     });
     expect(wrongAudience.status).toBe(401);
-    expect((await wrongAudience.json()).error.code).toBe("ERR_JWT_AUDIENCE_MISMATCH");
+    expect(await logged(server, "ERR_JWT_AUDIENCE_MISMATCH")).toBe(true);
 
     const [h, p, s = ""] = (await sign("orders-api")).split(".");
     const tampered = `${h}.${p}.${s.startsWith("A") ? "B" : "A"}${s.slice(1)}`;
     const forged = await fetch(url("/api/orders"), { headers: { authorization: `Bearer ${tampered}` } });
     expect(forged.status).toBe(401);
-    expect(forged.headers.get("www-authenticate")).toContain('error="invalid_token"');
-    expect((await forged.json()).error.code).toBe("ERR_JWT_SIGNATURE_INVALID");
+    expect(forged.headers.get("www-authenticate")).toBe('Bearer error="invalid_token"');
+    expect(JSON.stringify(await forged.json())).not.toContain("ERR_");
+    expect(await logged(server, "ERR_JWT_SIGNATURE_INVALID")).toBe(true);
 
     const signOut = await fetch(url("/auth/sign-out"), {
       method: "POST",
@@ -137,6 +149,63 @@ describe("built server, default profile (pq-web)", () => {
   it("refuses a cross-origin sign-in", async () => {
     const response = await fetch(url("/auth/sign-in"), { method: "POST", headers: { origin: "https://evil.example" } });
     expect(response.status).toBe(403);
+  });
+
+  it("refuses server function calls a browser cannot prove same-origin: CSRF middleware (finding F8b)", async () => {
+    const signIn = await fetch(url("/auth/sign-in"), { method: "POST", headers: { origin: server.origin } });
+    const cookie = cookieOf(signIn) ?? "";
+    const sibling = server.origin.replace("localhost", "evil.localhost");
+    const [id] = serverFnIds();
+    for (const headers of [
+      { "sec-fetch-site": "same-site", origin: sibling },
+      { "sec-fetch-site": "cross-site", origin: "https://evil.example" },
+      { origin: sibling },
+      {},
+    ] as Record<string, string>[]) {
+      const call = await fetch(url(`/_serverFn/${id}`), { method: "POST", headers: { cookie, ...headers } });
+      expect(call.status, JSON.stringify(headers)).toBe(403);
+    }
+  });
+
+  it("protects /api/orders through Start's real request handler: HEAD, OPTIONS, two Authorization headers", async () => {
+    for (const method of ["HEAD", "OPTIONS", "GET"]) {
+      const response = await fetch(url("/api/orders"), { method });
+      expect(response.status, method).toBe(401);
+      expect(response.headers.get("www-authenticate"), method).toBe("Bearer");
+      expect(response.headers.get("cache-control"), method).toBe("no-store");
+    }
+    const token = await jwt.sign({ iss: server.origin, sub: "u", aud: "orders-api" }, issuerKey, {
+      type: "at+jwt",
+      expiresIn: 60,
+    });
+    const answer = await new Promise<{ status: number; challenge: string | undefined }>((resolve, reject) => {
+      const { port } = new URL(server.origin);
+      request(
+        {
+          host: "localhost",
+          port,
+          path: "/api/orders",
+          headers: [
+            "host",
+            `localhost:${port}`,
+            "authorization",
+            `Bearer ${token}`,
+            "authorization",
+            `Bearer ${token}`,
+          ],
+        },
+        (res) => {
+          res.resume();
+          res.on("end", () =>
+            resolve({ status: res.statusCode ?? 0, challenge: res.headers["www-authenticate"] as string | undefined }),
+          );
+        },
+      )
+        .on("error", reject)
+        .end();
+    });
+    expect(answer).toEqual({ status: 400, challenge: 'Bearer error="invalid_request"' });
+    expect(await logged(server, "ERR_BEARER_MULTIPLE")).toBe(true);
   });
 
   it("marks the page and the server function that return session data private, no-store", async () => {

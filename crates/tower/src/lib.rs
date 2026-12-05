@@ -1,0 +1,106 @@
+//! Post-quantum bearer-token authentication for [Tower] services and
+//! [axum]: one [`AuthLayer`] that reads `Authorization: Bearer <token>`,
+//! verifies the token as an ML-DSA JWT ([RFC 9964]) with
+//! [`latticegate-jose`](latticegate_jose), and either passes the request on
+//! with the verified token in its extensions or answers 400, 401, 403 or
+//! 503 itself.
+//!
+//! **Status: experimental and unaudited.** The token verification is
+//! `latticegate-jose`'s; neither crate has been reviewed by a third party,
+//! and neither is FIPS 140-3 validated.
+//!
+//! # Protect a service
+//!
+//! ```
+//! use latticegate_tower::jose::{Algorithm, Claims, SigningKey};
+//! use latticegate_tower::{AuthLayer, VerifiedToken};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! // Normally the issuer's JWK Set: .jwks(RemoteJwks::new(url)?) (feature `fetch`).
+//! let issuer_key = SigningKey::generate(Algorithm::MlDsa65)?;
+//! let auth = AuthLayer::builder()
+//!     .issuer("https://id.example.com")
+//!     .audience("orders-api")
+//!     .key(issuer_key.verifying_key())
+//!     .build()?;
+//!
+//! // `auth` is a tower::Layer: Router::layer(auth), ServiceBuilder::layer(auth) ...
+//! // Behind it, the verified token is in the request extensions:
+//! fn subject(request: &http::Request<()>) -> Option<&str> {
+//!     let token = request.extensions().get::<VerifiedToken>()?;
+//!     token.claims.sub.as_deref()
+//! }
+//! # let _ = (auth, subject);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! With the `axum` feature, handlers take [`Auth`] instead of reading the
+//! extensions themselves. The crate README has the five-minute start, the
+//! table of failures and HTTP answers, and what happens during a key
+//! rotation.
+//!
+//! # Defaults you do not have to set
+//!
+//! * Algorithms: [`profile::PQ_WEB`](latticegate_jose::profile::PQ_WEB)
+//!   (ML-DSA-65 and ML-DSA-44). Classical algorithms cannot be allowed.
+//! * Issuer and audience are required (or an explicit
+//!   [`any_audience`](AuthLayerBuilder::any_audience)); a configuration
+//!   that contradicts itself does not build.
+//! * Token type: `typ` must be `at+jwt` ([`DEFAULT_TYPE`], an OAuth access
+//!   token, RFC 9068), so an ID token is not an access token.
+//! * `exp` is required; 60 seconds of clock-skew leeway, at most 600.
+//! * [`RemoteJwks`]: https only, one fetch shared by concurrent requests, a
+//!   5-minute cache, at most one refetch every 30 seconds whatever the
+//!   tokens say, a 5-second timeout, and size and key-count limits. When
+//!   the keys cannot be fetched, every request is refused.
+//!
+//! # Features
+//!
+//! * `fetch`: [`HttpsFetcher`], the built-in HTTPS client for
+//!   [`RemoteJwks`] (hyper over rustls with aws-lc-rs, TLS 1.3, offering
+//!   the X25519MLKEM768 hybrid key exchange first). Without it, bring your
+//!   own client through [`JwksFetcher`]; the crate then depends on no HTTP
+//!   client and no TLS library.
+//! * `axum`: the [`Auth`] extractor.
+//!
+//! [Tower]: https://docs.rs/tower
+//! [axum]: https://docs.rs/axum
+//! [RFC 9964]: https://www.rfc-editor.org/rfc/rfc9964
+
+#![forbid(unsafe_code)]
+
+#[cfg(feature = "axum")]
+mod axum;
+mod bearer;
+mod error;
+#[cfg(feature = "fetch")]
+mod fetch;
+mod layer;
+mod rejection;
+mod remote;
+mod token;
+
+/// The token library this crate builds on, re-exported so that one
+/// dependency is enough: [`jose::profile`], [`jose::Claims`],
+/// [`jose::Verifier`] and the rest.
+pub use latticegate_jose as jose;
+
+#[cfg(feature = "axum")]
+pub use crate::axum::{Auth, MissingAuthLayer};
+pub use crate::error::ConfigError;
+#[cfg(feature = "fetch")]
+pub use crate::fetch::{HttpsFetcher, MAX_RESPONSE_HEAD_LEN};
+pub use crate::layer::{AuthLayer, AuthLayerBuilder, AuthService, DEFAULT_TYPE, ResponseFuture};
+pub use crate::rejection::{MalformedCredentials, Rejection};
+pub use crate::remote::{
+    BoxFuture, DEFAULT_CACHE_LIFETIME, DEFAULT_COOLDOWN, DEFAULT_MAX_BODY_LEN, DEFAULT_MAX_KEYS,
+    DEFAULT_TIMEOUT, FetchError, JwksFetcher, KeySetError, MAX_CACHE_LIFETIME, MAX_COOLDOWN,
+    MAX_REDIRECTS, MIN_COOLDOWN, RemoteJwks, RemoteJwksBuilder, Timer, TokioTimer,
+};
+pub use crate::token::VerifiedToken;
+
+/// Compiles the README examples as doctests (they need both features).
+#[cfg(all(doctest, feature = "axum", feature = "fetch"))]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

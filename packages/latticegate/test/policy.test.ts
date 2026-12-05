@@ -125,3 +125,45 @@ function customProfile(): string {
   const source = readFileSync(new URL("../../../crates/policy/profiles/cnsa2-strict.toml", import.meta.url), "utf8");
   return source.replace('name = "cnsa2-strict"', 'name = "acme-internal"');
 }
+
+describe("argument checks reported against the policy functions", () => {
+  it("tokenBudget refuses byte counts outside 0 to 1 MiB in TypeScript, saying what is allowed", async () => {
+    for (const field of ["payloadBytes", "otherHeaderBytes", "requestLineBytes", "dpopProofPayloadBytes"] as const) {
+      for (const value of [-1, 2 ** 32, 2 ** 40, 1_048_577]) {
+        const token = field === "payloadBytes" ? { payloadBytes: value } : { payloadBytes: 10, [field]: value };
+        const error = await rejectsWith(policy.tokenBudget("compat", token), "ERR_INVALID_ARGUMENT");
+        expect(error.message).toBe(
+          `token.${field} must be a whole number of bytes from 0 to 1048576 (1 MiB), got ${value}`,
+        );
+        expect(error.message).not.toContain("usize");
+      }
+    }
+    expect((await policy.tokenBudget("pq-web", { payloadBytes: 0 })).profile).toBe("pq-web");
+    expect((await policy.tokenBudget("pq-web", { payloadBytes: 1_048_576 })).fits).toBe(false);
+    for (const bits of [-5, 0, 2 ** 32]) {
+      const error = await rejectsWith(
+        policy.tokenBudget("compat", { payloadBytes: 10, rsaModulusBits: bits }),
+        "ERR_INVALID_ARGUMENT",
+      );
+      expect(error.message).toContain("bits such as 2048");
+      expect(error.message).not.toContain("u32");
+    }
+  });
+
+  it("check suggests the exact name for a name that differs in punctuation, case or two letters", async () => {
+    for (const [given, suggested] of [
+      ["mldsa65", "ML-DSA-65"],
+      ["ML_DSA_87", "ML-DSA-87"],
+      ["ES-256", "ES256"],
+      ["RS257", "RS256"],
+      ["ml-dsa-65", "ML-DSA-65"], // the registry's own case-only suggestion is kept
+    ] as const) {
+      const error = await rejectsWith(policy.check("pq-web", given, "verify"), "ERR_UNKNOWN_ALGORITHM");
+      expect(error.message).toContain(`did you mean "${suggested}"?`);
+      expect(error.message.match(/did you mean/g)).toHaveLength(1);
+      expect((await policy.check("pq-web", suggested, "verify")).algorithm).toBe(suggested);
+    }
+    const none = await rejectsWith(policy.check("pq-web", "zzz", "verify"), "ERR_UNKNOWN_ALGORITHM");
+    expect(none.message).not.toContain("did you mean");
+  });
+});

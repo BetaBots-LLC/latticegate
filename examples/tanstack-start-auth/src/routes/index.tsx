@@ -217,8 +217,10 @@ const ApiStep = ({ signedIn }: { signedIn: boolean }) => {
         <strong>Browser → your backend:</strong> by the session cookie. <code>/api/me</code> looks the session up; no
         token crosses the network. <strong>Backend → another service:</strong> by the token. <code>/api/me/orders</code>{" "}
         takes the session's token and calls <code>/api/orders</code> with <code>Authorization: Bearer</code>. That
-        service fetches the JWK Set and calls <code>jwt.verify</code> with an explicit algorithm allow-list, issuer,
-        audience <code>orders-api</code> and type <code>at+jwt</code>.
+        service's middleware (<code>requireAuth</code> from <code>latticegate/tanstack-start</code>) fetches the JWK Set
+        and verifies the token with an explicit algorithm allow-list, issuer, audience <code>orders-api</code> and type{" "}
+        <code>at+jwt</code>. A refused request learns only <code>invalid_token</code>; the reason goes to the service's
+        log, shown here as <code>serviceLog</code>.
       </p>
       <div className="actions">
         {API_TARGETS.map((target) => (

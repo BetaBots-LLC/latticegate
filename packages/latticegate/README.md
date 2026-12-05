@@ -4,8 +4,11 @@ Post-quantum authentication for JavaScript and TypeScript: ML-DSA
 signatures (FIPS 204), ML-KEM key encapsulation (FIPS 203), and JSON Web
 Tokens and Keys as standardized in [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964),
 with policy profiles that tell you which algorithms to accept and whether
-your tokens fit through your cookies, headers and proxies. One package for
-browsers, bundlers, Node.js, Deno, Bun and Cloudflare Workers.
+your tokens fit through your cookies, headers and proxies, and the pieces
+every application otherwise writes itself: an issuer with key rotation, a
+cached JWK Set client, opaque session cookies, and middleware for Hono,
+Express, Fastify and TanStack Start. One package for browsers, bundlers,
+Node.js, Deno, Bun and Cloudflare Workers.
 
 > [!warning] Experimental and unaudited
 > This package runs latticegate's own Rust implementations of ML-DSA and
@@ -19,9 +22,11 @@ browsers, bundlers, Node.js, Deno, Bun and Cloudflare Workers.
 ## Contents
 
 - [Install](#install)
+- [Protect an API in five minutes](#protect-an-api-in-five-minutes)
 - [Five-minute tour](#five-minute-tour)
 - [Do you need post-quantum cryptography in the frontend?](#do-you-need-post-quantum-cryptography-in-the-frontend)
 - [API reference](#api-reference)
+- [Auth kit reference](#auth-kit-reference): [`latticegate/auth` and the adapters](#latticegateauth-and-the-framework-adapters), [`latticegate/jwks`](#latticegatejwks-remote-jwk-sets), [`latticegate/issuer`](#latticegateissuer-issuing-and-key-rotation), [`latticegate/session`](#latticegatesession-opaque-session-cookies)
 - [Where it runs](#where-it-runs)
 - [Content-Security-Policy](#content-security-policy)
 - [What this build does not protect against](#what-this-build-does-not-protect-against)
@@ -43,9 +48,217 @@ deno add npm:latticegate
 
 No configuration: the right build is picked by the `exports` conditions of
 your runtime or bundler, and the WebAssembly module loads on first use.
-Every function returns a Promise. (One exception: a server bundle that
-inlines the package and is deployed without `node_modules`; see
-[Server bundles](#server-bundles).)
+Everything that signs, verifies, generates or fetches returns a Promise, and
+so does `createIssuer`, which checks its key. `createAuthenticator`,
+`createRemoteJwkSet`, `createSessionManager`, `createMemorySessionStore` and
+the adapters' `requireAuth` are synchronous, so that a mistake in their
+options throws at start-up; awaiting them is harmless. (One exception to
+"nothing to configure": a server bundle that inlines the package and is
+deployed without `node_modules`; see [Server bundles](#server-bundles).)
+
+## Protect an API in five minutes
+
+An issuer that signs post-quantum access tokens, and an API that accepts
+nothing else. The defaults are the protective choice and need no setting:
+tokens are ML-DSA-65 access tokens in the RFC 9068 shape (`typ: at+jwt`,
+five minutes), the API accepts the algorithms the `pq-web` policy profile
+allows, fetches and caches the issuer's keys within fixed limits, and
+answers refused requests without saying why. Three options weaken these
+defaults, and their names are meant to stand out in a review:
+`anyAudience: true` (accept tokens for any audience),
+`dangerouslyAllowHttp: true` (fetch keys over plain http from a host that
+is not this machine) and `allowRedirects: true` (follow redirects for the
+JWK Set, on its own origin). Raising `clockTolerance` (at most 600 s) or a
+remote set's `maxAge` (at most one day) lengthens how long an expired token
+or a withdrawn key is still accepted.
+
+**1. Make the issuer's key**, once. This writes the private JWK to a new
+file `issuer.jwk` that only you can read (mode 0600 on macOS and Linux; it
+refuses to overwrite an existing file) and prints only the public JWK:
+
+```sh
+node -e "import('latticegate').then(async ({ jwk }) => { const key = await jwk.generate(); require('node:fs').writeFileSync('issuer.jwk', JSON.stringify(key) + '\n', { flag: 'wx', mode: 0o600 }); console.log(JSON.stringify(await jwk.toPublic(key))); console.error('private key written to issuer.jwk: move its content into your secret manager as ISSUER_PRIVATE_JWK, then delete the file'); })"
+```
+
+With the command-line tool, `latticegate keygen --out issuer.jwk` does the
+same. Either way, move the file's content into your secret manager as
+`ISSUER_PRIVATE_JWK` and delete the file; the private key never belongs in
+the repository or in a log.
+
+**2. Issue tokens and publish the public key**, on your auth server:
+
+<!-- tested: examples/kit/issuer.ts -->
+```ts
+import { createIssuer } from "latticegate/issuer";
+
+export const issuer = await createIssuer({
+  issuer: "https://id.example.com",
+  key: process.env.ISSUER_PRIVATE_JWK, // the JSON from step 1, from your secret manager
+  audience: "orders-api",
+});
+
+// After your login succeeds: a five-minute ML-DSA access token for the orders API.
+export const tokenFor = (userId: string) => issuer.sign({ sub: userId, scope: "orders:read" });
+
+// GET /.well-known/jwks.json: the public keys your APIs fetch.
+export const jwksRoute = () => issuer.jwksResponse();
+```
+
+**3. Protect the API.** With Hono:
+
+<!-- tested: examples/kit/hono.ts -->
+```ts
+import { Hono } from "hono";
+import { requireAuth } from "latticegate/hono";
+
+export const app = new Hono()
+  .use(
+    "/api/*",
+    requireAuth({
+      issuer: "https://id.example.com",
+      audience: "orders-api",
+      jwksUri: "https://id.example.com/.well-known/jwks.json",
+      scopes: ["orders:read"],
+    }),
+  )
+  .get("/api/orders", (c) => c.json({ user: c.get("auth").claims.sub }));
+```
+
+With Express (5 or 4):
+
+<!-- tested: examples/kit/express.ts -->
+```ts
+import express from "express";
+import { requireAuth } from "latticegate/express";
+
+export const app = express();
+
+app.use(
+  "/api",
+  requireAuth({
+    issuer: "https://id.example.com",
+    audience: "orders-api",
+    jwksUri: "https://id.example.com/.well-known/jwks.json",
+    scopes: ["orders:read"],
+  }),
+);
+
+app.get("/api/orders", (req, res) => {
+  res.json({ user: req.auth?.claims.sub });
+});
+```
+
+With Fastify (5):
+
+<!-- tested: examples/kit/fastify.ts -->
+```ts
+import Fastify from "fastify";
+import { requireAuth } from "latticegate/fastify";
+
+export const app = Fastify();
+
+const auth = requireAuth({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+  scopes: ["orders:read"],
+});
+
+app.get("/api/orders", { preHandler: auth }, async (request) => ({ user: request.auth?.claims.sub }));
+```
+
+With TanStack Start:
+
+<!-- tested: examples/kit/tanstack-start.ts -->
+```ts
+import { createMiddleware, createServerFn } from "@tanstack/react-start";
+import { requireAuth } from "latticegate/tanstack-start";
+
+export const auth = createMiddleware().server(
+  requireAuth({
+    issuer: "https://id.example.com",
+    audience: "orders-api",
+    jwksUri: "https://id.example.com/.well-known/jwks.json",
+    scopes: ["orders:read"],
+  }),
+);
+
+// A server function behind it. For a server route, put auth in its
+// server.middleware array; the handler gets the same context.auth.
+export const listOrders = createServerFn()
+  .middleware([auth])
+  .handler(async ({ context }) => ({ user: context.auth.claims.sub }));
+```
+
+To test a protected route without a running Start app, `runRequestMiddleware`
+runs the middleware (and those it depends on) against a `Request` the way
+Start runs it for a server route, and returns the `Response`:
+
+<!-- tested: examples/kit/tanstack-start-test.ts -->
+```ts
+import { runRequestMiddleware } from "latticegate/tanstack-start";
+import { auth } from "./tanstack-start.js";
+
+// In a test: the middleware against a Request, without a running Start server.
+export const ordersAnswer = (request: Request) =>
+  runRequestMiddleware(auth, request, ({ context }) => Response.json({ user: context.auth?.claims.sub }));
+```
+
+With anything that takes a `Request` (Cloudflare Workers, Bun, Deno):
+
+<!-- tested: examples/kit/fetch-handler.ts -->
+```ts
+import { createAuthenticator } from "latticegate/auth";
+
+const auth = createAuthenticator({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+  scopes: ["orders:read"],
+  onError: (error) => console.warn(error.code), // why a request was refused: for your log only
+});
+
+// Cloudflare Workers, Bun.serve, Deno.serve: anything that takes a Request.
+export default {
+  async fetch(request: Request): Promise<Response> {
+    try {
+      const { claims } = await auth.authenticate(request);
+      return Response.json({ user: claims.sub });
+    } catch (error) {
+      const { status, headers, body } = auth.failure(error);
+      return Response.json(body, { status, headers });
+    }
+  },
+};
+```
+
+A request reaches your handler only with a token from your issuer, for your
+API, unexpired, with the required scopes. Every other request is answered
+here, as RFC 6750 (Section 3.1) says and exactly as the Rust layer
+[`latticegate-tower`](../../crates/tower) answers, and the answer never says
+why; the reason (an `ERR_*` code) goes to `onError`:
+
+| Request | Status | `WWW-Authenticate` | `onError` code |
+| --- | --- | --- | --- |
+| No `Authorization` header, another scheme (`Basic`, `DPoP`, …), or a token only in the URL | 401 | `Bearer` | `ERR_BEARER_MISSING` |
+| Two `Authorization` headers, or two credentials in one | 400 | `Bearer error="invalid_request"` | `ERR_BEARER_MULTIPLE` |
+| `Bearer` without a token; whitespace, a comma or another character outside `b64token` in the token; a tab before it; bytes that are not visible ASCII | 400 | `Bearer error="invalid_request"` | `ERR_BEARER_MALFORMED` |
+| A malformed, tampered, expired or not-yet-valid token; another issuer, audience, key or `typ`; a classical algorithm (RS256, ES256, HS256, `none`); a `scope` claim that is not a string | 401 | `Bearer error="invalid_token"` | `ERR_JWT_*` |
+| A valid token without a required scope | 403 | `Bearer error="insufficient_scope", scope="orders:read"` (every required scope) | `ERR_INSUFFICIENT_SCOPE` |
+| The issuer's JWK Set cannot be fetched, or is not acceptable | 503 with `Retry-After`: the seconds until the next fetch attempt | none | `ERR_JWKS_UNAVAILABLE`, `ERR_JWKS_INVALID` |
+| Anything else (a bug, a broken custom profile) | 500 | none | its code |
+
+Bodies are generic: `{"error":"invalid_token","message":"The access token is not valid."}`
+and the like. Every refusal carries `Cache-Control: no-store`. The
+middleware protects every method, `OPTIONS` included: put your CORS
+handling before it, since a CORS preflight never carries the token.
+
+Do not hand these tokens to page JavaScript, and never put one in a cookie:
+an ML-DSA-65 token is about 4.7 KB and browsers only have to keep 4096 bytes
+per cookie. Keep the token on the server and give the browser an opaque
+session cookie ([`latticegate/session`](#latticegatesession-opaque-session-cookies)).
+[`examples/tanstack-start-auth`](../../examples/tanstack-start-auth) is the
+whole flow.
 
 ## Five-minute tour
 
@@ -135,7 +348,7 @@ Usually not, and the first steps are on the server.
 | You want to | Do this | Frontend PQC? |
 | --- | --- | --- |
 | Protect traffic between browsers and your servers from "harvest now, decrypt later" | Turn on hybrid key exchange (`X25519MLKEM768`) in TLS on your servers, load balancers and CDN. Chrome, Edge, Firefox and Safari 26 already offer it. | **No** |
-| Make your login tokens post-quantum | Sign tokens on the server with ML-DSA (`jwt.sign`), verify them on the server (`jwt.verify`), and give the browser an opaque session cookie. | **No**: this package, on the server |
+| Make your login tokens post-quantum | Sign tokens on the server with `createIssuer` (`latticegate/issuer`), verify them on the server with `requireAuth` from your framework's adapter (or `createAuthenticator`), and give the browser an opaque session cookie (`createSessionManager`, `latticegate/session`). | **No**: this package, on the server |
 | Check a token in the browser | Only as a convenience: the server must verify anyway. | Rarely |
 | Sign in the browser (document signing, transaction approval, device-bound requests) | ML-DSA in the client, with the key stored as well as the platform allows (see below). | **Yes** |
 | End-to-end encryption, where the server must not read the data | ML-KEM (ideally in a hybrid) in the client. | **Yes** |
@@ -248,8 +461,9 @@ most 86,400) unless the claims set `exp`, and uses the header
 Times are seconds since 1970, not milliseconds; a millisecond value is
 refused.
 
-`jwt.verify` takes the issuer's public JWK, an array of them, or its JWK Set,
-and these options:
+`jwt.verify` takes the issuer's public JWK, an array of them, its JWK Set,
+or a remote JWK Set from [`latticegate/jwks`](#latticegatejwks-remote-jwk-sets)
+(fetched, cached and refreshed for you), and these options:
 
 | Option | Required | Meaning |
 | --- | --- | --- |
@@ -329,22 +543,347 @@ that).
 
 Every rejection is a `LatticegateError` with a stable `code` and a `kind`
 (`argument`, `configuration`, `key`, `malformed`, `policy`, `signature`,
-`random`, `runtime`, `internal`), including for values JSON cannot represent
+`request`, `unavailable`, `random`, `runtime`, `internal`), including for values JSON cannot represent
 (a `BigInt` claim, a cycle) and for option names a function does not
 implement. Match on `code`; messages may improve.
 
 | Codes | When |
 | --- | --- |
 | `ERR_INVALID_ARGUMENT`, `ERR_INVALID_LENGTH`, `ERR_UNKNOWN_ALGORITHM`, `ERR_WRONG_ALGORITHM_KIND`, `ERR_ALGORITHM_NOT_ENABLED`, `ERR_CONTEXT_TOO_LONG` | A value passed in cannot be right, or an option name is not one the function supports. Unknown names come with a suggestion (`"mldsa65"`: did you mean `"ML-DSA-65"`?). |
-| `ERR_CONFIGURATION` | Verifier options are missing, unknown, or contradict each other. |
+| `ERR_CONFIGURATION` | Options are missing, unknown, or contradict each other (also static keys that no accepted algorithm fits). |
+| `ERR_COOKIE_TOO_LARGE` | Kind `configuration` (`latticegate/session`): the session cookie would exceed the 4096 bytes browsers must keep. |
 | `ERR_INVALID_PUBLIC_KEY`, `ERR_INVALID_PRIVATE_KEY`, `ERR_UNEXPECTED_ALGORITHM`, `ERR_JWK_INVALID` | A key could not be imported. |
-| `ERR_JWT_TOO_LARGE`, `ERR_JWT_MALFORMED`, `ERR_JWT_INVALID_CLAIM` | Kind `malformed`: the token is not well formed. |
+| `ERR_JWT_TOO_LARGE`, `ERR_JWT_MALFORMED`, `ERR_JWT_INVALID_CLAIM` | Kind `malformed`: the token is not well formed (`ERR_JWT_TOO_LARGE` also for an `Authorization` value over 16,448 characters). |
 | `ERR_JWT_ALGORITHM_NOT_ALLOWED`, `ERR_JWT_CRITICAL_HEADER`, `ERR_JWT_UNENCODED_PAYLOAD`, `ERR_JWT_TYPE_MISMATCH`, `ERR_JWT_MISSING_CLAIM`, `ERR_JWT_UNKNOWN_ISSUER`, `ERR_JWT_KEY_NOT_FOUND`, `ERR_JWT_AMBIGUOUS_KEY`, `ERR_JWT_EXPIRED`, `ERR_JWT_NOT_YET_VALID`, `ERR_JWT_ISSUED_IN_FUTURE`, `ERR_JWT_AUDIENCE_MISMATCH` | Kind `policy`: a well-formed token your options reject. |
+| `ERR_INSUFFICIENT_SCOPE` | Kind `policy` (`latticegate/auth`): a valid token without a required scope; answered 403. |
+| `ERR_BEARER_MISSING`, `ERR_BEARER_MULTIPLE`, `ERR_BEARER_MALFORMED` | Kind `request` (`latticegate/auth`): no bearer token (401), or more than one, or a malformed `Authorization` header (400). Nothing was verified. |
+| `ERR_JWKS_UNAVAILABLE`, `ERR_JWKS_INVALID` | Kind `unavailable` (`latticegate/jwks`): the issuer's JWK Set cannot be fetched or used; answered 503. Nothing about the token was decided. |
 | `ERR_JWT_SIGNATURE_INVALID`, `ERR_SIGNATURE_INVALID` | Kind `signature`: the only codes that say a token (`jwt.verify`) or a message (`mldsa.verify`) may have been forged or tampered with. |
 | `ERR_UNKNOWN_PROFILE`, `ERR_PROFILE_INVALID`, `ERR_TOKEN_BUDGET` | Policy inputs. |
 | `ERR_RANDOM_SOURCE` | `crypto.getRandomValues` failed. Nothing was generated; there is no fallback. |
 | `ERR_WASM_LOAD` | The module could not be loaded; the message names the likely cause (usually the [CSP](#content-security-policy)). |
 | `ERR_PAIRWISE_CONSISTENCY`, `ERR_INTERNAL` | A bug or a hardware fault. Please report it. |
+
+## Auth kit reference
+
+Each part is a subpath of this one package. The frameworks are optional peer
+dependencies; the adapters import only types from them, and nothing
+framework-specific is loaded by `import "latticegate"`. Every option name is
+checked: one the module does not implement is refused (`ERR_CONFIGURATION`),
+with the right name when you used another library's.
+
+### `latticegate/auth` and the framework adapters
+
+`createAuthenticator(options)` returns `{ authenticate(request), failure(error), ready() }`.
+`authenticate` takes a Fetch `Request` or `Headers`, a Node.js request
+(Express's `req`, Fastify's `request.raw`) or a header object, and resolves
+to the verified token (`claims`, `header`, `algorithm`, `keyId`, `issuer`,
+`postQuantum`, and the granted `scopes`) or rejects with a
+`LatticegateError`. `failure(error)` is the HTTP answer for that error,
+`{ status, headers, body }`, as in the table above. `ready()` resolves once
+the configuration is known to work (the policy profile loaded, static keys
+of an accepted algorithm) and rejects with `ERR_CONFIGURATION` otherwise;
+`await` it at start-up to fail there rather than answer 500 to every
+request. Such a failure is also passed to `onError` (with `request`
+undefined) as soon as the authenticator is created, and `algorithms` that
+the static keys can never satisfy throw at once. The adapters are those
+calls, and each returned middleware has the same `ready()`:
+
+| Import | Use | The verified token |
+| --- | --- | --- |
+| `latticegate/hono` | `app.use(path, requireAuth(options))` | `c.get("auth")`, typed |
+| `latticegate/express` | `app.use(path, requireAuth(options))`, Express 5 or 4 | `req.auth` (added to Express's `Request` type) |
+| `latticegate/fastify` | `{ preHandler: requireAuth(options) }` on a route, or `await app.register(authPlugin, options)` for every route of a scope (registration fails on a configuration that would refuse every request) | `request.auth` |
+| `latticegate/tanstack-start` | `createMiddleware().server(requireAuth(options))` on server routes (`server.middleware`) and server functions (`.middleware([auth])`); `runRequestMiddleware(middleware, request, handler)` runs it in tests | `context.auth`, typed |
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `issuer` | required | The `iss` of your tokens. |
+| `audience` | required, or `anyAudience: true` | The `aud` value(s) that name this API. `anyAudience` only if the issuer issues tokens for this API alone. |
+| `jwksUri` or `keys` | one is required | The issuer's JWK Set URL (a [remote set](#latticegatejwks-remote-jwk-sets) with its defaults), or the keys: a public JWK, several, a JWK Set, or a remote set you made. Private keys are refused. |
+| `algorithms` or `profile` | the `pq-web` profile | Without either, the ML-DSA algorithms that `policy.describe("pq-web")` lists and `policy.check("pq-web", algorithm, "verify")` permits on the current date: today `["ML-DSA-44", "ML-DSA-65"]`. `profile: "cnsa2-strict"` gives `["ML-DSA-87"]`; a profile is re-evaluated each UTC day. Classical algorithms, HMAC and `none` are refused in `algorithms`. |
+| `typ` | `"at+jwt"` | The required `typ` header (RFC 8725, Section 3.11). |
+| `clockTolerance` | 60 | Seconds of clock skew, at most 600. |
+| `scopes` | none | Scopes the token's `scope` claim (one space-separated string, RFC 9068) must all grant; otherwise 403. With `scopes`, a `scope` claim that is not a string is an invalid token (401). |
+| `onError` | none | `(error, request) => void`, called with every refusal before it is answered, and with `request` undefined when a refetch of a `jwksUri` set fails while the cached set is still in use. Its own exceptions are ignored. |
+
+The bearer token is read from the `Authorization` header only (RFC 6750,
+Section 2.1), never from a query parameter, a cookie or the body, with the
+rules of `latticegate-tower`: the field holds visible ASCII, spaces and tabs
+only; the scheme is matched case-insensitively; then one or more spaces (not
+a tab); then exactly one token of `b64token` characters with `=` only at the
+end. A Fetch `Headers` joins two header fields with `", "`, so a second
+Bearer credential is recognized there too; Node.js keeps only the first
+`Authorization` header in `req.headers`, so the Express and Fastify adapters
+read `headersDistinct`.
+
+### `latticegate/jwks`: remote JWK Sets
+
+<!-- tested: examples/kit/remote-jwks.ts -->
+```ts
+import { jwt } from "latticegate";
+import { createRemoteJwkSet } from "latticegate/jwks";
+
+const keys = createRemoteJwkSet("https://id.example.com/.well-known/jwks.json");
+
+export async function verifyAccessToken(token: string) {
+  const { claims } = await jwt.verify(token, keys, {
+    algorithms: ["ML-DSA-65"],
+    issuer: "https://id.example.com",
+    audience: "orders-api",
+    typ: "at+jwt",
+  });
+  return claims;
+}
+```
+
+`createRemoteJwkSet(url, options?)` returns a key source that `jwt.verify`
+and `createAuthenticator` accept wherever they accept a JWK Set. Creating it
+fetches nothing; the first verification does.
+
+- **https only.** `http:` is accepted for exactly `localhost`,
+  `127.0.0.0/8` and `[::1]` (not `*.localhost` or `localhost.`, which a
+  resolver may send anywhere); for anything else only with
+  `dangerouslyAllowHttp: true`. No user name or password in the URL.
+  Redirects are refused unless `allowRedirects: true`, and then followed one
+  hop at a time (at most 5), each on the configured origin only: never from
+  https to http, never to another host or port. Error messages show a URL
+  without its query string, which may carry an API key.
+- **One fetch at a time.** Concurrent requests share the fetch in flight: 20
+  requests at a cold start make one fetch.
+- **Cache.** A fetched set is used for `maxAge` seconds (default 300) and
+  never longer. During its last part (from `maxAge - min(2 × cooldown,
+  maxAge / 2)`, 240 s with the defaults) one request refreshes it and waits
+  for that fetch (at most `timeout`) while the others keep using the set, so
+  a short outage of the issuer is retried twice before the set expires. If
+  the refresh fails, that request is verified with the set only if the set
+  is still within `maxAge` when the fetch ends; otherwise it fails closed.
+- **Rotation and made-up key IDs.** A token whose key is not in the set makes
+  the set be fetched again, then verified once more. Such fetches happen at
+  most once per `cooldown` (default 30 s), and fetches that fail count
+  toward the cool-down too, so tokens with invented `kid`s or an issuer that
+  is down cause at most one fetch every 30 seconds. Tokens from another
+  issuer or with an algorithm you do not accept are refused before any key is
+  looked up and never cause a fetch.
+- **Fail closed, no stale keys.** A fetch that fails or takes longer than
+  `timeout` (default 5 s; the `AbortSignal` passed to `fetch` aborts it), an
+  answer other than 200, more than 128 KiB or more than 32 keys, anything but
+  a JSON object with a `keys` array, any private or symmetric key material
+  (the whole set is then refused: the issuer has published a secret), two
+  keys with one `kid`, or a set without a usable ML-DSA key is refused. With
+  no current set cached, verification then rejects with
+  `ERR_JWKS_UNAVAILABLE` or `ERR_JWKS_INVALID`, which the authenticator
+  answers with 503 and a `Retry-After` of the seconds until the next fetch
+  attempt. A refetch that fails or is refused never replaces a cached set
+  that is still current: tokens of known keys keep verifying, without
+  waiting for the refetch, and the failure goes to `onError`. The 128 KiB
+  are counted while the body is read, after any decompression the runtime's
+  `fetch` does (Node.js, Deno, Bun and Workers decompress gzip and brotli
+  transparently), so a compression bomb is cut off there. Keys are never used past
+  `maxAge`: a stale-if-error grace would extend the time a key the issuer
+  withdrew (a compromised one) is still accepted, by however long an attacker
+  can keep the issuer unreachable. If your issuer is often unreachable, raise
+  `maxAge`, which bounds that time explicitly. Entries this package cannot
+  use (other algorithms such as RSA, EC or OKP, `use: "enc"`, ML-DSA keys
+  that do not import, entries that are not objects) are skipped, as
+  RFC 7517, Section 5 asks and `latticegate-jose` does.
+- **No background work.** Nothing runs between requests: no timers or
+  intervals that would keep Node.js alive or outlive a Cloudflare Workers
+  request.
+
+Options, all optional: `maxAge` (at most 86,400), `cooldown` (at least 1,
+at most 300 and at most `maxAge`), `timeout` (at most `cooldown`), all in
+seconds; `allowRedirects`, `dangerouslyAllowHttp`; `onError(error)`, for
+refetches that fail or are refused while the cached set is still in use
+(`createAuthenticator` with `jwksUri` passes these to its own `onError`
+with `request` undefined); `fetch` (default `globalThis.fetch`, looked up at
+each fetch); `now` (a clock in milliseconds, for tests). The returned object has `url`, `cooldown` and
+`current()`, the set a token would be verified with now.
+
+### `latticegate/issuer`: issuing and key rotation
+
+`await createIssuer({ issuer, key, audience, expiresIn?, type?, previousKeys?, nextKeys? })`
+validates the private JWK (`key`, an object or its JSON text, so
+`process.env.ISSUER_PRIVATE_JWK` works as is; a missing one is refused with
+the command that makes one) and returns:
+
+| Member | What it is |
+| --- | --- |
+| `sign(claims, { expiresIn?, currentDate? }?)` | A token with `iss` (always this issuer; a different `iss` in the claims is refused), `aud` (the `audience` option, which is required: an issuer is made for one API, or one list of APIs, and creating it without `audience` fails at start-up; a different `aud` in the claims is refused, so for another API create another issuer with the same key), `iat` (now, or `currentDate`), `exp` (`iat` plus `expiresIn`: default 300 s, at most 86,400) and a random `jti` unless the claims set one, header `typ: "at+jwt"` unless `type` says otherwise. `exp`, `iat` and `nbf` in the claims are refused: the issuer owns a token's lifetime, so no call can mint a token that outlives the 86,400-second limit. |
+| `jwks()` | The public JWK Set: the signing key, then `nextKeys`, then `previousKeys`. |
+| `jwksResponse()` | That set as a `Response` with `jwksHeaders`: `application/json`, `Cache-Control: public, max-age=300`, `X-Content-Type-Options: nosniff`. |
+| `keyId`, `algorithm`, `publicKey`, `issuer` | The signing key's `kid` (its RFC 9964 thumbprint), algorithm and public JWK. |
+
+`previousKeys` and `nextKeys` take public JWKs; an entry with private
+material, or a key published twice, is refused at start-up.
+
+#### Key rotation
+
+Rotate without refusing a single token by publishing the next key before
+signing with it:
+
+<!-- tested: examples/kit/rotation.ts -->
+```ts
+import { jwk, type PrivateJwk } from "latticegate";
+import { createIssuer } from "latticegate/issuer";
+
+const issuer = "https://id.example.com";
+const audience = "orders-api";
+
+// 1. Publish the next key next to the current one. Nothing signs with it yet.
+export const publishNext = async (current: PrivateJwk, next: PrivateJwk) =>
+  createIssuer({ issuer, audience, key: current, nextKeys: [await jwk.toPublic(next)] });
+
+// 2. Once every verifier has the new set (10 minutes with the default caches):
+//    sign with the next key; keep the old public key so its tokens still verify.
+export const switchKeys = async (current: PrivateJwk, next: PrivateJwk) =>
+  createIssuer({ issuer, audience, key: next, previousKeys: [await jwk.toPublic(current)] });
+
+// 3. Once the old key's last token has expired (6 minutes with the defaults):
+//    stop publishing it, and delete the old private key.
+export const retireOld = async (next: PrivateJwk) => createIssuer({ issuer, audience, key: next });
+```
+
+Deploy step 1, wait until every verifier has fetched the new set (the JWK
+Set's `max-age` of 300 s plus a verifier's `maxAge` of 300 s), deploy step 2,
+wait until the last token of the old key has expired (its lifetime plus the
+verifiers' clock tolerance), deploy step 3. If you skip step 1, verifiers
+still pick up the new key with one refetch the first time a token names it,
+unless they refetched because of an unknown `kid` (or failed to fetch) within
+the last `cooldown` seconds: then they refuse tokens of the new key until the
+cool-down ends.
+
+### `latticegate/session`: opaque session cookies
+
+<!-- tested: examples/kit/session.ts -->
+```ts
+import { createMemorySessionStore, createSessionManager } from "latticegate/session";
+
+const sessions = createSessionManager<{ userId: string; accessToken: string }>({
+  secret: process.env.SESSION_SECRET, // 32+ random bytes, base64url
+  store: createMemorySessionStore(), // development only: Redis or a database in production
+});
+
+// After login: the token stays on the server; the browser gets an opaque reference.
+export async function signIn(userId: string, accessToken: string): Promise<Response> {
+  const { setCookie } = await sessions.create({ userId, accessToken });
+  return new Response(null, { status: 204, headers: { "set-cookie": setCookie } });
+}
+
+// On each request: the session, or null for a missing, forged or expired cookie.
+export async function currentUser(request: Request): Promise<string | null> {
+  const session = await sessions.read(request);
+  return session?.data.userId ?? null;
+}
+
+// After a privilege change (re-authentication, a new role): a new session ID.
+export async function elevate(request: Request): Promise<Response> {
+  const session = await sessions.read(request);
+  if (session === null) return new Response(null, { status: 401 });
+  const { setCookie } = await sessions.rotate(session);
+  return new Response(null, { status: 204, headers: { "set-cookie": setCookie } });
+}
+
+// Sign-out: the session ends and the cookie is cleared.
+export async function signOut(request: Request): Promise<Response> {
+  return new Response(null, { status: 204, headers: { "set-cookie": await sessions.destroy(request) } });
+}
+```
+
+`createSessionManager({ secret, store, name?, maxAge?, sameSite? })` keeps
+session data, the access token included, in `store` on the server, and gives
+the browser `__Host-session=v1.<id>.<tag>; Max-Age=<seconds>; Path=/; HttpOnly; Secure; SameSite=Lax`
+(the browser sends 105 bytes: the name and a 90-byte value; the
+`Set-Cookie` line with the default attributes is 160 bytes). `<id>` is 32 bytes from `crypto.getRandomValues`; `<tag>`
+is the HMAC-SHA-256 under `secret` of `latticegate-session/v1`, a NUL byte,
+the cookie name, a NUL byte and `<id>`, checked with `crypto.subtle.verify`;
+only the canonical base64url spelling is accepted. Binding the cookie name
+means two managers that share a secret and a store refuse each other's
+cookies. The Cookie header is read strictly: pairs are split on `;` only, so
+a comma, a quote or an `=` inside another cookie's value (which a sibling
+subdomain can set) never starts a pair; names are compared exactly; two
+cookies of the name make `read` return `null`. This relies on browsers
+refusing a cookie without a name whose value starts with `__Host-`, as
+RFC 6265bis requires. The `__Host-` prefix
+makes browsers refuse the cookie unless it is `Secure`, has `Path=/` and no
+`Domain`. There is no option to drop `HttpOnly` or `Secure`, `sameSite` is
+`"Lax"` or `"Strict"`, and options that would put a value in the cookie are
+refused with an explanation of this pattern; a cookie over the 4096-byte
+floor is refused (`ERR_COOKIE_TOO_LARGE`).
+
+- `secret`: at least 32 random bytes, base64url text or a `Uint8Array`;
+  shorter ones are refused with the command that makes one
+  (`node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`).
+- `maxAge`: the absolute lifetime in seconds (default 28,800, eight hours);
+  a session is refused from then on, whatever happens before.
+- `read(request)` returns the session or `null`: no cookie, two cookies of
+  that name, a malformed or forged one, an unknown or expired session. It
+  never throws for anything the client sent.
+- A session object carries `id`, its key in the store (safe to log; it
+  cannot be turned into a cookie), so `update`, `rotate` and `destroy` work
+  from a copy of it too (after `structuredClone` or JSON).
+- `update(session, data)` keeps the ID and the expiry, which it takes from
+  the store, and writes with `store.replace`: if the session was destroyed,
+  rotated or expired meanwhile, nothing is written and it rejects with
+  `ERR_INVALID_ARGUMENT`.
+- `rotate(session, data?)` gives the session a new ID (call it on every
+  privilege change). It deletes the old ID first, so of two concurrent
+  rotations exactly one succeeds. If `store.delete` fails, it rejects and
+  issues nothing (the old ID may still be valid); if `store.add` then fails,
+  it rejects and neither ID is valid. On a rejection, send `clearCookie` and
+  ask the user to sign in again.
+- `destroy(sessionOrRequest)` deletes the session and returns the
+  `Set-Cookie` value that clears the cookie; if the store cannot delete, it
+  rejects rather than return that value.
+- `store`: `{ get(id), add(id, session, ttlSeconds), replace(id, session,
+  ttlSeconds), delete(id) }`, all asynchronous, over Redis, a database or a
+  key-value service. `add` stores only if `id` is free, `replace` only if it
+  is taken, and both resolve whether they did; `delete` resolves whether
+  there was something to delete. **A store must make each of these three
+  atomic**: Redis `SET … NX EX`, `SET … XX EX` and `DEL`; SQL `INSERT`,
+  `UPDATE … WHERE id = ?` and `DELETE … WHERE id = ?` with their row counts.
+  A store that implements `replace` as a read and then a write leaves a
+  window in which an update racing a sign-out brings the session back. `id`
+  is a SHA-256 of the session ID and the cookie name, so a copy of the store
+  holds no working cookie; values are plain JSON.
+- `createMemorySessionStore({ maxSessions })` keeps sessions in this
+  process's memory, at most 10,000, the oldest ending first, so anyone who
+  can create sessions (by signing in repeatedly) can evict everyone else's.
+  For development and tests only: it also forgets everything on restart and
+  is not shared between servers.
+
+HMAC-SHA-256 with a 256-bit key is a symmetric primitive. NIST IR 8547
+(Section 4.1.3) says that approved symmetric primitives with at least 128 bits
+of classical security "are believed to meet the requirements of at least
+Category 1 security"; on that basis the cookie does not carry an ML-DSA
+signature. (NIST IR 8547 does not name HMAC in that section; applying it to
+HMAC is this project's reading.)
+
+### Differences from the Rust layer
+
+[`latticegate-tower`](../../crates/tower) answers every row of the table in
+[Protect an API in five minutes](#protect-an-api-in-five-minutes) with the
+same status and `WWW-Authenticate`, sends `Cache-Control: no-store` on every
+refusal, and follows the same cache, cool-down and early-refresh rules. What
+still differs:
+
+- Bodies: the kit's refusals carry a short JSON body that names no reason;
+  the Rust layer's are empty. A misconfiguration (here a broken custom
+  profile) is a 500 with `{"error":"server_error"}` here, an empty 500 there.
+- A clock that goes back: the Rust layer stops trusting its cached set; the
+  kit, on the wall clock, keeps using it until `maxAge` has passed.
+- A refetch that fails while the cached set is still current is reported to
+  `onError` here; the Rust layer reports only the requests it affects.
+- A fetched set whose keys fit none of the configured algorithms (for
+  example only ML-DSA-87 keys under the `pq-web` default): the Rust layer
+  keeps the previous set; the kit installs it, and each request then gets a
+  500 (`ERR_CONFIGURATION`) until the issuer or the configuration changes.
+- Duplicate member names in a JWK Set document: the Rust layer refuses the
+  document; the kit parses it once with `JSON.parse`, which keeps the last
+  value, and verifies with exactly what it parsed.
+- An `Authorization` value over 16,448 characters is refused here before
+  any parsing (`ERR_JWT_TOO_LARGE`, 401); the Rust layer has its own header
+  limits.
 
 ## Where it runs
 
@@ -474,8 +1013,8 @@ is served from another origin, that origin must also be allowed by
   post-quantum tokens only; the Rust crate `latticegate-jose` has them
   behind an off-by-default `classical` feature. Hybrid KEMs
   (X25519MLKEM768, X-Wing), PKCS#8/SPKI/PEM encodings, JWE, DPoP proof
-  validation, fetching JWK Sets over HTTP, verifier metrics and
-  multi-issuer verifiers are not exposed either.
+  validation, verifier metrics and multi-issuer verifiers are not exposed
+  either.
 
 ## Sizes and speed
 
@@ -483,9 +1022,25 @@ Shipped files of version 0.1.0 (`node scripts/size.mjs`):
 
 | File | Bytes | gzip -9 |
 | --- | ---: | ---: |
-| WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 869,842 | 314,620 |
+| WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 870,136 | 314,786 |
 | wasm-bindgen glue (`dist/wasm/latticegate.js`) | 30,272 | 5,034 |
-| TypeScript wrapper (`dist/*.js`, 13 files, unminified, with comments) | 44,018 | 12,841 |
+| TypeScript wrapper (`dist/*.js`, 23 files, unminified) | 141,506 | 40,283 |
+
+| Entry point (Node.js) | JavaScript it loads | gzip -9 |
+| --- | ---: | ---: |
+| `latticegate` (12 modules, plus the glue and the module above) | 48,502 | 14,203 |
+| `latticegate/jwks`: in addition (jwks.js, http.js) | +37,288 | +11,857 |
+| `latticegate/issuer`: in addition (issuer.js, http.js) | +23,537 | +7,650 |
+| `latticegate/session`: in addition (session.js, http.js) | +30,545 | +9,765 |
+| `latticegate/auth`: in addition (auth.js, http.js, jwks.js) | +54,626 | +16,457 |
+| `latticegate/hono`: in addition (hono.js, auth.js, http.js, jwks.js) | +56,213 | +16,905 |
+| `latticegate/express`: in addition (express.js, auth.js, http.js, jwks.js) | +56,366 | +16,967 |
+| `latticegate/fastify`: in addition (fastify.js, auth.js, http.js, jwks.js) | +57,817 | +17,439 |
+| `latticegate/tanstack-start`: in addition (tanstack-start.js, auth.js, http.js, jwks.js) | +58,590 | +17,570 |
+
+The auth kit's subpaths are loaded only when imported; `import "latticegate"`
+loads none of them (`scripts/test-exports.mjs` checks this). Their sizes are
+unminified, with comments.
 
 The module is one file for everything (ML-DSA, ML-KEM, JOSE, the policy
 engine with its six profiles and limits table); it is not split per
@@ -532,8 +1087,15 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/robustness.test.ts` | 1,500 rounds of random and mutated input through every parsing entry point: every failure is a `LatticegateError`, nothing traps, no mutated token verifies. Then 25 kinds of JavaScript value (numbers, `BigInt`, arrays, objects, symbols, functions, invalid dates) in every argument and every option member of every function: never a trap, a `TypeError` or `ERR_INTERNAL`. |
 | `test/memory-residue.test.ts` | Scans the module's whole linear memory after every call that handled a secret (ML-KEM seeds and shared secrets, ML-DSA seeds, JWK `priv` text, including a private JWK passed where a public one belongs): no copy remains. |
 | `test/info.test.ts` | The honest-labelling fields. |
+| `test/jwks.test.ts` | The remote JWK Set: 20 concurrent cold requests make one fetch; 20 tokens with made-up key IDs share one refetch, then none inside the cool-down, one after it; 20 concurrent tokens of a just-rotated key wait for one refetch and all verify; tokens of cached keys never wait for someone else's refetch and get no 503 while it cools down; an early refresh that fails after `maxAge` has passed fails closed, and only the request that started it waits; failed, throwing (synchronously too) and hanging fetches (fake timers, no sleeping) are aborted, rate-limited, never leave a request hanging and never answered with stale keys; a refused refetch (two keys with one `kid`) keeps the cached set, is reported, and a fix is picked up after the cool-down; early refresh; oversized bodies (by `Content-Length`, an endless stream stopped at the limit with no time passing and the fetch aborted, a gzip bomb over real HTTP), 33 keys, wrong content, non-200 answers; private or symmetric key material refusing the whole set; skipped and unusable keys; redirects in every form, same-origin hops followed, https to http, cross-origin and a sixth hop refused; query strings and user information never in an error; http, credentials and other URL rules (exactly `localhost`, `127.0.0.0/8` and `[::1]`: `*.localhost`, `localhost.` and `127.0.0.1.evil.example` refused); a real HTTP server; every option check. |
+| `test/issuer.test.ts` | Token shape (`typ`, `iss`, `aud`, `jti`, lifetimes), refused claims and options (`exp`, `iat`, `nbf` from the caller; another `aud` than the configured one), missing or wrong keys, `previousKeys` and `nextKeys` (private material and duplicates refused), JWK Set headers, and both rotation procedures end to end through a remote JWK Set. |
+| `test/session.test.ts` | Exact cookie attributes; no way to drop `HttpOnly`, `Secure` or `__Host-`; the 4096-byte refusal; secrets (length, repeated bytes, encoding); four request shapes; duplicate cookies; `crypto.subtle.verify`; seeded fuzzing of 1,500+ random, mutated and well-formed forged cookies (`FUZZ_SEED` to replay); absolute expiry; store eviction; hashed IDs; rotation, update and destroy. Strict Cookie parsing: the reviewer's comma injection (`pref=x,__Host-session=…`), exact names, no unquoting, duplicates refused, seeded fuzzing with attacker-chosen sibling cookies around the genuine one, 64 KiB headers parsed in linear time. Races with a store that has injected latency and failures: an update racing a sign-out, two concurrent rotations, a failing `delete` or `add` during a rotation, a failing `destroy`. Copies of session objects; the tag bound to the cookie name (two managers sharing a secret refuse each other's cookies; the earlier tag input refused); the manager's copy of the secret wiped after import. |
+| `test/auth.test.ts`, `test/auth-cases.ts` | 35 requests (scheme spellings, no header, other schemes, a token in the URL, two headers, two credentials, empty, whitespace, tab, non-ASCII, comma and padding in tokens, tampered, wrong audience, issuer, key and `typ`, expired, RS256, ES256, `none`, HS256, ML-DSA-87 outside the default allow-list, missing scopes, a JWK Set outage) through four request shapes, each checked for status, `WWW-Authenticate`, `Retry-After`, a body that names no reason and echoes nothing the client sent, and the code `onError` receives; the `pq-web` default and other profiles; `Retry-After` timing; scopes that could inject into `WWW-Authenticate` refused; `onError` for refetches nobody sees; no error message carrying a token, a cookie value or the session secret; 64 KiB hostile `Authorization` values (space and tab runs, commas, padding) answered in under 50 ms, and an over-long one refused before parsing; a transient policy failure not kept; a key source from another copy of the package refused at creation; every configuration error. |
+| `test/adapters.test.ts` | The same 35 requests through Hono (`app.request`), Express 5 and Express 4 and Fastify (route `preHandler` and `authPlugin`) over real sockets, and TanStack Start (`createMiddleware().server(requireAuth(...))` as for routes and server functions); typed `c.get("auth")`, `req.auth`, `request.auth`, `context.auth`; an `auth` value planted before the middleware replaced on success and cleared (or never passed on) on every refusal; GET, HEAD, OPTIONS, POST and DELETE, and two `Authorization` headers, through Hono on `@hono/node-server`, Express and Fastify (both forms) over real sockets. TanStack Start's real request handler is exercised by the example's end-to-end tests. |
+| `test/readme.test.ts` | Every TypeScript block of "Protect an API in five minutes" and "Auth kit reference" equals its file in `examples/kit/`, and each is run; the key command of step 1 is run as written; `examples/quickstart.ts` is run with Node.js. |
+| `scripts/mutate-kit.mjs` | Breaks 50 security-relevant lines of the kit one at a time, in `dist/` (the remote set's sharing, cool-down, cache age, early refresh, size, redirect, URL and key-material rules; the session tag, its label and cookie name, cookie parsing, the conditional store writes, copies, `HttpOnly` and the wiped secret; bearer parsing, its length limit and linear trim; the audience, scope, policy and start-up checks; the issuer's time and audience rules; clearing a planted `auth` in each adapter) and checks that a test fails for each. One more candidate, dropping `return` before `reply.send()` in the Fastify hook, is equivalent: Fastify stops the hook chain either way. |
 | `examples/type-errors.ts` | Mistakes the type definitions reject at compile time under `strict` (forgotten `await` on `verify`, missing `algorithms` or `audience`, `audience` with `anyAudience`, options that do not exist such as `subject` or a misspelt `clockTolerance`, unknown algorithm names, signing with a public JWK, `expiresIn: "1h"`). |
-| `scripts/test-exports.mjs` | Packs the tarball and installs it into a fresh project: exact file list, `.wasm` not inlined, every `exports` condition, unexported paths refused, use by name from Node.js, Deno and Bun, TypeScript consumers with `NodeNext` and `Bundler` resolution, and a Vite SSR bundle with `ssr.noExternal` (runs where the package is installed; fails with a clear `ERR_WASM_LOAD` where it is not; works after `init(bytes)`; never pairs with another installed version). |
+| `scripts/test-exports.mjs` | Packs the tarball and installs it into a fresh project: exact file list, `.wasm` not inlined, every `exports` condition and every auth-kit subpath, unexported paths refused, no kit module loaded by the root entry, use by name from Node.js, Deno and Bun (the kit included, with no framework installed), TypeScript consumers with `NodeNext` and `Bundler` resolution (the adapters against the real Hono, Express, Fastify and TanStack Start types), and a Vite SSR bundle (of the kit too) with `ssr.noExternal` (runs where the package is installed; fails with a clear `ERR_WASM_LOAD` where it is not; works after `init(bytes)`; never pairs with another installed version). |
 | `scripts/test-browser.mjs` | Real Chrome: Vite build under a strict CSP, the CSP failure path, no bundler, Vite dev server; cross-check against Chrome's native ML-DSA and ML-KEM in both directions. |
 | `scripts/test-workerd.mjs` | Wrangler bundling and a local workerd run (needs `WRANGLER=/path/to/wrangler`). |
 | [`bindings/wasm/tests`](../../bindings/wasm/tests) | The same logic natively in Rust, with a longer randomized test. |
@@ -544,6 +1106,7 @@ pnpm typecheck       # sources, examples (including the expected type errors), t
 pnpm lint            # Biome
 pnpm test:exports    # tarball, exports map, Node.js/Deno/Bun, TypeScript consumers
 pnpm test:browser    # Chrome via playwright-core (CHROME_PATH to override)
+pnpm test:mutants    # every auth-kit mutant must make a test fail
 WRANGLER=... pnpm test:workerd
 ```
 

@@ -1,0 +1,60 @@
+{
+  "name": "latticegate-mcp",
+  "version": "0.1.0",
+  "description": "Model Context Protocol server for latticegate: computed answers about post-quantum (ML-DSA) tokens, policy profiles, token size budgets and error codes, for AI coding assistants. Experimental and unaudited.",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BetaBots-LLC/latticegate.git",
+    "directory": "packages/mcp"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "post-quantum",
+    "ml-dsa",
+    "jwt",
+    "latticegate"
+  ],
+  "bin": {
+    "latticegate-mcp": "./dist/index.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "bundle-docs": "node scripts/bundle-docs.mjs",
+    "build": "node scripts/bundle-docs.mjs && tsc -p tsconfig.json && node scripts/finish-build.mjs",
+    "test": "node scripts/bundle-docs.mjs && tsc -p tsconfig.json && node scripts/finish-build.mjs && vitest run",
+    "typecheck": "node scripts/bundle-docs.mjs && tsc -p tsconfig.json --noEmit && tsc -p test/tsconfig.json",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "latticegate": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.8",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "26.6.6",
+    "typescript": "7.0.2",
+    "vitest": "5.1.1"
+  }
+}

@@ -72,6 +72,26 @@ latticegate jwt verify --key issuer.pub.jwk --issuer https://id.example.com --au
 latticegate doctor     # will these tokens fit through my cookies, proxies and load balancers?
 ```
 
+**Protect an API** ([five-minute guide](packages/latticegate/README.md#protect-an-api-in-five-minutes)):
+one middleware call for Hono, Express, Fastify or TanStack Start, or a Tower
+layer for axum ([`latticegate-tower`](crates/tower)).
+
+```ts
+import { requireAuth } from "latticegate/hono";
+
+app.use("/api/*", requireAuth({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+}));
+```
+
+It fetches and caches the issuer's keys, accepts only post-quantum access
+tokens, and answers refused requests as RFC 6750 describes without saying
+why. `createIssuer` (`latticegate/issuer`) signs the tokens and publishes the
+keys, with rotation; `createSessionManager` (`latticegate/session`) keeps the
+token on the server behind an opaque cookie.
+
 **A whole login flow:** [examples/tanstack-start-auth](examples/tanstack-start-auth)
 signs ML-DSA tokens on the server, keeps a small session cookie in the
 browser, verifies at a separate service, and switches policy profile with one
@@ -91,9 +111,11 @@ environment variable.
 | [`latticegate-mldsa`](crates/mldsa) | ML-DSA-44/65/87 (FIPS 204), pure, HashML-DSA and external μ |
 | [`latticegate`](crates/latticegate) | Algorithm chosen at run time, PKIX keys (RFC 9881, RFC 9935), hybrids X25519MLKEM768 (RFC 10024) and X-Wing behind a feature |
 | [`latticegate-jose`](crates/jose) | RFC 9964 JWS, JWT and JWK; a verifier that accepts classical and post-quantum tokens side by side during migration |
+| [`latticegate-tower`](crates/tower) | Tower and axum middleware: admits only requests with a valid ML-DSA bearer token, keeps the issuer's JWK Set fresh, answers 400, 401, 403 or 503 as RFC 6750 describes |
 | [`latticegate-policy`](crates/policy) | Profiles as versioned data — `cnsa2-strict`, `cnsa2-transitional`, `nist-default`, `eu-hybrid`, `pq-web`, `compat` — with dates and sources ([docs/profiles.md](docs/profiles.md)) |
 | [`latticegate` CLI](crates/cli) | Keys, signatures, tokens, profiles, and `doctor` for token sizes |
-| [`latticegate` on npm](packages/latticegate) | The same API in TypeScript, built to WebAssembly |
+| [`latticegate` on npm](packages/latticegate) | The same API in TypeScript, built to WebAssembly, plus the auth kit: `latticegate/issuer`, `/jwks`, `/session`, `/auth` and middleware for Hono, Express, Fastify and TanStack Start |
+| [`latticegate-mcp`](packages/mcp) | MCP server that gives AI assistants computed answers: policy decisions, token sizes, token inspection, error explanations |
 | [`latticegate-keccak`](crates/keccak), [`-ct`](crates/ct), [`-rng`](crates/rng) | SHA-3/SHAKE, constant-time helpers, randomness |
 
 Nothing is published to crates.io or npm yet; build from this repository.
@@ -106,7 +128,19 @@ can forget, unknown options rejected instead of ignored, and stable error
 codes whose messages say what to change.
 
 - Point your assistant at [llms.txt](llms.txt): the rules, the quick starts
-  and links to every guide, in one small file.
+  and links to every guide, in one small file. [llms-full.txt](llms-full.txt)
+  is everything in one large file.
+- [Recipes](docs/recipes/README.md) are task-sized pages whose code runs in
+  CI, and the [error reference](docs/errors.md) explains every `ERR_*` code:
+  what it means and what to change.
+- The [MCP server](packages/mcp/README.md) gives an assistant computed
+  answers instead of guesses: policy decisions for a date, whether tokens
+  fit your cookies and proxies, what a token contains, why verification
+  failed.
+- An [agent skill](skills/latticegate/SKILL.md) and a
+  [Cursor rule](skills/cursor/latticegate.mdc) walk an assistant through
+  migrating an app's token auth; [docs/ai-assistants.md](docs/ai-assistants.md)
+  explains how to install each of these.
 - [context7.json](context7.json) carries the same rules for documentation
   servers such as Context7.
 - Assistants working *in* this repository read [AGENTS.md](AGENTS.md).

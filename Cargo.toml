@@ -8,6 +8,8 @@ edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0 OR MIT"
 authors = ["The latticegate authors"]
+repository = "https://github.com/BetaBots-LLC/latticegate"
+homepage = "https://github.com/BetaBots-LLC/latticegate"
 categories = ["cryptography", "no-std"]
 
 [workspace.dependencies]
@@ -18,8 +20,9 @@ latticegate-rng = { path = "crates/rng", version = "0.1.0", default-features = f
 zeroize = { version = "1.8", default-features = false }
 getrandom = { version = "0.4", default-features = false }
 
-# Dev-only: used by test harnesses to read vendored vector files. Never linked
-# into a published library crate.
+# JSON: test harnesses read vendored vector files with these, and the crates
+# above the primitives (latticegate-jose, -policy, -tower, the CLI) use them
+# for JWKs, tokens and profiles. The primitive crates never link them.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hex = "0.4"

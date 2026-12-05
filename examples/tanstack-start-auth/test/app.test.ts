@@ -5,13 +5,15 @@
 // over HTTP. test/e2e.test.ts repeats the main paths against the built server.
 
 import { randomBytes } from "node:crypto";
-import { type JwkSet, jwk, jwt } from "latticegate";
+import { jwk, jwt, type LatticegateError } from "latticegate";
+import { createMemorySessionStore, createSessionManager } from "latticegate/session";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BROWSER_AUDIENCE, SERVICE_AUDIENCE } from "~/audiences";
 import { type App, createApp } from "~/server/app.server";
 import { type Config, configFromEnv, type DemoProfile } from "~/server/config.server";
 import { createOrdersService } from "~/server/service.server";
-import { createSessionStore, SESSION_COOKIE } from "~/server/session.server";
+
+const SESSION_COOKIE = "__Host-session";
 
 const ORIGIN = "http://localhost:3030";
 
@@ -26,19 +28,26 @@ const config = (profile: DemoProfile, issuerPrivateJwk?: string): Config => ({
   sessionSecretFromEnv: false,
 });
 
+/** The orders service's log: the code of every request it refused, newest last. */
+type Log = string[];
+
 const makeApp = async (
   profile: DemoProfile = "pq-web",
   issuerPrivateJwk?: string,
-): Promise<App & { jwksFetches: () => number }> => {
+): Promise<App & { jwksFetches: () => number; log: Log }> => {
   let jwksFetches = 0;
+  const log: Log = [];
   const app: App = await createApp(config(profile, issuerPrivateJwk), {
-    fetchJwks: async () => {
+    jwksFetch: async () => {
       jwksFetches += 1;
-      return (await app.handlers.jwks()).json();
+      return app.handlers.jwks();
     },
     callService: (request) => app.handlers.orders(request),
+    onServiceRejection: (error) => {
+      log.push(error.code);
+    },
   });
-  return Object.assign(app, { jwksFetches: () => jwksFetches });
+  return Object.assign(app, { jwksFetches: () => jwksFetches, log });
 };
 
 const request = (path: string, init: RequestInit & { cookie?: string; bearer?: string } = {}) => {
@@ -58,6 +67,8 @@ const signIn = async (app: App) => {
 };
 
 const errorCode = async (response: Response) => ((await response.json()) as { error: { code: string } }).error.code;
+/** The generic body of a refused token: it never says why. */
+const INVALID_TOKEN = { error: "invalid_token", message: "The access token is not valid." };
 
 /** Moves the clock `ms` into the future for everything that reads Date.now (sessions, tokens, the JWK Set cache). */
 const advanceClock = (ms: number) => {
@@ -72,7 +83,7 @@ afterEach(() => {
 describe("issuer and JWK Set (step 1)", () => {
   it("publishes one public AKP key for the profile's signing algorithm", async () => {
     const app = await makeApp();
-    const response = app.handlers.jwks();
+    const response = await app.handlers.jwks();
     expect(response.headers.get("content-type")).toContain("application/json");
     expect(response.headers.get("cache-control")).toBe("public, max-age=300");
     const set = (await response.json()) as { keys: Record<string, unknown>[] };
@@ -147,7 +158,7 @@ describe("sign-in (step 2)", () => {
   it("refuses a cross-origin sign-out, and the session survives it", async () => {
     const app = await makeApp();
     const { value } = await signIn(app);
-    const out = app.handlers.signOut(
+    const out = await app.handlers.signOut(
       request("/auth/sign-out", { method: "POST", headers: { origin: "https://evil.example" }, cookie: value }),
     );
     expect(out.status).toBe(403);
@@ -164,6 +175,9 @@ describe("sign-in (step 2)", () => {
     );
     const demo = await app.handlers.demoToken(request("/api/me/demo-token", { cookie: value }));
     expect(demo.headers.get("cache-control")).toBe("no-store");
+    // Finding F8a: the backend-for-frontend's answer carries the subject and a token preview.
+    const orders = await app.handlers.meOrders(request("/api/me/orders", { cookie: value }));
+    expect(orders.headers.get("cache-control")).toBe("no-store");
   });
 
   it("gives a new session on every sign-in and ends it on sign-out", async () => {
@@ -176,7 +190,7 @@ describe("sign-in (step 2)", () => {
     expect((await app.handlers.me(request("/api/me", { cookie: first.value }))).status).toBe(401);
 
     const value = /__Host-session=([^;]+)/.exec(second.headers.get("set-cookie") ?? "")?.[1] ?? "";
-    const out = app.handlers.signOut(request("/auth/sign-out", { method: "POST", cookie: value }));
+    const out = await app.handlers.signOut(request("/auth/sign-out", { method: "POST", cookie: value }));
     expect(out.headers.get("set-cookie")).toMatch(/^__Host-session=; Max-Age=0;/);
     expect((await app.handlers.me(request("/api/me", { cookie: value }))).status).toBe(401);
   });
@@ -246,14 +260,23 @@ describe("session lifetime", () => {
     expect(later.sentToken.preview).not.toBe(first.sentToken.preview);
   });
 
-  it("caps the store: when it is full, a new sign-in ends the oldest session", () => {
-    const store = createSessionStore(new Uint8Array(randomBytes(32)), 900, 3);
-    const values = Array.from(
-      { length: 4 },
-      (_, i) => store.create({ subject: `user-${i}`, token: "t", tokenExpiresAt: 0 }).cookieValue,
-    );
-    expect(store.read(values[0])).toBeNull();
-    expect(values.slice(1).map((v) => store.read(v)?.subject)).toEqual(["user-1", "user-2", "user-3"]);
+  it("caps the store: when it is full, a new sign-in ends the oldest session", async () => {
+    const sessions = createSessionManager<{ subject: string }>({
+      secret: new Uint8Array(randomBytes(32)),
+      store: createMemorySessionStore({ maxSessions: 3 }),
+      maxAge: 900,
+    });
+    const cookies: string[] = [];
+    for (let i = 0; i < 4; i++)
+      cookies.push((await sessions.create({ subject: `user-${i}` })).setCookie.split(";")[0] ?? "");
+    const read = (cookie: string | undefined) =>
+      sessions.read(new Request(ORIGIN, { headers: { cookie: cookie ?? "" } }));
+    expect(await read(cookies[0])).toBeNull();
+    expect(await Promise.all(cookies.slice(1).map(async (c) => (await read(c))?.data.subject))).toEqual([
+      "user-1",
+      "user-2",
+      "user-3",
+    ]);
   });
 });
 
@@ -324,7 +347,11 @@ describe("token-authenticated service route (step 3b)", () => {
       ],
       [
         "expired",
-        await app.issuer.sign({ sub: "alice", aud: SERVICE_AUDIENCE, iat: now - 1000, exp: now - 600 }),
+        // The issuer owns exp and iat: a token issued 1,000 s ago with a 400 s lifetime.
+        await app.issuer.sign(
+          { sub: "alice", aud: SERVICE_AUDIENCE },
+          { currentDate: new Date((now - 1000) * 1000), expiresIn: 400 },
+        ),
         "ERR_JWT_EXPIRED",
       ],
       ["signature cut short", valid.slice(0, -10), "ERR_JWT_SIGNATURE_INVALID"],
@@ -338,20 +365,47 @@ describe("token-authenticated service route (step 3b)", () => {
     for (const [name, token, code] of cases) {
       const response = await app.handlers.orders(request("/api/orders", { bearer: token }));
       expect(response.status, name).toBe(401);
-      expect(response.headers.get("www-authenticate"), name).toBe('Bearer realm="orders-api", error="invalid_token"');
-      expect(await errorCode(response), name).toBe(code);
+      expect(response.headers.get("www-authenticate"), name).toBe('Bearer error="invalid_token"');
+      // The caller learns nothing about why; the service's log does.
+      expect(await response.json(), name).toEqual(INVALID_TOKEN);
+      expect(app.log.at(-1), name).toBe(code);
     }
   });
 
-  it("asks for a bearer token when there is none", async () => {
+  it("asks for a bearer token when there is none, and refuses a malformed one", async () => {
     const app = await makeApp();
-    for (const authorization of [undefined, "", "Basic dXNlcjpwYXNz", "Bearer", "Bearer  two spaces"]) {
+    // RFC 6750, Section 3.1: no credentials, 401 without an error code; a malformed header, 400 invalid_request.
+    for (const [authorization, status, wwwAuthenticate, code] of [
+      [undefined, 401, "Bearer", "ERR_BEARER_MISSING"],
+      ["", 401, "Bearer", "ERR_BEARER_MISSING"],
+      ["Basic dXNlcjpwYXNz", 401, "Bearer", "ERR_BEARER_MISSING"],
+      ["Bearer", 400, 'Bearer error="invalid_request"', "ERR_BEARER_MALFORMED"],
+      ["Bearer  two spaces", 400, 'Bearer error="invalid_request"', "ERR_BEARER_MALFORMED"],
+    ] as const) {
       const headers: Record<string, string> = authorization === undefined ? {} : { authorization };
       const response = await app.handlers.orders(request("/api/orders", { headers }));
-      expect(response.status, String(authorization)).toBe(401);
-      expect(response.headers.get("www-authenticate")).toBe('Bearer realm="orders-api"');
-      expect(await errorCode(response)).toBe("missing_token");
+      expect(response.status, String(authorization)).toBe(status);
+      expect(response.headers.get("www-authenticate"), String(authorization)).toBe(wwwAuthenticate);
+      expect(app.log.at(-1), String(authorization)).toBe(code);
     }
+  });
+
+  it("files the service's log under an ID it generates, never one the caller sends (finding F9)", async () => {
+    const app = await makeApp();
+    const chosen = "caller-chosen-id";
+    const response = await app.handlers.orders(
+      request("/api/orders", { headers: { "x-request-id": chosen, "x-service-log-id": chosen } }),
+    );
+    expect(response.status).toBe(401);
+    const logId = response.headers.get("x-service-log-id") ?? "";
+    expect(logId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(logId).not.toBe(chosen);
+    const second = await app.handlers.orders(request("/api/orders"));
+    expect(second.headers.get("x-service-log-id")).not.toBe(logId);
+    const token = await app.issuer.sign({ sub: "alice", aud: SERVICE_AUDIENCE });
+    expect(
+      (await app.handlers.orders(request("/api/orders", { bearer: token }))).headers.get("x-service-log-id"),
+    ).toBeNull();
   });
 
   it("shows the rejections on the page through the probe", async () => {
@@ -360,13 +414,20 @@ describe("token-authenticated service route (step 3b)", () => {
     const req = request("/", { cookie: value });
     expect(await app.probe(req, "tampered")).toMatchObject({
       status: 401,
-      body: { error: { code: "ERR_JWT_SIGNATURE_INVALID" } },
+      wwwAuthenticate: 'Bearer error="invalid_token"',
+      body: INVALID_TOKEN,
+      serviceLog: "ERR_JWT_SIGNATURE_INVALID",
     });
     expect(await app.probe(req, "wrong-audience")).toMatchObject({
       status: 401,
-      body: { error: { code: "ERR_JWT_AUDIENCE_MISMATCH" } },
+      body: INVALID_TOKEN,
+      serviceLog: "ERR_JWT_AUDIENCE_MISMATCH",
     });
-    expect(await app.probe(req, "no-token")).toMatchObject({ status: 401, body: { error: { code: "missing_token" } } });
+    expect(await app.probe(req, "no-token")).toMatchObject({
+      status: 401,
+      wwwAuthenticate: "Bearer",
+      serviceLog: "ERR_BEARER_MISSING",
+    });
     expect(await app.probe(request("/"), "tampered")).toBeNull();
   });
 
@@ -376,7 +437,7 @@ describe("token-authenticated service route (step 3b)", () => {
     const { browserDemo } = await app.overview(request("/"));
     expect(browserDemo).toEqual({ issuer: `${ORIGIN}/browser-demo`, audience: BROWSER_AUDIENCE });
     const { token } = await (await app.handlers.demoToken(request("/api/me/demo-token", { cookie: value }))).json();
-    const keys = await app.handlers.jwks().json();
+    const keys = await (await app.handlers.jwks()).json();
     const verified = await jwt.verify(token, keys, {
       algorithms: ["ML-DSA-65"],
       issuer: browserDemo.issuer,
@@ -389,7 +450,7 @@ describe("token-authenticated service route (step 3b)", () => {
     // real issuer that accepts any audience: the issuer does not match.
     const response = await app.handlers.orders(request("/api/orders", { bearer: token }));
     expect(response.status).toBe(401);
-    expect(await errorCode(response)).toBe("ERR_JWT_UNKNOWN_ISSUER");
+    expect(app.log.at(-1)).toBe("ERR_JWT_UNKNOWN_ISSUER");
     await expect(
       jwt.verify(token, keys, { algorithms: ["ML-DSA-65"], issuer: ORIGIN, anyAudience: true }),
     ).rejects.toMatchObject({ code: "ERR_JWT_UNKNOWN_ISSUER" });
@@ -397,18 +458,22 @@ describe("token-authenticated service route (step 3b)", () => {
   });
 });
 
-describe("the orders service's JWK Set cache", () => {
+describe("the orders service's JWK Set cache (latticegate/jwks)", () => {
   /** An app whose JWK Set fetch is slow (20 ms) and counted, as a real one over the network would be. */
-  const slowApp = async (next?: () => Promise<JwkSet>) => {
+  const slowApp = async (next?: () => Promise<Response>) => {
     let fetches = 0;
+    const log: string[] = [];
     const app: App = await createApp(config("pq-web"), {
-      fetchJwks: async () => {
+      jwksFetch: async () => {
         fetches += 1;
         await new Promise((resolve) => setTimeout(resolve, 20));
-        return next === undefined || fetches === 1 ? app.handlers.jwks().json() : next();
+        return next === undefined || fetches === 1 ? app.handlers.jwks() : next();
+      },
+      onServiceRejection: (error) => {
+        log.push(error.code);
       },
     });
-    return Object.assign(app, { fetches: () => fetches });
+    return Object.assign(app, { fetches: () => fetches, log });
   };
   const bearer = (token: string) => request("/api/orders", { bearer: token });
   const unknownKeyToken = async () =>
@@ -422,38 +487,40 @@ describe("the orders service's JWK Set cache", () => {
     expect(app.fetches()).toBe(1);
   });
 
-  it("unknown key IDs: no refetch within 30 seconds, and at most one for 20 concurrent tokens after that", async () => {
+  it("unknown key IDs: 20 concurrent tokens share one refetch, then none for 30 seconds", async () => {
     const app = await slowApp();
     const valid = await app.issuer.sign({ sub: "a", aud: SERVICE_AUDIENCE });
     expect((await app.handlers.orders(bearer(valid))).status).toBe(200);
     const forged = await unknownKeyToken();
     await Promise.all(Array.from({ length: 20 }, () => app.handlers.orders(bearer(forged))));
-    expect(app.fetches()).toBe(1); // the cache is younger than 30 seconds
+    expect(app.fetches()).toBe(2); // one refetch for all 20: the issuer may have rotated its key
+    await Promise.all(Array.from({ length: 20 }, () => app.handlers.orders(bearer(forged))));
+    expect(app.fetches()).toBe(2); // the cool-down
     advanceClock(31_000);
     const results = await Promise.all(Array.from({ length: 20 }, () => app.handlers.orders(bearer(forged))));
-    expect(app.fetches()).toBe(2);
-    for (const response of results) expect(await errorCode(response)).toBe("ERR_JWT_KEY_NOT_FOUND");
+    expect(app.fetches()).toBe(3);
+    for (const response of results) expect(response.status).toBe(401);
+    expect(new Set(app.log)).toEqual(new Set(["ERR_JWT_KEY_NOT_FOUND"]));
   });
 
-  it("picks up a rotated issuer key through the unknown-key refresh", async () => {
+  it("picks up a rotated issuer key with one refetch", async () => {
     const next = await jwk.generate("ML-DSA-65");
-    const app = await slowApp(async () => jwk.keySet([await jwk.toPublic(next)]));
+    const app = await slowApp(async () => Response.json(await jwk.keySet([await jwk.toPublic(next)])));
     expect((await app.handlers.orders(bearer(await app.issuer.sign({ sub: "a", aud: SERVICE_AUDIENCE })))).status).toBe(
       200,
     );
     const rotated = await jwt.sign({ iss: ORIGIN, sub: "a", aud: SERVICE_AUDIENCE }, next, { type: "at+jwt" });
-    expect(await errorCode(await app.handlers.orders(bearer(rotated)))).toBe("ERR_JWT_KEY_NOT_FOUND"); // < 30 s
-    advanceClock(31_000);
     const response = await app.handlers.orders(bearer(rotated));
     expect(response.status).toBe(200);
     expect((await response.json()).verifiedWith.keyId).toBe(next.kid);
+    expect(app.fetches()).toBe(2);
   });
 
-  it("refetches after five minutes", async () => {
+  it("refreshes within the five minutes, never later", async () => {
     const app = await slowApp();
     const token = await app.issuer.sign({ sub: "a", aud: SERVICE_AUDIENCE });
     await app.handlers.orders(bearer(token));
-    advanceClock(5 * 60_000 - 1_000);
+    advanceClock(4 * 60_000 - 1_000);
     await app.handlers.orders(bearer(token));
     expect(app.fetches()).toBe(1);
     vi.restoreAllMocks();
@@ -464,13 +531,16 @@ describe("the orders service's JWK Set cache", () => {
 
   it("rate-limits failed fetches too, and does not show the caller why they failed", async () => {
     let fetches = 0;
+    const log: LatticegateError[] = [];
     const app = await createApp(config("pq-web"), {
-      fetchJwks: async () => {
+      jwksFetch: async () => {
         fetches += 1;
         throw new Error("GET http://10.0.0.7:8443/internal/jwks answered 500");
       },
+      onServiceRejection: (error) => {
+        log.push(error);
+      },
     });
-    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const token = await app.issuer.sign({ sub: "a", aud: SERVICE_AUDIENCE });
     const results = await Promise.all(Array.from({ length: 10 }, () => app.handlers.orders(bearer(token))));
     for (let i = 0; i < 5; i++) results.push(await app.handlers.orders(bearer(token)));
@@ -479,27 +549,31 @@ describe("the orders service's JWK Set cache", () => {
       expect(response.status).toBe(503);
       expect(response.headers.get("retry-after")).toBe("30");
       const body = await response.text();
-      expect(body).toContain("jwks_unavailable");
+      expect(body).toContain("temporarily_unavailable");
       expect(body).not.toContain("10.0.0.7");
     }
-    expect(errors).toHaveBeenCalled(); // the details went to the server log
+    // The details went to the service's log.
+    expect(log).toHaveLength(15);
+    expect(log[0]?.code).toBe("ERR_JWKS_UNAVAILABLE");
+    expect(log[0]?.message).toContain("10.0.0.7");
     advanceClock(31_000);
     await app.handlers.orders(bearer(token));
     expect(fetches).toBe(2);
   });
 
   it("gives up on a JWK Set fetch that hangs, and aborts it", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
     let signal: AbortSignal | undefined;
     const service = createOrdersService({
       issuer: ORIGIN,
       audience: SERVICE_AUDIENCE,
-      algorithms: ["ML-DSA-65"],
-      fetchTimeoutMs: 50,
-      fetchJwks: (s) => {
-        signal = s;
+      profile: "pq-web",
+      jwksUrl: `${ORIGIN}/.well-known/jwks.json`,
+      timeout: 0.05,
+      fetch: (_url, init) => {
+        signal = init.signal ?? undefined;
         return new Promise<never>(() => undefined);
       },
+      onRejection: () => undefined,
     });
     const started = Date.now();
     const response = await service.handle(
@@ -554,7 +628,8 @@ describe("profile switch (step 4)", () => {
       type: "at+jwt",
     });
     const response = await app.handlers.orders(request("/api/orders", { bearer: mldsa65 }));
-    expect(await errorCode(response)).toBe("ERR_JWT_ALGORITHM_NOT_ALLOWED");
+    expect(response.status).toBe(401);
+    expect(app.log.at(-1)).toBe("ERR_JWT_ALGORITHM_NOT_ALLOWED");
   });
 
   it("cnsa2-strict refuses to start with an ML-DSA-65 issuer key and says what to do", async () => {
@@ -627,7 +702,7 @@ describe("robustness: untrusted input never crashes a handler", () => {
     }
   });
 
-  it("bearer tokens: 2,271 random, mutated and hostile ones get 401, and at least 1,671 of them from jwt.verify", async () => {
+  it("bearer tokens: 2,271 random, mutated and hostile ones are refused (400 for a malformed header, else 401), at least 1,671 of them by jwt.verify", async () => {
     const app = await makeApp();
     const token = await app.issuer.sign({ sub: "alice", aud: SERVICE_AUDIENCE });
     const kid = app.issuer.publicJwk.kid;
@@ -701,6 +776,7 @@ describe("robustness: untrusted input never crashes a handler", () => {
     let reachedVerify = 0;
     for (const [name, inputs, mustReachVerify] of groups) {
       for (const bearer of inputs) {
+        const logged = app.log.length;
         const response = await app.handlers.orders(
           new Request(`${ORIGIN}/api/orders`, { headers: { authorization: `Bearer ${bearer}` } }),
         );
@@ -708,13 +784,16 @@ describe("robustness: untrusted input never crashes a handler", () => {
           expect(response.status, why(bearer)).toBe(200);
           continue;
         }
-        expect(response.status, why(bearer)).toBe(401);
-        const answeredByVerify = (await errorCode(response)).startsWith("ERR_");
+        expect(app.log.length, why(bearer)).toBe(logged + 1);
+        // ERR_JWT_*: jwt.verify answered (401); ERR_BEARER_*: the Bearer syntax check did, before it (400).
+        const answeredByVerify = (app.log.at(-1) ?? "").startsWith("ERR_JWT_");
+        expect(response.status, why(bearer)).toBe(answeredByVerify ? 401 : 400);
         if (mustReachVerify) expect(answeredByVerify, `${name}: ${why(bearer)}`).toBe(true);
         if (answeredByVerify) reachedVerify += 1;
       }
     }
     expect(reachedVerify, `seed ${seed}`).toBeGreaterThanOrEqual(1_671);
-    expect(app.jwksFetches()).toBe(1); // unknown key IDs within 30 seconds cause no refetch
+    // The initial fetch, plus at most one refetch for a mutated header naming an unknown key ID.
+    expect(app.jwksFetches()).toBeLessThanOrEqual(2);
   });
 });

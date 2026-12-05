@@ -1,29 +1,32 @@
 // The whole server side of the example, wired together. Every HTTP route in
-// src/routes is a one-line call into `handlers` below, so the integration
-// tests exercise exactly the code the server runs.
+// src/routes is a one-line call into `handlers` below (the orders route runs
+// the service's middleware and handler), so the integration tests exercise
+// exactly the code the server runs.
 
-import { info, type JwkSet, jwk, policy, type TokenBudget } from "latticegate";
+import { info, jwk, type LatticegateError, policy, type TokenBudget } from "latticegate";
+import type { RemoteJwkSetOptions } from "latticegate/jwks";
+import { createMemorySessionStore, createSessionManager, type Session } from "latticegate/session";
 import { BROWSER_AUDIENCE, SERVICE_AUDIENCE } from "~/audiences";
 import { type Config, configFromEnv } from "./config.server";
 import { createIssuer, type Issuer } from "./issuer.server";
 import { describeProfile, type ProfileView } from "./policy.server";
-import { createOrdersService, problem } from "./service.server";
-import {
-  clearedSessionCookie,
-  createSessionStore,
-  readSessionCookie,
-  SESSION_COOKIE,
-  SESSION_COOKIE_ATTRIBUTES,
-  type Session,
-  sessionCookie,
-} from "./session.server";
+import { createOrdersService, LOG_ID_HEADER } from "./service.server";
 
 /** The demo user. There are no real credentials in this example. */
 const DEMO_SUBJECT = "demo-user";
 const TOKEN_LIFETIME_SECONDS = 300;
+const SESSION_SECONDS = 15 * 60;
 
 /** A JSON value: what can cross a server function boundary unchanged. */
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+/** What the server keeps per session. The post-quantum token never leaves the server. */
+export interface SessionData {
+  readonly subject: string;
+  readonly token: string;
+  /** Milliseconds since 1970. */
+  readonly tokenExpiresAt: number;
+}
 
 /** What the page shows about the signed-in session (step 2). */
 export interface SessionView {
@@ -45,15 +48,25 @@ export interface ServiceCall {
   readonly status: number;
   readonly wwwAuthenticate: string | null;
   readonly body: JsonValue;
+  /**
+   * What the service wrote to its log about this request (the code its
+   * `onError` received), matched by request ID. The response itself never
+   * says why a token was refused.
+   */
+  readonly serviceLog: string | null;
 }
 
 export type ProbeVariant = "tampered" | "wrong-audience" | "no-token";
 
 export interface AppHooks {
-  /** How the orders service fetches the JWK Set. Default: `fetch(config.jwksUrl, { signal })`. */
-  readonly fetchJwks?: (signal: AbortSignal) => Promise<JwkSet>;
+  /** How the orders service fetches the JWK Set. Default: `fetch` of `config.jwksUrl`. */
+  readonly jwksFetch?: RemoteJwkSetOptions["fetch"];
+  /** Seconds one JWK Set fetch may take. Default 5. */
+  readonly jwksTimeout?: number;
   /** How the backend-for-frontend reaches the orders service. Default: `fetch(config.serviceUrl)`. */
   readonly callService?: (request: Request) => Promise<Response>;
+  /** The orders service's log of refused requests. Default: `console.warn`. */
+  readonly onServiceRejection?: (error: LatticegateError) => void;
 }
 
 export async function createApp(config: Config, hooks: AppHooks = {}) {
@@ -63,63 +76,91 @@ export async function createApp(config: Config, hooks: AppHooks = {}) {
     privateJwk: config.issuerPrivateJwk,
   });
   const profile: ProfileView = await describeProfile(config.profile);
-  const sessions = createSessionStore(config.sessionSecret);
+  const sessions = createSessionManager<SessionData>({
+    secret: config.sessionSecret,
+    // TEACHING EXAMPLE: sessions in this process's memory, at most 10,000
+    // (the oldest ends first). Use Redis or a database in production.
+    store: createMemorySessionStore({ maxSessions: 10_000 }),
+    maxAge: SESSION_SECONDS,
+  });
+
+  // The service's log. DEMO ONLY: the last 100 codes, filed under the log ID
+  // the service generated for each refused request, so that the probe can
+  // show why the service refused its call. A real service only logs.
+  const logged = new Map<string, string>();
+  const log =
+    hooks.onServiceRejection ??
+    ((error) => console.warn(`orders service refused a request: ${error.code}: ${error.message}`));
+  const onRejection = (error: LatticegateError, logId: string | undefined) => {
+    log(error);
+    if (logId === undefined) return;
+    logged.set(logId, error.code);
+    for (const key of logged.keys()) {
+      if (logged.size <= 100) break;
+      logged.delete(key);
+    }
+  };
   const service = createOrdersService({
     issuer: config.issuer,
     audience: SERVICE_AUDIENCE,
-    algorithms: profile.verifierAccepts,
-    fetchJwks: hooks.fetchJwks ?? ((signal) => fetchJwks(config.jwksUrl, signal)),
+    profile: config.profile,
+    jwksUrl: config.jwksUrl,
+    ...(hooks.jwksFetch === undefined ? {} : { fetch: hooks.jwksFetch }),
+    ...(hooks.jwksTimeout === undefined ? {} : { timeout: hooks.jwksTimeout }),
+    onRejection,
   });
   const callService = hooks.callService ?? ((request: Request) => fetch(request));
 
   const signAccessToken = (subject: string, audience: string, expiresIn = TOKEN_LIFETIME_SECONDS) =>
     issuer.sign({ sub: subject, aud: audience, scope: "orders:read" }, { expiresIn });
 
-  /**
-   * Step 5's tokens go to page JavaScript, so they must be useless anywhere
-   * else: their own `iss` (which every verifier configured for the real
-   * issuer refuses, whatever its audience rules), their own `aud`, no scope,
-   * and 60 seconds.
-   */
-  const browserDemo = { issuer: `${config.issuer}/browser-demo`, audience: BROWSER_AUDIENCE } as const;
-
-  const sessionFor = (request: Request) => sessions.read(readSessionCookie(request));
+  const browserDemo = { issuer: issuer.browserDemo.issuer, audience: BROWSER_AUDIENCE } as const;
 
   /** The session's token, re-issued when it has less than 30 seconds left. The session outlives it. */
-  const currentToken = async (session: Session): Promise<string> => {
-    if (session.tokenExpiresAt - Date.now() < 30_000) {
-      session.token = await signAccessToken(session.subject, SERVICE_AUDIENCE);
-      session.tokenExpiresAt = Date.now() + TOKEN_LIFETIME_SECONDS * 1000;
-    }
-    return session.token;
+  const currentToken = async (session: Session<SessionData>): Promise<string> => {
+    if (session.data.tokenExpiresAt - Date.now() >= 30_000) return session.data.token;
+    const token = await signAccessToken(session.data.subject, SERVICE_AUDIENCE);
+    await sessions.update(session, {
+      ...session.data,
+      token,
+      tokenExpiresAt: Date.now() + TOKEN_LIFETIME_SECONDS * 1000,
+    });
+    return token;
   };
 
-  const describeSession = async (session: Session, cookieValue: string): Promise<SessionView> => {
-    const [header, claims] = decodeForDisplay(session.token);
+  const describeSession = async (session: Session<SessionData>, cookieValue: string): Promise<SessionView> => {
+    const [header, claims] = decodeForDisplay(session.data.token);
     const budget = await policy.tokenBudget(config.profile, {
       claims,
       transport: "cookie",
-      cookieName: SESSION_COOKIE,
+      cookieName: sessions.cookieName,
       typ: "at+jwt",
     });
     return {
-      subject: session.subject,
-      expiresAt: new Date(session.expiresAt).toISOString(),
-      cookie: { name: SESSION_COOKIE, valueBytes: cookieValue.length, attributes: SESSION_COOKIE_ATTRIBUTES },
-      token: { bytes: session.token.length, preview: preview(session.token), header, claims },
+      subject: session.data.subject,
+      expiresAt: new Date(session.expiresAt * 1000).toISOString(),
+      cookie: { name: sessions.cookieName, valueBytes: cookieValue.length, attributes: sessions.cookieAttributes },
+      token: { bytes: session.data.token.length, preview: preview(session.data.token), header, claims },
       budget: { fits: budget.fits, worst: budget.worst, findings: budget.findings },
     };
   };
 
   /** The backend-for-frontend calling the orders service with a bearer token. */
   const sendToService = async (token: string | null): Promise<ServiceCall> => {
-    const headers = token === null ? undefined : { authorization: `Bearer ${token}` };
+    const headers: Record<string, string> = {};
+    if (token !== null) headers.authorization = `Bearer ${token}`;
     const response = await callService(new Request(config.serviceUrl, { headers }));
+    const body = ((await response.json().catch(() => null)) as JsonValue) ?? null;
+    // DEMO ONLY: the service files its log line under an ID it generated and returned.
+    const logId = response.headers.get(LOG_ID_HEADER);
+    const serviceLog = logId === null ? null : (logged.get(logId) ?? null);
+    if (logId !== null) logged.delete(logId);
     return {
       sentToken: token === null ? null : { bytes: token.length, preview: preview(token) },
       status: response.status,
       wwwAuthenticate: response.headers.get("www-authenticate"),
-      body: ((await response.json().catch(() => null)) as JsonValue) ?? null,
+      body,
+      serviceLog,
     };
   };
 
@@ -140,46 +181,42 @@ export async function createApp(config: Config, hooks: AppHooks = {}) {
     });
 
   const handlers = {
-    /** GET /.well-known/jwks.json: the issuer's public keys. */
-    jwks: () =>
-      Response.json(issuer.jwks, {
-        headers: { "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff" },
-      }),
+    /** GET /.well-known/jwks.json: the issuer's public keys, cacheable for five minutes. */
+    jwks: () => issuer.tokens.jwksResponse(),
 
     /** POST /auth/sign-in: demo login. Issues the token, keeps it server-side, sets the session cookie. */
     async signIn(request: Request) {
       const refused = crossOrigin(request);
       if (refused) return refused;
-      sessions.destroy(readSessionCookie(request)); // a new session ID on every login (no session fixation)
+      await sessions.destroy(request); // a new session ID on every login (no session fixation)
       const token = await signAccessToken(DEMO_SUBJECT, SERVICE_AUDIENCE);
-      const { cookieValue, session } = sessions.create({
+      const { session, setCookie } = await sessions.create({
         subject: DEMO_SUBJECT,
         token,
         tokenExpiresAt: Date.now() + TOKEN_LIFETIME_SECONDS * 1000,
       });
-      return Response.json(await describeSession(session, cookieValue), {
-        headers: { "Set-Cookie": sessionCookie(cookieValue, sessions.ttlSeconds), "Cache-Control": "no-store" },
+      return Response.json(await describeSession(session, cookieValueOf(setCookie)), {
+        headers: { "Set-Cookie": setCookie, "Cache-Control": "no-store" },
       });
     },
 
     /** POST /auth/sign-out */
-    signOut(request: Request) {
+    async signOut(request: Request) {
       const refused = crossOrigin(request);
       if (refused) return refused;
-      sessions.destroy(readSessionCookie(request));
-      return Response.json({ signedOut: true }, { headers: { "Set-Cookie": clearedSessionCookie() } });
+      return Response.json({ signedOut: true }, { headers: { "Set-Cookie": await sessions.destroy(request) } });
     },
 
     /** GET /api/me: authenticated by the session cookie alone. No token crosses the network. */
-    me(request: Request) {
-      const session = sessionFor(request);
+    async me(request: Request) {
+      const session = await sessions.read(request);
       if (session === null) return notSignedIn();
       return Response.json(
         {
-          subject: session.subject,
+          subject: session.data.subject,
           authenticatedBy: "session cookie (HMAC-SHA-256 protected reference)",
-          sessionExpiresAt: new Date(session.expiresAt).toISOString(),
-          tokenHeldByServer: { bytes: session.token.length, algorithm: issuer.algorithm },
+          sessionExpiresAt: new Date(session.expiresAt * 1000).toISOString(),
+          tokenHeldByServer: { bytes: session.data.token.length, algorithm: issuer.algorithm },
         },
         { headers: { "Cache-Control": "no-store" } },
       );
@@ -187,20 +224,20 @@ export async function createApp(config: Config, hooks: AppHooks = {}) {
 
     /** GET /api/me/orders: the backend-for-frontend calls the orders service with the session's token. */
     async meOrders(request: Request) {
-      const session = sessionFor(request);
+      const session = await sessions.read(request);
       if (session === null) return notSignedIn();
       const call = await sendToService(await currentToken(session));
-      return Response.json({ via: "backend-for-frontend", ...call }, { status: call.status === 200 ? 200 : 502 });
+      return Response.json(
+        { via: "backend-for-frontend", ...call },
+        { status: call.status === 200 ? 200 : 502, headers: { "Cache-Control": "no-store" } },
+      );
     },
 
     /** GET /api/me/demo-token: a 60-second token for step 5, from an issuer and for an audience no service accepts. */
     async demoToken(request: Request) {
-      const session = sessionFor(request);
+      const session = await sessions.read(request);
       if (session === null) return notSignedIn();
-      const token = await issuer.sign(
-        { sub: session.subject, aud: browserDemo.audience },
-        { expiresIn: 60, issuer: browserDemo.issuer },
-      );
+      const token = await issuer.browserDemo.sign({ sub: session.data.subject });
       return Response.json(
         // Only the token: a verifier takes its issuer, audience and algorithms
         // from its own configuration, never from whoever hands it the token.
@@ -209,7 +246,7 @@ export async function createApp(config: Config, hooks: AppHooks = {}) {
       );
     },
 
-    /** GET /api/orders: the orders service itself (bearer token, JWK Set). */
+    /** GET /api/orders: the orders service itself (bearer token, JWK Set), middleware then handler. */
     orders: (request: Request) => service.handle(request),
   };
 
@@ -217,13 +254,16 @@ export async function createApp(config: Config, hooks: AppHooks = {}) {
     config,
     issuer,
     profile,
+    sessions,
+    service,
     handlers,
 
     /** Everything the page shows on load. */
     async overview(request: Request) {
-      const cookieValue = readSessionCookie(request);
-      const session = sessions.read(cookieValue);
+      const session = await sessions.read(request);
+      const cookieValue = cookieValueIn(request, sessions.cookieName);
       const about = await info();
+      const jwks = await issuer.tokens.jwks();
       return {
         profile,
         issuer: {
@@ -232,7 +272,7 @@ export async function createApp(config: Config, hooks: AppHooks = {}) {
           keyId: issuer.publicJwk.kid ?? null,
           keySource: issuer.keySource,
           publicKeyBytes: Buffer.from(issuer.publicJwk.pub, "base64url").length,
-          jwksBytes: JSON.stringify(issuer.jwks).length,
+          jwksBytes: JSON.stringify(jwks).length,
           thumbprint: await jwk.thumbprint(issuer.publicJwk),
         },
         session: session === null || cookieValue === undefined ? null : await describeSession(session, cookieValue),
@@ -242,14 +282,14 @@ export async function createApp(config: Config, hooks: AppHooks = {}) {
       };
     },
 
-    /** Step 3: send the orders service a token it must reject, and show its answer. */
+    /** Step 3: send the orders service a token it must reject, and show its answer and its log entry. */
     async probe(request: Request, variant: ProbeVariant): Promise<ServiceCall | null> {
-      const session = sessionFor(request);
+      const session = await sessions.read(request);
       if (session === null) return null;
       if (variant === "no-token") return sendToService(null);
       if (variant === "wrong-audience") {
         // Correctly signed by our issuer, but for another service.
-        return sendToService(await signAccessToken(session.subject, "billing-api"));
+        return sendToService(await signAccessToken(session.data.subject, "billing-api"));
       }
       // An attacker edits the payload of a stolen token to become "admin".
       const [header, payload, signature] = (await currentToken(session)).split(".");
@@ -271,12 +311,22 @@ export function getApp(): Promise<App> {
   return app;
 }
 
-async function fetchJwks(url: string, signal: AbortSignal): Promise<JwkSet> {
-  const response = await fetch(url, { headers: { accept: "application/json" }, signal });
-  if (!response.ok) throw new Error(`GET ${url} answered ${response.status}`);
-  const body = (await response.json()) as { keys?: unknown };
-  if (!Array.isArray(body.keys)) throw new Error(`GET ${url} did not return a JWK Set`);
-  return jwk.keySet(body.keys); // validates every key and refuses private ones
+/** A JSON error response with a stable `code` and a message that says what to do. */
+export function problem(status: number, code: string, message: string, headers: Record<string, string> = {}) {
+  return Response.json({ error: { status, code, message } }, { status, headers });
+}
+
+function cookieValueOf(setCookie: string): string {
+  return setCookie.slice(setCookie.indexOf("=") + 1, setCookie.indexOf(";"));
+}
+
+/** The value of cookie `name` in a request, for display only (sessions.read is what authenticates). */
+function cookieValueIn(request: Request, name: string): string | undefined {
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const [key, ...value] = part.trim().split("=");
+    if (key === name) return value.join("=");
+  }
+  return undefined;
 }
 
 function preview(token: string): string {

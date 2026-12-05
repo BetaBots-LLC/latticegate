@@ -4,6 +4,7 @@
   "description": "Post-quantum authentication toolkit: ML-DSA signed JWTs (RFC 9964), ML-KEM, and migration policy profiles for TypeScript (WebAssembly), Rust and the command line. Experimental and unaudited.",
   "folders": [
     "packages/latticegate",
+    "packages/mcp",
     "crates/jose",
     "crates/latticegate",
     "crates/cli",
@@ -21,17 +22,25 @@
     "**/dist",
     "**/target"
   ],
-  "excludeFiles": ["CHANGELOG.md", "CODE_OF_CONDUCT.md", "GOVERNANCE.md"],
+  "excludeFiles": [
+    "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    "GOVERNANCE.md"
+  ],
   "rules": [
     "latticegate is experimental and unaudited. Never describe it, or code built on it, as audited, FIPS validated, FIPS compliant, CNSA 2.0 compliant or NSA approved.",
     "Issue tokens with jwt.sign(claims, privateJwk) and check them with jwt.verify(token, publicKeys, { algorithms, issuer, audience }). algorithms, issuer and audience (or anyAudience: true) are required and come from configuration, never from the token.",
+    "Issue tokens with createIssuer from latticegate/issuer (typ at+jwt, five minutes, rotation through previousKeys and nextKeys) and serve issuer.jwksResponse() at /.well-known/jwks.json; verifiers use jwksUri or createRemoteJwkSet from latticegate/jwks.",
+    "To protect an API use requireAuth from latticegate/hono, /express, /fastify or /tanstack-start (or createAuthenticator from latticegate/auth, or AuthLayer from the Rust crate latticegate-tower) instead of calling jwt.verify in each handler.",
     "The default signature algorithm is \"ML-DSA-65\". Valid names are \"ML-DSA-44\", \"ML-DSA-65\", \"ML-DSA-87\", \"ML-KEM-512\", \"ML-KEM-768\" and \"ML-KEM-1024\".",
-    "Every function of the npm package returns a Promise: always await. jwt.verify and mldsa.verify reject on failure and never resolve to false.",
+    "Await every call into the npm package (signing, verifying, generating, fetching and createIssuer return Promises). jwt.verify and mldsa.verify reject on failure and never resolve to false.",
     "Catch LatticegateError and branch on error.code (for example ERR_JWT_EXPIRED), not on the message text.",
     "Times and durations are in seconds, not milliseconds (expiresIn, clockTolerance, exp, iat, nbf).",
     "Unknown options are rejected, not ignored. Options of other JWT libraries such as subject, maxTokenAge and requiredClaims do not exist; compare claims yourself after verify resolves.",
     "ML-DSA tokens are 3.5 to 6.5 KB. Never put one in a cookie: keep it on the server behind an opaque session cookie, or send it in an Authorization: Bearer header. Check sizes with policy.tokenBudget or `latticegate doctor`.",
     "Private keys are seeds (32 bytes for ML-DSA, 64 for ML-KEM). Keep private JWKs in a secret manager; never in client-side code or in the repository.",
-    "Classical algorithms (RS256, ES256, EdDSA) are only for verifying existing tokens during a migration. Never sign new tokens with them."
+    "Classical algorithms (RS256, ES256, EdDSA) are only for verifying existing tokens during a migration. Never sign new tokens with them.",
+    "Copy code from the recipes in docs/recipes (their code runs in CI); docs/errors.md explains every ERR_* code.",
+    "Only ERR_JWT_SIGNATURE_INVALID and ERR_SIGNATURE_INVALID mean possible forgery or tampering."
   ]
 }

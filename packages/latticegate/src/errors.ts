@@ -44,6 +44,16 @@ export type ErrorCode =
   | "ERR_UNKNOWN_PROFILE"
   | "ERR_PROFILE_INVALID"
   | "ERR_TOKEN_BUDGET"
+  // Remote JWK Sets (latticegate/jwks)
+  | "ERR_JWKS_UNAVAILABLE"
+  | "ERR_JWKS_INVALID"
+  // HTTP requests (latticegate/auth and the framework adapters)
+  | "ERR_BEARER_MISSING"
+  | "ERR_BEARER_MULTIPLE"
+  | "ERR_BEARER_MALFORMED"
+  | "ERR_INSUFFICIENT_SCOPE"
+  // Sessions (latticegate/session)
+  | "ERR_COOKIE_TOO_LARGE"
   // Runtime
   | "ERR_RANDOM_SOURCE"
   | "ERR_WASM_LOAD"
@@ -61,6 +71,10 @@ export type ErrorCode =
  *   issuer, audience, time).
  * - `signature`: the signature does not verify. The only kind that says a
  *   token or message may have been forged or tampered with.
+ * - `request`: an HTTP request does not carry exactly one bearer token
+ *   (none, or more than one). Nothing was verified.
+ * - `unavailable`: the issuer's JWK Set could not be fetched or used.
+ *   Nothing about the token was decided; answer 503 and retry later.
  * - `random`: the runtime's random source failed.
  * - `runtime`: the WebAssembly module could not be loaded.
  * - `internal`: a bug; please report it.
@@ -72,6 +86,8 @@ export type ErrorKind =
   | "malformed"
   | "policy"
   | "signature"
+  | "request"
+  | "unavailable"
   | "random"
   | "runtime"
   | "internal";
@@ -94,6 +110,11 @@ export class LatticegateError extends Error {
 /** Throws an `ERR_INVALID_ARGUMENT` error. */
 export function invalidArgument(message: string): never {
   throw new LatticegateError("ERR_INVALID_ARGUMENT", message, "argument");
+}
+
+/** Throws an `ERR_CONFIGURATION` error. */
+export function configurationError(message: string): never {
+  throw new LatticegateError("ERR_CONFIGURATION", message, "configuration");
 }
 
 /**

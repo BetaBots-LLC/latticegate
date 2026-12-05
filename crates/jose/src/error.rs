@@ -178,9 +178,11 @@ impl fmt::Display for Error {
             Self::UnencodedPayloadNotSupported => {
                 f.write_str("unencoded payloads (\"b64\": false, RFC 7797) are not supported")
             }
-            Self::TypeMismatch => {
-                f.write_str("token type (typ header) is not the one this verifier requires")
-            }
+            Self::TypeMismatch => f.write_str(
+                "token type (typ header) is not the one this verifier requires; issue the token \
+                 with that type (Header::jwt().with_type(..), for example \"at+jwt\" for an \
+                 access token) or change VerifierBuilder::require_type",
+            ),
             Self::UnknownIssuer { issuer } => write!(
                 f,
                 "issuer \"{issuer}\" is not trusted; add it with VerifierBuilder::issuer"
