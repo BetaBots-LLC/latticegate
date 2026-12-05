@@ -138,7 +138,7 @@ export function knownOptions(
 }
 
 /** The member of `known` closest to `key` (case-insensitive, at most 2 edits), if any. */
-function nearest(key: string, known: readonly string[]): string | undefined {
+export function nearest(key: string, known: readonly string[]): string | undefined {
   const a = key.toLowerCase();
   let best: string | undefined;
   let bestDistance = 3;

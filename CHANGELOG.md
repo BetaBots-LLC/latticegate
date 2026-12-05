@@ -26,6 +26,12 @@ contain what is on `main`:
   feature.
 - `latticegate-jose`: ML-DSA JWS, JWT and JWK (RFC 9964), and a verifier that
   accepts classical and post-quantum tokens side by side during a migration.
+- `latticegate-tower`: a Tower layer and axum extractor that admit only
+  requests with a valid ML-DSA access token (`typ` `at+jwt` by default) and
+  answer 400, 401, 403 or 503 as RFC 6750 describes, and `RemoteJwks`, a JWK Set cache with one shared
+  fetch, a refetch cool-down, a timeout and size limits. An HTTPS client
+  (rustls with aws-lc-rs, X25519MLKEM768 offered first) is behind the `fetch`
+  feature.
 - `latticegate-policy`: the profiles `cnsa2-strict`, `cnsa2-transitional`,
   `nist-default`, `eu-hybrid`, `pq-web` and `compat` as versioned data, a
   decision engine, and token size budgets.
@@ -33,7 +39,18 @@ contain what is on `main`:
   `jwt`, `jwk`, `policy`, `doctor`, `info`.
 - The `latticegate` npm package: the same API in TypeScript on a WebAssembly
   build, for browsers, Node.js, Deno, Bun and Cloudflare Workers.
+- The auth kit, as subpath exports of the npm package: `latticegate/issuer`
+  (signing and key rotation), `latticegate/jwks` (a cached remote JWK Set
+  that `jwt.verify` accepts), `latticegate/session` (an opaque session
+  cookie), `latticegate/auth` (bearer authentication for any framework) and
+  `requireAuth` middleware in `latticegate/hono`, `/express`, `/fastify` and
+  `/tanstack-start`. New error kinds `request` and `unavailable` and seven
+  error codes for them.
 - A TanStack Start example with a complete post-quantum sign-in flow.
+- For AI coding assistants: `llms.txt` and `llms-full.txt`, an error
+  reference (`docs/errors.md`), recipes whose code runs in CI
+  (`docs/recipes`), the `latticegate-mcp` MCP server (`packages/mcp`), and an
+  agent skill and Cursor rule (`skills/`).
 - Verification: pinned NIST ACVP, Wycheproof and C2SP CCTV vectors;
   differential tests against AWS-LC, RustCrypto, libcrux, `fips204`, Go and
   Node.js; Valgrind taint checks and a division-instruction scan on compiled

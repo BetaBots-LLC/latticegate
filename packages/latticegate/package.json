@@ -31,8 +31,50 @@
       "browser": "./dist/browser.js",
       "default": "./dist/browser.js"
     },
+    "./jwks": {
+      "types": "./dist/jwks.d.ts",
+      "default": "./dist/jwks.js"
+    },
+    "./issuer": {
+      "types": "./dist/issuer.d.ts",
+      "default": "./dist/issuer.js"
+    },
+    "./session": {
+      "types": "./dist/session.d.ts",
+      "default": "./dist/session.js"
+    },
+    "./auth": {
+      "types": "./dist/auth.d.ts",
+      "default": "./dist/auth.js"
+    },
+    "./hono": {
+      "types": "./dist/hono.d.ts",
+      "default": "./dist/hono.js"
+    },
+    "./express": {
+      "types": "./dist/express.d.ts",
+      "default": "./dist/express.js"
+    },
+    "./fastify": {
+      "types": "./dist/fastify.d.ts",
+      "default": "./dist/fastify.js"
+    },
+    "./tanstack-start": {
+      "types": "./dist/tanstack-start.d.ts",
+      "default": "./dist/tanstack-start.js"
+    },
     "./latticegate.wasm": "./dist/wasm/latticegate_bg.wasm",
     "./package.json": "./package.json"
+  },
+  "imports": {
+    "#platform": {
+      "workerd": "./dist/workerd.js",
+      "deno": "./dist/node.js",
+      "bun": "./dist/node.js",
+      "node": "./dist/node.js",
+      "browser": "./dist/browser.js",
+      "default": "./dist/browser.js"
+    }
   },
   "files": [
     "dist/*.js",
@@ -57,13 +99,43 @@
     "format": "biome format --write .",
     "size": "node scripts/size.mjs",
     "test:workerd": "node scripts/test-workerd.mjs",
-    "test:all": "pnpm test && pnpm typecheck && pnpm lint && pnpm test:exports && pnpm test:browser"
+    "test:all": "pnpm test && pnpm typecheck && pnpm lint && pnpm test:exports && pnpm test:browser",
+    "test:mutants": "node scripts/mutate-kit.mjs"
+  },
+  "peerDependencies": {
+    "@tanstack/react-start": "^1.170.0",
+    "express": "^4.17.0 || ^5.0.0",
+    "fastify": "^5.0.0",
+    "hono": "^4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@tanstack/react-start": {
+      "optional": true
+    },
+    "express": {
+      "optional": true
+    },
+    "fastify": {
+      "optional": true
+    },
+    "hono": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
+    "@hono/node-server": "2.1.11",
+    "@tanstack/react-start": "1.170.0",
+    "@types/express": "5.0.6",
     "@types/node": "26.6.6",
     "binaryen": "132.0.0",
+    "express": "5.3.0",
+    "express4": "npm:express@4.22.3",
+    "fastify": "5.12.8",
+    "hono": "4.13.23",
     "playwright-core": "1.65.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "7.0.2",
     "vite": "8.3.8",
     "vitest": "5.1.1"

@@ -34,6 +34,11 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - run: python3 scripts/check-links.py
+      - name: Generated and cross-checked documentation is up to date
+        run: |
+          python3 scripts/check-error-docs.py
+          python3 scripts/build-llms.py --check
+          python3 scripts/check-assistant-rules.py
 
   test:
     strategy:
@@ -73,6 +78,7 @@ jobs:
           cargo "+$MSRV" check --workspace --lib --bins --locked
           cargo "+$MSRV" check -p latticegate -p latticegate-cli --lib --bins --locked --features hybrid
           cargo "+$MSRV" check -p latticegate-mlkem -p latticegate-mldsa --lib --locked --features hazmat
+          cargo "+$MSRV" check -p latticegate-tower --lib --locked --features fetch,axum
       - name: All features, `classical` included, build with its own MSRV
         run: cargo "+$MSRV_CLASSICAL" check --workspace --lib --bins --locked --all-features
 
@@ -146,6 +152,24 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter latticegate build
       - run: pnpm --filter latticegate test
+      - run: pnpm --filter latticegate typecheck
+      - run: pnpm --filter latticegate lint
+      - name: The packed tarball works by name, on every export
+        run: pnpm --filter latticegate test:exports
+      - name: Planted bugs in the auth kit are caught by its tests
+        run: pnpm --filter latticegate test:mutants
+      - name: Example app
+        run: |
+          pnpm --filter tanstack-start-auth test
+          pnpm --filter tanstack-start-auth typecheck
+          pnpm --filter tanstack-start-auth lint
+      - name: Every recipe's TypeScript and Rust code runs
+        run: node scripts/check-recipes.mjs --rust
+      - name: MCP server
+        run: |
+          pnpm --filter latticegate-mcp test
+          pnpm --filter latticegate-mcp typecheck
+          pnpm --filter latticegate-mcp lint
 
   deny:
     runs-on: ubuntu-24.04

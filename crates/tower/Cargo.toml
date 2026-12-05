@@ -1,0 +1,75 @@
+[package]
+name = "latticegate-tower"
+description = "Post-quantum bearer-token authentication for Tower and axum: one layer that verifies ML-DSA (RFC 9964) JWTs from a static key or a remote JWK Set, with secure defaults. Unaudited."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+categories = ["authentication", "web-programming::http-server", "cryptography"]
+keywords = ["jwt", "tower", "axum", "post-quantum", "ml-dsa"]
+readme = "README.md"
+
+[features]
+default = []
+# The built-in HTTPS client for RemoteJwks: hyper (HTTP/1.1 client only)
+# over rustls with the aws-lc-rs provider, TLS 1.3 only, which offers the
+# X25519MLKEM768 hybrid key exchange first. Without this feature the crate
+# pulls in no HTTP client and no TLS library.
+fetch = [
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:http-body-util",
+    "dep:rustls",
+    "dep:tokio-rustls",
+    "dep:rustls-native-certs",
+    "tokio/net",
+]
+# The `Auth` extractor for axum 0.8 (through axum-core 0.5).
+axum = ["dep:axum-core"]
+
+[dependencies]
+latticegate-jose = { path = "../jose", version = "0.1.0" }
+http = "1.1"
+tower-layer = "0.3.3"
+tower-service = "0.3.3"
+serde = { workspace = true }
+serde_json = { workspace = true }
+# `Shared`: one JWK Set fetch, awaited by every request that needs it.
+futures-util = { version = "0.3.31", default-features = false, features = ["std"] }
+# The current verifier and key set, read without a lock on every request.
+arc-swap = "1.7"
+pin-project-lite = "0.2.14"
+# `time`: the default `Timer` (fetch timeouts). `rt`: a JWK Set fetch runs
+# on the current Tokio runtime, if there is one, so that it completes even
+# if every request waiting for it goes away. No network or I/O.
+tokio = { version = "1.43", default-features = false, features = ["time", "rt"] }
+
+# Behind `fetch`.
+hyper = { version = "1.6", optional = true, default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1.10", optional = true, default-features = false, features = ["tokio"] }
+http-body-util = { version = "0.1.2", optional = true }
+rustls = { version = "0.23.48", optional = true, default-features = false, features = ["std", "aws_lc_rs"] }
+tokio-rustls = { version = "0.26.2", optional = true, default-features = false, features = ["aws_lc_rs"] }
+rustls-native-certs = { version = "0.8", optional = true }
+
+# Behind `axum`.
+axum-core = { version = "0.5", optional = true, default-features = false }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
+tokio = { version = "1.43", features = ["macros", "rt", "rt-multi-thread", "net", "time", "test-util", "io-util", "sync"] }
+tower = { version = "0.5", default-features = false, features = ["util", "limit"] }
+http-body-util = "0.1.2"
+bytes = "1"
+rustls = { version = "0.23.48", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
+tokio-rustls = { version = "0.26.2", default-features = false, features = ["aws_lc_rs", "tls12"] }
+
+[[example]]
+name = "axum_api"
+required-features = ["axum", "fetch"]
+
+[lints]
+workspace = true

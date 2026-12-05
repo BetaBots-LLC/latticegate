@@ -1,0 +1,84 @@
+---
+description: Rules for writing code that uses latticegate (post-quantum ML-DSA access tokens, createIssuer, requireAuth middleware, JWK Sets, sessions, ML-KEM, policy profiles), and for migrating token auth from RS256/ES256 to ML-DSA. Apply when code imports "latticegate" or "latticegate-tower", or the user asks for post-quantum or quantum-safe auth.
+alwaysApply: false
+---
+
+# latticegate: post-quantum token auth
+
+latticegate is experimental and unaudited. Say so when you introduce it.
+Never describe it, or code built on it, as audited, FIPS validated, FIPS
+compliant, CNSA 2.0 compliant, NSA or NIST approved, "quantum-proof" or
+"guaranteed constant-time". Adopting a profile does not make a product
+compliant with any document it cites.
+
+Facts come from the documents, not from memory:
+https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/llms.txt
+(and llms-full.txt), the recipes in docs/recipes/ (start with
+protect-an-api), or the latticegate MCP server (get_recipe, auth_check,
+policy_check, token_budget, jwt_inspect, jwt_verify, explain_error). If an
+API is not in them, it does not exist: say so.
+
+## Code rules
+
+- Issue tokens with `createIssuer` from `latticegate/issuer`:
+  `await createIssuer({ issuer, key: process.env.ISSUER_PRIVATE_JWK, audience })`
+  (`audience` required; one issuer per API), then
+  `await issuer.sign({ sub, scope })`; it refuses `exp`, `iat`, `nbf` and
+  another `iss` or `aud`, so set lifetimes with `expiresIn`. Serve
+  `issuer.jwksResponse()` at `/.well-known/jwks.json`. Rotate with
+  `nextKeys` and `previousKeys`.
+- Protect APIs with the middleware, not `jwt.verify` in each handler:
+  `requireAuth` from `latticegate/hono`, `/express`, `/fastify` or
+  `/tanstack-start`; `createAuthenticator` from `latticegate/auth` for any
+  other framework; `AuthLayer` from the Rust crate `latticegate-tower`.
+  Pass `issuer`, `audience`, `jwksUri` and `scopes` from configuration,
+  never from the token, and `await auth.ready()` at start-up.
+- The middleware answers 400 for a malformed `Authorization` header, 401
+  for a missing or invalid token, 403 for a missing scope and 503 when the
+  issuer's keys cannot be fetched, and never says why. Log `error.code` in
+  `onError`; never put codes or messages in response bodies.
+- Access tokens carry `typ: "at+jwt"`: `createIssuer` writes it and the
+  middleware requires it. Plain `jwt.sign` needs `{ type: "at+jwt" }`.
+- Await every call: signing, verifying, generating, fetching and
+  `createIssuer` return Promises. `jwt.verify` and `mldsa.verify` reject on
+  failure and never resolve to `false`; never `if (jwt.verify(...))`. The
+  factories `createAuthenticator`, `createRemoteJwkSet`,
+  `createSessionManager` and `requireAuth` are synchronous; awaiting them is
+  harmless.
+- Low level: `jwt.verify(token, keys, { algorithms, issuer, audience })`,
+  all from configuration. Default algorithm `"ML-DSA-65"`. Exact names:
+  `"ML-DSA-44"`, `"ML-DSA-65"`, `"ML-DSA-87"`, `"ML-KEM-512"`, `"ML-KEM-768"`,
+  `"ML-KEM-1024"`.
+- Catch `LatticegateError`; branch on `error.code` or `error.kind`, not the
+  message. Only `ERR_JWT_SIGNATURE_INVALID` and `ERR_SIGNATURE_INVALID` mean
+  possible forgery.
+- Times are seconds, not milliseconds: `expiresIn` (default 300, max 86400),
+  `clockTolerance` (default 60, max 600).
+- `subject`, `maxTokenAge`, `requiredClaims`, `clockTimestamp` do not exist
+  and are rejected. Check `claims.sub` and per-route scopes in the handler.
+- Private keys are seeds (32 bytes ML-DSA, 64 ML-KEM); a private JWK has
+  `kty: "AKP"` and `priv`. Keep it (and `SESSION_SECRET`) in a secret
+  manager or environment variable; never in client code, the repository,
+  logs or chat. Verifiers get public keys only, through the JWK Set.
+- ML-DSA JWTs are about 3.5 KB (44), 4.7 KB (65), 6.5 KB (87); browsers keep
+  4,096 bytes per cookie. Never put the token in a cookie: keep it on the
+  server behind the opaque cookie of `createSessionManager`
+  (`latticegate/session`, with a store whose `add`, `replace` and `delete`
+  are atomic), or send `Authorization: Bearer`. Check with
+  `policy.tokenBudget` or `latticegate doctor`.
+- Classical algorithms (RS256, ES256, EdDSA) only to verify existing tokens
+  during a migration; never sign with them. The middleware accepts
+  post-quantum tokens only; the side-by-side migration verifier is the Rust
+  crate `latticegate-jose` with feature `classical`.
+- The browser rarely needs latticegate: sign and verify on the server.
+
+## When migrating
+
+Inventory where tokens are signed and verified (library, algorithm, key
+holder, transport). latticegate treats HS256 with a random 256-bit secret as
+quantum-safe (NIST IR 8547, Section 4.1.3, for symmetric primitives), so it
+needs no migration for quantum reasons; identity-provider tokens stay
+classical until the provider changes. Move verifiers before issuers.
+Afterwards, state plainly what is still classical: TLS certificates (and
+the key exchange unless X25519MLKEM768 is enabled), the identity provider's
+tokens, and anything outside the token path.

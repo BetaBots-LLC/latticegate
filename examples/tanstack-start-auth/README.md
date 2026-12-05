@@ -4,7 +4,10 @@ A small, runnable app that moves a login flow to post-quantum signatures with
 the [`latticegate`](../../packages/latticegate) npm package, in the shape the
 project's research recommends: **ML-DSA tokens on the server, an opaque
 session cookie in the browser.** Copying it is copying the pattern, not just
-the API calls.
+the API calls. Every security-relevant piece comes from the package's auth
+kit: `latticegate/issuer` signs and publishes the keys, `latticegate/session`
+makes the cookie, `latticegate/jwks` fetches and caches the JWK Set, and
+`latticegate/tanstack-start` is the orders service's request middleware.
 
 > [!warning] Teaching example, not a production template
 > Sessions are kept in the server's memory (lost on restart, not shared
@@ -20,9 +23,9 @@ The page walks through five steps and shows the real values at each one.
 
 | Step | What happens | Why |
 | --- | --- | --- |
-| 1. Issuer | At start-up the server derives an ML-DSA signing key from a 32-byte seed and publishes the public key at [`/.well-known/jwks.json`](http://localhost:3030/.well-known/jwks.json) as an RFC 9964 `AKP` key. | The seed **is** the private key (RFC 9964 `priv`). In production it comes from a secret store (`ISSUER_PRIVATE_JWK`), so restarts and replicas share it. |
-| 2. Sign in | The server signs an ML-DSA access token (`typ: at+jwt`) and keeps it in the server-side session. The browser gets `__Host-session`: about 90 bytes, `HttpOnly; Secure; SameSite=Lax`, protected by HMAC-SHA-256. The page shows the token's size next to the 4,096-byte cookie limit, computed by `policy.tokenBudget`. | This example's ML-DSA-65 token is 4,695 bytes and its ML-DSA-87 token 6,453 bytes; browsers only have to keep 4,096 bytes per cookie and may drop a larger one without an error. [NIST IR 8547](https://doi.org/10.6028/NIST.IR.8547) (October 2026), Section 4.1.3, says that approved symmetric primitives with at least 128 bits of classical security "are believed to meet the requirements of at least Category 1 security" against quantum attack; HMAC-SHA-256 with a 256-bit key is one, so the cookie needs no post-quantum signature. |
-| 3. APIs | `GET /api/me` is authenticated by the session cookie alone. `GET /api/me/orders` is the backend-for-frontend: it takes the session's token and calls the separate orders service, `GET /api/orders`, with `Authorization: Bearer`. The service fetches the JWK Set (one fetch at a time, at most one every 30 seconds, with a 5-second timeout) and calls `jwt.verify` with an explicit algorithm allow-list, issuer, audience (`orders-api`) and type (`at+jwt`). Buttons send it a tampered token, a token for another audience, and no token. | Browser to your backend: a session. Backend to another service: the token. A verifier takes its algorithms, issuer and audience from its own configuration, never from the token. |
+| 1. Issuer | At start-up the server derives an ML-DSA signing key from a 32-byte seed, hands it to `createIssuer` (`latticegate/issuer`), and publishes the public key at [`/.well-known/jwks.json`](http://localhost:3030/.well-known/jwks.json) as an RFC 9964 `AKP` key. | The seed **is** the private key (RFC 9964 `priv`). In production it comes from a secret store (`ISSUER_PRIVATE_JWK`), so restarts and replicas share it. |
+| 2. Sign in | The server signs an ML-DSA access token (`typ: at+jwt`) and keeps it in the server-side session (`createSessionManager`, `latticegate/session`). The browser gets `__Host-session`: a 90-byte value, `HttpOnly; Secure; SameSite=Lax`, protected by HMAC-SHA-256. The page shows the token's size next to the 4,096-byte cookie limit, computed by `policy.tokenBudget`. | This example's ML-DSA-65 token is 4,695 bytes and its ML-DSA-87 token 6,453 bytes; browsers only have to keep 4,096 bytes per cookie and may drop a larger one without an error. [NIST IR 8547](https://doi.org/10.6028/NIST.IR.8547) (October 2026), Section 4.1.3, says that approved symmetric primitives with at least 128 bits of classical security "are believed to meet the requirements of at least Category 1 security" against quantum attack; HMAC-SHA-256 with a 256-bit key is one, so the cookie needs no post-quantum signature. |
+| 3. APIs | `GET /api/me` is authenticated by the session cookie alone. `GET /api/me/orders` is the backend-for-frontend: it takes the session's token and calls the separate orders service, `GET /api/orders`, with `Authorization: Bearer`. The service's route runs `requireAuth` from `latticegate/tanstack-start` as request middleware: it reads the bearer header (RFC 6750), fetches the JWK Set through `createRemoteJwkSet` (one fetch at a time, cached five minutes, a refetch for an unknown key ID at most every 30 seconds, failed fetches included, a 5-second timeout, 503 rather than stale keys), and verifies the token with the algorithms the profile allows, the issuer, audience `orders-api` and type `at+jwt`; the handler gets `context.auth`. Buttons send it a tampered token, a token for another audience, and no token: the answers say only `invalid_token` or `Bearer`, and the page shows the reason from the service's log (its `onError`), matched by a log ID the service generates and returns in `X-Service-Log-Id` (demo only). | Browser to your backend: a session. Backend to another service: the token. A verifier takes its algorithms, issuer and audience from its own configuration, never from the token. |
 | 4. Migration switch | `LATTICEGATE_PROFILE` selects `compat`, `pq-web` (default) or `cnsa2-strict`. The page shows, from `policy.describe` and `policy.check`, what the profile allows for signing and verification today and on each date it tightens. Under `cnsa2-strict` the issuer signs with ML-DSA-87 and the service accepts nothing else. `compat` still allows signed tokens in cookies; this example keeps them on the server under every profile. | The algorithms are configuration with dates attached, not code. |
 | 5. Browser check (optional) | A button loads the WebAssembly build, fetches the JWK Set and a 60-second demo token, and verifies it in the page. The demo token has its own issuer (`<origin>/browser-demo`), its own audience (`browser-demo`) and no scope, so no verifier configured for the real issuer accepts it, even one that accepts any audience. | Browsers rarely need this: the server verifies every token anyway, and the browser should not hold your access token. The browser's own traffic gets post-quantum protection from hybrid TLS (X25519MLKEM768), configured on your servers and CDN. |
 
@@ -32,12 +35,12 @@ sequenceDiagram
     participant A as App server (issuer + backend-for-frontend)
     participant S as Orders service
     B->>A: POST /auth/sign-in
-    A->>A: jwt.sign(claims, ML-DSA key)<br/>store token in session
+    A->>A: issuer.sign(claims)<br/>store token in session
     A-->>B: Set-Cookie: __Host-session=v1.<id>.<hmac> (about 90 bytes)
     B->>A: GET /api/me/orders (cookie)
     A->>S: GET /api/orders<br/>Authorization: Bearer <ML-DSA token, about 4.7 KB>
     S->>A: GET /.well-known/jwks.json (cached 5 minutes)
-    S->>S: jwt.verify(token, jwks, { algorithms, issuer, audience, typ })
+    S->>S: requireAuth: jwt.verify(token, jwks, { algorithms, issuer, audience, typ })
     S-->>A: 200 orders
     A-->>B: 200 orders
 ```
@@ -85,6 +88,7 @@ curl -si -X POST localhost:3030/auth/sign-in | grep -i set-cookie
 curl -s -H "cookie: __Host-session=$C" localhost:3030/api/me
 curl -s -H "cookie: __Host-session=$C" localhost:3030/api/me/orders
 curl -si localhost:3030/api/orders                      # 401, WWW-Authenticate: Bearer
+curl -si -H "authorization: Bearer x y" localhost:3030/api/orders   # 400, error="invalid_request"
 ```
 
 ## Configuration
@@ -98,8 +102,8 @@ you fix it and restart.
 | --- | --- | --- |
 | `LATTICEGATE_PROFILE` | `pq-web` | `compat`, `pq-web` or `cnsa2-strict`. Any other value stops the server with the list of valid ones. |
 | `ISSUER_PRIVATE_JWK` | a demo key from a fresh seed | The issuer's private JWK as JSON (`{"kty":"AKP","alg":"ML-DSA-65","kid":…,"pub":…,"priv":…}`), from your secret store. Its `alg` must be one the profile allows for signing: an ML-DSA-65 key under `cnsa2-strict` stops the server with the command that makes an ML-DSA-87 key. Use one key per algorithm; never reuse a seed across parameter sets. |
-| `SESSION_SECRET` | random per process | At least 32 random bytes, base64url, for the session HMAC. Make one with `node -e "console.log(crypto.randomBytes(32).toString('base64url'))"`. |
-| `PUBLIC_ORIGIN` | `http://localhost:$PORT` | Where the app is served. Also the token issuer (`iss`), the origin sign-in accepts, and the base of the JWK Set and service URLs. |
+| `SESSION_SECRET` | random per process | At least 32 random bytes, base64url, for the session HMAC. Make one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`. |
+| `PUBLIC_ORIGIN` | `http://localhost:$PORT` | Where the app is served. Also the token issuer (`iss`), the origin sign-in accepts, and the base of the JWK Set and service URLs. Use `https://`, or `http://` with a loopback host (`localhost`, `127.0.0.1`): the JWK Set client refuses plain http to any other host, and the server stops at start-up if it would. |
 | `PORT` | `3030` | Port of the dev server and the production server (`pnpm start`). It also sets the default `PUBLIC_ORIGIN`, so set `PUBLIC_ORIGIN` too when the browser reaches the app at another address. |
 
 The orders service gets the JWK Set from a **configured** URL. Deriving it from
@@ -110,12 +114,13 @@ keys.
 
 | File | What it does |
 | --- | --- |
-| [`src/server/issuer.server.ts`](src/server/issuer.server.ts) | Signing key from a seed or a JWK, checked against the profile; JWK Set; `sign`. |
-| [`src/server/session.server.ts`](src/server/session.server.ts) | Session store and the HMAC-protected cookie value. |
-| [`src/server/service.server.ts`](src/server/service.server.ts) | The orders service: bearer token, JWK Set cache (shared in-flight fetch, refresh limit that also counts failed fetches, timeout), `jwt.verify`, RFC 6750 errors. |
+| [`src/server/issuer.server.ts`](src/server/issuer.server.ts) | The signing key from a seed or a JWK, checked against the profile, handed to `createIssuer` (`latticegate/issuer`): `sign`, the JWK Set, and the step 5 demo issuer. |
+| [`src/server/service.server.ts`](src/server/service.server.ts) | The orders service: `createRemoteJwkSet` (`latticegate/jwks`) and `requireAuth` (`latticegate/tanstack-start`), and the handler behind them. |
+| [`src/routes/api/orders.ts`](src/routes/api/orders.ts) | The orders route: the service's middleware in `server.middleware`, its handler reading `context.auth`. |
+| [`src/start.ts`](src/start.ts) | TanStack Start's CSRF middleware for every server function (`createCsrfMiddleware`). |
 | [`src/server/policy.server.ts`](src/server/policy.server.ts) | The profile table of step 4. |
 | [`src/server/config.server.ts`](src/server/config.server.ts) | Environment variables. |
-| [`src/server/app.server.ts`](src/server/app.server.ts) | Wires the above together; one handler per route. |
+| [`src/server/app.server.ts`](src/server/app.server.ts) | Wires the above together, with the sessions (`createSessionManager` and `createMemorySessionStore`, `latticegate/session`); one handler per route. |
 | [`src/nitro/check-config.ts`](src/nitro/check-config.ts) | Checks the configuration when the server starts. |
 | [`src/routes/`](src/routes) | File routes: the page (`index.tsx`) and one-line server routes. |
 | [`src/functions.ts`](src/functions.ts) | Server functions the page calls (`createServerFn`). |
@@ -136,7 +141,8 @@ pnpm --filter tanstack-start-auth lint        # Biome
 ```
 
 - [`test/app.test.ts`](test/app.test.ts) drives the route handlers in-process
-  with real `Request` objects: the JWK Set; sign-in (cookie attributes, no
+  with real `Request` objects (the orders route through the same
+  `requireAuth` middleware function Start calls): the JWK Set; sign-in (cookie attributes, no
   token in the cookie, the size budget, cross-origin and look-alike origins
   refused, `no-store` on session responses, a new session per sign-in,
   sign-out, cross-origin sign-out refused); session expiry after 15 minutes,
@@ -145,26 +151,34 @@ pnpm --filter tanstack-start-auth lint        # Biome
   foreign cookies; the service against a valid token and eleven kinds of bad
   one (edited payload, edited signature, signature cut short, two other
   audiences, other issuer, attacker's key with our issuer, wrong `typ`,
-  expired, two-part token, unsigned `alg: none`); the browser demo token,
-  which the service and an any-audience verifier of the real issuer both
-  refuse; the JWK Set cache (20 concurrent requests share one fetch, unknown
-  key IDs cause at most one refetch per 30 seconds, a rotated key is picked
-  up, failed fetches are rate-limited and their details stay in the server
-  log, a hanging fetch is aborted); the profile switch for all three profiles,
-  including the refusal of an ML-DSA-65 key under `cnsa2-strict`.
+  expired, two-part token, unsigned `alg: none`), each answered with a
+  generic `invalid_token` while the service's log gets the reason; missing
+  and malformed `Authorization` headers (401 and 400); the browser demo
+  token, which the service and an any-audience verifier of the real issuer
+  both refuse; the JWK Set cache (20 concurrent requests share one fetch, 20
+  tokens with unknown key IDs share one refetch and then cause none for 30
+  seconds, a rotated key is picked up with one refetch, the set is refreshed
+  within five minutes and never used longer, failed fetches are
+  rate-limited and their details stay in the service's log, a hanging fetch
+  is aborted); the profile switch for all three profiles, including the
+  refusal of an ML-DSA-65 key under `cnsa2-strict`. The package's own tests
+  (`packages/latticegate/test/jwks.test.ts`, `session.test.ts`,
+  `auth.test.ts`, `adapters.test.ts`) cover the same modules in depth.
 - Randomized input, seeded (a failure prints the seed; replay it with
   `FUZZ_SEED=<seed>`), every input a legal header value so that none is
   skipped: 900 session cookies (random, mutated, and well-formed with a
-  forged HMAC tag), all answered 401; and 2,271 bearer tokens, all answered
-  401, of which at least 1,671 are answered by `jwt.verify` itself rather
-  than by the `Bearer` syntax check: 768 well-formed JWS with hostile headers
+  forged HMAC tag), all answered 401; and 2,271 bearer tokens, all refused
+  (401, or 400 when the `Authorization` header itself is malformed), of
+  which at least 1,671 are answered by `jwt.verify` itself rather than by
+  the `Bearer` syntax check: 768 well-formed JWS with hostile headers
   and claims (wrong member types, `crit`, `b64: false`, duplicate members,
   `exp` of 1e400), 3 tokens over the 16,384-byte limit, 300 mutations of a
   valid token, 300 triples of random base64url, and 300 random strings of
   token characters. The other 600 are random printable ASCII.
 - [`test/e2e.test.ts`](test/e2e.test.ts) starts the production build with
   `node .output/server/index.mjs` and repeats the main paths over HTTP,
-  including tamper, wrong-audience and demo-token rejection, `private,
+  including tamper, wrong-audience and demo-token rejection (the reason
+  checked in the server's log, not in the response), `private,
   no-store` on the page and on the server function that returns session data,
   the `.wasm` asset, a server under `cnsa2-strict`, a server under `compat`
   (the page's note on cookies), and two servers that must refuse to start
@@ -178,13 +192,21 @@ hand in headless Chrome 158 during development; no browser test is part of
 ## What to change before production
 
 - **Login.** Replace the demo button with your real authentication.
-- **Sessions.** Use a shared store (Redis, a database) with expiry and a size
-  limit (this example ends the oldest session beyond 10,000), and set
-  `SESSION_SECRET` from your secret manager. Rotate it by accepting the old
-  key for one session lifetime.
-- **Keys.** Load `ISSUER_PRIVATE_JWK` from a secret manager or a KMS. Rotate by
-  publishing the next public key in the JWK Set before signing with it, and
-  keep the old one published until its last token has expired.
+- **Sessions.** Give `createSessionManager` a shared store (Redis, a
+  database) instead of `createMemorySessionStore`, which forgets everything
+  on restart and lets anyone who signs in often enough evict everyone else
+  (this example ends the oldest session beyond 10,000). The store's `add`,
+  `replace` and `delete` must be atomic (Redis `SET NX`, `SET XX`, `DEL`);
+  see the package README. Set `SESSION_SECRET` from your secret manager;
+  changing it ends every session.
+- **Remove the service log hand-off.** `X-Service-Log-Id` and the probe's
+  `serviceLog` exist only so that this page can show why the orders service
+  refused a call. A real service writes the reason to its log and returns
+  nothing about it.
+- **Keys.** Load `ISSUER_PRIVATE_JWK` from a secret manager or a KMS. Rotate
+  with `createIssuer`'s `nextKeys` and `previousKeys`: publish the next
+  public key before signing with it, and keep the old one published until its
+  last token has expired (the package README's "Key rotation").
 - **HTTPS everywhere**, with hybrid post-quantum key exchange
   (X25519MLKEM768) turned on at your load balancer or CDN.
 - **Remove `/api/me/demo-token`** and the step 5 code unless you have a reason
@@ -192,7 +214,10 @@ hand in headless Chrome 158 during development; no browser test is part of
   must allow `'wasm-unsafe-eval'`.
 - **Rate-limit** sign-in and the token-authenticated routes. Sign-in refuses
   a foreign `Origin`, but accepts requests without one (curl, other
-  non-browser clients), as login CSRF only concerns browsers.
+  non-browser clients), as login CSRF only concerns browsers. Server
+  functions are behind TanStack Start's CSRF middleware (`src/start.ts`),
+  which refuses any call a browser cannot prove same-origin; keep it if you
+  add your own `src/start.ts` middleware.
 - **Decide on your profile**, and read what it does not mean: the profiles are
   latticegate's reading of published guidance; adopting one does not make a
   product compliant with, approved under or certified against any of them

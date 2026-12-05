@@ -10,8 +10,9 @@
  * @module
  */
 
-import { invalidArgument } from "./errors.js";
+import { invalidArgument, LatticegateError } from "./errors.js";
 import type { JwkSet, JwsAlgorithm, PrivateJwk, PublicJwk } from "./jwk.js";
+import { type KeySnapshot, keySourceOf, type RemoteJwkSet } from "./keysource.js";
 import { epochSeconds, integer, json, jsonText, knownOptions, runWithSecretText, text } from "./util.js";
 import { jwtSign, jwtVerify } from "./wasm/latticegate.js";
 
@@ -101,8 +102,12 @@ export interface VerifiedJwt<C extends JwtClaims = JwtClaims> {
   readonly keyId: string | null;
 }
 
-/** Keys {@link verify} accepts: a public JWK, several, or a JWK Set (objects or JSON text). */
-export type VerificationKeys = PublicJwk | readonly PublicJwk[] | JwkSet | string;
+/**
+ * Keys {@link verify} accepts: a public JWK, several, or a JWK Set (objects
+ * or JSON text), or a remote JWK Set from `createRemoteJwkSet`
+ * (`latticegate/jwks`), which is fetched, cached and refreshed for you.
+ */
+export type VerificationKeys = PublicJwk | readonly PublicJwk[] | JwkSet | string | RemoteJwkSet;
 
 /**
  * Signs `claims` as a JWT with hedged ML-DSA.
@@ -197,7 +202,12 @@ const VERIFY_HINTS: Readonly<Record<string, string>> = {
  * token are never used); signature; `exp` (required), `nbf`, `iat` and
  * `aud`.
  *
- * @param publicKeys The issuer's public JWK, an array of them, or its JWK Set.
+ * @param publicKeys The issuer's public JWK, an array of them, its JWK Set,
+ *   or a remote JWK Set (`createRemoteJwkSet` from `latticegate/jwks`). With
+ *   a remote set, a token whose key is not in the cached set makes the set
+ *   be fetched again (at most once per cool-down) before the token is
+ *   refused; a set that cannot be fetched rejects with
+ *   `ERR_JWKS_UNAVAILABLE` or `ERR_JWKS_INVALID`, never with a token error.
  *
  * @example
  * ```ts
@@ -226,7 +236,19 @@ export async function verify<C extends JwtClaims = JwtClaims>(
   if (options.algorithms !== undefined && !Array.isArray(options.algorithms)) {
     invalidArgument('options.algorithms must be an array, for example ["ML-DSA-65"]');
   }
-  const keys = jsonText(publicKeys, "publicKeys");
+  const source = keySourceOf(publicKeys);
+  if (
+    source === undefined &&
+    typeof publicKeys === "object" &&
+    publicKeys !== null &&
+    typeof (publicKeys as { current?: unknown }).current === "function"
+  ) {
+    invalidArgument(
+      "publicKeys looks like a remote JWK Set from another copy of latticegate: two copies are installed (check with " +
+        "npm ls latticegate). Create it with createRemoteJwkSet from the same copy as this jwt.verify, or deduplicate the package",
+    );
+  }
+  const keys = source === undefined ? jsonText(publicKeys, "publicKeys") : undefined;
   const audience =
     options.audience === undefined
       ? undefined
@@ -253,5 +275,25 @@ export async function verify<C extends JwtClaims = JwtClaims>(
     },
     "options",
   );
-  return runWithSecretText(keys, (keyBytes) => JSON.parse(jwtVerify(token, keyBytes, optionsJson)) as VerifiedJwt<C>);
+  const verifyWith = (keyText: string) =>
+    runWithSecretText(keyText, (keyBytes) => JSON.parse(jwtVerify(token, keyBytes, optionsJson)) as VerifiedJwt<C>);
+  if (source === undefined) {
+    return verifyWith(keys as string);
+  }
+  const snapshot = await source.current();
+  try {
+    return await verifyWith(snapshot.text);
+  } catch (error) {
+    if (!(error instanceof LatticegateError) || error.code !== "ERR_JWT_KEY_NOT_FOUND") throw error;
+    // The issuer may have rotated its key: ask for the set again. The key
+    // source decides whether a fetch is allowed now (one per cool-down).
+    let fresh: KeySnapshot;
+    try {
+      fresh = await source.refresh(snapshot);
+    } catch {
+      throw error;
+    }
+    if (fresh === snapshot) throw error;
+    return verifyWith(fresh.text);
+  }
 }

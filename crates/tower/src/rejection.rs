@@ -1,0 +1,289 @@
+//! Why a request was refused, and the HTTP answer for each reason
+//! (RFC 6750, Section 3; RFC 9110, Sections 11.6.1 and 10.2.3).
+
+use core::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use http::header::{CACHE_CONTROL, RETRY_AFTER, WWW_AUTHENTICATE};
+use http::{HeaderValue, Response, StatusCode};
+
+use crate::KeySetError;
+
+/// How an `Authorization` header fails to be a bearer credential
+/// (RFC 6750, Section 2.1; RFC 9110, Section 11.6.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MalformedCredentials {
+    /// More than one `Authorization` header (RFC 9110, Section 5.3: it is a
+    /// singleton field).
+    MultipleAuthorizationHeaders,
+    /// The header holds bytes other than visible ASCII, space and tab
+    /// (including any non-ASCII or non-UTF-8 byte).
+    NotVisibleAscii,
+    /// `Bearer` with no token after it.
+    EmptyToken,
+    /// Whitespace inside the token, or a tab between `Bearer` and the token.
+    WhitespaceInToken,
+    /// A character outside the `b64token` syntax (for example a comma, a
+    /// quote, or `=` other than trailing padding).
+    InvalidCharacter,
+}
+
+impl fmt::Display for MalformedCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::MultipleAuthorizationHeaders => {
+                "the request has more than one Authorization header"
+            }
+            Self::NotVisibleAscii => {
+                "the Authorization header contains bytes that are not visible ASCII"
+            }
+            Self::EmptyToken => "the Authorization header has the Bearer scheme but no token",
+            Self::WhitespaceInToken => "the bearer token contains whitespace",
+            Self::InvalidCharacter => {
+                "the bearer token contains a character outside the b64token syntax"
+            }
+        })
+    }
+}
+
+/// Why [`AuthLayer`](crate::AuthLayer) refused a request.
+///
+/// The layer answers with [`response`](Self::response): a status code,
+/// `WWW-Authenticate` and, for 503, `Retry-After`, with an empty body. The
+/// body never says why; this value does, for your logs and metrics, through
+/// [`AuthLayerBuilder::on_reject`](crate::AuthLayerBuilder::on_reject).
+///
+/// | Variant | Status | `WWW-Authenticate` |
+/// | --- | --- | --- |
+/// | [`MissingCredentials`](Self::MissingCredentials), [`OtherScheme`](Self::OtherScheme) | 401 | `Bearer` |
+/// | [`MalformedCredentials`](Self::MalformedCredentials) | 400 | `Bearer error="invalid_request"` |
+/// | [`InvalidToken`](Self::InvalidToken) | 401 | `Bearer error="invalid_token"` |
+/// | [`InsufficientScope`](Self::InsufficientScope) | 403 | `Bearer error="insufficient_scope", scope="…"` |
+/// | [`KeysUnavailable`](Self::KeysUnavailable) | 503 | none; `Retry-After: <seconds>` |
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum Rejection {
+    /// No `Authorization` header (RFC 6750, Section 3.1: no error code).
+    MissingCredentials,
+    /// An `Authorization` header with a scheme other than `Bearer`; treated
+    /// as no bearer credentials.
+    OtherScheme,
+    /// The `Authorization` header is not a valid bearer credential
+    /// (RFC 6750, Section 3.1: `invalid_request`, 400).
+    MalformedCredentials(MalformedCredentials),
+    /// The token was refused by [`latticegate_jose::Verifier`]: malformed,
+    /// bad signature, unknown key, wrong issuer, audience or type, expired,
+    /// an algorithm that is not allowed (including every classical one and
+    /// `none`), or claims that do not match the claims type.
+    InvalidToken(latticegate_jose::Error),
+    /// The token is valid but lacks scopes the layer requires (RFC 6750,
+    /// Section 3.1: `insufficient_scope`, 403). Only this crate constructs
+    /// it.
+    #[non_exhaustive]
+    InsufficientScope {
+        /// The required scopes the token does not have.
+        missing: Vec<String>,
+        /// Every scope the layer requires, sent in the `scope` attribute.
+        required: Arc<[String]>,
+    },
+    /// The issuer's keys are not available (the JWK Set could not be
+    /// fetched or used, or the cached copy expired and could not be
+    /// refreshed), so no token can be verified (503). Only this crate
+    /// constructs it.
+    #[non_exhaustive]
+    KeysUnavailable {
+        /// Why the keys are not available.
+        error: KeySetError,
+        /// When a new attempt to get them is allowed.
+        retry_after: Duration,
+    },
+}
+
+impl Rejection {
+    /// The HTTP status code of the answer.
+    #[must_use]
+    pub fn status(&self) -> StatusCode {
+        match self {
+            Self::MissingCredentials | Self::OtherScheme | Self::InvalidToken(_) => {
+                StatusCode::UNAUTHORIZED
+            }
+            Self::MalformedCredentials(_) => StatusCode::BAD_REQUEST,
+            Self::InsufficientScope { .. } => StatusCode::FORBIDDEN,
+            Self::KeysUnavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
+        }
+    }
+
+    /// The `WWW-Authenticate` challenge of the answer, if it has one.
+    #[must_use]
+    pub fn www_authenticate(&self) -> Option<HeaderValue> {
+        Some(match self {
+            Self::MissingCredentials | Self::OtherScheme => HeaderValue::from_static("Bearer"),
+            Self::MalformedCredentials(_) => {
+                HeaderValue::from_static(r#"Bearer error="invalid_request""#)
+            }
+            Self::InvalidToken(_) => HeaderValue::from_static(r#"Bearer error="invalid_token""#),
+            Self::InsufficientScope { required, .. } => {
+                // The scope attribute is sent only if every scope is a
+                // scope-token (RFC 6749, Section 3.3: visible ASCII without
+                // space, quote or backslash), so nothing can break out of
+                // the quoted string. The layer checks this when it is
+                // built; this check holds whatever the value.
+                let plain = HeaderValue::from_static(r#"Bearer error="insufficient_scope""#);
+                if required.is_empty() || !required.iter().all(|scope| is_scope_token(scope)) {
+                    plain
+                } else {
+                    let value = format!(
+                        r#"Bearer error="insufficient_scope", scope="{}""#,
+                        required.join(" ")
+                    );
+                    HeaderValue::from_str(&value).unwrap_or(plain)
+                }
+            }
+            Self::KeysUnavailable { .. } => return None,
+        })
+    }
+
+    /// The answer the layer sends: [`status`](Self::status),
+    /// [`www_authenticate`](Self::www_authenticate), `Retry-After` for
+    /// 503, `Cache-Control: no-store`, and an empty (default) body. Use it to answer the same way
+    /// outside a Tower stack, for example in an `ext_authz` server.
+    #[must_use]
+    pub fn response<B: Default>(&self) -> Response<B> {
+        let mut response = Response::new(B::default());
+        *response.status_mut() = self.status();
+        let headers = response.headers_mut();
+        // An answer about this request's credentials is never cached.
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        if let Some(challenge) = self.www_authenticate() {
+            headers.insert(WWW_AUTHENTICATE, challenge);
+        }
+        if let Self::KeysUnavailable { retry_after, .. } = self {
+            headers.insert(
+                RETRY_AFTER,
+                HeaderValue::from(retry_after_secs(*retry_after)),
+            );
+        }
+        response
+    }
+}
+
+/// RFC 6749, Section 3.3: `scope-token = 1*( %x21 / %x23-5B / %x5D-7E )`.
+pub(crate) fn is_scope_token(scope: &str) -> bool {
+    !scope.is_empty()
+        && scope.bytes().all(|byte| {
+            byte == 0x21 || (0x23..=0x5b).contains(&byte) || (0x5d..=0x7e).contains(&byte)
+        })
+}
+
+/// Whole seconds, rounded up, at least 1 (RFC 9110, Section 10.2.3:
+/// `delay-seconds`).
+fn retry_after_secs(delay: Duration) -> u64 {
+    let secs = delay
+        .as_secs()
+        .saturating_add(u64::from(delay.subsec_nanos() > 0));
+    secs.max(1)
+}
+
+impl fmt::Display for Rejection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingCredentials => f.write_str(
+                "the request has no Authorization header; the client must send \
+                 `Authorization: Bearer <access token>`",
+            ),
+            Self::OtherScheme => f.write_str(
+                "the Authorization header uses a scheme other than Bearer; this service accepts \
+                 only `Authorization: Bearer <access token>` (RFC 6750)",
+            ),
+            Self::MalformedCredentials(why) => write!(
+                f,
+                "{why}; the client must send exactly one `Authorization: Bearer <token>` header \
+                 (RFC 6750, Section 2.1)"
+            ),
+            Self::InvalidToken(error @ latticegate_jose::Error::TypeMismatch) => write!(
+                f,
+                "the bearer token was refused: {error}; the issuer must sign access tokens with \
+                 the typ header the layer requires (\"at+jwt\" unless set with require_type, \
+                 RFC 9068), or configure the layer with .require_type(..), or, giving up the \
+                 check, .any_type()"
+            ),
+            Self::InvalidToken(error) => write!(f, "the bearer token was refused: {error}"),
+            Self::InsufficientScope { missing, required } => write!(
+                f,
+                "the token lacks the scope(s) \"{}\"; the client must obtain a token with the \
+                 scope \"{}\"",
+                missing.join(" "),
+                required.join(" ")
+            ),
+            Self::KeysUnavailable { error, retry_after } => write!(
+                f,
+                "the issuer's keys are not available, so every token is refused until they are: \
+                 {error} (next attempt allowed in {} s)",
+                retry_after_secs(*retry_after)
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Rejection {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidToken(error) => Some(error),
+            Self::KeysUnavailable { error, .. } => Some(error),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::{Rejection, retry_after_secs};
+
+    fn challenge(required: &[&str]) -> String {
+        let rejection = Rejection::InsufficientScope {
+            missing: Vec::new(),
+            required: required
+                .iter()
+                .map(|scope| (*scope).to_owned())
+                .collect::<Arc<[_]>>(),
+        };
+        let value = rejection.www_authenticate().expect("challenge");
+        value.to_str().expect("visible ASCII").to_owned()
+    }
+
+    #[test]
+    fn scopes_cannot_inject_into_the_challenge() {
+        assert_eq!(
+            challenge(&["orders:read", "orders:write"]),
+            r#"Bearer error="insufficient_scope", scope="orders:read orders:write""#
+        );
+        for hostile in [
+            r#"a", error_uri="https://evil.example"#,
+            r"a\",
+            "a\r\nSet-Cookie: x=1",
+            "a b",
+            "caf\u{e9}",
+            "",
+        ] {
+            assert_eq!(
+                challenge(&["orders:read", hostile]),
+                r#"Bearer error="insufficient_scope""#,
+                "{hostile:?}"
+            );
+        }
+        assert_eq!(challenge(&[]), r#"Bearer error="insufficient_scope""#);
+    }
+
+    #[test]
+    fn retry_after_rounds_up_to_whole_seconds() {
+        assert_eq!(retry_after_secs(Duration::ZERO), 1);
+        assert_eq!(retry_after_secs(Duration::from_millis(1)), 1);
+        assert_eq!(retry_after_secs(Duration::from_secs(30)), 30);
+        assert_eq!(retry_after_secs(Duration::from_millis(29_001)), 30);
+    }
+}

@@ -49,6 +49,7 @@ task with the same API shape in Rust, the CLI and TypeScript.
 | `crates/mlkem`, `crates/mldsa` | The primitives (FIPS 203, FIPS 204), `no_std` |
 | `crates/latticegate` | Run-time algorithm choice, PKIX keys, hybrids behind `hybrid` |
 | `crates/jose` | RFC 9964 JWS/JWT/JWK and the migration verifier |
+| `crates/tower` | Tower and axum bearer-token layer, remote JWK Set cache; the only crate with an async runtime, HTTP and TLS (ADR 0005) |
 | `crates/policy` | Profiles as data (`profiles/*.toml`), decision engine, size budgets |
 | `crates/cli` | The `latticegate` binary |
 | `bindings/wasm`, `packages/latticegate` | WebAssembly bindings and the npm package |
@@ -95,7 +96,9 @@ package, 24 for the example, 26 for `scripts/interop.sh`.
 - A requirement of a standard is cited where it is implemented (`FIPS 204,
   Algorithm 7, line 12`), and README examples are compiled or run by tests.
 - TypeScript: strict, no classes beyond `LatticegateError`, Biome for
-  formatting and lint. Every exported function returns a Promise.
+  formatting and lint. Every exported function that signs, verifies,
+  generates or fetches returns a Promise; factories that only check
+  configuration are synchronous, so that a mistake fails at start-up.
 - New web examples use TanStack Start.
 - Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`,
   `chore:`, `refactor:`, `test:`).

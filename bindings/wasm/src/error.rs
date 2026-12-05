@@ -139,7 +139,10 @@ impl From<latticegate_jose::Error> for BindingError {
             E::UnencodedPayloadNotSupported => ("ERR_JWT_UNENCODED_PAYLOAD", error.to_string()),
             E::TypeMismatch => (
                 "ERR_JWT_TYPE_MISMATCH",
-                "token type (typ header) is not the one the typ option requires".to_owned(),
+                "token type (typ header) is not the one the typ option requires; issue access \
+                 tokens with typ \"at+jwt\" (createIssuer does; with jwt.sign pass { type: \
+                 \"at+jwt\" }), or set the typ option to the type your issuer uses"
+                    .to_owned(),
             ),
             E::UnknownIssuer { issuer } => (
                 "ERR_JWT_UNKNOWN_ISSUER",

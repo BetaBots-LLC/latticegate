@@ -1,23 +1,34 @@
-// Step 1: the token issuer. One ML-DSA signing key, its public half
-// published as a JWK Set (RFC 9964 `AKP` keys), and a function that signs
-// short-lived access tokens.
+// Step 1: the token issuer. One ML-DSA signing key; latticegate/issuer signs
+// access tokens with it (RFC 9068 shape: typ at+jwt, iss, aud, iat, exp,
+// jti) and publishes its public half as a JWK Set (RFC 9964 `AKP` keys).
+// What this file adds is the example's policy: which algorithm the profile
+// wants, and a demo key when none is configured.
 
-import { type JwkSet, type JwsAlgorithm, type JwtClaims, jwk, jwt, mldsa, type PublicJwk, policy } from "latticegate";
+import { type JwsAlgorithm, type JwtClaims, jwk, mldsa, type PublicJwk, policy } from "latticegate";
+import { createIssuer as createTokenIssuer, type IssueOptions, type Issuer as TokenIssuer } from "latticegate/issuer";
+import { BROWSER_AUDIENCE, SERVICE_AUDIENCE } from "~/audiences";
 import type { DemoProfile } from "./config.server";
 
 export interface Issuer {
   readonly issuer: string;
   readonly algorithm: JwsAlgorithm;
   readonly publicJwk: PublicJwk;
-  /** What `/.well-known/jwks.json` serves. */
-  readonly jwks: JwkSet;
   /** `env`: loaded from ISSUER_PRIVATE_JWK. `generated`: a demo key made from a random seed at start-up. */
   readonly keySource: "env" | "generated";
+  /** The latticegate issuer for the orders service's audience: `sign`, `jwks`, `jwksResponse`. */
+  readonly tokens: TokenIssuer;
   /**
-   * Signs an access token (`typ: at+jwt`, RFC 9068). `iss` is this issuer
-   * unless `options.issuer` names another one (step 5's demo tokens only).
+   * Step 5's tokens: the same key, but their own `iss` (`<issuer>/browser-demo`),
+   * their own `aud` and 60 seconds, so that no verifier of the real issuer
+   * accepts them.
    */
-  sign(claims: JwtClaims, options?: { expiresIn?: number; issuer?: string }): Promise<string>;
+  readonly browserDemo: TokenIssuer;
+  /**
+   * Signs an access token for `claims.aud` (default: the orders service). A
+   * latticegate issuer is made for one audience, so this keeps one per
+   * audience, all with the same key.
+   */
+  sign(claims: JwtClaims, options?: IssueOptions): Promise<string>;
 }
 
 /**
@@ -68,16 +79,34 @@ export async function createIssuer(options: {
         "or unset ISSUER_PRIVATE_JWK to use a demo key.",
     );
   }
+  const tokens = await createTokenIssuer({ issuer, key: privateJwk, audience: SERVICE_AUDIENCE });
+  const byAudience = new Map<string, Promise<TokenIssuer>>([[SERVICE_AUDIENCE, Promise.resolve(tokens)]]);
+  const forAudience = (audience: string) => {
+    let found = byAudience.get(audience);
+    if (found === undefined) {
+      found = createTokenIssuer({ issuer, key: privateJwk, audience });
+      byAudience.set(audience, found);
+    }
+    return found;
+  };
+  const browserDemo = await createTokenIssuer({
+    issuer: `${issuer}/browser-demo`,
+    key: privateJwk,
+    audience: BROWSER_AUDIENCE,
+    expiresIn: 60,
+  });
   return {
     issuer,
     algorithm: publicJwk.alg,
     publicJwk,
-    jwks: await jwk.keySet([publicJwk]),
     keySource,
-    sign: (claims, signOptions) =>
-      jwt.sign({ ...claims, iss: signOptions?.issuer ?? issuer }, privateJwk, {
-        type: "at+jwt",
-        ...(signOptions?.expiresIn === undefined ? {} : { expiresIn: signOptions.expiresIn }),
-      }),
+    tokens,
+    browserDemo,
+    async sign(claims, signOptions) {
+      if (claims.aud !== undefined && typeof claims.aud !== "string") {
+        throw new Error("this example signs for one audience at a time");
+      }
+      return (await forAudience(claims.aud ?? SERVICE_AUDIENCE)).sign(claims, signOptions);
+    },
   };
 }
