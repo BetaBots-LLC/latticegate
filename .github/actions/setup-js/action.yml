@@ -5,7 +5,9 @@ description: >-
 
 inputs:
   download-build:
-    description: Download the `latticegate-dist` artifact into packages/latticegate/dist.
+    description: >-
+      Download the `latticegate-build` artifact (dist/ and the licence files
+      the build copies in) into packages/latticegate.
     default: "false"
 
 runs:
@@ -23,5 +25,13 @@ runs:
     - if: inputs.download-build == 'true'
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
-        name: latticegate-dist
-        path: packages/latticegate/dist
+        name: latticegate-build
+        path: packages/latticegate
+    - if: inputs.download-build == 'true'
+      name: The build output is complete
+      shell: bash
+      run: |
+        test -s packages/latticegate/dist/index.js
+        test -s packages/latticegate/dist/wasm/latticegate_bg.wasm
+        test -s packages/latticegate/LICENSE-APACHE
+        test -s packages/latticegate/LICENSE-MIT

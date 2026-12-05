@@ -284,10 +284,16 @@ jobs:
           cache-directories: target/tools
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm --filter latticegate build
+      # Everything the build writes into the package directory: dist/ and
+      # the licence files it copies in (they are not tracked in git, and the
+      # tarball check in `js / package` expects them).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: latticegate-dist
-          path: packages/latticegate/dist
+          name: latticegate-build
+          path: |
+            packages/latticegate/dist
+            packages/latticegate/LICENSE-APACHE
+            packages/latticegate/LICENSE-MIT
           if-no-files-found: error
           retention-days: 3
 
