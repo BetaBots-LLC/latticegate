@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.BetaBots-LLC/latticegate",
+  "title": "latticegate",
+  "description": "Post-quantum (ML-DSA) token, policy and token-size answers for coding assistants. Unaudited.",
+  "repository": {
+    "url": "https://github.com/BetaBots-LLC/latticegate",
+    "source": "github",
+    "subfolder": "packages/mcp"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "latticegate-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

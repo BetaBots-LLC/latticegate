@@ -72,6 +72,8 @@ scripts/fetch-vectors.sh                  # vendored vectors match the pinned up
 scripts/ct-valgrind.sh                    # Valgrind taint checks; needs Docker
 scripts/check-no-division.sh              # no division instructions in the primitives
 scripts/interop.sh                        # agreement with other implementations; needs Go and Node.js 26
+scripts/publish-crates.sh --dry-run       # packaging rehearsal; never run --execute unless asked to release
+scripts/publish-npm.sh --dry-run
 
 pnpm install
 pnpm --filter latticegate build           # needs the wasm32-unknown-unknown Rust target

@@ -45,7 +45,9 @@ proposes the person in a public issue; the maintainers decide.
 
 A release is a tag on `main` with every CI job passing, the long
 known-answer runs of `scripts/deep-vectors.sh` recorded for that commit, and
-an entry in [CHANGELOG.md](CHANGELOG.md). Version numbers are tied to
+an entry in [CHANGELOG.md](CHANGELOG.md). The procedure, and how the
+registries are set up to accept releases from this repository without stored
+tokens, is in [docs/releasing.md](docs/releasing.md). Version numbers are tied to
 evidence, not to features: 1.0 of the primitives waits for an independent
 audit ([docs/roadmap.md](docs/roadmap.md#assurance-track-runs-alongside-gates-the-version-numbers)).
 
