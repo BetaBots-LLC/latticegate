@@ -1,0 +1,257 @@
+/**
+ * Post-quantum JSON Web Tokens: ML-DSA signatures as standardized in
+ * RFC 9964 (`"alg": "ML-DSA-65"` and friends).
+ *
+ * {@link sign} issues a token with a short default lifetime;
+ * {@link verify} checks it against an explicit list of algorithms, the
+ * issuer and the audience you name. There is no unsafe default to forget:
+ * `algorithms`, `issuer` and `audience` are required.
+ *
+ * @module
+ */
+
+import { invalidArgument } from "./errors.js";
+import type { JwkSet, JwsAlgorithm, PrivateJwk, PublicJwk } from "./jwk.js";
+import { epochSeconds, integer, json, jsonText, knownOptions, runWithSecretText, text } from "./util.js";
+import { jwtSign, jwtVerify } from "./wasm/latticegate.js";
+
+/** JWT claims (RFC 7519, Section 4.1). Times are seconds since 1970-01-01. */
+export interface JwtClaims {
+  /** Issuer. Verifiers require it. */
+  iss?: string;
+  /** Subject, usually the user ID. */
+  sub?: string;
+  /** Audience: the service(s) the token is for. Verifiers require it. */
+  aud?: string | readonly string[];
+  /** Expiry. Set for you from `expiresIn` when absent. */
+  exp?: number;
+  /** Not before. */
+  nbf?: number;
+  /** Issued at. Set for you when absent. */
+  iat?: number;
+  /** Token ID, for replay detection and revocation. */
+  jti?: string;
+  [claim: string]: unknown;
+}
+
+/** The protected header of a verified token. */
+export interface JwtHeader {
+  readonly alg: JwsAlgorithm;
+  readonly kid?: string;
+  readonly typ?: string;
+  readonly [member: string]: unknown;
+}
+
+/** Options for {@link sign}. */
+export interface SignOptions {
+  /**
+   * Lifetime in seconds when the claims have no `exp`. Default 300 (five
+   * minutes); at most 86400. For longer sessions, issue refresh tokens.
+   */
+  readonly expiresIn?: number;
+  /** The `typ` header, for example `"at+jwt"` for OAuth access tokens (RFC 9068). Default `"JWT"`. */
+  readonly type?: string;
+  /** The time used for `iat`. Default: now. */
+  readonly currentDate?: Date;
+}
+
+interface VerifyOptionsBase {
+  /**
+   * The algorithms you accept. Required, with no default: an allow-list
+   * you wrote is what stops algorithm-confusion attacks (RFC 8725,
+   * Section 3.1). For new deployments: `["ML-DSA-65"]`.
+   */
+  readonly algorithms: readonly JwsAlgorithm[];
+  /** The `iss` your identity provider puts in its tokens. Required. */
+  readonly issuer: string;
+  /** Clock-skew allowance in seconds for `exp`, `nbf` and `iat`. Default 60, at most 600. */
+  readonly clockTolerance?: number;
+  /** Longest token accepted, in bytes, checked before any work. Default 16384. */
+  readonly maxTokenLength?: number;
+  /** Require this `typ` header (compared case-insensitively), for example `"at+jwt"`. */
+  readonly typ?: string;
+  /** The time to check `exp`, `nbf` and `iat` against. Default: now. */
+  readonly currentDate?: Date;
+}
+
+/**
+ * Options for {@link verify}. Name the `audience` (this service), or, only
+ * if the issuer issues tokens for this service alone, set
+ * `anyAudience: true`.
+ */
+export type VerifyOptions = VerifyOptionsBase &
+  (
+    | { readonly audience: string | readonly string[]; readonly anyAudience?: false }
+    | { readonly anyAudience: true; readonly audience?: undefined }
+  );
+
+/** What {@link verify} returns. */
+export interface VerifiedJwt<C extends JwtClaims = JwtClaims> {
+  /** The claims, after every check passed. */
+  readonly claims: C;
+  /** The protected header. */
+  readonly header: JwtHeader;
+  /** The algorithm that verified the signature. */
+  readonly algorithm: JwsAlgorithm;
+  /** `true`: this build verifies post-quantum (ML-DSA) tokens only. */
+  readonly postQuantum: boolean;
+  /** The trusted issuer. */
+  readonly issuer: string;
+  /** The ID of the key that verified the token. */
+  readonly keyId: string | null;
+}
+
+/** Keys {@link verify} accepts: a public JWK, several, or a JWK Set (objects or JSON text). */
+export type VerificationKeys = PublicJwk | readonly PublicJwk[] | JwkSet | string;
+
+/**
+ * Signs `claims` as a JWT with hedged ML-DSA.
+ *
+ * Adds `iat` (now) and `exp` (`iat` + `expiresIn`, default five minutes)
+ * unless the claims set `exp`. The header is
+ * `{"alg","kid","typ":"JWT"}`, with `alg` and `kid` from the key.
+ *
+ * @param claims Include `iss` and `aud`: verifiers require both.
+ * @param privateKey A private JWK from {@link jwk.generate} (object or JSON text).
+ *
+ * @example
+ * ```ts
+ * const token = await jwt.sign(
+ *   { iss: "https://id.example.com", sub: "user-123", aud: "orders-api" },
+ *   privateKey,
+ * );
+ * ```
+ */
+export async function sign(claims: JwtClaims, privateKey: PrivateJwk | string, options?: SignOptions): Promise<string> {
+  if (typeof claims !== "object" || claims === null || Array.isArray(claims)) {
+    invalidArgument("claims must be an object, for example { iss, sub, aud }");
+  }
+  knownOptions(options, SIGN_OPTIONS, "options", "ERR_INVALID_ARGUMENT", SIGN_HINTS);
+  const claimsJson = json(claims, "claims");
+  const key = jsonText(privateKey, "privateKey");
+  const now = epochSeconds(options?.currentDate, "options.currentDate");
+  const expiresIn =
+    options?.expiresIn === undefined ? undefined : BigInt(integer(options.expiresIn, "options.expiresIn"));
+  const type = options?.type === undefined ? undefined : text(options.type, "options.type");
+  return runWithSecretText(key, (keyBytes) => jwtSign(keyBytes, claimsJson, now, expiresIn, type));
+}
+
+const SIGN_OPTIONS = ["expiresIn", "type", "currentDate"] as const;
+const SIGN_HINTS: Readonly<Record<string, string>> = {
+  typ: "the typ header is set with the type option",
+  algorithm: "the algorithm is the key's alg; generate the key with jwk.generate(algorithm)",
+  alg: "the algorithm is the key's alg; generate the key with jwk.generate(algorithm)",
+  kid: "the kid is the key's kid; set it with jwk.fromKeyPair(pair, { kid })",
+  keyid: "the kid is the key's kid; set it with jwk.fromKeyPair(pair, { kid })",
+  keyId: "the kid is the key's kid; set it with jwk.fromKeyPair(pair, { kid })",
+  issuer: "put iss in the claims",
+  audience: "put aud in the claims",
+  subject: "put sub in the claims",
+  notBefore: "put nbf (seconds since 1970) in the claims",
+};
+
+const VERIFY_OPTIONS = [
+  "algorithms",
+  "issuer",
+  "audience",
+  "anyAudience",
+  "clockTolerance",
+  "maxTokenLength",
+  "typ",
+  "currentDate",
+] as const;
+
+/**
+ * What to do instead of options that other JWT libraries (the `jose` npm
+ * package, jsonwebtoken) take and this one does not implement.
+ */
+const VERIFY_HINTS: Readonly<Record<string, string>> = {
+  subject:
+    "jwt.verify does not check sub; compare claims.sub yourself after it resolves, or put the subject check in your authorization code",
+  maxTokenAge:
+    "jwt.verify does not limit the age of a token beyond exp; issue short-lived tokens (jwt.sign's expiresIn, default 300 s) or compare claims.iat yourself",
+  requiredClaims:
+    "exp, iss and aud are always required; check any other claim you need in claims after jwt.verify resolves",
+  algorithm: 'did you mean algorithms (an array, for example ["ML-DSA-65"])?',
+  alg: 'did you mean algorithms (an array, for example ["ML-DSA-65"])?',
+  iss: "did you mean issuer?",
+  aud: "did you mean audience?",
+  audiences: "did you mean audience (a string or an array of strings)?",
+  clockSkew: "did you mean clockTolerance (seconds)?",
+  leeway: "did you mean clockTolerance (seconds)?",
+  currentTime: "did you mean currentDate (a Date)?",
+  now: "did you mean currentDate (a Date)?",
+  type: "did you mean typ (the required typ header)?",
+  ignoreExpiration: "expired tokens are always rejected; use clockTolerance (at most 600 s) for clock skew",
+  complete: "jwt.verify always returns the header and the claims",
+};
+
+/**
+ * Verifies a JWT and returns its claims. Rejects with a
+ * {@link LatticegateError} whose `code` names the first check that failed
+ * (`ERR_JWT_EXPIRED`, `ERR_JWT_SIGNATURE_INVALID`, ...).
+ *
+ * Checks, in order: length; compact form; header (`alg` in `algorithms`,
+ * `crit`, `b64`, `typ`); claims JSON; `iss` equals `issuer`; key selection
+ * by `alg` and `kid` among the keys you passed (keys embedded in the
+ * token are never used); signature; `exp` (required), `nbf`, `iat` and
+ * `aud`.
+ *
+ * @param publicKeys The issuer's public JWK, an array of them, or its JWK Set.
+ *
+ * @example
+ * ```ts
+ * const { claims } = await jwt.verify(token, publicKey, {
+ *   algorithms: ["ML-DSA-65"],
+ *   issuer: "https://id.example.com",
+ *   audience: "orders-api",
+ * });
+ * ```
+ */
+export async function verify<C extends JwtClaims = JwtClaims>(
+  token: string,
+  publicKeys: VerificationKeys,
+  options: VerifyOptions,
+): Promise<VerifiedJwt<C>> {
+  if (typeof token !== "string") {
+    invalidArgument("token must be a string (the compact JWT, without a 'Bearer ' prefix)");
+  }
+  if (token.startsWith("Bearer ") || token.startsWith("bearer ")) {
+    invalidArgument("token starts with 'Bearer '; pass only the token after the scheme");
+  }
+  if (typeof options !== "object" || options === null) {
+    invalidArgument("options are required: { algorithms, issuer, audience }");
+  }
+  knownOptions(options, VERIFY_OPTIONS, "options", "ERR_CONFIGURATION", VERIFY_HINTS);
+  if (options.algorithms !== undefined && !Array.isArray(options.algorithms)) {
+    invalidArgument('options.algorithms must be an array, for example ["ML-DSA-65"]');
+  }
+  const keys = jsonText(publicKeys, "publicKeys");
+  const audience =
+    options.audience === undefined
+      ? undefined
+      : typeof options.audience === "string"
+        ? [options.audience]
+        : Array.isArray(options.audience)
+          ? [...options.audience]
+          : invalidArgument("options.audience must be a string or an array of strings");
+  const optionsJson = json(
+    {
+      algorithms: options.algorithms === undefined ? undefined : [...options.algorithms],
+      issuer: options.issuer,
+      audience,
+      anyAudience: options.anyAudience === true,
+      clockTolerance:
+        options.clockTolerance === undefined ? undefined : integer(options.clockTolerance, "options.clockTolerance"),
+      maxTokenLength:
+        options.maxTokenLength === undefined ? undefined : integer(options.maxTokenLength, "options.maxTokenLength"),
+      typ:
+        options.typ === undefined || typeof options.typ === "string"
+          ? options.typ
+          : invalidArgument('options.typ must be a string, for example "at+jwt"'),
+      now: Number(epochSeconds(options.currentDate, "options.currentDate")),
+    },
+    "options",
+  );
+  return runWithSecretText(keys, (keyBytes) => JSON.parse(jwtVerify(token, keyBytes, optionsJson)) as VerifiedJwt<C>);
+}

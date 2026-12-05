@@ -1,0 +1,180 @@
+/* One small stylesheet: the point of this example is the flow, not the UI. */
+:root {
+  color-scheme: light dark;
+  --bg: #fbfaf7;
+  --fg: #1d1c1a;
+  --muted: #6a665e;
+  --line: #dedad2;
+  --panel: #f2efe8;
+  --accent: #2f5d50;
+  --ok: #2e6b3a;
+  --warn: #8a5a00;
+  --bad: #9b2c2c;
+  font:
+    16px / 1.55 ui-sans-serif,
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #171614;
+    --fg: #ebe7df;
+    --muted: #a29d93;
+    --line: #34312c;
+    --panel: #211f1c;
+    --accent: #7fb8a6;
+    --ok: #7cc48a;
+    --warn: #e0b450;
+    --bad: #ee8a8a;
+  }
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+}
+main {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 2rem 1rem 4rem;
+}
+h1 {
+  font-size: 1.7rem;
+  line-height: 1.25;
+  margin: 0 0 0.75rem;
+}
+h2 {
+  font-size: 1.2rem;
+  margin: 0 0 0.75rem;
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+}
+.n {
+  display: inline-grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 0.95rem;
+}
+section {
+  border-top: 1px solid var(--line);
+  padding: 1.5rem 0;
+}
+code,
+pre {
+  font:
+    0.85em / 1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  overflow-wrap: anywhere;
+}
+pre {
+  background: var(--panel);
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  overflow-x: auto;
+  max-height: 28rem;
+}
+a {
+  color: var(--accent);
+}
+.callout {
+  border: 1px solid var(--accent);
+  background: var(--panel);
+  padding: 0.75rem 1rem;
+  margin: 1rem 0;
+  border-radius: 6px;
+}
+.callout.warning {
+  border-color: var(--warn);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+button {
+  font: inherit;
+  padding: 0.45rem 0.9rem;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+  cursor: pointer;
+}
+button.secondary {
+  background: transparent;
+  color: var(--accent);
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.hint {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.3rem 1.25rem;
+  margin: 0;
+}
+dt {
+  color: var(--muted);
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1rem 0;
+  font-size: 0.92rem;
+}
+th,
+td {
+  border-bottom: 1px solid var(--line);
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+}
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+tr.limit {
+  color: var(--bad);
+}
+.scroll {
+  overflow-x: auto;
+}
+.policy td,
+.policy th {
+  white-space: nowrap;
+}
+.allowed,
+.resistant {
+  color: var(--ok);
+}
+.deprecated {
+  color: var(--warn);
+}
+.denied,
+.vulnerable,
+li.error {
+  color: var(--bad);
+}
+li.info {
+  color: var(--muted);
+}

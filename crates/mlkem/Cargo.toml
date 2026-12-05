@@ -1,0 +1,55 @@
+[package]
+name = "latticegate-mlkem"
+description = "ML-KEM (FIPS 203) key encapsulation for ML-KEM-512, ML-KEM-768 and ML-KEM-1024 in safe, allocation-free, no_std Rust. Unaudited; not FIPS 140-3 validated."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+categories.workspace = true
+keywords = ["ml-kem", "kyber", "fips203", "post-quantum", "kem"]
+
+[features]
+default = ["getrandom"]
+# Re-exports `SystemRandom`, the operating-system random source of
+# latticegate-rng.
+getrandom = ["latticegate-rng/getrandom"]
+# TEST-ONLY. Exposes the derandomised encapsulation of FIPS 203 Algorithm 17
+# (ML-KEM.Encaps_internal) for known-answer tests. FIPS 203 Section 3.3
+# ("Controlled access to internal functions") says these interfaces should not
+# be made available to applications other than for testing purposes. Enable
+# it only in [dev-dependencies]: features are unified across a build, so a
+# single [dependencies] entry with it exposes the method to every user of the
+# crate in that build (see the README for a CI check).
+hazmat = []
+# TEST-ONLY. Routes declassifications through Valgrind client requests (see
+# latticegate-ct and tools/ct-valgrind) so that test binaries can be checked
+# for secret-dependent branches and memory accesses. Never enable it in a
+# production build.
+valgrind = ["latticegate-ct/valgrind"]
+
+[dependencies]
+latticegate-ct = { workspace = true }
+latticegate-keccak = { workspace = true }
+latticegate-rng = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+# The integration tests need the test-only derandomised entry points. Naming
+# the crate itself here turns the feature on for every test target without
+# extra command-line flags.
+latticegate-mlkem = { path = ".", features = ["hazmat"] }
+# Marks secret inputs for the Valgrind taint test (tests/ct_valgrind.rs) and
+# the latticegate-ct reproduction (tests/ct_declassify_upstream.rs).
+latticegate-ct-grind = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+hex = { workspace = true }
+
+# docs.rs builds with the default features only, so the test-only `hazmat`
+# method is not advertised in the published documentation.
+[package.metadata.docs.rs]
+features = []
+
+[lints]
+workspace = true

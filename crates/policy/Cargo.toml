@@ -1,0 +1,20 @@
+[package]
+name = "latticegate-policy"
+description = "Named, versioned, machine-checkable post-quantum migration policy profiles (CNSA 2.0, NIST, EU hybrid, web) with an algorithm registry, a dated decision engine and token size budgets. Contains no cryptography."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+categories = ["cryptography", "config"]
+keywords = ["post-quantum", "policy", "ml-dsa", "ml-kem", "migration"]
+include = ["src/**/*.rs", "profiles/*.toml", "data/*.toml", "Cargo.toml", "README.md"]
+
+# Two runtime dependencies, both for reading the TOML data files:
+# `serde` (derive) and `toml` (parser only; no writer, no preserve-order).
+[dependencies]
+serde = { workspace = true }
+toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+# Checks the public surface of latticegate-mldsa as applications see it,
+# without the `hazmat` feature. The crate's own tests cannot do this: its
+# self dev-dependency turns `hazmat` on for every test target. Not a
+# workspace member and never published. Run from this directory:
+#   cargo test --doc
+[package]
+name = "latticegate-mldsa-no-hazmat"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+
+[dependencies]
+latticegate-mldsa = { path = "../..", default-features = false }
+
+[workspace]

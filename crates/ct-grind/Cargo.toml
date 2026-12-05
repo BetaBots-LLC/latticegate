@@ -1,0 +1,24 @@
+[package]
+name = "latticegate-ct-grind"
+description = "Valgrind memcheck client requests for constant-time taint testing: mark memory as secret (undefined) or public (defined). A no-op outside Valgrind. Test tooling for the latticegate primitives."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+categories = ["cryptography", "development-tools::testing", "no-std"]
+keywords = ["constant-time", "valgrind", "side-channel", "testing"]
+readme = "README.md"
+
+[dependencies]
+
+# This crate exists to hold the one piece of `unsafe` the taint checks need
+# (a few lines of inline assembly), so it does not inherit the workspace-wide
+# `unsafe_code = "forbid"`. It is only ever compiled into test binaries.
+[lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"

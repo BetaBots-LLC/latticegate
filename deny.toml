@@ -1,0 +1,31 @@
+# cargo-deny configuration: licences, advisories, sources and duplicates for
+# the main workspace. Run with `cargo deny check`.
+
+[graph]
+all-features = true
+
+[advisories]
+# Any advisory against a dependency fails the check; there are no ignores.
+ignore = []
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Path dependencies between workspace members carry a version as well.
+allow-wildcard-paths = false
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

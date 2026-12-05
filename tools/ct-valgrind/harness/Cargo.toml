@@ -1,0 +1,21 @@
+# Constant-time taint-check harness. Not a workspace member and never
+# published: it is built inside the Valgrind container by scripts/ct-valgrind.sh.
+[package]
+name = "ct-valgrind-harness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+latticegate-ct = { path = "../../../crates/ct", features = ["valgrind"] }
+latticegate-ct-grind = { path = "../../../crates/ct-grind" }
+
+# Check the code as it ships: the same optimisation settings as the
+# workspace's release profile.
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"
+debug = "line-tables-only"
+
+[workspace]

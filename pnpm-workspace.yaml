@@ -1,0 +1,7 @@
+# JavaScript packages of latticegate. The Rust crates are in the Cargo
+# workspace (Cargo.toml); the WebAssembly binding crate in bindings/wasm has
+# its own Cargo workspace and is built by packages/latticegate/scripts/build.mjs.
+packages:
+  - "packages/*"
+  # Runnable examples that consume packages/latticegate through the workspace.
+  - "examples/tanstack-start-auth"

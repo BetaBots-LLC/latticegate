@@ -1,0 +1,281 @@
+//! What is running: which implementation provides the algorithms, how
+//! mature it is, and what this build supports.
+//!
+//! ```
+//! let backend = latticegate::backend::active();
+//! assert_eq!(backend.name(), "native");
+//! assert!(!backend.maturity().is_validated());
+//! println!("{backend}");
+//! ```
+//!
+//! Today there is one backend, `native`: the first-party
+//! `latticegate-mlkem` and `latticegate-mldsa` crates, the first-party
+//! crates they run on (`latticegate-keccak`, `latticegate-ct`,
+//! `latticegate-rng`), the third-party `getrandom`, `zeroize` and
+//! `base64ct`, and, with the `hybrid` feature, the third-party
+//! `x25519-dalek` and `curve25519-dalek` for X25519.
+//! [`Backend::components`] lists them for the running build. The key
+//! types of this crate hold the backend's keys in private enums, so a
+//! second backend (for example a FIPS 140-3 validated module, see ADR 0002)
+//! can be added later as further variants without changing the public API;
+//! [`active`] will then report whichever one is in use.
+
+use core::fmt;
+
+use crate::{KemAlgorithm, SignatureAlgorithm};
+
+/// Identifies a backend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BackendId {
+    /// The first-party implementations in this repository.
+    Native,
+}
+
+/// How far a backend has been independently checked (ADR 0002, decision 3).
+/// Only the stage that applies today exists; later stages (`audited` with
+/// a public report, `validated` with a certificate number) will be added
+/// when one of them becomes true.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Maturity {
+    /// Implemented and tested — against official test vectors where they
+    /// exist (ML-KEM, ML-DSA, the X-Wing draft, the RFC 9881 and RFC 9935
+    /// example keys) and by independent recomputation where they do not
+    /// (X25519MLKEM768) — but not independently audited and not FIPS 140-3
+    /// validated. Must not be relied on to protect production secrets.
+    Experimental,
+}
+
+impl Maturity {
+    /// A short label: `"experimental — unaudited"`.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Experimental => "experimental — unaudited",
+        }
+    }
+
+    /// Whether an independent audit report has been published.
+    #[must_use]
+    pub const fn is_audited(self) -> bool {
+        match self {
+            Self::Experimental => false,
+        }
+    }
+
+    /// Whether the backend is a FIPS 140-3 validated module.
+    #[must_use]
+    pub const fn is_validated(self) -> bool {
+        match self {
+            Self::Experimental => false,
+        }
+    }
+}
+
+impl fmt::Display for Maturity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// A component library a backend is built from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Component {
+    /// The crate name.
+    pub name: &'static str,
+    /// What it provides.
+    pub provides: &'static str,
+    /// Whether it is developed in this repository.
+    pub first_party: bool,
+}
+
+/// A description of a backend and of this build.
+#[derive(Debug)]
+pub struct Backend {
+    id: BackendId,
+    name: &'static str,
+    maturity: Maturity,
+    components: &'static [Component],
+}
+
+/// Declares the native backend's component list for one feature set. The
+/// list names every crate whose code runs in an operation: this crate's
+/// non-dev dependencies and the crates the primitives themselves run on
+/// (`tests/backend.rs` checks it against `Cargo.toml`).
+macro_rules! native_components {
+    ($keccak_use:literal $(, $extra:expr)* $(,)?) => {
+        &[
+            Component {
+                name: "latticegate-mldsa",
+                provides: "ML-DSA (FIPS 204)",
+                first_party: true,
+            },
+            Component {
+                name: "latticegate-mlkem",
+                provides: "ML-KEM (FIPS 203)",
+                first_party: true,
+            },
+            Component {
+                name: "latticegate-keccak",
+                provides: $keccak_use,
+                first_party: true,
+            },
+            Component {
+                name: "latticegate-ct",
+                provides: "constant-time selection and comparison inside ML-KEM and ML-DSA",
+                first_party: true,
+            },
+            Component {
+                name: "latticegate-rng",
+                provides: "the SecureRandom interface and SystemRandom, the source of every \
+                           key and of hedged-signing randomness",
+                first_party: true,
+            },
+            Component {
+                name: "getrandom",
+                provides: "the operating-system random source behind SystemRandom",
+                first_party: false,
+            },
+            Component {
+                name: "zeroize",
+                provides: "wiping of secret values on drop",
+                first_party: false,
+            },
+            Component {
+                name: "base64ct",
+                provides: "constant-time Base64 for PEM key files",
+                first_party: false,
+            },
+            $($extra,)*
+        ]
+    };
+}
+
+/// The components of the native backend in this build.
+#[cfg(feature = "hybrid")]
+const NATIVE_COMPONENTS: &[Component] = native_components!(
+    "SHA-3 and SHAKE (FIPS 202) inside ML-KEM and ML-DSA, and the X-Wing seed \
+     expansion and combiner",
+    Component {
+        name: "x25519-dalek",
+        provides: "X25519 (RFC 7748) for the hybrids",
+        first_party: false,
+    },
+    Component {
+        name: "curve25519-dalek",
+        provides: "the Curve25519 arithmetic under x25519-dalek",
+        first_party: false,
+    },
+);
+/// The components of the native backend in this build.
+#[cfg(not(feature = "hybrid"))]
+const NATIVE_COMPONENTS: &[Component] =
+    native_components!("SHA-3 and SHAKE (FIPS 202) inside ML-KEM and ML-DSA");
+
+static NATIVE: Backend = Backend {
+    id: BackendId::Native,
+    name: "native",
+    maturity: Maturity::Experimental,
+    components: NATIVE_COMPONENTS,
+};
+
+/// The backend this build uses for every operation.
+#[must_use]
+pub fn active() -> &'static Backend {
+    &NATIVE
+}
+
+impl Backend {
+    /// The backend's identifier.
+    #[must_use]
+    pub fn id(&self) -> BackendId {
+        self.id
+    }
+
+    /// The backend's name: `"native"`.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The backend's maturity.
+    #[must_use]
+    pub fn maturity(&self) -> Maturity {
+        self.maturity
+    }
+
+    /// The libraries the backend is built from.
+    #[must_use]
+    pub fn components(&self) -> &'static [Component] {
+        self.components
+    }
+
+    /// The version of this crate.
+    #[must_use]
+    pub fn crate_version(&self) -> &'static str {
+        env!("CARGO_PKG_VERSION")
+    }
+
+    /// The Cargo features of this crate enabled in this build.
+    #[must_use]
+    pub fn enabled_features(&self) -> &'static [&'static str] {
+        if cfg!(feature = "hybrid") {
+            &["hybrid"]
+        } else {
+            &[]
+        }
+    }
+
+    /// The signature algorithms available.
+    #[must_use]
+    pub fn signature_algorithms(&self) -> &'static [SignatureAlgorithm] {
+        SignatureAlgorithm::ALL
+    }
+
+    /// The key-encapsulation algorithms available.
+    #[must_use]
+    pub fn kem_algorithms(&self) -> &'static [KemAlgorithm] {
+        KemAlgorithm::ALL
+    }
+}
+
+impl fmt::Display for Backend {
+    /// A plain-text report, suitable for logs and `--version` output.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "latticegate {}", self.crate_version())?;
+        writeln!(f, "backend: {} ({})", self.name, self.maturity)?;
+        writeln!(f, "FIPS 140-3 validated: no; independently audited: no")?;
+        let features = self.enabled_features();
+        if features.is_empty() {
+            writeln!(f, "features: (none)")?;
+        } else {
+            writeln!(f, "features: {}", features.join(", "))?;
+        }
+        f.write_str("signature algorithms:")?;
+        for algorithm in self.signature_algorithms() {
+            write!(f, " {algorithm}")?;
+        }
+        f.write_str("\nkey-encapsulation algorithms:")?;
+        for algorithm in self.kem_algorithms() {
+            write!(f, " {algorithm}")?;
+            if let Some(draft) = algorithm.draft() {
+                write!(f, " [draft-pinned: {draft}]")?;
+            }
+        }
+        f.write_str("\ncomponents:")?;
+        for component in self.components {
+            let origin = if component.first_party {
+                "first-party"
+            } else {
+                "third-party"
+            };
+            write!(
+                f,
+                "\n  {} ({origin}): {}",
+                component.name, component.provides
+            )?;
+        }
+        Ok(())
+    }
+}

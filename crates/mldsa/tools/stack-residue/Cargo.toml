@@ -1,0 +1,21 @@
+[package]
+name = "latticegate-mldsa-stack-residue"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Measurement tool: peak stack use of latticegate-mldsa operations and secret bytes left in dead stack frames. Not part of the library."
+license = "Apache-2.0 OR MIT"
+
+# A workspace of its own: this tool reads uninitialised stack memory, which
+# needs `unsafe`, so it must stay outside the latticegate workspace (whose
+# lints forbid `unsafe`) and outside the library's dependency graph.
+[workspace]
+
+[dependencies]
+latticegate-mldsa = { path = "../..", default-features = false }
+latticegate-keccak = { path = "../../../keccak" }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"

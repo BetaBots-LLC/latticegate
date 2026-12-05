@@ -1,0 +1,24 @@
+# Oracle cross-check for tests/boundaries.rs: computes the boundary-input
+# digests with libcrux-ml-kem and fips203. Not part of the latticegate
+# workspace (the empty [workspace] table makes it its own root) and not part
+# of the Rust build of latticegate-mlkem; it needs the two oracle crates from
+# crates.io. Run from the workspace root:
+#
+#   cargo test --manifest-path crates/mlkem/cross-check/oracles/Cargo.toml -- --nocapture
+#
+# Both oracles must print the digests pinned in tests/boundaries.rs.
+[package]
+name = "latticegate-mlkem-oracles"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dev-dependencies]
+latticegate-keccak = { path = "../../../keccak" }
+libcrux-ml-kem = "=0.0.12"
+fips203 = "=0.5.0"
+
+[profile.test]
+opt-level = 2

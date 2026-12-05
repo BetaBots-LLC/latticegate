@@ -1,0 +1,48 @@
+[package]
+name = "latticegate"
+description = "Algorithm-agile post-quantum core: runtime-selected ML-DSA and ML-KEM, hybrid key establishment (X25519MLKEM768, X-Wing), PKCS#8 / SubjectPublicKeyInfo / PEM key encodings, and a truthful report of the backend in use. Unaudited; not FIPS 140-3 validated."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+categories = ["cryptography"]
+keywords = ["post-quantum", "ml-dsa", "ml-kem", "x-wing", "pkcs8"]
+readme = "README.md"
+
+[features]
+default = []
+# Hybrid key establishment: X25519MLKEM768 (RFC 10024, for TLS 1.3) and
+# X-Wing (draft-connolly-cfrg-xwing-kem-11, DRAFT-PINNED: the wire format may
+# change with a later revision). Off by default. Pulls in x25519-dalek.
+hybrid = ["dep:x25519-dalek"]
+
+[dependencies]
+latticegate-mlkem = { path = "../mlkem", version = "0.1.0", default-features = false }
+latticegate-mldsa = { path = "../mldsa", version = "0.1.0", default-features = false }
+latticegate-rng = { workspace = true, features = ["getrandom"] }
+latticegate-keccak = { workspace = true }
+zeroize = { workspace = true, features = ["alloc"] }
+# Constant-time Base64 for PEM: private-key PEM decoding must not branch or
+# index tables on the key bytes.
+base64ct = { version = "1.8", default-features = false, features = ["alloc"] }
+# X25519 for the hybrids. `static_secrets` gives a reusable secret that is
+# zeroized on drop (`zeroize`); randomness is drawn by this crate through
+# `SecureRandom`, so x25519-dalek's own `getrandom` feature stays off.
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize", "precomputed-tables"], optional = true }
+
+[dev-dependencies]
+# Independent implementations used only as test oracles.
+ml-kem = { version = "0.3", default-features = false, features = ["hazmat"] }
+x-wing = { version = "0.1", default-features = false }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets"] }
+
+[[example]]
+name = "hybrid_key_exchange"
+required-features = ["hybrid"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

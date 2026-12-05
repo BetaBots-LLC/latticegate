@@ -1,0 +1,92 @@
+# Cross-implementation (differential) tests of latticegate-mlkem and
+# latticegate-mldsa against independently written implementations.
+#
+# A standalone package with its own empty [workspace] table and its own
+# Cargo.lock: the oracle libraries below must never enter the dependency graph
+# or the lockfile of the main workspace, and this package is never published.
+# Run everything (Rust oracles, Go and Node.js file exchange, matrix) with:
+#
+#   scripts/interop.sh
+#
+# or only the Rust oracles with:
+#
+#   CARGO_TARGET_DIR=target/interop cargo run --release \
+#       --manifest-path interop/Cargo.toml -- rust
+#
+# Every oracle is pinned to an exact version with `=`; the versions are
+# recorded in README.md and printed by `latticegate-interop versions`.
+[package]
+name = "latticegate-interop"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+license = "Apache-2.0 OR MIT"
+description = "Differential tests of latticegate-mlkem and latticegate-mldsa against independent ML-KEM and ML-DSA implementations. Not published."
+
+[workspace]
+
+[dependencies]
+# The implementations under test. `hazmat` exposes the derandomised internal
+# functions (FIPS 203 Section 3.3, FIPS 204 Section 6) that a byte-exact
+# comparison needs; this package is a test harness and is never a dependency
+# of anything else, so the feature cannot leak into an application build.
+latticegate-mlkem = { path = "../crates/mlkem", features = ["hazmat"] }
+latticegate-mldsa = { path = "../crates/mldsa", features = ["hazmat"] }
+
+# Oracles. Exact versions: a silent upgrade would change what was compared.
+ml-kem = { version = "=0.3.4", features = ["hazmat"] }
+ml-dsa = { version = "=0.1.2" }
+libcrux-ml-kem = { version = "=0.0.12" }
+libcrux-ml-dsa = { version = "=0.0.12", features = ["acvp"] }
+fips203 = { version = "=0.5.0" }
+fips204 = { version = "=0.5.0", features = ["acvp-internal"] }
+aws-lc-rs = { version = "=1.19.0" }
+# fips203/fips204 take their injected randomness through rand_core 0.6.
+rand_core_06 = { package = "rand_core", version = "=0.6.4" }
+# ml-dsa 0.1.2 takes injected randomness through rand_core 0.10.
+rand_core_010 = { package = "rand_core", version = "=0.10.1" }
+
+# Harness plumbing. SHAKE comes from RustCrypto `sha3`, not from
+# latticegate-keccak, so that the input stream and the accumulated digests do
+# not depend on the code under test.
+sha3 = "=0.10.9"
+# SHA-2 for the harness's own HashML-DSA pre-hash table (src/mldsa.rs).
+sha2 = "=0.10.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hex = "0.4"
+
+[profile.dev]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+[profile.test]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+# The `release` profile keeps the debug checks on: an unexpected overflow in
+# either implementation must fail a run instead of wrapping.
+[profile.release]
+opt-level = 3
+debug-assertions = true
+overflow-checks = true
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+trivial_numeric_casts = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+cast_possible_wrap = "warn"
+float_arithmetic = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"

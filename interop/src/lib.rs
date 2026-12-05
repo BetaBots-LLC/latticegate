@@ -1,0 +1,13 @@
+//! Cross-implementation (differential) tests of `latticegate-mlkem` and
+//! `latticegate-mldsa`.
+//!
+//! See `README.md` for what is compared with what, why the other
+//! implementations count as independent, and how to run everything.
+
+pub mod accumulated;
+pub mod exchange;
+pub mod mldsa;
+pub mod mlkem;
+pub mod report;
+pub mod stream;
+pub mod wycheproof;

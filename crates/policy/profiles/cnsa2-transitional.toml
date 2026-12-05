@@ -1,0 +1,146 @@
+schema = 1
+name = "cnsa2-transitional"
+title = "Interim posture for national-security-system migrations (NSA advisory PP-26-4956)"
+status = "provisional"
+revised = "2026-12-04"
+audience = "Teams migrating existing NSS deployments that cannot yet run CNSA 2.0 only, and need a defined interim configuration."
+description = """
+The interim posture NSA's December 2026 advisory describes: CNSA 2.0 \
+algorithms first, a hybrid key exchange only where one is needed, and the \
+CNSA 1.0 classical algorithms (P-384; RSA with at least a 3072-bit modulus) \
+tolerated during the transition. The advisory says "If needing a hybrid key \
+exchange, configure according to IETF RFC 10024 specifications" and names no \
+group. This profile picks SecP384r1MLKEM1024 because it is the only RFC \
+10024 group whose components (P-384 and ML-KEM-1024) are both CNSA-suite \
+algorithms; that choice is this project's inference. A secondary report (a \
+GitHub issue; the NIAP page itself could not be read) says NIAP TD1069 does \
+not treat SecP384r1MLKEM1024 as CNSA 2.0 compliant; this is unverified. \
+Never X25519- or P-256-based hybrids, which use curves the advisory lists as \
+not approved in CNSA 2.0 or CNSA 1.0.
+
+The dates are derived by this project; they are not NSA algorithm sunsets. \
+The CNSA 2.0 FAQ's milestones govern acquisitions and equipment, and this \
+profile maps them onto algorithms: classical algorithms warn from \
+2027-01-01, when new NSS acquisitions must be CNSA 2.0 compliant; classical \
+key establishment is rejected after 2030-12-31, the date by which the FAQ \
+expects equipment that cannot support CNSA 2.0 to be phased out and \
+encryption to be "broadly QR by default"; classical signatures are rejected \
+after 2031-12-31, when "CNSA 2.0 algorithms are mandated". NSA's earlier \
+per-product-category table gave web browsers, servers and cloud services \
+until 2033 for exclusive CNSA 2.0 use; it could not be confirmed in FAQ \
+v2.2, so it is not used, and this profile is stricter than it for those \
+products. TLS 1.2, which the advisory allows where TLS 1.3 is not \
+possible, can only negotiate the classical P-384 group, so it follows that \
+group's dates. People with NSS accreditation experience should review these \
+dates.
+
+What this profile is NOT: it is not itself "CNSA 2.0 compliant". The CNSA \
+2.0 FAQ v2.2 says only the hybrid NSA itself identifies is considered CNSA \
+2.0 compliant, and NSA's TLS profile draft accepts ML-KEM-1024 alone. It is \
+not NSA-approved or NIAP-certified, and NSA states its guidance "shall not be \
+used for advertising or product endorsement purposes". The CNSA 1.0 \
+finite-field Diffie-Hellman groups and RSA key transport are not in the \
+latticegate registry and are therefore rejected here; P-521, which the \
+advisory's wording appears to accept, is left out because CNSA 1.0 lists \
+P-384 only.
+"""
+
+[[basis]]
+id = "nsa-advisory-pp-26-4956"
+source = "NSA Cybersecurity Advisory, Immediate Actions to Push Toward Post-Quantum, PP-26-4956, December 2026 Ver 1.0"
+url = "https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF"
+note = "Action 2: 'If needing a hybrid key exchange, configure according to IETF RFC 10024 specifications' and 'Where TLS 1.3 is not possible, ensure use of TLS 1.2 and follow CNSA suite 1.0 guidelines'. Action 1 lists 'elliptic curves other than P-384 or P-521 for ECDH or ECDSA, EdDSA' as not approved in CNSA 2.0 or CNSA 1.0. Action 6: 'An interim solution may be to update to use CNSA 1.0 algorithms.' Appendix: CNSA 1.0 uses P-384 and RSA of at least 3072 bits. media.defense.gov blocks automated fetches; the text was confirmed by reading the PDF in a browser on 2026-12-04."
+
+[[basis]]
+id = "nsa-cnsa2-faq"
+source = "NSA, Commercial National Security Algorithm Suite 2.0 and Quantum Computing FAQ, U/OO/6072712-26, PP-26-3194, Ver. 2.2 (October 2026)"
+url = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0__FAQ_v2.2.PDF"
+note = "Program milestones, not algorithm sunsets: new NSS acquisitions must be CNSA 2.0 compliant from 2027-01-01; by 2030-12-31 equipment that cannot support CNSA 2.0 is phased out and encryption is to be 'broadly QR by default'; by 2031-12-31 'CNSA 2.0 algorithms are mandated'. 'Currently, compliant devices should be using either Curve P-384, RSA with at least a 3072-bit modulus, or an NSA-approved alternative.' Where NSA provided public guidance on hybrid use, 'only the hybrid solution identified by NSA would be considered \"CNSA 2.0 compliant.\"' 'NSS systems using PKI should not use novel mechanisms to support multiple algorithms within a single certificate.' HashML-DSA: 'Not at the present time'. Confirmed by reading the PDF in a browser on 2026-12-04 (automated fetches are blocked)."
+
+[[basis]]
+id = "nsa-cnsa2-tls-draft"
+source = "draft-becker-cnsa2-tls-profile-06, CNSA Suite 2.0 Profile for TLS 1.3 (NSA; Independent Submission, 2026-10-30)"
+url = "https://www.ietf.org/ietf-ftp/internet-drafts/draft-becker-cnsa2-tls-profile-06.html"
+note = "'ML-KEM-1024 MUST be the first (most preferred) item in named_group_list'; 'HashML-DSA is not permitted.' An Internet-Draft; it may change."
+
+[[basis]]
+id = "rfc10024"
+source = "RFC 10024, Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3 (August 2026)"
+url = "https://www.rfc-editor.org/rfc/rfc10024"
+note = "Defines SecP384r1MLKEM1024 (0x11ED): a P-384 ECDHE share combined with ML-KEM-1024, both CNSA-suite algorithms. TLS 1.3 only."
+
+[[basis]]
+id = "fips203"
+source = "NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard (August 2024)"
+url = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf"
+note = "Defines ML-KEM-1024 (security category 5)."
+
+[[basis]]
+id = "rfc9964"
+source = "RFC 9964, ML-DSA for JOSE and COSE (May 2026)"
+url = "https://www.rfc-editor.org/rfc/rfc9964"
+note = "Registers the JOSE alg value ML-DSA-87."
+
+[[basis]]
+id = "rfc7518"
+source = "RFC 7518, JSON Web Algorithms (JWA), §3.3–§3.5"
+url = "https://www.rfc-editor.org/rfc/rfc7518"
+note = "Defines ES384 (ECDSA P-384 with SHA-384), RS384 and PS384 (RSA with SHA-384)."
+
+[[basis]]
+id = "rfc8446"
+source = "RFC 8446, The Transport Layer Security (TLS) Protocol Version 1.3, §4.2.7"
+url = "https://www.rfc-editor.org/rfc/rfc8446"
+note = "Defines the secp384r1 named group."
+
+[[basis]]
+id = "nist-ir-8587"
+source = "NIST IR 8587, Protecting Tokens and Assertions from Forgery, Theft, and Misuse (final, September 2026), §7.7"
+url = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8587.pdf"
+note = "Cookies (~4 KB) are 'increasingly unsuitable' for PQC-signed JWTs; headers are commonly limited to ~8 KB; reference tokens or session-state designs may be needed."
+
+[[basis]]
+id = "rfc6265"
+source = "RFC 6265, HTTP State Management Mechanism, §6.1"
+url = "https://www.rfc-editor.org/rfc/rfc6265#section-6.1"
+note = "Browsers need only support 'At least 4096 bytes per cookie'. An ML-DSA-87 JWT is about 6.7 KB."
+
+[key_establishment]
+allowed = [
+  { algorithm = "MLKEM1024", basis = ["nsa-cnsa2-tls-draft", "nsa-cnsa2-faq"] },
+  { algorithm = "SecP384r1MLKEM1024", basis = ["nsa-advisory-pp-26-4956", "rfc10024"] },
+  { algorithm = "ML-KEM-1024", basis = ["nsa-cnsa2-faq", "fips203"] },
+]
+unlisted_basis = ["nsa-advisory-pp-26-4956"]
+
+[[key_establishment.transitional]]
+algorithms = ["secp384r1"]
+deprecated_after = "2026-12-31"
+disallowed_after = "2030-12-31"
+note = "CNSA 1.0 ECDH on P-384, for peers that cannot yet negotiate ML-KEM. Derived dates, not an NSA sunset: warns from 2027-01-01 (FAQ: new NSS acquisitions must be CNSA 2.0 compliant); rejected after 2030-12-31 (FAQ: equipment that cannot support CNSA 2.0 phased out, encryption 'broadly QR by default'). Key establishment ends a year before signatures because the FAQ sets the encryption milestone at 2030."
+basis = ["nsa-advisory-pp-26-4956", "nsa-cnsa2-faq", "rfc8446"]
+
+[signatures]
+allowed = [
+  { algorithm = "ML-DSA-87", basis = ["nsa-cnsa2-faq", "rfc9964"] },
+]
+default = { value = "ML-DSA-87", basis = ["nsa-cnsa2-faq"] }
+prehash = { value = false, basis = ["nsa-cnsa2-tls-draft", "nsa-cnsa2-faq"] }
+composite = { value = false, basis = ["nsa-cnsa2-faq"] }
+rsa_min_modulus_bits = { value = 3072, basis = ["nsa-cnsa2-faq", "nsa-advisory-pp-26-4956"] }
+unlisted_basis = ["nsa-advisory-pp-26-4956"]
+
+[[signatures.transitional]]
+algorithms = ["ES384", "RS384", "PS384"]
+use = "sign-and-verify"
+deprecated_after = "2026-12-31"
+disallowed_after = "2031-12-31"
+note = "CNSA 1.0 signatures (P-384; RSA of at least 3072 bits; SHA-384) during a parallel-PKI transition. Derived dates, not an NSA sunset: warns from 2027-01-01 (FAQ: new NSS acquisitions must be CNSA 2.0 compliant); rejected after 2031-12-31 (FAQ: 'CNSA 2.0 algorithms are mandated')."
+basis = ["nsa-cnsa2-faq", "nsa-advisory-pp-26-4956", "rfc7518"]
+
+[tokens]
+max_token_bytes = { value = 8000, basis = ["nist-ir-8587"] }
+cookie = { value = "opaque-only", basis = ["nist-ir-8587", "rfc6265"] }
+
+[tls]
+min_version = { value = "1.2", basis = ["nsa-advisory-pp-26-4956"] }

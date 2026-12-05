@@ -1,0 +1,46 @@
+[package]
+name = "latticegate-jose"
+description = "Post-quantum JSON Web Signatures and JSON Web Tokens: ML-DSA (RFC 9964) JWK, JWS and JWT, with a migration verifier that accepts classical tokens only under an explicit policy. Unaudited."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+categories = ["cryptography", "authentication"]
+keywords = ["jwt", "jose", "ml-dsa", "post-quantum", "rfc9964"]
+readme = "README.md"
+
+[features]
+default = []
+# Verification-only implementations of classical JWS algorithms (ES256,
+# Ed25519 / EdDSA, RS256, PS256) for migration. Off by default: every
+# algorithm it adds is quantum-vulnerable and is reported as such.
+# Needs Rust 1.87 (rsa 0.10), above the workspace rust-version of 1.85,
+# which applies to the default build only.
+classical = ["dep:p256", "dep:ed25519-dalek", "dep:curve25519-dalek", "dep:rsa"]
+
+[dependencies]
+latticegate-mldsa = { path = "../mldsa", version = "0.1.0" }
+latticegate-rng = { workspace = true, features = ["getrandom"] }
+zeroize = { workspace = true, features = ["alloc"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64ct = { version = "1.8", features = ["alloc"] }
+sha2 = { version = "0.11", default-features = false }
+
+# Behind `classical`. Verification only: no classical signing exists here.
+p256 = { version = "0.14", optional = true, default-features = false, features = ["ecdsa"] }
+ed25519-dalek = { version = "3", optional = true, default-features = false }
+# Not used directly: a version floor. curve25519-dalek before 5.1.0 has an
+# arithmetic bug in its AVX-512 backend (RUSTSEC-2026-0620).
+curve25519-dalek = { version = "5.1", optional = true, default-features = false }
+rsa = { version = "0.10", optional = true, default-features = false, features = ["pkcs1v15"] }
+
+[dev-dependencies]
+# The RFC 9964 examples were produced with deterministic signing; the
+# `hazmat` entry point reproduces them byte for byte (tests only).
+latticegate-mldsa = { path = "../mldsa", version = "0.1.0", features = ["hazmat"] }
+hex = { workspace = true }
+
+[lints]
+workspace = true

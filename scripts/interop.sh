@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# Runs every cross-implementation check of latticegate-mlkem and
+# latticegate-mldsa and prints one matrix:
+#
+#   implementation x operation x parameter set:
+#     "ok N"         agreed on N cases
+#     "ok N +D doc"  agreed on N, differed on D in a way latticegate documents
+#     "n/s"          the other implementation cannot express the operation
+#     "DISAGREED"    a failure; the reproducing input is printed below the matrix
+#
+# Steps (see interop/README.md):
+#   1. Rust oracles (RustCrypto, libcrux, fips203/fips204, aws-lc-rs) and the
+#      accumulated known-answer digests, in interop/ (a standalone package).
+#   2. Go standard library crypto/mlkem, both directions, via interop/go.
+#   3. Node.js node:crypto, both directions, via interop/node.
+#
+# Environment:
+#   LATTICEGATE_INTEROP_SCALE=N             multiply every case count by N (default 1)
+#   LATTICEGATE_INTEROP_ACCUMULATED_MILLION=1  also run the 1 000 000-iteration digests
+#   LATTICEGATE_INTEROP_SKIP="go node"      skip a toolchain that is not installed
+#   CARGO_TARGET_DIR                        default: target/interop
+#
+# Exit status: 0 if every comparison agreed, 1 on any disagreement, 2 if a
+# step could not run (a build or emit failure, a crash, a comparison step
+# that exited without writing its results file).
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target/interop}"
+RESULTS="$CARGO_TARGET_DIR/results"
+SCALE="${LATTICEGATE_INTEROP_SCALE:-1}"
+SKIP="${LATTICEGATE_INTEROP_SKIP:-}"
+BIN="$CARGO_TARGET_DIR/release/latticegate-interop"
+
+case "$SCALE" in
+  '' | *[!0-9]* | 0) echo "LATTICEGATE_INTEROP_SCALE must be a positive integer" >&2; exit 2 ;;
+esac
+
+mkdir -p "$RESULTS"
+rm -f "$RESULTS"/*.json "$RESULTS"/*.log
+
+status=0
+
+# A step that cannot disagree (build, emit): any non-zero status means it
+# could not run.
+must() {
+  local name="$1"
+  shift
+  echo "== $name" >&2
+  local rc=0
+  "$@" >"$RESULTS/$name.log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "   step could not run (status $rc); log: $RESULTS/$name.log" >&2
+    tail -20 "$RESULTS/$name.log" >&2
+    exit 2
+  fi
+}
+
+# A comparison step that writes the results file $2. Status 1 WITH that file
+# written is a disagreement (recorded; the run goes on). Any other failure,
+# including status 1 without a results file (an uncaught exception, a
+# crash), means the step could not run.
+compare() {
+  local name="$1" out="$2"
+  shift 2
+  echo "== $name" >&2
+  rm -f "$out"
+  local rc=0
+  "$@" >"$RESULTS/$name.log" 2>&1 || rc=$?
+  if [ "$rc" -eq 0 ] && [ -s "$out" ]; then
+    return 0
+  elif [ "$rc" -eq 1 ] && [ -s "$out" ]; then
+    echo "   disagreement (details in the matrix below)" >&2
+    status=1
+  else
+    echo "   step could not run (status $rc, results file ${out##*/} $( [ -s "$out" ] && echo written || echo missing )); log: $RESULTS/$name.log" >&2
+    tail -20 "$RESULTS/$name.log" >&2
+    exit 2
+  fi
+}
+
+skipped() {
+  case " $SKIP " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
+
+must build cargo build --release --locked --manifest-path "$ROOT/interop/Cargo.toml"
+compare rust "$RESULTS/rust.json" "$BIN" rust --out "$RESULTS/rust.json"
+must emit "$BIN" emit --out "$RESULTS/latticegate-cases.json"
+
+if skipped go; then
+  echo "== go: skipped (LATTICEGATE_INTEROP_SKIP)" >&2
+elif ! command -v go >/dev/null 2>&1; then
+  echo "go not found: install Go 1.26 or set LATTICEGATE_INTEROP_SKIP=go" >&2
+  exit 2
+else
+  must go-build sh -c "cd '$ROOT/interop/go' && go vet ./... && go build -o '$CARGO_TARGET_DIR/go-interop' ."
+  compare go-check "$RESULTS/go-check.json" "$CARGO_TARGET_DIR/go-interop" check "$RESULTS/latticegate-cases.json" "$RESULTS/go-check.json"
+  must go-emit "$CARGO_TARGET_DIR/go-interop" emit "$RESULTS/go-cases.json" "$((200 * SCALE))"
+  compare go-emitted "$RESULTS/go-emitted.json" "$BIN" check --input "$RESULTS/go-cases.json" --out "$RESULTS/go-emitted.json"
+fi
+
+if skipped node; then
+  echo "== node: skipped (LATTICEGATE_INTEROP_SKIP)" >&2
+elif ! command -v node >/dev/null 2>&1; then
+  echo "node not found: install Node.js 24 or later or set LATTICEGATE_INTEROP_SKIP=node" >&2
+  exit 2
+else
+  compare node-check "$RESULTS/node-check.json" node "$ROOT/interop/node/interop.mjs" check "$RESULTS/latticegate-cases.json" "$RESULTS/node-check.json"
+  must node-emit node "$ROOT/interop/node/interop.mjs" emit "$RESULTS/node-cases.json" "$((200 * SCALE))"
+  compare node-emitted "$RESULTS/node-emitted.json" "$BIN" check --input "$RESULTS/node-cases.json" --out "$RESULTS/node-emitted.json"
+fi
+
+echo >&2
+shopt -s nullglob
+rc=0
+"$BIN" matrix "$RESULTS"/rust.json "$RESULTS"/*-check.json "$RESULTS"/*-emitted.json || rc=$?
+if [ "$rc" -eq 1 ]; then
+  status=1
+elif [ "$rc" -ne 0 ]; then
+  exit 2
+fi
+echo "Case files and per-step results: $RESULTS" >&2
+exit "$status"

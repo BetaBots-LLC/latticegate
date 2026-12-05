@@ -1,0 +1,130 @@
+---
+title: Threat model
+status: living document
+date: 2026-12-04
+---
+
+# Threat model
+
+What the first-party primitives are designed to withstand, what they are not,
+and what a deployment has to provide for itself. The background for every
+entry is in
+[research/04-implementation-security.md](research/04-implementation-security.md)
+and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-channel-evaluation-and-masking-sota.md).
+
+> [!warning] Status
+> The primitives are unaudited. This document describes design intent and the
+> evidence gathered so far. It is not a statement that the goals are met.
+
+## What is protected
+
+- **Long-term secrets**: ML-KEM decapsulation keys and ML-DSA signing keys,
+  and the seeds they are derived from.
+- **Per-operation secrets**: the randomness of key generation, encapsulation
+  and signing; the shared secret; every intermediate value of decapsulation
+  and signing, including the candidates a signer rejects.
+- **The integrity of verification**: no malformed key, ciphertext or
+  signature may be accepted, and none may cause a panic.
+
+## Adversaries
+
+| Adversary | Capability | Position |
+| --- | --- | --- |
+| Quantum, later | Records traffic and public keys today; has a cryptographically relevant quantum computer in the future | **In scope**: this is what ML-KEM and ML-DSA are for |
+| Network | Sends chosen keys, ciphertexts and signatures; measures response times remotely | **In scope** |
+| Local, unprivileged | Shares the machine; measures timing precisely, including through shared caches | **In scope for secret-dependent branches, memory accesses and divisions**; see limits below |
+| Physical | Measures power or electromagnetic emanations, or injects faults (voltage, clock, laser, Rowhammer) | **Out of scope**, with two partial mitigations noted below |
+| Privileged | Reads process memory, swap or core dumps | **Out of scope**; zeroization reduces exposure but cannot prevent it |
+
+## Design goals for in-scope adversaries
+
+1. **No secret-dependent control flow, memory access or division** in key
+   generation, encapsulation, decapsulation and signing, on the supported
+   targets. Checked on compiled binaries
+   ([ADR 0003](decisions/0003-constant-time-strategy.md)).
+2. **Decapsulation never reveals whether a ciphertext was valid.** The
+   comparison covers every byte of the ciphertext, the substitute secret is
+   always computed, and the choice between the two is a constant-time select.
+3. **Signing reveals only what the scheme makes public.** The number of
+   attempts and the outcome of each rejection test are public by design; which
+   coefficient or which bound triggered a rejection is not revealed, and
+   rejected candidates are destroyed. The complete list of disclosed values is
+   the set of `DECLASSIFY:` comments in the source.
+4. **Every input is validated.** Encapsulation keys pass the modulus check
+   before they can be used; imported private keys are range- and
+   consistency-checked; signature and hint encodings are parsed strictly;
+   lengths are exact.
+5. **Randomness failures are errors**, never silent fallbacks, and every
+   random value comes from the operating system on each call (no generator
+   state in the process to be duplicated by `fork` or a virtual-machine
+   snapshot).
+6. **Signing is hedged**: fresh randomness is mixed into every signature, as
+   FIPS 204 recommends. Deterministic signing exists only for known-answer
+   tests.
+7. **Secrets are zeroized** when the values holding them are dropped, and
+   secret types cannot be cloned, compared with `==` or printed.
+
+## Limits
+
+> [!warning] What "constant-time" does not cover
+> - **Processors.** Software cannot make an instruction constant-time. Integer
+>   multiplication is assumed to take data-independent time, which is false on
+>   some older and embedded cores. On AArch64, the architecture only promises
+>   data-independent timing when the `DIT` bit is set; on recent Intel
+>   processors the equivalent mode is controlled by the operating system.
+>   Data-dependent prefetchers and frequency scaling have leaked secrets from
+>   code with no secret-dependent branches.
+> - **Compilers.** The checks cover the compiler versions, targets and
+>   optimisation levels in the test matrix, not all of them.
+> - **WebAssembly and JavaScript.** A just-in-time compiler recompiles the
+>   code, and linear memory is readable by the embedding page. The WebAssembly
+>   build makes **no timing guarantee**. Keep long-term private keys on a
+>   server or in a platform authenticator, and prefer the platform's own
+>   implementation where one exists.
+> - **Speculative execution** is not addressed.
+
+> [!warning] Physical attacks are out of scope
+> Power and electromagnetic analysis recover ML-KEM and ML-DSA keys from
+> unprotected implementations with few traces, including from the *rejected*
+> iterations of ML-DSA signing, and published attacks continue to defeat
+> masked implementations. No certification scheme currently certifies a
+> side-channel-resistance claim for a software library. This project does not
+> claim resistance to power, electromagnetic or fault attacks.
+>
+> Two properties help against some fault attacks without amounting to
+> resistance: hedged signing removes the class of attacks that need the same
+> message signed twice with the same randomness, and key generation checks
+> each new key pair by using it once. Devices that face a physical adversary
+> need hardware designed and evaluated for it.
+
+> [!warning] Memory hygiene is best effort
+> Zeroization clears the values the library owns. It cannot reach copies the
+> compiler made in registers or on the stack, memory already written to swap,
+> or core dumps.
+
+## What a deployment must provide
+
+- **A trustworthy random source.** The library calls the operating system; if
+  that source is weak, so are the keys.
+- **Key management.** Storage, access control, rotation and destruction of
+  seeds are the application's job.
+- **Protocol-level protections.** Replay, downgrade and key-binding attacks
+  are addressed by the protocols built on the primitives, and in this project
+  by the toolkit layer (explicit algorithm allow-lists, key identifiers bound
+  to algorithms), not by the primitives.
+- **Ephemeral ML-KEM keys where the protocol allows.** Several
+  implementation attacks on ML-KEM need many decapsulations under one key.
+  NIST's guidance for KEMs is to use an ephemeral key pair for one key
+  establishment and destroy it.
+- **Agility.** Assumptions change: in December 2026 U.S. agencies reported
+  that AI systems had produced results affecting "some cryptography currently
+  in use", and urged faster migration. Deployments should be able to change
+  algorithms by configuration; that is what the policy profiles are for.
+
+## Further reading
+
+- A. Shaller, L. Zamir, M. Nojoumian, "Roadmap of post-quantum cryptography
+  standardization: Side-channel attacks and countermeasures", *Information
+  and Computation*, vol. 295, part B, 2023.
+- The attack catalogue and reviewer checklist in
+  [research/04-implementation-security.md](research/04-implementation-security.md).

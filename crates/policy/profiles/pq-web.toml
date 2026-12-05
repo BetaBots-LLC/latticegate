@@ -1,0 +1,104 @@
+schema = 1
+name = "pq-web"
+title = "Post-quantum by default for ordinary web products"
+status = "provisional"
+revised = "2026-12-04"
+audience = "Web and API products with no regulator prescribing algorithms, starting new deployments or finishing a migration."
+description = """
+latticegate's opinionated profile for the common case: hybrid key exchange \
+(X25519MLKEM768 first, the most widely deployed hybrid), X-Wing or ML-KEM \
+for application-layer key establishment, ML-DSA-65 (default) or ML-DSA-44 \
+for tokens, TLS 1.3, and nothing classical. Signed tokens never go in \
+browser cookies: use an opaque session reference and keep the token \
+server-side. NIST IR 8547 §4.1.3 says approved symmetric primitives with \
+at least 128-bit classical security are believed to meet category 1; on that \
+basis this project treats HMAC-protected sessions with 256-bit keys as \
+quantum-safe. ML-DSA-65 tokens also exceed the 4096-byte cookie floor.
+
+What this profile is NOT: no regulator or standards body has endorsed it; it \
+is this project's judgement from the sources cited. Provisional because \
+X-Wing is still an Internet-Draft. A deployment with existing classical \
+clients should start with the `compat` profile and move here.
+"""
+
+[[basis]]
+id = "rfc10024"
+source = "RFC 10024, Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3 (August 2026)"
+url = "https://www.rfc-editor.org/rfc/rfc10024"
+note = "Defines X25519MLKEM768 (0x11EC, the only group marked IANA Recommended = Y), SecP256r1MLKEM768 and SecP384r1MLKEM1024. TLS 1.3 only."
+
+[[basis]]
+id = "draft-xwing"
+source = "draft-connolly-cfrg-xwing-kem-11, X-Wing: general-purpose hybrid post-quantum KEM (Independent Submission stream, 2026-09-23)"
+url = "https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/"
+note = "Hybrid of ML-KEM-768 and X25519 with a SHA3-256 combiner, for use outside TLS; HPKE KEM 0x647A is registered. Still an Internet-Draft."
+
+[[basis]]
+id = "fips203"
+source = "NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard (August 2024)"
+url = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf"
+note = "Defines ML-KEM-768 (category 3) and ML-KEM-1024 (category 5); NIST recommends ML-KEM-768 as the default parameter set."
+
+[[basis]]
+id = "fips204"
+source = "NIST FIPS 204, Module-Lattice-Based Digital Signature Standard (August 2024)"
+url = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf"
+note = "Defines ML-DSA-44 (category 2) and ML-DSA-65 (category 3). Choosing ML-DSA-65 as the default is this project's choice, not FIPS 204's."
+
+[[basis]]
+id = "rfc9964"
+source = "RFC 9964, ML-DSA for JOSE and COSE (May 2026)"
+url = "https://www.rfc-editor.org/rfc/rfc9964"
+note = "Registers the JOSE alg values ML-DSA-44 and ML-DSA-65; specifies no HashML-DSA algorithms."
+
+[[basis]]
+id = "draft-jose-composite"
+source = "draft-ietf-jose-pq-composite-sigs-07, PQ/T composite signatures for JOSE and COSE (JOSE WG document, 2026-11-23)"
+url = "https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/"
+note = "The JOSE composite ML-DSA identifiers are a working-group draft; IANA has not registered them."
+
+[[basis]]
+id = "nist-ir-8547"
+source = "NIST IR 8547, Transition to Post-Quantum Cryptography Standards (final, 2026-10-27)"
+url = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
+note = "All quantum-vulnerable signature and key-establishment schemes are deprecated after 2030; once a cryptographically relevant quantum computer exists, 'authentication using these algorithms will need to immediately transition'. §4.1.3: 'all NIST-approved symmetric primitives that provide at least 128 bits of classical security are believed to meet the requirements of at least Category 1 security'. The section lists hash functions, XOFs, block ciphers, KDFs, AEADs and DRBGs and does not name HMAC; treating HMAC sessions with 256-bit keys as quantum-safe is this project's inference from it."
+
+[[basis]]
+id = "nist-ir-8587"
+source = "NIST IR 8587, Protecting Tokens and Assertions from Forgery, Theft, and Misuse (final, September 2026), §7.7"
+url = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8587.pdf"
+note = "Cookies (~4 KB) are 'increasingly unsuitable for storing or conveying PQC-signed JWT access tokens'; headers are commonly limited to ~8 KB; organizations may need reference tokens, introspection or session-state designs."
+
+[[basis]]
+id = "rfc6265"
+source = "RFC 6265, HTTP State Management Mechanism, §6.1"
+url = "https://www.rfc-editor.org/rfc/rfc6265#section-6.1"
+note = "Browsers need only support 'At least 4096 bytes per cookie'. An ML-DSA-65 JWT is about 5 KB."
+
+[key_establishment]
+allowed = [
+  { algorithm = "X25519MLKEM768", basis = ["rfc10024"] },
+  { algorithm = "SecP256r1MLKEM768", basis = ["rfc10024"] },
+  { algorithm = "SecP384r1MLKEM1024", basis = ["rfc10024"] },
+  { algorithm = "X-Wing", basis = ["draft-xwing"] },
+  { algorithm = "ML-KEM-768", basis = ["fips203"] },
+  { algorithm = "ML-KEM-1024", basis = ["fips203"] },
+]
+unlisted_basis = ["nist-ir-8547"]
+
+[signatures]
+allowed = [
+  { algorithm = "ML-DSA-65", basis = ["fips204", "rfc9964"] },
+  { algorithm = "ML-DSA-44", basis = ["fips204", "rfc9964"] },
+]
+default = { value = "ML-DSA-65", basis = ["fips204"] }
+prehash = { value = false, basis = ["rfc9964"] }
+composite = { value = false, basis = ["draft-jose-composite"] }
+unlisted_basis = ["nist-ir-8547"]
+
+[tokens]
+max_token_bytes = { value = 8000, basis = ["nist-ir-8587"] }
+cookie = { value = "opaque-only", basis = ["nist-ir-8587", "rfc6265", "nist-ir-8547"] }
+
+[tls]
+min_version = { value = "1.3", basis = ["rfc10024"] }

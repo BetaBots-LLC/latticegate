@@ -1,0 +1,39 @@
+[package]
+name = "latticegate-mldsa"
+description = "ML-DSA (FIPS 204) signatures in safe, allocation-free, no_std Rust: ML-DSA-44/65/87, HashML-DSA and external mu. Unaudited."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+categories.workspace = true
+keywords = ["ml-dsa", "fips204", "dilithium", "signature", "post-quantum"]
+
+[features]
+default = ["getrandom"]
+# Re-exports `SystemRandom`, the operating-system random source.
+getrandom = ["latticegate-rng/getrandom"]
+# Test-only access to the derandomised internal functions of FIPS 204
+# (Section 6: "should not be made available to applications" other than for
+# testing). Never enable this in production builds.
+hazmat = []
+
+[dependencies]
+latticegate-ct = { workspace = true }
+latticegate-keccak = { workspace = true }
+latticegate-rng = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+# Integration tests need the `hazmat` entry points (ACVP and Wycheproof drive
+# the internal interfaces with fixed randomness); a self dev-dependency turns
+# the feature on for test builds without extra command-line flags.
+latticegate-mldsa = { path = ".", features = ["hazmat"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+hex = { workspace = true }
+# SHA-2 pre-hashes for the HashML-DSA ACVP cases (test-only).
+sha2 = { version = "0.10", default-features = false }
+
+[lints]
+workspace = true

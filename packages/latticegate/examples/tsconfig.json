@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "rootDirs": [],
+    "declaration": false
+  },
+  "include": ["quickstart.ts", "type-errors.ts"]
+}

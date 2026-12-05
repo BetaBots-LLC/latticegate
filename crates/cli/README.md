@@ -1,0 +1,385 @@
+# latticegate (command-line tool)
+
+Post-quantum keys, signatures and JSON Web Tokens from the command line, and
+the answer to the question every migration runs into first: **will these
+tokens still fit through my infrastructure?**
+
+- `keygen`, `sign`, `verify`: ML-DSA (FIPS 204) and ML-KEM (FIPS 203) keys and
+  detached signatures.
+- `jwt sign`, `jwt verify`, `jwt inspect`, `jwk`: ML-DSA JSON Web Tokens as
+  standardized in [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964).
+- `policy`: what a policy profile (CNSA 2.0, NIST, EU, web) allows, until
+  when, and why, with sources.
+- `doctor`: the worst-case size of your tokens against the documented limits
+  of browsers, nginx, Apache, Node.js, HAProxy, Envoy, AWS, Cloudflare and
+  HTTP/2, with an exit status that can gate CI.
+
+> [!warning] Status: experimental — unaudited
+> The cryptography underneath ([`latticegate-mldsa`](../mldsa),
+> [`latticegate-mlkem`](../mlkem)) implements FIPS 204 and FIPS 203 and is
+> tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors. It has not
+> been independently audited and is **not** a FIPS 140-3 validated module. Do
+> not rely on it to protect production secrets yet. `latticegate info` says
+> so every time; [docs/compliance.md](../../docs/compliance.md) says what would
+> change that.
+
+## Install
+
+Nothing is published yet. From a checkout of this repository:
+
+```sh
+cargo install --locked --path crates/cli        # installs `latticegate`
+latticegate --version
+```
+
+Rust 1.85 or later. The optional features are described [below](#features).
+
+## Five-minute tour
+
+Every output below is real, from one run of the commands as written.
+
+**1. Make a signing key.** ML-DSA-65 is the default; the private key is a
+32-byte seed in a file only you can read, and the public key goes next to it.
+
+```console
+$ latticegate keygen --out issuer.jwk
+Generated an ML-DSA-65 key pair (jwk format).
+  private key: issuer.jwk (owner-only, mode 0600)   keep it secret
+  public key:  issuer.pub.jwk
+  key ID:      cTb5ajcnTY2nngxffli3oRq_EUoe1KO3mJNXdySfOhw   (RFC 7638 thumbprint)
+Next: latticegate jwt sign --key issuer.jwk --claims claims.json
+```
+
+**2. Issue a token.** Claims are a JSON file. A token without `exp` gets
+`iat` and `exp` (five minutes), so nothing lives forever by accident.
+
+```console
+$ echo '{"iss":"https://id.example.com","sub":"user-123","aud":"orders-api"}' > claims.json
+$ latticegate jwt sign --key issuer.jwk --claims claims.json > token.jwt
+warning: this token is 4661 bytes, more than the 4096 bytes browsers must support per cookie (RFC 6265, Section 6.1); keep it out of cookies, and run `latticegate doctor` for the full check
+```
+
+**3. Verify it** the way an API would: the issuer's public key, the issuer's
+name, your audience. The allow-list of algorithms comes from the `pq-web`
+profile unless you choose another.
+
+```console
+$ latticegate jwt verify --key issuer.pub.jwk --issuer https://id.example.com --audience orders-api token.jwt
+Valid token.
+  algorithm:  ML-DSA-65 (post-quantum)
+  issuer:     https://id.example.com
+  key:        ML-DSA-65 key cTb5ajcnTY2nngxffli3oRq_EUoe1KO3mJNXdySfOhw
+  subject:    user-123
+  allow-list: ML-DSA-65, ML-DSA-44 (from profile pq-web)
+  issued:     2026-12-05T06:58:35Z (now)
+  expires:    2026-12-05T07:03:35Z (in 5m 0s)
+claims:
+{
+  "aud": "orders-api",
+  "exp": 1796454215,
+  "iat": 1796453915,
+  "iss": "https://id.example.com",
+  "sub": "user-123"
+}
+```
+
+A token for someone else is refused, with exit status 1 and a hint:
+
+```console
+$ latticegate jwt verify --key issuer.pub.jwk --issuer https://id.example.com --audience billing token.jwt
+error: token rejected: token is not intended for this audience (aud claim)
+hint: pass the audience this service answers to with --audience (`latticegate jwt inspect` shows the token's aud)
+```
+
+**4. Publish the public key** as a JWK Set for your `jwks_uri`:
+
+```console
+$ latticegate jwk public --set issuer.jwk > jwks.json
+$ head -c 100 jwks.json
+{"keys":[{"alg":"ML-DSA-65","kid":"cTb5ajcnTY2nngxffli3oRq_EUoe1KO3mJNXdySfOhw","kty":"AKP","pub":"I
+```
+
+**5. Check the size budget before production.** The warning in step 2 was
+the short version. `doctor` checks the worst case under a profile against
+every documented limit, with the source of each:
+
+```console
+$ latticegate doctor --transport cookie --claims claims.json
+Token size check: profile pq-web on 2026-12-05, sent as cookie
+claims: 102 bytes (claims.json (with iat and exp as `jwt sign` adds them))
+header: {"alg","kid","typ":"JWT"} with a 43-character kid
+
+Sizes, largest first:
+  ML-DSA-65    token   4661 bytes
+  ML-DSA-44    token   3476 bytes
+
+Limits:
+  EXCEEDED  Browser cookie storage (RFC 6265 minimum that browsers must support)   4709 > 4096 bytes
+            4709 bytes with ML-DSA-65 exceeds 4096 by 613 bytes: Browsers are only required to store cookies up to this size; a larger cookie may be dropped without any error.
+            source: RFC 6265, HTTP State Management Mechanism, §6.1 <https://www.rfc-editor.org/rfc/rfc6265#section-6.1>
+  ok        nginx (large_client_header_buffers 4 8k)                               4679 <= 8192 bytes
+  ...
+  note      HTTP/2 HPACK dynamic table (SETTINGS_HEADER_TABLE_SIZE default 4,096)  4707 > 4096 bytes
+            ...
+  ok        profile pq-web: maximum token size                                     4661 <= 8000 bytes
+  EXCEEDED  profile pq-web: what a cookie may carry
+            this profile allows only an opaque session reference in cookies; keep the signed token server-side
+            ...
+
+Result: DOES NOT FIT. 2 limit(s) exceeded. Keep large tokens out of cookies (use an opaque session reference), raise the server limits shown, or use a smaller parameter set.
+1 informational limit(s) exceeded (slower, not rejected).
+```
+
+(Lines marked `...` are shortened here.) The exit status is 1, so the same
+command fails a CI job. As a bearer token, the same token fits everywhere the
+table covers (`latticegate doctor --claims claims.json` exits 0).
+
+**6. Ask the policy.** Is ML-DSA-44 acceptable for us, and on what authority?
+
+```console
+$ latticegate policy check ML-DSA-44
+ML-DSA-44 (post-quantum) under profile pq-web on 2026-12-05:
+  verify:            ALLOWED
+  sign:              ALLOWED
+sources:
+  [fips204] NIST FIPS 204, Module-Lattice-Based Digital Signature Standard (August 2024)
+      https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf
+  [rfc9964] RFC 9964, ML-DSA for JOSE and COSE (May 2026)
+      https://www.rfc-editor.org/rfc/rfc9964
+```
+
+That is the whole workflow. Nothing above needed a choice of algorithm,
+randomness, key format or allow-list, and none of the defaults is the
+insecure one.
+
+## Other tasks
+
+Sign and verify files (detached, hedged ML-DSA; the file is streamed, so any
+size works):
+
+```console
+$ printf 'v1.0 release notes\n' > notes.txt
+$ latticegate sign --key issuer.jwk --out notes.sig notes.txt
+Signed notes.txt (19 bytes) with ML-DSA-65: 3309 bytes of signature written to notes.sig.
+$ latticegate verify --key issuer.pub.jwk --signature notes.sig notes.txt
+Valid ML-DSA-65 signature over notes.txt (19 bytes).
+```
+
+Test an ML-KEM integration (shared secrets go to owner-only files, never to
+the terminal unless you insist with `--force-terminal`):
+
+```console
+$ latticegate keygen --alg ML-KEM-768 --out receiver.pem
+Generated an ML-KEM-768 key pair (pem format).
+  private key: receiver.pem (owner-only, mode 0600)   keep it secret
+  public key:  receiver.pub.pem
+Next: latticegate kem encapsulate --key receiver.pub.pem --ciphertext-out ct.bin --secret-out secret.bin
+$ latticegate kem encapsulate --key receiver.pub.pem --ciphertext-out ct.bin --secret-out sender.secret
+Encapsulated with ML-KEM-768: 1088-byte ciphertext to ct.bin, 32-byte shared secret to sender.secret.
+$ latticegate kem decapsulate --key receiver.pem --ciphertext ct.bin --secret-out receiver.secret
+Decapsulated with ML-KEM-768: 32-byte shared secret written to receiver.secret.
+Decapsulation never reports a modified ciphertext (implicit rejection): compare the secrets, or use them, to find out.
+$ cmp sender.secret receiver.secret && echo "same secret"
+same secret
+```
+
+More:
+
+| You want | Run |
+| --- | --- |
+| Version, backend, maturity, algorithms, features | `latticegate info` |
+| A key a profile asks for (ML-DSA-87 for CNSA 2.0) | `latticegate keygen --profile cnsa2-strict --out cnsa.jwk` |
+| PEM key files (PKCS#8 seed form, SubjectPublicKeyInfo) | `latticegate keygen --format pem --out signer.pem` |
+| A token's header and claims, **without verifying** | `latticegate jwt inspect token.jwt` |
+| An OAuth access token (RFC 9068) | `latticegate jwt sign --key issuer.jwk --claims claims.json --type at+jwt` |
+| The `kid` of a key | `latticegate jwk thumbprint issuer.pub.jwk` |
+| The public JWK of any key file | `latticegate jwk public signer.pem` |
+| The built-in profiles | `latticegate policy list` |
+| One profile, with every source | `latticegate policy show nist-default` |
+| What is allowed in 2031 | `latticegate policy check ES256 --profile nist-default --date 2031-01-01` |
+| A size check for one algorithm, DPoP-bound | `latticegate doctor --alg ML-DSA-65 --transport dpop` |
+
+`latticegate <command> --help` is the full reference for each command, with
+examples and exit statuses.
+
+### In CI
+
+```yaml
+- name: Post-quantum tokens fit our proxies
+  run: latticegate doctor --profile pq-web --claims config/typical-claims.json --other-headers-bytes 1500
+- name: No deprecated algorithm in our verifier configuration
+  run: latticegate policy check RS256 --profile compat --fail-on-deprecated
+```
+
+## Safe defaults, and where the flexibility is
+
+| Default | One level down |
+| --- | --- |
+| ML-DSA-65 for new keys, ML-KEM-768 for KEM keys | `--alg`, or `--profile` to take the profile's default |
+| Private keys are seeds ([ADR 0004](../../docs/decisions/0004-seed-only-private-keys.md)), in files created 0600, never overwritten | `--force` to replace a file; `--out -` to a pipe |
+| Private keys and shared secrets never printed to a terminal | `--force-terminal` |
+| `jwt sign` prints the issued token on standard output (it is not refused on a terminal; a token is a credential, so redirect it to a file or pipe it) | `--out FILE` writes it owner-only (0600) |
+| Several output files are written all or none: a refused or failed command removes the files it wrote | — |
+| Hedged signing with fresh randomness from the operating system | none: there is no deterministic mode |
+| `jwt verify` allow-list from the `pq-web` profile, with its 8000-byte token limit | `--profile NAME`, or `--alg` (repeatable) |
+| Audience always checked | `--any-audience`, stated in a warning |
+| Classical algorithms refused | `--accept-classical` with a `classical` build, reported as quantum-vulnerable on every token |
+| Tokens get `exp` five minutes after `iat` when the claims have none | `--expires-in SECONDS` |
+| Tokens and keys read from files or standard input, never from arguments (which end up in shell history) | — |
+
+## Key files
+
+| Format | Private key | Public key | Algorithms |
+| --- | --- | --- | --- |
+| `jwk` (default for ML-DSA) | `AKP` JWK with `priv` = the 32-byte seed (RFC 9964, Section 4) | `AKP` JWK; a JWK Set with `jwk public --set` | ML-DSA |
+| `pem` (default for ML-KEM) | PKCS#8 `PRIVATE KEY`, seed form (RFC 9881, RFC 9935) | `PUBLIC KEY` (SubjectPublicKeyInfo) | all |
+| `hex` | the seed | the encoded public key | all; **does not record the algorithm**, so loading it needs `--alg` |
+
+Every command reads all three, detecting the format from the contents, and
+also reads PKCS#8 and SubjectPublicKeyInfo in binary DER. PKCS#8 keys in the
+expanded and "both" forms are read too (and validated; a "both" key whose
+halves disagree is rejected), but keys are always written as seeds. Encrypted
+PKCS#8 is not read. Commands that verify refuse private keys: a verifier never
+needs one.
+
+## Exit status
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success: the key was written, the signature or token is valid, the algorithm is allowed, the token fits. |
+| 1 | A negative answer: the signature or token is invalid, the policy denies the algorithm, or the token exceeds a limit. |
+| 2 | The command line is wrong (including an inconsistent configuration, such as a key outside the allow-list). |
+| 3 | An input could not be read or is malformed: a missing file, a corrupt key, invalid JSON, a key of the wrong algorithm. |
+| 4 | Refused for safety: secret output to a terminal, or overwriting an existing file, without `--force-terminal` or `--force`. |
+| 5 | The operating system failed: the random source, or writing an output file. |
+
+`policy check` exits 0 for "deprecated" (still accepted) unless you pass
+`--fail-on-deprecated`. `doctor` exits 1 only for limits marked `error`;
+limits marked `info` (the HTTP/2 table) are reported but do not fail.
+
+## JSON output
+
+With `--json`, standard output carries exactly one JSON object, whatever
+happens; warnings still go to standard error as text. Schema version 1:
+
+- Every object has `schema` (1), `command` (for example `"jwt verify"`, or
+  when the command line could not be parsed, the subcommands named before
+  the error, such as `"jwt"`, or `null` if none was), `ok` (true exactly when
+  the exit status is 0) and `exit_code`.
+- A completed command adds `warnings` (an array of strings) and the members
+  below. Negative answers of `policy check` and `doctor` are completed
+  commands, with `ok: false`.
+- An error adds `error`: `code` (a stable identifier such as
+  `file-not-found`, `invalid-signature`, `token-rejected`, `usage`),
+  `message`, `hint` (or `null`). A rejected signature or token also has
+  `valid: false`, and a rejected token has `kind`: `malformed`, `key`,
+  `policy`, `signature`, `configuration` or `random`.
+
+| Command | Members |
+| --- | --- |
+| `info` | `version`, `backend` (`name`, `maturity`, `audited`, `fips_140_3_validated`, `core_version`, `core_features`, `components`), `features`, `algorithms`, `profiles`, `statement` |
+| `keygen` | `algorithm`, `kind`, `format`, `private_key` (path), `public_key` (path), `public_key_text`, `kid`, `profile` |
+| `sign` | `algorithm`, `message`, `message_bytes`, `context_bytes`, `signature_bytes`, `signature_base64`, `signature_file`, `hedged` |
+| `verify` | `valid`, `algorithm`, `message`, `message_bytes`, `context_bytes` |
+| `kem encapsulate` | `algorithm`, `ciphertext_bytes`, `ciphertext_file`, `ciphertext_base64`, `shared_secret_bytes`, `shared_secret_file` |
+| `kem decapsulate` | `algorithm`, `ciphertext_bytes`, `shared_secret_bytes`, `shared_secret_file` |
+| `jwt sign` | `token`, `algorithm`, `kid`, `token_bytes`, `header`, `claims`, `added_claims`, `token_file` |
+| `jwt verify` | `valid`, `algorithm`, `post_quantum`, `issuer`, `kid`, `allow_list`, `allow_list_source`, `header`, `claims`, `times` |
+| `jwt inspect` | `verified` (always `false`), `warning`, `algorithm`, `post_quantum`, `token_bytes`, `signature_bytes`, `header`, `claims`, `times` |
+| `jwk thumbprint` | `algorithm`, `thumbprint`, `thumbprint_uri` (RFC 9278), `kid` |
+| `jwk public` | `algorithm`, `kid`, `jwk`, `jwk_set` (one of them `null`), `file` |
+| `policy list` | `profiles` (`name`, `title`, `status`, `revised`, `audience`, `default_signature`), `note` |
+| `policy show` | `name`, `title`, `status`, `revised`, `audience`, `description`, `key_establishment`, `signatures`, `tokens`, `tls`, `basis`, `note` |
+| `policy check` | `profile`, `algorithm`, `quantum`, `date`, `decisions` (`role`, `decision`, `reason`, `until`, `basis`), `permitted`, `allowed_by` |
+| `doctor` | `profile`, `algorithm`, `date`, `transport`, `claims_bytes`, `claims_source`, `header_extra_bytes`, `sizes`, `worst_case`, `checks` (`id`, `component`, `severity`, `limit_bytes`, `measured_bytes`, `excess_bytes`, `algorithm`, `exceeded`, `explanation`, `source`, `url`), `exceeded_errors`, `exceeded_info`, `fits` |
+
+`tests/json_schema.rs` fails if a command's members differ from this table.
+The members do not change within schema 1; a release that adds, removes or
+renames one also increments `schema`.
+
+```console
+$ latticegate verify --json --key issuer.pub.jwk --signature notes.sig notes.txt
+{"algorithm":"ML-DSA-65","command":"verify","context_bytes":0,"exit_code":0,"message":"notes.txt","message_bytes":19,"ok":true,"schema":1,"valid":true,"warnings":[]}
+```
+
+## Features
+
+| Feature | Default | Adds |
+| --- | --- | --- |
+| `hybrid` | off | X-Wing for `keygen` and `kem` (and the X25519MLKEM768 TLS group in `info`). X-Wing follows **draft-connolly-cfrg-xwing-kem-11**, an Internet-Draft: it is draft-pinned, and the wire format may change with a later revision. |
+| `classical` | off | Verification-only ES256, Ed25519, EdDSA, RS256 and PS256 for `jwt verify --accept-classical`, so a verifier can accept existing tokens during a migration. Every one is quantum-vulnerable and is reported as such on every token. Needs Rust 1.87 (see [latticegate-jose](../jose)). |
+
+```sh
+cargo install --locked --path crates/cli --features classical
+```
+
+## Security notes
+
+- **What runs.** Every cryptographic operation is done by the
+  [`latticegate`](../latticegate) core (signatures, KEM, PKCS#8) and
+  [`latticegate-jose`](../jose) (tokens), on the first-party primitives. This
+  crate adds no cryptography of its own. `latticegate info` lists every
+  component.
+- **Private keys.** Read into buffers that are wiped when dropped and sized
+  up front so they are not reallocated; written through a temporary file
+  created with mode 0600 in the destination's directory and moved into place
+  (atomically with `--force`; with a hard link otherwise, so a file that
+  appears meanwhile is not replaced). A private key file other users can read
+  triggers a warning with the `chmod` to run. Wiping is best effort: copies
+  in the page cache, swap, the terminal, `serde_json`'s parser or registers
+  are out of reach (see the [threat model](../../docs/threat-model.md)).
+- **Hex** for seeds and shared secrets is encoded and decoded without
+  branches or table lookups on digit values; Base64 uses the constant-time
+  `base64ct`. Nothing is described as constant-time beyond that.
+- **Errors** name files, algorithms and rules, never key material. Tests
+  check that no private key or shared secret, in any encoding, appears on
+  standard output or standard error, on success or on error.
+- **`jwt inspect` verifies nothing** and says so on standard error and with
+  `"verified": false`.
+- **`--now`** (verify as of a past time) is for reproducing decisions;
+  every use is stated in a warning.
+- **Not protected:** a compromised machine, the terminal's scrollback when you
+  pass `--force-terminal`, shell history if you put secrets in arguments
+  yourself, and everything else the [threat model](../../docs/threat-model.md)
+  lists. Windows: output files are created with the directory's default
+  permissions; the owner-only mode is Unix-only.
+
+## Not implemented
+
+- Encrypted PKCS#8 keys; reading expanded ML-DSA private keys from JWK (RFC
+  9964 allows only the seed); JWK for ML-KEM keys (no standard defines it).
+- Fetching JWK Sets over HTTP: download them, then pass the file.
+- JWS other than compact JWTs (`jwt verify` needs a claims set), JWE,
+  COSE, HashML-DSA and composite signatures.
+- DPoP proof creation or validation (`doctor` estimates DPoP proof sizes).
+- Custom profile files: only the six built-in profiles can be named
+  (`latticegate-policy` can load custom profiles; this tool does not yet).
+- A validated (FIPS 140-3) backend: there is none yet
+  ([ADR 0002](../../docs/decisions/0002-first-party-primitives-with-a-backend-seam.md)).
+
+## Testing
+
+```sh
+CARGO_TARGET_DIR=target/cli cargo test -p latticegate-cli --all-features
+CARGO_TARGET_DIR=target/cli cargo test -p latticegate-cli            # without classical/hybrid
+```
+
+The integration tests run the built binary end to end.
+
+| Suite | What it checks |
+| --- | --- |
+| `tests/signatures.rs` | keygen → sign → verify for every ML-DSA parameter set in every key format; rejection of other messages, flipped bits, wrong-length signatures, private keys given to `verify`, ML-KEM keys given to `sign`; signatures interoperate with the `latticegate` library in both directions (the CLI streams through external μ, the library signs the whole message); ML-KEM encapsulate → decapsulate in PEM and hex, implicit rejection; private keys, shared secrets and tokens created 0600; no overwrite without `--force`, which restores 0600; refusal to print a private key or a shared secret to a terminal |
+| `tests/jwt.rs` | jwt sign → verify → tamper → reject; wrong audience, issuer, type; expiry, `nbf`/`iat` and leeway boundaries with `--now`; allow-lists from profiles and from `--alg`; `none`/HMAC refused; the profile's 8000-byte limit; JWK, JWK Set and PEM keys; tokens interoperate with `latticegate-jose`; `jwt inspect` never claims to verify; with `classical`, the RFC 7515 Appendix A.3 ES256 token accepted only with `--accept-classical` |
+| `tests/output_safety.rs` | `--out -` puts only the data on standard output and is refused with `--json`; two spellings of one file (`./x`, `d/../x`, a symbolic link to the directory, another case on a case-insensitive file system) are refused even with `--force`, and the private key survives; a refused or failed `keygen` or `kem encapsulate` leaves no file behind |
+| `tests/messages.rs` | `--json` usage errors name the missing argument and the subcommand; a key outside a profile's allow-list is reported as such (exit 2); JWKs are classified by member names (a `kid` of `"priv"`, an escaped `"\u0070riv"`); a JWK Set with no usable key says why; a verified `sub` with control characters is shown without them; `doctor --alg` refuses overflowing sizes like the profile path; signing an empty standard input warns |
+| `tests/policy_doctor.rs` | `policy check` on both sides of every date boundary of `nist-default` and `cnsa2-transitional`; `doctor` fails an ML-DSA-65 cookie and a DPoP proof behind nginx; its predicted token size equals the length of real tokens from `jwt sign` for all three parameter sets; its single-algorithm path agrees with `latticegate_policy::size::check_token` |
+| `tests/vectors.rs` | RFC 9964 Appendix A.1 (keys, thumbprints and signatures for all three parameter sets) and RFC 9881 Appendix C.1, C.2 and C.4 (seed, expanded and both private-key forms, public keys, inconsistent keys rejected), from the copies vendored by `latticegate-jose` and `latticegate` |
+| `tests/json_schema.rs` | every command's `--json` object has exactly the members documented above; error objects; exit codes match `exit_code` |
+| `tests/secrets.rs` | no private key or shared secret, in hex, Base64 or base64url, appears in any output of any command, including the error paths for corrupt keys |
+| `tests/help.rs` | every command's `--help` has a description, examples and exit statuses; this README shows every command |
+| `tests/robustness.rs` | random and mutated key files (all formats), signatures, ciphertexts, tokens and claims, and random command lines, through the binary: no panic, only documented exit statuses |
+| `src/fuzz.rs` | 5000 random and mutated inputs in process into every parser (key files for every algorithm, tokens, claims, hex, Base64, signature and ciphertext decoding) |
+
+## License
+
+Apache-2.0 OR MIT.

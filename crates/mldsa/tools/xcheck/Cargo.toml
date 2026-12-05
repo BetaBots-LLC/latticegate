@@ -1,0 +1,29 @@
+# Differential test of latticegate-mldsa against two independent ML-DSA
+# implementations (fips204 and libcrux-ml-dsa). Not a workspace member and
+# never published, so that neither oracle enters the library's dependency
+# graph or the workspace lockfile. Run from this directory:
+#   cargo test --release -- --nocapture
+# (MLDSA_XCHECK_ITERATIONS overrides the 3000 cases per parameter set).
+[package]
+name = "latticegate-mldsa-xcheck"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+latticegate-mldsa = { path = "../..", features = ["hazmat"] }
+fips204 = { version = "=0.5.0", features = ["acvp-internal"] }
+libcrux-ml-dsa = { version = "=0.0.12", features = ["acvp"] }
+rand_core = "0.6.4"
+hex = "0.4"
+libcrux-sha3 = "=0.0.12"
+
+[profile.test]
+opt-level = 3
+debug-assertions = true
+overflow-checks = true

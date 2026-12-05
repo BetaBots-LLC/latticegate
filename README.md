@@ -1,0 +1,141 @@
+# latticegate
+
+Post-quantum authentication you can adopt in an afternoon: ML-DSA signed
+tokens (FIPS 204, [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964)),
+ML-KEM key establishment (FIPS 203), and migration policy as data — from
+Rust, the command line, and JavaScript in the browser, Node.js, Deno, Bun
+and Cloudflare Workers.
+
+> [!warning] Experimental and unaudited
+> latticegate's ML-KEM and ML-DSA are its own Rust implementations. They are
+> tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors and against
+> independent implementations, and their compiled code is checked for
+> secret-dependent timing, but they have **not** been independently audited,
+> are **not** FIPS 140-3 validated, and no code here is approved by NSA or
+> NIST. Do not rely on it to protect production secrets yet. What would change
+> that, step by step: [docs/compliance.md](docs/compliance.md).
+
+## Why
+
+Large quantum computers would forge today's RS256 and ES256 tokens. NIST
+deprecates those algorithms after 2030 and disallows them after 2035
+([NIST IR 8547](https://doi.org/10.6028/NIST.IR.8547)); NSA's CNSA 2.0 moves
+national-security systems sooner. Almost no identity provider or JWT library
+issues post-quantum tokens yet. latticegate is the missing piece: safe
+defaults, one obvious way to do each task, and errors that say what to
+change.
+
+## Five minutes
+
+**JavaScript / TypeScript** ([full guide](packages/latticegate/README.md)):
+
+```ts
+import { jwk, jwt } from "latticegate";
+
+const privateKey = await jwk.generate();              // ML-DSA-65, seed private key
+const publicKey = await jwk.toPublic(privateKey);
+
+const token = await jwt.sign(
+  { iss: "https://id.example.com", sub: "user-123", aud: "orders-api" },
+  privateKey,                                         // expires in 5 minutes
+);
+
+const { claims } = await jwt.verify(token, publicKey, {
+  algorithms: ["ML-DSA-65"],                          // required: no default to forget
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+});
+```
+
+**Rust** ([full guide](crates/jose/README.md)):
+
+```rust
+use latticegate_jose::{Algorithm, Claims, Issuer, SigningKey, Verifier, profile};
+
+let key = SigningKey::generate(Algorithm::MlDsa65)?;
+let token = key.sign_jwt(&Claims::new("https://id.example.com", "user-123", "orders-api"))?;
+
+let verifier = Verifier::builder()
+    .allow(profile::PQ_WEB)
+    .issuer(Issuer::new("https://id.example.com").key(key.verifying_key()))
+    .audience("orders-api")
+    .build()?;
+let verified = verifier.verify(&token)?;
+```
+
+**Command line** ([full guide](crates/cli/README.md)):
+
+```sh
+latticegate keygen --out issuer.jwk
+latticegate jwt sign --key issuer.jwk --claims claims.json > token.jwt
+latticegate jwt verify --key issuer.pub.jwk --issuer https://id.example.com --audience orders-api token.jwt
+latticegate doctor     # will these tokens fit through my cookies, proxies and load balancers?
+```
+
+**A whole login flow:** [examples/tanstack-start-auth](examples/tanstack-start-auth)
+signs ML-DSA tokens on the server, keeps a small session cookie in the
+browser, verifies at a separate service, and switches policy profile with one
+environment variable.
+
+> [!tip] Post-quantum tokens are big
+> An ML-DSA-65 JWT is about 4.7 KB — more than the 4,096 bytes a browser must
+> keep per cookie. Keep tokens on the server behind an opaque session cookie,
+> or send them in `Authorization` headers. `latticegate doctor` and
+> `policy.tokenBudget` check this for you.
+
+## What's in the box
+
+| Package | What it does |
+| --- | --- |
+| [`latticegate-mlkem`](crates/mlkem) | ML-KEM-512/768/1024 (FIPS 203), safe `no_std` Rust |
+| [`latticegate-mldsa`](crates/mldsa) | ML-DSA-44/65/87 (FIPS 204), pure, HashML-DSA and external μ |
+| [`latticegate`](crates/latticegate) | Algorithm chosen at run time, PKIX keys (RFC 9881, RFC 9935), hybrids X25519MLKEM768 (RFC 10024) and X-Wing behind a feature |
+| [`latticegate-jose`](crates/jose) | RFC 9964 JWS, JWT and JWK; a verifier that accepts classical and post-quantum tokens side by side during migration |
+| [`latticegate-policy`](crates/policy) | Profiles as versioned data — `cnsa2-strict`, `cnsa2-transitional`, `nist-default`, `eu-hybrid`, `pq-web`, `compat` — with dates and sources ([docs/profiles.md](docs/profiles.md)) |
+| [`latticegate` CLI](crates/cli) | Keys, signatures, tokens, profiles, and `doctor` for token sizes |
+| [`latticegate` on npm](packages/latticegate) | The same API in TypeScript, built to WebAssembly |
+| [`latticegate-keccak`](crates/keccak), [`-ct`](crates/ct), [`-rng`](crates/rng) | SHA-3/SHAKE, constant-time helpers, randomness |
+
+Nothing is published to crates.io or npm yet; build from this repository.
+
+## How it is checked
+
+- **Vectors:** NIST ACVP, C2SP Wycheproof and CCTV, pinned in [vectors/](vectors/README.md);
+  one-million-case accumulated digests agree with Go and OpenSSL.
+- **Other implementations:** [interop/](interop/README.md) compares bytes and
+  verdicts with AWS-LC, RustCrypto, libcrux, `fips204`, Go and Node.js, and
+  a mutation script shows the harness catches eight planted bugs; the token
+  layer is tested against Node.js and panva/jose.
+- **Timing:** secrets never choose a branch, an index or a division; this is
+  checked on compiled binaries with Valgrind taint tracking and a division
+  scan ([ADR 0003](docs/decisions/0003-constant-time-strategy.md)). These are
+  targeted checks, not a guarantee.
+- **No `unsafe`** in any primitive.
+
+How it fits together: [docs/architecture.md](docs/architecture.md). What it
+defends against and what it doesn't: [docs/threat-model.md](docs/threat-model.md).
+
+## Roadmap
+
+1. **0.1 Foundation** (now): the primitives, tokens, CLI, npm package.
+2. **Make existing identity providers post-quantum:** verify Clerk, Auth0 or
+   Okta tokens at the edge and exchange them for ML-DSA tokens between your
+   services (RFC 8693); plugins for Better Auth, Keycloak and Ory.
+3. **The gateway:** a reverse proxy, in the spirit of nginx and Caddy, whose
+   default configuration is post-quantum.
+4. **Later:** a self-hostable post-quantum OpenID Connect provider — after an
+   independent audit.
+
+Details and the assurance track: [docs/roadmap.md](docs/roadmap.md).
+
+## Contributing and security
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as
+described in [SECURITY.md](SECURITY.md). Much of this code was drafted with AI
+assistance and is awaiting line-by-line human review:
+[docs/ai-assistance.md](docs/ai-assistance.md).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option.

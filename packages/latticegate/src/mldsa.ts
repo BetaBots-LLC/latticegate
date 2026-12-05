@@ -1,0 +1,161 @@
+/**
+ * ML-DSA digital signatures (FIPS 204): key generation, signing with an
+ * optional context string, verification.
+ *
+ * The private key is the 32-byte seed (ξ), the format of RFC 9964 JWKs and
+ * of WebCrypto's `raw-seed`. Signing is hedged: every signature mixes in
+ * fresh randomness from `crypto.getRandomValues`.
+ *
+ * For tokens, use {@link jwt} and {@link jwk} instead: they choose the
+ * encodings and checks for you.
+ *
+ * @module
+ */
+
+import { LatticegateError } from "./errors.js";
+import { type BytesLike, bytes, bytesLike, knownOptions, run, text } from "./util.js";
+import { mldsaGenerate, mldsaPublicKey, mldsaSign, mldsaVerify } from "./wasm/latticegate.js";
+
+/** The ML-DSA parameter sets, by their FIPS 204 / RFC 9964 names. */
+export type MlDsaAlgorithm = "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
+
+/** Every ML-DSA parameter set this package supports. */
+export const algorithms: readonly MlDsaAlgorithm[] = Object.freeze(["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
+
+/**
+ * The parameter set {@link generateKeyPair} uses when you do not name one:
+ * ML-DSA-65 (NIST security category 3), the default of the `pq-web` and
+ * `nist-default` profiles. Use ML-DSA-87 for CNSA 2.0.
+ */
+export const defaultAlgorithm: MlDsaAlgorithm = "ML-DSA-65";
+
+/** Sizes in bytes (FIPS 204, Table 2). */
+export const sizes: Readonly<
+  Record<MlDsaAlgorithm, { readonly publicKey: number; readonly privateKey: number; readonly signature: number }>
+> = Object.freeze({
+  "ML-DSA-44": Object.freeze({ publicKey: 1312, privateKey: 32, signature: 2420 }),
+  "ML-DSA-65": Object.freeze({ publicKey: 1952, privateKey: 32, signature: 3309 }),
+  "ML-DSA-87": Object.freeze({ publicKey: 2592, privateKey: 32, signature: 4627 }),
+});
+
+/** An ML-DSA key pair. `privateKey` is the 32-byte seed: keep it secret. */
+export interface MlDsaKeyPair {
+  readonly algorithm: MlDsaAlgorithm;
+  /** The encoded public key (FIPS 204 `pk`). */
+  readonly publicKey: Uint8Array;
+  /** The 32-byte seed ξ. Everything else is derived from it. */
+  readonly privateKey: Uint8Array;
+}
+
+/** Options for {@link sign} and {@link verify}. */
+export interface SignatureOptions {
+  /**
+   * FIPS 204 context string, at most 255 bytes (a string is UTF-8
+   * encoded). A signature made with one context verifies under no other,
+   * which separates the uses of one key. Default: empty, as JOSE, X.509
+   * and TLS use.
+   */
+  readonly context?: BytesLike;
+}
+
+const EMPTY = new Uint8Array(0);
+
+function contextOf(options: SignatureOptions | undefined): Uint8Array {
+  // A misspelt `context` must not silently mean "no context": that would
+  // undo the separation the context is for.
+  knownOptions(options, ["context"], "options", "ERR_INVALID_ARGUMENT", {
+    ctx: "did you mean context?",
+    contextString: "did you mean context?",
+  });
+  return options?.context === undefined ? EMPTY : bytesLike(options.context, "options.context");
+}
+
+/**
+ * Generates a key pair with the runtime's cryptographically secure random
+ * source.
+ *
+ * @example
+ * ```ts
+ * const { publicKey, privateKey } = await mldsa.generateKeyPair("ML-DSA-65");
+ * ```
+ */
+export async function generateKeyPair(algorithm: MlDsaAlgorithm = defaultAlgorithm): Promise<MlDsaKeyPair> {
+  const name = text(algorithm, "algorithm");
+  return run(() => mldsaGenerate(name) as MlDsaKeyPair);
+}
+
+/** Derives the public key from a 32-byte seed (FIPS 204, Algorithm 6). */
+export async function getPublicKey(algorithm: MlDsaAlgorithm, privateKey: Uint8Array): Promise<Uint8Array> {
+  const name = text(algorithm, "algorithm");
+  const seed = bytes(privateKey, "privateKey");
+  return run(() => mldsaPublicKey(name, seed));
+}
+
+/**
+ * Signs `message` (bytes, or a string encoded as UTF-8). Hedged: two
+ * signatures of the same message differ, and both verify.
+ */
+export async function sign(
+  algorithm: MlDsaAlgorithm,
+  privateKey: Uint8Array,
+  message: BytesLike,
+  options?: SignatureOptions,
+): Promise<Uint8Array> {
+  const name = text(algorithm, "algorithm");
+  const seed = bytes(privateKey, "privateKey");
+  const data = bytesLike(message, "message");
+  const context = contextOf(options);
+  return run(() => mldsaSign(name, seed, data, context));
+}
+
+/**
+ * Verifies a signature. Resolves to `true` when it verifies; rejects with
+ * `ERR_SIGNATURE_INVALID` (kind `"signature"`) when it does not, whatever
+ * the reason (wrong bytes, wrong length, other context, other key), and
+ * with another code for arguments that cannot be right (an unknown
+ * algorithm, a public key of the wrong length, a context over 255 bytes).
+ *
+ * It rejects rather than resolving to `false` so that every way of using
+ * it fails closed: `await mldsa.verify(...)` on its own is an assertion,
+ * as `jwt.verify` is, and `if (await mldsa.verify(...))` still works.
+ *
+ * Remember the `await`. `if (mldsa.verify(...))` tests a Promise, which is
+ * always truthy, so it accepts every signature. TypeScript reports this
+ * mistake only with `strictNullChecks` (part of `strict`); in JavaScript
+ * use a linter rule such as typescript-eslint's `no-misused-promises`.
+ *
+ * @example
+ * ```ts
+ * try {
+ *   await mldsa.verify("ML-DSA-65", publicKey, message, signature);
+ * } catch (error) {
+ *   if (error instanceof LatticegateError && error.code === "ERR_SIGNATURE_INVALID") {
+ *     // reject the message
+ *   }
+ *   throw error;
+ * }
+ * ```
+ */
+export async function verify(
+  algorithm: MlDsaAlgorithm,
+  publicKey: Uint8Array,
+  message: BytesLike,
+  signature: Uint8Array,
+  options?: SignatureOptions,
+): Promise<true> {
+  const name = text(algorithm, "algorithm");
+  const key = bytes(publicKey, "publicKey");
+  const data = bytesLike(message, "message");
+  const sig = bytes(signature, "signature");
+  const context = contextOf(options);
+  const valid = await run(() => mldsaVerify(name, key, data, sig, context));
+  if (valid !== true) {
+    throw new LatticegateError(
+      "ERR_SIGNATURE_INVALID",
+      `the ${name} signature does not verify: it was not made with this public key over this ` +
+        "message and context, or it was changed",
+      "signature",
+    );
+  }
+  return true;
+}

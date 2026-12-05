@@ -1,0 +1,46 @@
+[package]
+name = "latticegate-cli"
+description = "The latticegate command-line tool: post-quantum (ML-DSA, ML-KEM) keys, signatures, JSON Web Tokens, policy profiles and token size checks. Unaudited; not FIPS 140-3 validated."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+categories = ["cryptography", "command-line-utilities", "authentication"]
+keywords = ["post-quantum", "ml-dsa", "ml-kem", "jwt", "cli"]
+readme = "README.md"
+
+[[bin]]
+name = "latticegate"
+path = "src/main.rs"
+
+[features]
+default = []
+# X25519MLKEM768 (RFC 10024) and X-Wing (draft-connolly-cfrg-xwing-kem-11,
+# DRAFT-PINNED: the wire format may change with a later revision). Off by
+# default.
+hybrid = ["latticegate/hybrid"]
+# Verification-only classical JWS algorithms (ES256, Ed25519, EdDSA, RS256,
+# PS256) for `jwt verify --accept-classical` during a migration. Off by
+# default: every algorithm it adds is quantum-vulnerable and is reported as
+# such. Needs Rust 1.87 (see latticegate-jose).
+classical = ["latticegate-jose/classical"]
+
+[dependencies]
+latticegate = { path = "../latticegate", version = "0.1.0" }
+latticegate-jose = { path = "../jose", version = "0.1.0" }
+latticegate-policy = { path = "../policy", version = "0.1.0" }
+clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions", "wrap_help"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+zeroize = { workspace = true, features = ["alloc"] }
+# Constant-time Base64, for private keys (the JWK `priv` member) and for
+# signatures and ciphertexts on the command line.
+base64ct = { version = "1.8", features = ["alloc"] }
+
+[dev-dependencies]
+tempfile = "3"
+hex = { workspace = true }
+
+[lints]
+workspace = true

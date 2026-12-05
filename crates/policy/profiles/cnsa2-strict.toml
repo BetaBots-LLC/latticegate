@@ -1,0 +1,83 @@
+schema = 1
+name = "cnsa2-strict"
+title = "CNSA 2.0 algorithms only, as NSA's TLS 1.3 profile draft states them"
+status = "provisional"
+revised = "2026-12-04"
+audience = "Teams building or configuring systems for U.S. National Security Systems (NSS) that must use only the CNSA 2.0 public-key algorithms."
+description = """
+ML-KEM-1024 for key establishment and ML-DSA-87 for signatures, and nothing \
+else: no hybrids, no HashML-DSA, no composite signatures, no classical \
+algorithms, TLS 1.3 only. This mirrors NSA's TLS 1.3 profile draft \
+(draft-becker-cnsa2-tls-profile-06) and the CNSA 2.0 FAQ v2.2.
+
+What this profile is NOT: adopting it does not make a product "CNSA 2.0 \
+compliant", NSA-approved or NIAP-certified. NSA states that NSS is considered \
+compliant only when CNSA 2.0 algorithms are used "in an NSA-approved manner, \
+such as when validated against an appropriate NIAP Protection Profile", and \
+that its guidance "shall not be used for advertising or product endorsement \
+purposes". This file is latticegate's reading of NSA's published texts. It \
+covers public-key algorithm choice, token handling and the TLS version only; \
+it does not cover the symmetric suite (AES-256, SHA-384/512), cipher-suite \
+selection, LMS/XMSS firmware signing or certificate profiles. Provisional \
+because NSA's TLS profile is an Internet-Draft and the pure ML-KEM TLS group \
+identifiers are not yet in a published RFC.
+"""
+
+[[basis]]
+id = "nsa-cnsa2-tls-draft"
+source = "draft-becker-cnsa2-tls-profile-06, CNSA Suite 2.0 Profile for TLS 1.3 (A. Becker, M. Jenkins, NSA; Independent Submission, 2026-10-30)"
+url = "https://www.ietf.org/ietf-ftp/internet-drafts/draft-becker-cnsa2-tls-profile-06.html"
+note = "§7.2.1: 'ML-KEM-1024 MUST be the first (most preferred) item in named_group_list' and 'Any algorithm other than ML-KEM-1024 offered by the client MUST NOT be accepted'. §8.1: 'Any signature algorithm values offered other than ML-DSA-87 MUST NOT be accepted'. §4: 'HashML-DSA is not permitted.' §5: 'Any connection negotiated to TLS version 1.2 or lower cannot be CNSA compliant.' An Internet-Draft that has not been shown to have IETF consensus; it may change."
+
+[[basis]]
+id = "nsa-cnsa2-faq"
+source = "NSA, Commercial National Security Algorithm Suite 2.0 and Quantum Computing FAQ, U/OO/6072712-26, PP-26-3194, Ver. 2.2 (October 2026)"
+url = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0__FAQ_v2.2.PDF"
+note = "CNSA 2.0 public-key algorithms are ML-KEM-1024 and ML-DSA-87; HashML-DSA: 'Not at the present time'; 'NSS systems using PKI should not use novel mechanisms to support multiple algorithms within a single certificate'; NSA 'will not require NSS developers to use hybrid certified products for security purposes'; the guidance 'shall not be used for advertising or product endorsement purposes'. media.defense.gov blocks automated fetches; the text was confirmed by reading the PDF in a browser on 2026-12-04."
+
+[[basis]]
+id = "fips203"
+source = "NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard (August 2024)"
+url = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf"
+note = "Defines ML-KEM-1024 (security category 5), used here for application-layer key establishment."
+
+[[basis]]
+id = "rfc9964"
+source = "RFC 9964, ML-DSA for JOSE and COSE (May 2026)"
+url = "https://www.rfc-editor.org/rfc/rfc9964"
+note = "Registers the JOSE alg value ML-DSA-87 (public key 2592 bytes, signature 4627 bytes) with an empty context; specifies no HashML-DSA algorithms."
+
+[[basis]]
+id = "nist-ir-8587"
+source = "NIST IR 8587, Protecting Tokens and Assertions from Forgery, Theft, and Misuse (final, September 2026), §7.7"
+url = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8587.pdf"
+note = "Cookies (~4 KB) are 'increasingly unsuitable for storing or conveying PQC-signed JWT access tokens'; HTTP headers are commonly limited to ~8 KB; organizations may need reference tokens or session-state designs."
+
+[[basis]]
+id = "rfc6265"
+source = "RFC 6265, HTTP State Management Mechanism, §6.1"
+url = "https://www.rfc-editor.org/rfc/rfc6265#section-6.1"
+note = "Browsers need only support 'At least 4096 bytes per cookie'. An ML-DSA-87 JWT is about 6.7 KB."
+
+[key_establishment]
+allowed = [
+  { algorithm = "MLKEM1024", basis = ["nsa-cnsa2-tls-draft", "nsa-cnsa2-faq"] },
+  { algorithm = "ML-KEM-1024", basis = ["nsa-cnsa2-faq", "fips203"] },
+]
+unlisted_basis = ["nsa-cnsa2-tls-draft"]
+
+[signatures]
+allowed = [
+  { algorithm = "ML-DSA-87", basis = ["nsa-cnsa2-faq", "nsa-cnsa2-tls-draft", "rfc9964"] },
+]
+default = { value = "ML-DSA-87", basis = ["nsa-cnsa2-faq"] }
+prehash = { value = false, basis = ["nsa-cnsa2-tls-draft", "nsa-cnsa2-faq"] }
+composite = { value = false, basis = ["nsa-cnsa2-faq"] }
+unlisted_basis = ["nsa-cnsa2-tls-draft"]
+
+[tokens]
+max_token_bytes = { value = 8000, basis = ["nist-ir-8587"] }
+cookie = { value = "opaque-only", basis = ["nist-ir-8587", "rfc6265"] }
+
+[tls]
+min_version = { value = "1.3", basis = ["nsa-cnsa2-tls-draft"] }

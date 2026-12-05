@@ -1,0 +1,137 @@
+schema = 1
+name = "eu-hybrid"
+title = "Hybrid-first posture of BSI, ANSSI and the EU coordinated roadmap"
+status = "experimental"
+revised = "2026-12-04"
+audience = "Teams in Germany, France or the EU that follow BSI TR-02102, ANSSI's position papers or the EU PQC roadmap, where hybrid use is recommended or required."
+description = """
+Hybrid key establishment only: SecP384r1MLKEM1024 first (category 5, as \
+ANSSI prefers), then SecP256r1MLKEM768 (the two hybrids BSI says it intends \
+to recommend), then X25519MLKEM768 last. ML-DSA-87 or -65 for signatures \
+(BSI recommends no ML-DSA-44), and RSA-PSS with a modulus of at least 3000 \
+bits tolerated until the end of 2035, deprecated after 2030.
+
+EXPERIMENTAL, and incomplete in a way that matters: BSI "recommends the use \
+of a quantum-safe signature scheme only in combination with a classic \
+signature scheme", and ANSSI requires hybridation in end products that use \
+post-quantum algorithms. Composite signatures are what this position calls \
+for in the long run. latticegate does not implement composite signatures \
+yet, and the JOSE composite identifiers are still an Internet-Draft, so this \
+profile permits composites but lists none. Until then an application can \
+only approximate the position by signing twice (one ML-DSA and one RSA-PSS \
+signature) and verifying both. BSI adds that key material for hybrid \
+signatures should be generated for that purpose only and not used for \
+non-hybrid signatures: the two keys of such a dual signature must never sign \
+anything alone. This profile allows both algorithms but can neither require \
+that both are present nor enforce that the keys are dedicated.
+
+Other known gaps. BSI's TLS guideline (TR-02102-2, version 2026-01) \
+recommends the NIST curves and Brainpool for TLS 1.3 key exchange, not \
+X25519, and says only that BSI intends to recommend SecP256r1MLKEM768 and \
+SecP384r1MLKEM1024 once their RFC is adopted; it does not name \
+X25519MLKEM768. X25519MLKEM768 is listed last, on the strength of RFC 10024 \
+and the EU roadmap's call for standardised hybrids, because it is the hybrid \
+most clients offer; remove it if you follow BSI strictly. For signatures in \
+tokens the general guideline TR-02102-1 applies, whose Table B.3 recommends \
+only Brainpool curves; JOSE defines ECDSA and EdDSA only on other curves, so \
+they are not tolerated here, although TR-02102-2 recommends ECDSA on NIST \
+curves inside TLS. Whether TLS 1.3's concatenation combiner matches BSI's \
+recommended hybridisation mechanisms (TR-02102-1 Table 2.1) is not assessed.
+
+What this profile is NOT: it is not conformance with BSI TR-02102, ANSSI \
+guidance or any EU instrument, and no authority has reviewed it.
+"""
+
+[[basis]]
+id = "bsi-tr-02102-1"
+source = "BSI TR-02102-1, Cryptographic Mechanisms: Recommendations and Key Lengths, Version 2026-01 (2026-01-23)"
+url = "https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TG02102/BSI-TR-02102-1.pdf"
+note = "§2.1: the quantum-safe mechanisms 'should be used in “hybrid” form, i.e., in a suitable combination with a classical method'; sole use of classical key agreement recommended only until the end of 2031; classical signatures only until the end of 2035. Table 2.7: ML-KEM-768 and ML-KEM-1024. §5.3.4: 'recommends the use of a quantum-safe signature scheme only in combination with a classic signature scheme' and 'Care should be taken here to generate key material for hybrid signatures specifically for this purpose and not to use it for non-hybrid signatures as well.' Table 5.7: ML-DSA-65 and ML-DSA-87 (hedged); Remark 5.10: pure ML-DSA preferred. §5.3.1: RSA modulus 'should be at least 3000 bits', EMSA-PSS padding (Table 5.4). Table B.3 (EC parameters for asymmetric schemes): Brainpool curves only. Text read from the PDF on 2026-12-04."
+
+[[basis]]
+id = "bsi-tr-02102-2"
+source = "BSI TR-02102-2, Cryptographic Mechanisms: Recommendations and Key Lengths, Part 2 – Use of Transport Layer Security (TLS), Version 2026-01 (2026-01-27)"
+url = "https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TG02102/BSI-TR-02102-2.pdf"
+note = "§3.2: 'TLS 1.3 should be used in preference'; TLS 1.2 'is only recommended until the end of 2031'. §3.4.2 Table 10 (recommended Diffie-Hellman groups for TLS 1.3): secp256r1, secp384r1, secp521r1, brainpoolP256r1tls13, brainpoolP384r1tls13, brainpoolP512r1tls13, ffdhe3072, ffdhe4096; no x25519. Note under Table 10: 'The BSI intends to recommend the quantum-safe hybrid key agreement mechanisms SecP256r1MLKEM768 and SecP384r1MLKEM1024 ... as soon as the corresponding RFC has been adopted.' Tables 11 and 12 recommend ecdsa_secp256r1_sha256, ecdsa_secp384r1_sha384 and ecdsa_secp521r1_sha512 for TLS 1.3. Text read from the PDF on 2026-12-04; this version predates RFC 10024."
+
+[[basis]]
+id = "anssi-pqc-views"
+source = "ANSSI, ANSSI views on the Post-Quantum Cryptography transition (published 2022-01-04)"
+url = "https://messervices.cyber.gouv.fr/guides/en-anssi-views-post-quantum-cryptography-transition"
+note = "Hybridation 'will be mandatory for phases 1 and 2'; phase 2 'should last until at least 2030'; post-quantum security level 'should be as high as possible, preferably NIST level V'."
+
+[[basis]]
+id = "anssi-pqc-followup-2023"
+source = "ANSSI, ANSSI views on the Post-Quantum Cryptography transition (2023 follow up), 2023-12-21"
+url = "https://messervices.cyber.gouv.fr/documents-guides/follow_up_position_paper_on_post_quantum_cryptography.pdf"
+note = "An addendum to the 2022 paper. For ML-KEM: 'We recommend to use the highest NIST security level as possible, preferably level-5 (i.e. equivalent to AES-256) or level-3 (i.e. equivalent to AES-192)'; the same for ML-DSA ('the highest level as possible, preferably level-5 ... or level-3'). For end products, 'any product that includes post-quantum mitigation shall implement hybridation' (hash-based signatures excepted). Signature hybridation by concatenation, valid 'if and only if all of them are valid'. Text read from the PDF on 2026-12-04."
+
+[[basis]]
+id = "eu-pqc-roadmap"
+source = "NIS Cooperation Group, A Coordinated Implementation Roadmap for the Transition to Post-Quantum Cryptography, v1.1 (2025-06-11)"
+url = "https://ec.europa.eu/newsroom/dae/redirection/document/117507"
+note = "Recommends 'standardised and tested hybrid solutions, whenever feasible and suitable'; quantum-vulnerable mechanisms 'shall not be used stand-alone after the end of 2030' for high-risk use cases and after 2035 for medium-risk ones."
+
+[[basis]]
+id = "rfc10024"
+source = "RFC 10024, Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3 (August 2026)"
+url = "https://www.rfc-editor.org/rfc/rfc10024"
+note = "Defines the only standardized hybrid TLS groups: X25519MLKEM768 (the only one IANA marks Recommended = Y), SecP256r1MLKEM768 and SecP384r1MLKEM1024. TLS 1.3 only."
+
+[[basis]]
+id = "rfc9964"
+source = "RFC 9964, ML-DSA for JOSE and COSE (May 2026)"
+url = "https://www.rfc-editor.org/rfc/rfc9964"
+note = "Registers the JOSE alg values ML-DSA-65 and ML-DSA-87; specifies no HashML-DSA algorithms."
+
+[[basis]]
+id = "rfc7518"
+source = "RFC 7518, JSON Web Algorithms (JWA), §3.5"
+url = "https://www.rfc-editor.org/rfc/rfc7518"
+note = "Defines PS256, PS384 and PS512 (RSASSA-PSS)."
+
+[[basis]]
+id = "nist-ir-8587"
+source = "NIST IR 8587, Protecting Tokens and Assertions from Forgery, Theft, and Misuse (final, September 2026), §7.7"
+url = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8587.pdf"
+note = "A size fact, not EU policy: cookies (~4 KB) are 'increasingly unsuitable' for PQC-signed JWTs and headers are commonly limited to ~8 KB."
+
+[[basis]]
+id = "rfc6265"
+source = "RFC 6265, HTTP State Management Mechanism, §6.1"
+url = "https://www.rfc-editor.org/rfc/rfc6265#section-6.1"
+note = "Browsers need only support 'At least 4096 bytes per cookie'. ML-DSA-65 and -87 JWTs exceed it."
+
+[key_establishment]
+allowed = [
+  { algorithm = "SecP384r1MLKEM1024", basis = ["bsi-tr-02102-2", "anssi-pqc-followup-2023", "rfc10024"] },
+  { algorithm = "SecP256r1MLKEM768", basis = ["bsi-tr-02102-2", "anssi-pqc-followup-2023", "rfc10024"] },
+  { algorithm = "X25519MLKEM768", basis = ["eu-pqc-roadmap", "rfc10024"] },
+]
+unlisted_basis = ["bsi-tr-02102-1", "anssi-pqc-views", "eu-pqc-roadmap"]
+
+[signatures]
+allowed = [
+  { algorithm = "ML-DSA-87", basis = ["bsi-tr-02102-1", "anssi-pqc-followup-2023", "rfc9964"] },
+  { algorithm = "ML-DSA-65", basis = ["bsi-tr-02102-1", "anssi-pqc-followup-2023", "rfc9964"] },
+]
+default = { value = "ML-DSA-87", basis = ["anssi-pqc-views", "anssi-pqc-followup-2023", "bsi-tr-02102-1"] }
+prehash = { value = false, basis = ["bsi-tr-02102-1", "rfc9964"] }
+composite = { value = true, basis = ["bsi-tr-02102-1", "anssi-pqc-views", "anssi-pqc-followup-2023"] }
+rsa_min_modulus_bits = { value = 3000, basis = ["bsi-tr-02102-1"] }
+unlisted_basis = ["bsi-tr-02102-1"]
+
+[[signatures.transitional]]
+algorithms = ["PS256", "PS384", "PS512"]
+use = "sign-and-verify"
+deprecated_after = "2030-12-31"
+disallowed_after = "2035-12-31"
+note = "RSA-PSS as the classical half of a dual signature, with a key used for nothing else (TR-02102-1 §5.3.4). Warns after 2030 (EU roadmap, high-risk use cases); rejected after 2035 (BSI recommends classical signatures only until the end of 2035)."
+basis = ["bsi-tr-02102-1", "eu-pqc-roadmap", "rfc7518"]
+
+[tokens]
+max_token_bytes = { value = 8000, basis = ["nist-ir-8587"] }
+cookie = { value = "opaque-only", basis = ["rfc6265", "nist-ir-8587"] }
+
+[tls]
+min_version = { value = "1.3", basis = ["rfc10024", "bsi-tr-02102-2"] }

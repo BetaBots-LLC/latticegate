@@ -1,0 +1,22 @@
+[package]
+name = "latticegate-keccak"
+description = "FIPS 202 SHA-3 and SHAKE in safe, dependency-minimal, no_std Rust. Foundation of the latticegate ML-KEM and ML-DSA implementations."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+categories.workspace = true
+keywords = ["sha3", "shake", "keccak", "fips202", "post-quantum"]
+readme = "README.md"
+
+[dependencies]
+zeroize = { workspace = true }
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+hex = { workspace = true }
+
+[lints]
+workspace = true

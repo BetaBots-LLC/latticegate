@@ -1,0 +1,207 @@
+# Default size limits that post-quantum tokens run into.
+#
+# Every row was confirmed against the vendor's or standard's own
+# documentation on the `confirmed` date; `quote` is the text relied on.
+# Where a vendor writes "K" or "KB" without saying whether it means 1000 or
+# 1024, the row uses the SMALLER reading and says so in `note`, so that a
+# check never passes on a generous interpretation.
+#
+# scope:
+#   cookie                    name + "=" + value + attributes of one cookie
+#   header-field              one header line: name + ": " + value + CRLF
+#   request-headers           all header lines of the request
+#   request-line-and-headers  request line plus all header lines
+#   hpack-entry               HPACK dynamic-table entry: name + value + 32
+# severity:
+#   error    the request or cookie is rejected or dropped
+#   info     nothing fails, but something gets slower or less efficient
+
+schema = 1
+
+[[limit]]
+id = "cookie-rfc6265"
+component = "Browser cookie storage (RFC 6265 minimum that browsers must support)"
+scope = "cookie"
+bytes = 4096
+measures = "name, value and attributes of a single cookie"
+on_exceed = "Browsers are only required to store cookies up to this size; a larger cookie may be dropped without any error."
+severity = "error"
+source = "RFC 6265, HTTP State Management Mechanism, §6.1"
+url = "https://www.rfc-editor.org/rfc/rfc6265#section-6.1"
+quote = "At least 4096 bytes per cookie (as measured by the sum of the length of the cookie's name, value, and attributes)."
+confirmed = "2026-12-04"
+
+[[limit]]
+id = "nginx-header-buffer"
+component = "nginx (large_client_header_buffers 4 8k)"
+scope = "header-field"
+bytes = 8192
+measures = "one request header field"
+on_exceed = "400 Bad Request"
+severity = "error"
+source = "nginx ngx_http_core_module documentation, large_client_header_buffers"
+url = "https://nginx.org/en/docs/http/ngx_http_core_module.html#large_client_header_buffers"
+quote = "Default: large_client_header_buffers 4 8k; ... A request header field cannot exceed the size of one buffer as well, or the 400 (Bad Request) error is returned to the client."
+confirmed = "2026-12-04"
+
+[[limit]]
+id = "apache-field-size"
+component = "Apache httpd 2.4 (LimitRequestFieldSize 8190)"
+scope = "header-field"
+bytes = 8190
+measures = "one request header field"
+on_exceed = "request rejected (the directive documentation does not state the HTTP status code)"
+severity = "error"
+source = "Apache HTTP Server 2.4 core documentation, LimitRequestFieldSize"
+url = "https://httpd.apache.org/docs/2.4/mod/core.html#limitrequestfieldsize"
+quote = "Default: LimitRequestFieldSize 8190 [...] This directive specifies the number of bytes that will be allowed in an HTTP request header. The LimitRequestFieldSize directive allows the server administrator to set the limit on the allowed size of an HTTP request header field."
+confirmed = "2026-12-04"
+
+[[limit]]
+id = "nodejs-max-header-size"
+component = "Node.js http server (--max-http-header-size, 16 KiB)"
+scope = "request-headers"
+bytes = 16384
+measures = "all request headers together"
+on_exceed = "431 Request Header Fields Too Large"
+severity = "error"
+source = "Node.js command-line documentation, --max-http-header-size"
+url = "https://nodejs.org/api/cli.html#--max-http-header-sizesize"
+quote = "Specify the maximum size, in bytes, of HTTP headers. Defaults to 16 KiB. (v13.13.0: Change maximum default size of HTTP headers from 8 KiB to 16 KiB.)"
+confirmed = "2026-12-04"
+
+[[limit]]
+id = "haproxy-header-block"
+component = "HAProxy (tune.bufsize 16384 minus tune.maxrewrite 1024)"
+scope = "request-line-and-headers"
+bytes = 15360
+measures = "the request's header block"
+on_exceed = "400 Bad Request"
+severity = "error"
+source = "HAProxy 3.2 configuration manual, tune.bufsize; HAProxy source include/haproxy/defaults.h"
+url = "https://docs.haproxy.org/3.2/configuration.html#tune.bufsize"
+quote = "The default value is 16384 ... If the header block of an HTTP request is larger than (tune.bufsize - tune.maxrewrite), HAProxy will return an HTTP 400 (Bad Request) error."
+note = "The manual does not state the current tune.maxrewrite default; HAProxy's include/haproxy/defaults.h states 'BUFSIZE=16384 bytes and MAXREWRITE=min(1024,BUFSIZE/2), so the maximum length of headers accepted is 15360 bytes' (https://github.com/haproxy/haproxy/blob/master/include/haproxy/defaults.h)."
+confirmed = "2026-12-04"
+
+[[limit]]
+id = "envoy-max-request-headers"
+component = "Envoy (max_request_headers_kb, 60 KiB)"
+scope = "request-headers"
+bytes = 61440
+measures = "all request headers together"
+on_exceed = "431 Request Header Fields Too Large"
+severity = "error"
+source = "Envoy HttpConnectionManager API reference, max_request_headers_kb"
+url = "https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/filters/network/http_connection_manager/v3/http_connection_manager.proto"
+quote = "If unconfigured, the default max request headers allowed is 60 KiB. Requests that exceed this limit will receive a 431 response."
+confirmed = "2026-12-04"
+
+[[limit]]
+id = "aws-alb-single-header"
+component = "AWS Application Load Balancer (single header, 16 K)"
+scope = "header-field"
+bytes = 16000
+measures = "one request header"
+on_exceed = "request rejected by the load balancer"
+severity = "error"
+source = "Quotas for your Application Load Balancers, HTTP headers"
+url = "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-limits.html#http-headers-quotas"
+quote = "Single header | 16 K | No"
+note = "AWS writes '16 K'; this table uses the smaller reading, 16,000 bytes."
+confirmed = "2026-12-04"
+
+[[limit]]
+id = "aws-alb-request-headers"
+component = "AWS Application Load Balancer (entire request header, 64 K)"
+scope = "request-headers"
+bytes = 64000
+measures = "all request headers together"
+on_exceed = "request rejected by the load balancer"
+severity = "error"
+source = "Quotas for your Application Load Balancers, HTTP headers"
+url = "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-limits.html#http-headers-quotas"
+quote = "Entire request header | 64 K | No"
+note = "AWS writes '64 K'; this table uses the smaller reading, 64,000 bytes."
+confirmed = "2026-12-04"
+
+[[limit]]
+id = "aws-apigw-http-api"
+component = "AWS API Gateway HTTP API (request line and headers, 10,240 bytes)"
+scope = "request-line-and-headers"
+bytes = 10240
+measures = "request line plus header values"
+on_exceed = "request rejected by API Gateway"
+severity = "error"
+source = "Quotas for configuring and running an HTTP API in API Gateway"
+url = "https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html"
+quote = "Total combined size of request line and header values | 10240 bytes | No"
+note = "AWS counts header values; this check also counts header names, so it slightly over-estimates."
+confirmed = "2026-12-04"
+
+[[limit]]
+id = "aws-apigw-rest"
+component = "AWS API Gateway REST API (all headers, 20,480 bytes)"
+scope = "request-headers"
+bytes = 20480
+measures = "all header names, values, line terminators and whitespace"
+on_exceed = "request rejected by API Gateway"
+severity = "error"
+source = "Quotas for configuring and running a REST API in API Gateway"
+url = "https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-execution-service-limits-table.html"
+quote = "Total combined size of all header values, including header names, values, any line terminators, and whitespaces | 20480 Bytes | No"
+confirmed = "2026-12-04"
+
+[[limit]]
+id = "aws-apigw-rest-private"
+component = "AWS API Gateway private REST API (all headers, 8,000 bytes)"
+scope = "request-headers"
+bytes = 8000
+measures = "all header values"
+on_exceed = "request rejected by API Gateway"
+severity = "error"
+source = "Quotas for configuring and running a REST API in API Gateway"
+url = "https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-execution-service-limits-table.html"
+quote = "Total combined size of all header values for a private API | 8000 Bytes | No"
+note = "Applies to private APIs only. This check also counts header names, so it slightly over-estimates."
+confirmed = "2026-12-04"
+
+[[limit]]
+id = "aws-cloudfront-request"
+component = "Amazon CloudFront (request including headers, 32,768 bytes)"
+scope = "request-line-and-headers"
+bytes = 32768
+measures = "the request including headers and query string, excluding the body"
+on_exceed = "request rejected by CloudFront"
+severity = "error"
+source = "Amazon CloudFront quotas, general quotas"
+url = "https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-limits.html"
+quote = "Maximum length of a request or an origin response, including headers and query strings, but not including the body content | 32,768 bytes"
+confirmed = "2026-12-04"
+
+[[limit]]
+id = "cloudflare-request-headers"
+component = "Cloudflare (request headers, 128 KB total)"
+scope = "request-headers"
+bytes = 128000
+measures = "all request headers together"
+on_exceed = "request rejected by Cloudflare"
+severity = "error"
+source = "Cloudflare connection limits"
+url = "https://developers.cloudflare.com/fundamentals/reference/connection-limits/"
+quote = "Request headers have a total limit of 128 KB."
+note = "Cloudflare writes '128 KB'; this table uses the smaller reading, 128,000 bytes. The page states no per-header limit and no status code."
+confirmed = "2026-12-04"
+
+[[limit]]
+id = "http2-hpack-table"
+component = "HTTP/2 HPACK dynamic table (SETTINGS_HEADER_TABLE_SIZE default 4,096)"
+scope = "hpack-entry"
+bytes = 4096
+measures = "one header's table entry: name + value + 32 octets"
+on_exceed = "The header cannot be indexed, so the full token is sent again on every request on the connection; adding it also empties the table."
+severity = "info"
+source = "RFC 9113 §6.5.2 (initial table size) and RFC 7541 §4.1, §4.4 (entry size, eviction)"
+url = "https://www.rfc-editor.org/rfc/rfc7541#section-4.1"
+quote = "RFC 9113: The initial value is 4,096 octets. RFC 7541: The size of an entry is the sum of its name's length in octets, its value's length in octets, and 32. ... an attempt to add an entry larger than the maximum size causes the table to be emptied of all existing entries."
+confirmed = "2026-12-04"

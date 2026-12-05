@@ -1,0 +1,25 @@
+[package]
+name = "latticegate-ct"
+description = "Constant-time selection and comparison helpers in safe, dependency-free, no_std Rust, used by the latticegate ML-KEM and ML-DSA implementations."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+categories.workspace = true
+keywords = ["constant-time", "side-channel", "cryptography", "post-quantum"]
+readme = "README.md"
+
+[features]
+# Test-only. Routes every declassification through Valgrind client requests
+# so that a binary can be checked for secret-dependent branches and memory
+# accesses (see tools/ct-valgrind). Never enable it in a production build: it
+# has no effect outside Valgrind, but it links the one crate in this
+# workspace that contains `unsafe`.
+valgrind = ["dep:latticegate-ct-grind"]
+
+[dependencies]
+latticegate-ct-grind = { workspace = true, optional = true }
+
+[lints]
+workspace = true

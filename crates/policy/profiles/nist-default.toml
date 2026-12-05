@@ -1,0 +1,182 @@
+schema = 1
+name = "nist-default"
+title = "U.S. civilian federal direction: NIST IR 8547 and OMB M-26-15"
+status = "provisional"
+revised = "2026-12-04"
+audience = "U.S. federal civilian (non-NSS) systems, their contractors, and anyone who wants to follow NIST's published transition schedule."
+description = """
+X25519MLKEM768 first for key establishment (the hybrid OMB M-26-15 uses as \
+its example), the other RFC 10024 hybrids and ML-KEM-768/1024 after it, and \
+ML-DSA-44/65/87 for signatures with ML-DSA-65 as the default for new keys. \
+Classical algorithms are tolerated on NIST IR 8547's schedule: deprecated \
+after 2030 (accepted with a warning) and disallowed after 2035 (rejected).
+
+PROVISIONAL: on 2026-12-03 NIST announced that it "will soon release a \
+revised and more aggressive deprecation timeline"; no new dates had been \
+published when this profile was revised. Expect the 2030/2035 dates here to \
+move earlier.
+
+What this profile is NOT: it does not make a product FIPS 140-3 validated, \
+NIST-approved or compliant with M-26-15 or EO 14412; those concern validated \
+modules and agency programs, not algorithm lists. M-26-15 and EO 14412 set \
+earlier deadlines (2030-12-31 for key establishment, 2031-12-31 for \
+signatures) for high-value assets and high-impact systems, which this \
+profile does not encode. ML-KEM-512, which NIST approves, is omitted because \
+NIST recommends ML-KEM-768 as the default. Plain X25519 key exchange is not \
+a NIST-approved scheme and is therefore not tolerated; X25519 appears only \
+inside the hybrid. The JOSE composite identifiers are still an \
+Internet-Draft and are not allowed.
+
+TLS: the floor is TLS 1.2, as NIST SP 800-52 Rev. 2 still recommends; NIST \
+has announced that the revision will move TLS 1.2 from "should" to "may". \
+OMB M-26-15 requires agencies to support TLS 1.3 by 2030-01-02; this floor \
+does not model that deadline. TLS 1.2 can only negotiate the classical \
+ECDHE groups (the hybrid and ML-KEM groups are TLS 1.3 only), so the engine \
+deprecates TLS 1.2 after 2030 and rejects it after 2035 along with them.
+"""
+
+[[basis]]
+id = "nist-ir-8547"
+source = "NIST IR 8547, Transition to Post-Quantum Cryptography Standards (final, 2026-10-27)"
+url = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
+note = "Tables 2 and 4: ECDSA (≥112 bits), EdDSA (≥128 bits), RSA (≥112 bits), ECDH and finite-field DH are 'Deprecated after 2030; Disallowed after 2035'. 'NIST recommends using ML-KEM-768 as the default parameter set.' Hybrid key establishment can be validated when at least one input comes from an approved scheme."
+
+[[basis]]
+id = "nist-statement-2026-12-03"
+source = "NIST, Statement on Implications of Recent Research on Cryptographic Security (2026-12-03)"
+url = "https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security"
+note = "NIST 'will soon release a revised and more aggressive deprecation timeline that emphasizes PQC deployment'. No dates or algorithms named; this is why the classical dates in this profile are provisional."
+
+[[basis]]
+id = "omb-m-26-15"
+source = "OMB M-26-15, Execution of the Migration to Post-Quantum Cryptography (2026-06-24)"
+url = "https://www.whitehouse.gov/wp-content/uploads/2026/06/M-26-15-Execution-of-the-Migration-to-Post-Quantum-Cryptography.pdf"
+note = "Hybrid TLS example: 'a traditional group (e.g., x25519) and a PQC KEM (e.g., FIPS 203 ML-KEM-768)'. Agencies 'must support Transport Layer Security (TLS) protocol version 1.3 or a successor version as soon as practicable, but not later than January 2, 2030'; it sets no TLS minimum. Does not apply to national security systems."
+
+[[basis]]
+id = "nist-sp-800-52r2"
+source = "NIST SP 800-52 Rev. 2, Guidelines for the Selection, Configuration, and Use of TLS Implementations (August 2019), §3.1"
+url = "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-52r2.pdf"
+note = "Servers for government-only applications 'shall be configured to use TLS 1.2 and should be configured to use TLS 1.3 as well'; 'Agencies shall support TLS 1.3 by January 1, 2024'; 'In general, servers that support TLS 1.3 should be configured to use TLS 1.2 as well.' Nothing below TLS 1.2 for government-only servers. Text read from the PDF on 2026-12-04."
+
+[[basis]]
+id = "nist-sp-800-52-revision"
+source = "NIST CSRC news, NIST to Revise SP 800-52 Rev. 2 (2026-11-19)"
+url = "https://csrc.nist.gov/News/2026/nist-will-revise-tls-guidelines"
+note = "The revision 'will recommend that servers \"may\" support, rather than \"should\" support, TLS 1.2', will not generally allow TLS 1.0 or 1.1, and will add post-quantum algorithms. No draft or dates yet. Read on 2026-12-04."
+
+[[basis]]
+id = "rfc10024"
+source = "RFC 10024, Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3 (August 2026)"
+url = "https://www.rfc-editor.org/rfc/rfc10024"
+note = "Defines X25519MLKEM768 (0x11EC, IANA Recommended = Y), SecP256r1MLKEM768 (0x11EB) and SecP384r1MLKEM1024 (0x11ED)."
+
+[[basis]]
+id = "draft-tls-mlkem"
+source = "draft-ietf-tls-mlkem-11, ML-KEM Post-Quantum Key Agreement for TLS 1.3 (IESG-approved, RFC Editor queue)"
+url = "https://datatracker.ietf.org/doc/draft-ietf-tls-mlkem/"
+note = "Defines the pure ML-KEM groups MLKEM768 (0x0201) and MLKEM1024 (0x0202). Not yet an RFC."
+
+[[basis]]
+id = "fips203"
+source = "NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard (August 2024)"
+url = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf"
+note = "Defines ML-KEM-768 (category 3) and ML-KEM-1024 (category 5)."
+
+[[basis]]
+id = "fips204"
+source = "NIST FIPS 204, Module-Lattice-Based Digital Signature Standard (August 2024)"
+url = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf"
+note = "Defines ML-DSA-44 (category 2), ML-DSA-65 (category 3) and ML-DSA-87 (category 5). 'In general, the \"pure\" ML-DSA version is preferred' over HashML-DSA. Choosing ML-DSA-65 as the default mirrors NIST's category-3 default for ML-KEM; that choice is this project's."
+
+[[basis]]
+id = "rfc9964"
+source = "RFC 9964, ML-DSA for JOSE and COSE (May 2026)"
+url = "https://www.rfc-editor.org/rfc/rfc9964"
+note = "Registers the JOSE alg values ML-DSA-44, ML-DSA-65 and ML-DSA-87; 'does not specify algorithms for use with HashML-DSA'."
+
+[[basis]]
+id = "rfc9881"
+source = "RFC 9881, Algorithm Identifiers for ML-DSA in X.509 (October 2025)"
+url = "https://www.rfc-editor.org/rfc/rfc9881"
+note = "'The HashML-DSA mode defined in Section 5.4 of [FIPS204] MUST NOT be used' in X.509."
+
+[[basis]]
+id = "draft-jose-composite"
+source = "draft-ietf-jose-pq-composite-sigs-07, PQ/T composite signatures for JOSE and COSE (JOSE WG document, 2026-11-23)"
+url = "https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/"
+note = "The JOSE composite ML-DSA identifiers are a working-group draft; IANA has not registered them."
+
+[[basis]]
+id = "rfc7518"
+source = "RFC 7518, JSON Web Algorithms (JWA), §3.3–§3.5"
+url = "https://www.rfc-editor.org/rfc/rfc7518"
+note = "Defines ES256/384/512, RS256/384/512 and PS256/384/512; 'A key of size 2048 bits or larger MUST be used' with the RSA algorithms."
+
+[[basis]]
+id = "rfc9864"
+source = "RFC 9864, Fully-Specified Algorithms for JOSE and COSE (October 2025)"
+url = "https://www.rfc-editor.org/rfc/rfc9864"
+note = "Defines the JOSE alg values Ed25519 and Ed448."
+
+[[basis]]
+id = "rfc8446"
+source = "RFC 8446, The Transport Layer Security (TLS) Protocol Version 1.3, §4.2.7"
+url = "https://www.rfc-editor.org/rfc/rfc8446"
+note = "Defines the secp256r1, secp384r1 and secp521r1 named groups."
+
+[[basis]]
+id = "nist-ir-8587"
+source = "NIST IR 8587, Protecting Tokens and Assertions from Forgery, Theft, and Misuse (final, September 2026), §7.7"
+url = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8587.pdf"
+note = "Cookies (~4 KB) are 'increasingly unsuitable for storing or conveying PQC-signed JWT access tokens'; headers are commonly limited to ~8 KB; organizations may need reference tokens, introspection or session-state designs."
+
+[[basis]]
+id = "rfc6265"
+source = "RFC 6265, HTTP State Management Mechanism, §6.1"
+url = "https://www.rfc-editor.org/rfc/rfc6265#section-6.1"
+note = "Browsers need only support 'At least 4096 bytes per cookie'. ML-DSA-65 and -87 JWTs exceed it."
+
+[key_establishment]
+allowed = [
+  { algorithm = "X25519MLKEM768", basis = ["omb-m-26-15", "rfc10024"] },
+  { algorithm = "SecP256r1MLKEM768", basis = ["rfc10024", "nist-ir-8547"] },
+  { algorithm = "SecP384r1MLKEM1024", basis = ["rfc10024", "nist-ir-8547"] },
+  { algorithm = "MLKEM768", basis = ["draft-tls-mlkem", "nist-ir-8547"] },
+  { algorithm = "MLKEM1024", basis = ["draft-tls-mlkem", "fips203"] },
+  { algorithm = "ML-KEM-768", basis = ["fips203", "nist-ir-8547"] },
+  { algorithm = "ML-KEM-1024", basis = ["fips203"] },
+]
+
+[[key_establishment.transitional]]
+algorithms = ["secp256r1", "secp384r1", "secp521r1"]
+deprecated_after = "2030-12-31"
+disallowed_after = "2035-12-31"
+note = "Classical ECDH on NIST curves, on NIST IR 8547's schedule. Provisional: NIST has announced a more aggressive timeline."
+basis = ["nist-ir-8547", "nist-statement-2026-12-03", "rfc8446"]
+
+[signatures]
+allowed = [
+  { algorithm = "ML-DSA-65", basis = ["fips204", "rfc9964"] },
+  { algorithm = "ML-DSA-87", basis = ["fips204", "rfc9964"] },
+  { algorithm = "ML-DSA-44", basis = ["fips204", "rfc9964"] },
+]
+default = { value = "ML-DSA-65", basis = ["fips204", "nist-ir-8547"] }
+prehash = { value = false, basis = ["fips204", "rfc9964", "rfc9881"] }
+composite = { value = false, basis = ["draft-jose-composite"] }
+rsa_min_modulus_bits = { value = 2048, basis = ["rfc7518"] }
+
+[[signatures.transitional]]
+algorithms = ["ES256", "ES384", "ES512", "Ed25519", "Ed448", "PS256", "PS384", "PS512", "RS256", "RS384", "RS512"]
+use = "sign-and-verify"
+deprecated_after = "2030-12-31"
+disallowed_after = "2035-12-31"
+note = "Classical ECDSA, EdDSA and RSA signatures on NIST IR 8547's schedule. Provisional: NIST has announced a more aggressive timeline."
+basis = ["nist-ir-8547", "nist-statement-2026-12-03", "rfc7518", "rfc9864"]
+
+[tokens]
+max_token_bytes = { value = 8000, basis = ["nist-ir-8587"] }
+cookie = { value = "opaque-only", basis = ["nist-ir-8587", "rfc6265"] }
+
+[tls]
+min_version = { value = "1.2", basis = ["nist-sp-800-52r2", "nist-sp-800-52-revision", "omb-m-26-15"] }

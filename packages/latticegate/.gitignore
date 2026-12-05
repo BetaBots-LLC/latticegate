@@ -1,0 +1,5 @@
+# Build output (scripts/build.mjs) and the licence files it copies in.
+dist/
+LICENSE-MIT
+LICENSE-APACHE
+*.tgz

@@ -1,0 +1,22 @@
+# Dead-stack residue probe for latticegate-mlkem. NOT part of the workspace
+# (the empty [workspace] table below makes it its own root) because it needs
+# `unsafe` to read memory below the stack pointer, which the workspace lints
+# forbid. It is a test harness, not library code; see src/main.rs.
+[package]
+name = "latticegate-mlkem-residue-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+latticegate-mlkem = { path = "..", features = ["hazmat"] }
+latticegate-keccak = { path = "../../keccak" }
+
+# Same settings as the latticegate workspace release profile; override the
+# opt-level with CARGO_PROFILE_RELEASE_OPT_LEVEL to probe other builds.
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"

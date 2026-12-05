@@ -1,0 +1,22 @@
+[package]
+name = "latticegate-rng"
+description = "Minimal fallible random-source trait and an operating-system implementation, used by the latticegate ML-KEM and ML-DSA implementations."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+categories.workspace = true
+keywords = ["random", "rng", "cryptography", "post-quantum"]
+readme = "README.md"
+
+[features]
+default = ["getrandom"]
+# Provides `SystemRandom`, backed by the operating system through `getrandom`.
+getrandom = ["dep:getrandom"]
+
+[dependencies]
+getrandom = { workspace = true, optional = true }
+
+[lints]
+workspace = true

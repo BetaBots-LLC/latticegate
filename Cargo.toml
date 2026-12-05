@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0 OR MIT"
+authors = ["The latticegate authors"]
+categories = ["cryptography", "no-std"]
+
+[workspace.dependencies]
+latticegate-ct = { path = "crates/ct", version = "0.1.0" }
+latticegate-ct-grind = { path = "crates/ct-grind", version = "0.1.0" }
+latticegate-keccak = { path = "crates/keccak", version = "0.1.0" }
+latticegate-rng = { path = "crates/rng", version = "0.1.0", default-features = false }
+zeroize = { version = "1.8", default-features = false }
+getrandom = { version = "0.4", default-features = false }
+
+# Dev-only: used by test harnesses to read vendored vector files. Never linked
+# into a published library crate.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hex = "0.4"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+trivial_numeric_casts = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+# Narrowing and sign-changing casts must be visible and justified in review.
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+cast_possible_wrap = "warn"
+float_arithmetic = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+
+# Vector suites (ACVP, Wycheproof, CCTV accumulated runs) execute millions of
+# field operations; run them optimised but keep every debug check switched on
+# so that an unexpected overflow fails the test instead of wrapping.
+[profile.test]
+opt-level = 2
+debug-assertions = true
+overflow-checks = true
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"

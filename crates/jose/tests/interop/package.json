@@ -1,0 +1,9 @@
+{
+  "name": "latticegate-jose-interop",
+  "private": true,
+  "description": "Test-only: panva/jose as a second independent RFC 9964 implementation for tests/node_interop.rs.",
+  "type": "module",
+  "dependencies": {
+    "jose": "6.2.19"
+  }
+}

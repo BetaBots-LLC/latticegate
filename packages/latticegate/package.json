@@ -1,0 +1,71 @@
+{
+  "name": "latticegate",
+  "version": "0.1.0",
+  "description": "Post-quantum authentication for JavaScript: ML-DSA (FIPS 204) and ML-KEM (FIPS 203), RFC 9964 JWTs and JWKs, policy profiles and token size budgets. WebAssembly build of the latticegate Rust core. Experimental and unaudited.",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "keywords": [
+    "post-quantum",
+    "ml-dsa",
+    "ml-kem",
+    "jwt",
+    "jwk",
+    "rfc9964",
+    "fips204",
+    "fips203",
+    "webassembly"
+  ],
+  "sideEffects": [
+    "./dist/node.js",
+    "./dist/browser.js",
+    "./dist/workerd.js"
+  ],
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "workerd": "./dist/workerd.js",
+      "deno": "./dist/node.js",
+      "bun": "./dist/node.js",
+      "node": "./dist/node.js",
+      "browser": "./dist/browser.js",
+      "default": "./dist/browser.js"
+    },
+    "./latticegate.wasm": "./dist/wasm/latticegate_bg.wasm",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/*.js",
+    "dist/*.d.ts",
+    "dist/wasm/latticegate.js",
+    "dist/wasm/latticegate.d.ts",
+    "dist/wasm/latticegate_bg.wasm",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:ts": "node scripts/build.mjs --ts-only",
+    "test": "vitest run",
+    "test:exports": "node scripts/test-exports.mjs",
+    "test:browser": "node scripts/test-browser.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p examples/tsconfig.json && tsc -p test/tsconfig.json",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "size": "node scripts/size.mjs",
+    "test:workerd": "node scripts/test-workerd.mjs",
+    "test:all": "pnpm test && pnpm typecheck && pnpm lint && pnpm test:exports && pnpm test:browser"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.8",
+    "@types/node": "26.6.6",
+    "binaryen": "132.0.0",
+    "playwright-core": "1.65.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.1"
+  }
+}

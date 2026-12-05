@@ -1,0 +1,386 @@
+//! The runtime signature API: round trips for every parameter set,
+//! agreement with the typed `latticegate-mldsa` keys on the same seeds and
+//! randomness, every rejection path, and the secret-type properties.
+
+#![allow(missing_docs)]
+
+mod common;
+
+use common::{Failing, Scripted};
+use latticegate::{Error, PreHash, SignatureAlgorithm, SigningKey, VerifyingKey};
+use latticegate_mldsa::{mldsa44, mldsa65, mldsa87};
+
+const SEED: [u8; 32] = [7u8; 32];
+
+#[test]
+fn round_trip_every_algorithm() {
+    for &algorithm in SignatureAlgorithm::ALL {
+        let key = SigningKey::generate(algorithm).unwrap();
+        assert_eq!(key.algorithm(), algorithm);
+        let signature = key.sign(b"message", b"ctx").unwrap();
+        assert_eq!(signature.len(), algorithm.signature_len());
+
+        let public = key.verifying_key().to_bytes();
+        assert_eq!(public.len(), algorithm.verifying_key_len());
+        let verifier = VerifyingKey::from_bytes(algorithm, &public).unwrap();
+        assert_eq!(verifier.algorithm(), algorithm);
+        verifier.verify(b"message", b"ctx", &signature).unwrap();
+        assert_eq!(
+            verifier.verify(b"messagE", b"ctx", &signature),
+            Err(Error::InvalidSignature)
+        );
+        assert_eq!(
+            verifier.verify(b"message", b"", &signature),
+            Err(Error::InvalidSignature)
+        );
+
+        // Seed round trip.
+        let seed = key.to_seed().unwrap();
+        assert_eq!(seed.len(), 32);
+        let restored = SigningKey::from_seed(algorithm, seed.as_bytes()).unwrap();
+        assert_eq!(restored.verifying_key(), key.verifying_key());
+
+        // Hedged: two signatures of one message differ, and both verify.
+        let again = key.sign(b"message", b"ctx").unwrap();
+        assert_ne!(again, signature);
+        verifier.verify(b"message", b"ctx", &again).unwrap();
+    }
+}
+
+/// The runtime API produces exactly what the typed primitive produces for
+/// the same seed and the same signing randomness.
+#[test]
+fn agrees_with_the_typed_primitives() {
+    let rnd = [0x5au8; 32];
+    let message = b"agreement";
+    let context = b"latticegate";
+
+    macro_rules! check {
+        ($algorithm:expr, $module:ident) => {{
+            let typed = $module::SigningKey::from_seed(&SEED);
+            let runtime = SigningKey::from_seed($algorithm, &SEED).unwrap();
+            assert_eq!(
+                runtime.verifying_key().to_bytes(),
+                typed.verifying_key().to_bytes().to_vec()
+            );
+            let typed_signature = typed
+                .sign(&mut Scripted::new(&rnd), message, context)
+                .unwrap();
+            let runtime_signature = runtime
+                .sign_with_rng(&mut Scripted::new(&rnd), message, context)
+                .unwrap();
+            assert_eq!(runtime_signature, typed_signature.to_vec());
+
+            // HashML-DSA with SHA-512 (adequate for every parameter set).
+            let digest = [0x11u8; 64];
+            let typed_prehashed = typed
+                .sign_prehashed(
+                    &mut Scripted::new(&rnd),
+                    PreHash::Sha2_512,
+                    &digest,
+                    context,
+                )
+                .unwrap();
+            let runtime_prehashed = runtime
+                .sign_prehashed_with_rng(
+                    &mut Scripted::new(&rnd),
+                    PreHash::Sha2_512,
+                    &digest,
+                    context,
+                )
+                .unwrap();
+            assert_eq!(runtime_prehashed, typed_prehashed.to_vec());
+
+            // External μ.
+            let mut hasher = typed.verifying_key().mu_hasher(context).unwrap();
+            hasher.update(message);
+            let mu = hasher.finalize();
+            let runtime_mu = runtime
+                .sign_mu_with_rng(&mut Scripted::new(&rnd), &mu)
+                .unwrap();
+            assert_eq!(
+                runtime_mu,
+                typed_signature.to_vec(),
+                "μ signing equals pure signing"
+            );
+
+            // The typed verifier accepts the runtime signatures.
+            typed
+                .verifying_key()
+                .verify(message, context, &runtime_signature)
+                .unwrap();
+        }};
+    }
+    check!(SignatureAlgorithm::MlDsa44, mldsa44);
+    check!(SignatureAlgorithm::MlDsa65, mldsa65);
+    check!(SignatureAlgorithm::MlDsa87, mldsa87);
+}
+
+#[test]
+fn prehash_and_mu_round_trips() {
+    for &algorithm in SignatureAlgorithm::ALL {
+        let key = SigningKey::generate(algorithm).unwrap();
+        let verifier = key.verifying_key();
+        let digest = [0x22u8; 64];
+        for prehash in [PreHash::Sha2_512, PreHash::Sha3_512, PreHash::Shake256] {
+            let signature = key.sign_prehashed(prehash, &digest, b"").unwrap();
+            verifier
+                .verify_prehashed(prehash, &digest, b"", &signature)
+                .unwrap();
+            assert_eq!(
+                verifier.verify_prehashed(prehash, &[0x23u8; 64], b"", &signature),
+                Err(Error::InvalidSignature)
+            );
+            // A pre-hash signature is not a pure signature.
+            assert_eq!(
+                verifier.verify(&digest, b"", &signature),
+                Err(Error::InvalidSignature)
+            );
+        }
+        let mut hasher = verifier.mu_hasher(b"").unwrap();
+        hasher.update(b"streamed ");
+        hasher.update(b"message");
+        let mu = hasher.finalize();
+        let signature = key.sign_mu(&mu).unwrap();
+        verifier.verify_mu(&mu, &signature).unwrap();
+        verifier
+            .verify(b"streamed message", b"", &signature)
+            .unwrap();
+        let mut other = mu;
+        other[0] ^= 1;
+        assert_eq!(
+            verifier.verify_mu(&other, &signature),
+            Err(Error::InvalidSignature)
+        );
+    }
+}
+
+#[test]
+fn weak_prehash_is_refused_for_the_parameter_set() {
+    let key65 = SigningKey::from_seed(SignatureAlgorithm::MlDsa65, &SEED).unwrap();
+    let key87 = SigningKey::from_seed(SignatureAlgorithm::MlDsa87, &SEED).unwrap();
+    let key44 = SigningKey::from_seed(SignatureAlgorithm::MlDsa44, &SEED).unwrap();
+    // SHA-256 (128 bits) is enough for ML-DSA-44 only.
+    key44
+        .sign_prehashed(PreHash::Sha2_256, &[0u8; 32], b"")
+        .unwrap();
+    assert_eq!(
+        key65.sign_prehashed(PreHash::Sha2_256, &[0u8; 32], b""),
+        Err(Error::WeakPreHash {
+            algorithm: "ML-DSA-65",
+            required_bits: 192
+        })
+    );
+    // SHA-384 (192 bits) is enough for ML-DSA-65, not for ML-DSA-87.
+    key65
+        .sign_prehashed(PreHash::Sha2_384, &[0u8; 48], b"")
+        .unwrap();
+    assert!(matches!(
+        key87.sign_prehashed(PreHash::Sha2_384, &[0u8; 48], b""),
+        Err(Error::WeakPreHash { .. })
+    ));
+    // Verification refuses the same functions.
+    let signature = key44
+        .sign_prehashed(PreHash::Sha2_256, &[0u8; 32], b"")
+        .unwrap();
+    assert!(matches!(
+        key65
+            .verifying_key()
+            .verify_prehashed(PreHash::Sha2_256, &[0u8; 32], b"", &signature),
+        Err(Error::WeakPreHash { .. })
+    ));
+    // Wrong digest length.
+    assert_eq!(
+        key65.sign_prehashed(PreHash::Sha2_512, &[0u8; 63], b""),
+        Err(Error::InvalidLength {
+            what: "pre-hash digest",
+            expected: 64,
+            actual: 63
+        })
+    );
+}
+
+#[test]
+fn rejection_paths() {
+    let key = SigningKey::from_seed(SignatureAlgorithm::MlDsa65, &SEED).unwrap();
+    let verifier = key.verifying_key();
+
+    // Context longer than 255 bytes.
+    assert_eq!(key.sign(b"m", &[0u8; 256]), Err(Error::ContextTooLong));
+    let signature = key.sign(b"m", &[0u8; 255]).unwrap();
+    verifier.verify(b"m", &[0u8; 255], &signature).unwrap();
+    assert_eq!(
+        verifier.verify(b"m", &[0u8; 256], &signature),
+        Err(Error::InvalidSignature)
+    );
+
+    // Signatures of every wrong length, and every byte flipped at a few
+    // positions.
+    for len in [0, 1, signature.len() - 1, signature.len() + 1] {
+        let mut wrong = signature.clone();
+        wrong.resize(len, 0);
+        assert_eq!(
+            verifier.verify(b"m", &[0u8; 255], &wrong),
+            Err(Error::InvalidSignature)
+        );
+    }
+    for position in [0, 100, signature.len() / 2, signature.len() - 1] {
+        let mut wrong = signature.clone();
+        wrong[position] ^= 0x01;
+        assert_eq!(
+            verifier.verify(b"m", &[0u8; 255], &wrong),
+            Err(Error::InvalidSignature)
+        );
+    }
+
+    // Wrong-length seeds and public keys.
+    for len in [0, 31, 33, 64] {
+        assert_eq!(
+            SigningKey::from_seed(SignatureAlgorithm::MlDsa65, &vec![0u8; len]).unwrap_err(),
+            Error::InvalidLength {
+                what: "ML-DSA seed",
+                expected: 32,
+                actual: len
+            }
+        );
+    }
+    for &algorithm in SignatureAlgorithm::ALL {
+        for &other in SignatureAlgorithm::ALL {
+            let bytes = vec![0u8; other.verifying_key_len()];
+            let result = VerifyingKey::from_bytes(algorithm, &bytes);
+            assert_eq!(result.is_ok(), algorithm == other);
+        }
+        let len = algorithm.expanded_signing_key_len();
+        assert!(matches!(
+            SigningKey::from_expanded_bytes(algorithm, &vec![0u8; len - 1]),
+            Err(Error::InvalidLength { .. })
+        ));
+    }
+
+    // A key of one parameter set does not verify signatures of another.
+    let key44 = SigningKey::from_seed(SignatureAlgorithm::MlDsa44, &SEED).unwrap();
+    let signature44 = key44.sign(b"m", b"").unwrap();
+    assert_eq!(
+        verifier.verify(b"m", b"", &signature44),
+        Err(Error::InvalidSignature)
+    );
+
+    // The random source failing is an error, never a fallback.
+    assert_eq!(
+        SigningKey::generate_with_rng(SignatureAlgorithm::MlDsa65, &mut Failing).unwrap_err(),
+        Error::RandomSource
+    );
+    assert_eq!(
+        key.sign_with_rng(&mut Failing, b"m", b""),
+        Err(Error::RandomSource)
+    );
+}
+
+#[test]
+fn expanded_import_has_no_seed() {
+    let typed = mldsa65::SigningKey::from_seed(&SEED);
+    let expanded = typed.to_expanded_bytes();
+    let key = SigningKey::from_expanded_bytes(SignatureAlgorithm::MlDsa65, &expanded[..]).unwrap();
+    assert_eq!(
+        key.verifying_key().to_bytes(),
+        typed.verifying_key().to_bytes().to_vec()
+    );
+    assert_eq!(key.to_seed().unwrap_err(), Error::SeedUnavailable);
+    assert_eq!(key.to_pkcs8_der().unwrap_err(), Error::SeedUnavailable);
+    // A modified s1 coefficient breaks the t0 consistency check.
+    let mut corrupted = expanded.to_vec();
+    corrupted[128] ^= 0x01;
+    assert_eq!(
+        SigningKey::from_expanded_bytes(SignatureAlgorithm::MlDsa65, &corrupted).unwrap_err(),
+        Error::InvalidPrivateKey
+    );
+}
+
+#[test]
+fn names() {
+    for &algorithm in SignatureAlgorithm::ALL {
+        assert_eq!(
+            SignatureAlgorithm::from_name(algorithm.name()),
+            Ok(algorithm)
+        );
+        assert_eq!(
+            algorithm.to_string().parse::<SignatureAlgorithm>(),
+            Ok(algorithm)
+        );
+        assert_eq!(algorithm.seed_len(), 32);
+        assert_eq!(algorithm.specification(), "FIPS 204");
+    }
+    assert_eq!(SignatureAlgorithm::default(), SignatureAlgorithm::MlDsa65);
+    assert_eq!(
+        (
+            SignatureAlgorithm::MlDsa44.verifying_key_len(),
+            SignatureAlgorithm::MlDsa65.verifying_key_len(),
+            SignatureAlgorithm::MlDsa87.verifying_key_len()
+        ),
+        (1312, 1952, 2592)
+    );
+    assert_eq!(
+        (
+            SignatureAlgorithm::MlDsa44.signature_len(),
+            SignatureAlgorithm::MlDsa65.signature_len(),
+            SignatureAlgorithm::MlDsa87.signature_len()
+        ),
+        (2420, 3309, 4627)
+    );
+
+    // Near misses get a suggestion; names are exact.
+    match SignatureAlgorithm::from_name("ml-dsa-65") {
+        Err(Error::UnknownAlgorithm { did_you_mean, .. }) => {
+            assert_eq!(did_you_mean, Some("ML-DSA-65"))
+        }
+        other => panic!("{other:?}"),
+    }
+    match SignatureAlgorithm::from_name("MLDSA87") {
+        Err(Error::UnknownAlgorithm { did_you_mean, .. }) => {
+            assert_eq!(did_you_mean, Some("ML-DSA-87"))
+        }
+        other => panic!("{other:?}"),
+    }
+    match SignatureAlgorithm::from_name("ES256") {
+        Err(
+            error @ Error::UnknownAlgorithm {
+                did_you_mean: None, ..
+            },
+        ) => {
+            assert!(
+                error
+                    .to_string()
+                    .contains("ML-DSA-44, ML-DSA-65, ML-DSA-87")
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        SignatureAlgorithm::from_name(""),
+        Err(Error::UnknownAlgorithm { .. })
+    ));
+    // A KEM name is the wrong kind.
+    assert_eq!(
+        SignatureAlgorithm::from_name("ML-KEM-768"),
+        Err(Error::WrongAlgorithmKind {
+            algorithm: "ML-KEM-768",
+            expected: "signature"
+        })
+    );
+    // Very long names are truncated in the error.
+    match SignatureAlgorithm::from_name(&"x".repeat(10_000)) {
+        Err(Error::UnknownAlgorithm { name, .. }) => assert_eq!(name.len(), 64),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn secret_types_do_not_print_key_material() {
+    let key = SigningKey::from_seed(SignatureAlgorithm::MlDsa65, &[0xabu8; 32]).unwrap();
+    let shown = format!("{key:?}");
+    assert_eq!(shown, "SigningKey { algorithm: ML-DSA-65, .. }");
+    let seed = key.to_seed().unwrap();
+    assert!(!format!("{seed:?}").contains("ab"));
+    let pem = key.to_pkcs8_pem().unwrap();
+    assert!(!format!("{pem:?}").contains("BEGIN"));
+}

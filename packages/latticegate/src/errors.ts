@@ -1,0 +1,129 @@
+/**
+ * Every error this package throws is a {@link LatticegateError} with a
+ * stable {@link ErrorCode}. Match on `code`, not on the message: messages
+ * say what to do next and may be improved between releases.
+ *
+ * @module
+ */
+
+/** Stable error codes. New codes may be added in minor releases. */
+export type ErrorCode =
+  // Arguments and configuration
+  | "ERR_INVALID_ARGUMENT"
+  | "ERR_INVALID_LENGTH"
+  | "ERR_UNKNOWN_ALGORITHM"
+  | "ERR_WRONG_ALGORITHM_KIND"
+  | "ERR_ALGORITHM_NOT_ENABLED"
+  | "ERR_CONTEXT_TOO_LONG"
+  | "ERR_CONFIGURATION"
+  // Keys
+  | "ERR_INVALID_PUBLIC_KEY"
+  | "ERR_INVALID_PRIVATE_KEY"
+  | "ERR_UNEXPECTED_ALGORITHM"
+  | "ERR_JWK_INVALID"
+  // Signatures (mldsa.verify)
+  | "ERR_SIGNATURE_INVALID"
+  // Tokens (JWT verification), in the order the checks run
+  | "ERR_JWT_TOO_LARGE"
+  | "ERR_JWT_MALFORMED"
+  | "ERR_JWT_ALGORITHM_NOT_ALLOWED"
+  | "ERR_JWT_CRITICAL_HEADER"
+  | "ERR_JWT_UNENCODED_PAYLOAD"
+  | "ERR_JWT_TYPE_MISMATCH"
+  | "ERR_JWT_INVALID_CLAIM"
+  | "ERR_JWT_MISSING_CLAIM"
+  | "ERR_JWT_UNKNOWN_ISSUER"
+  | "ERR_JWT_KEY_NOT_FOUND"
+  | "ERR_JWT_AMBIGUOUS_KEY"
+  | "ERR_JWT_SIGNATURE_INVALID"
+  | "ERR_JWT_EXPIRED"
+  | "ERR_JWT_NOT_YET_VALID"
+  | "ERR_JWT_ISSUED_IN_FUTURE"
+  | "ERR_JWT_AUDIENCE_MISMATCH"
+  // Policy
+  | "ERR_UNKNOWN_PROFILE"
+  | "ERR_PROFILE_INVALID"
+  | "ERR_TOKEN_BUDGET"
+  // Runtime
+  | "ERR_RANDOM_SOURCE"
+  | "ERR_WASM_LOAD"
+  | "ERR_PAIRWISE_CONSISTENCY"
+  | "ERR_INTERNAL";
+
+/**
+ * A coarse grouping of codes, for logs and metrics.
+ *
+ * - `argument`: a value passed in has the wrong type, length or name.
+ * - `configuration`: options contradict each other or are missing.
+ * - `key`: a key could not be imported.
+ * - `malformed`: a token is not well formed. Nothing was verified.
+ * - `policy`: a well-formed token was rejected by your options (algorithm,
+ *   issuer, audience, time).
+ * - `signature`: the signature does not verify. The only kind that says a
+ *   token or message may have been forged or tampered with.
+ * - `random`: the runtime's random source failed.
+ * - `runtime`: the WebAssembly module could not be loaded.
+ * - `internal`: a bug; please report it.
+ */
+export type ErrorKind =
+  | "argument"
+  | "configuration"
+  | "key"
+  | "malformed"
+  | "policy"
+  | "signature"
+  | "random"
+  | "runtime"
+  | "internal";
+
+/** The error class of this package. */
+export class LatticegateError extends Error {
+  /** Stable machine-readable code. */
+  readonly code: ErrorCode;
+  /** Coarse group of the code. */
+  readonly kind: ErrorKind;
+
+  constructor(code: ErrorCode, message: string, kind: ErrorKind, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "LatticegateError";
+    this.code = code;
+    this.kind = kind;
+  }
+}
+
+/** Throws an `ERR_INVALID_ARGUMENT` error. */
+export function invalidArgument(message: string): never {
+  throw new LatticegateError("ERR_INVALID_ARGUMENT", message, "argument");
+}
+
+/**
+ * Converts whatever the WebAssembly module threw into a
+ * {@link LatticegateError}.
+ */
+export function fromWasm(error: unknown): LatticegateError {
+  if (error instanceof LatticegateError) {
+    return error;
+  }
+  if (error instanceof Error && error.name === "LatticegateError") {
+    const { code, kind } = error as Error & { code?: string; kind?: string };
+    return new LatticegateError(
+      (code ?? "ERR_INTERNAL") as ErrorCode,
+      error.message,
+      (kind ?? "internal") as ErrorKind,
+    );
+  }
+  if (error instanceof WebAssembly.RuntimeError) {
+    return new LatticegateError(
+      "ERR_INTERNAL",
+      `the WebAssembly module trapped (${error.message}); this is a bug in latticegate, please report it`,
+      "internal",
+      { cause: error },
+    );
+  }
+  return new LatticegateError(
+    "ERR_INTERNAL",
+    `unexpected error: ${error instanceof Error ? error.message : String(error)}`,
+    "internal",
+    { cause: error },
+  );
+}
