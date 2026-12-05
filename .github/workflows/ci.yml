@@ -1,9 +1,29 @@
 name: ci
 
+# What runs when
+#
+#   Every pull request   docs, the sign-off check, and the groups whose files
+#                        changed (scripts/ci-areas.py decides):
+#                          rust / ...        the Rust workspace
+#                          assurance / ...   constant-time, interop, vectors: the primitives
+#                          js / ...          npm packages, example, recipes
+#   Push to main,        everything, including the slow known-answer runs.
+#   weekly, by hand
+#
+# The last job, `ci`, passes only if every job passed or was skipped on
+# purpose. It is the one check that branch protection requires.
+#
+# Caches: build caches are written from main only and read by pull requests,
+# so a pull request cannot plant a cache for another. The release workflow
+# uses no cache.
+
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC: catches drift in toolchains, dependencies and upstream vectors
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,56 +43,113 @@ env:
   MSRV_CLASSICAL: "1.87.0"
 
 jobs:
-  lint:
+  changes:
+    name: changes
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.areas.outputs.rust }}
+      primitives: ${{ steps.areas.outputs.primitives }}
+      long: ${{ steps.areas.outputs.long }}
+      js: ${{ steps.areas.outputs.js }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy && rustup default "$RUST_VERSION"
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-      - run: cargo doc --workspace --no-deps --all-features
-        env:
-          RUSTDOCFLAGS: -D warnings
-      - run: python3 scripts/check-links.py
+        with:
+          fetch-depth: 2
+      - id: areas
+        name: Which groups of jobs does this change need?
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            # The checkout is the merge of the pull request into its base;
+            # its first parent is the base.
+            git diff --name-only HEAD^1 HEAD | python3 scripts/ci-areas.py | tee -a "$GITHUB_OUTPUT"
+          else
+            python3 scripts/ci-areas.py --all | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  # ---------------------------------------------------------------- always
+
+  docs:
+    name: docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Relative links resolve
+        run: python3 scripts/check-links.py
       - name: Generated and cross-checked documentation is up to date
         run: |
           python3 scripts/check-error-docs.py
           python3 scripts/build-llms.py --check
           python3 scripts/check-assistant-rules.py
+      - name: Version numbers agree
+        run: python3 scripts/check-release-version.py
 
-  test:
+  sign-off:
+    name: contributors / sign-off
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Every commit of the pull request is signed off (Developer Certificate of Origin)
+        run: scripts/check-dco.sh "HEAD^1..HEAD^2"
+
+  # ------------------------------------------------------------------ rust
+
+  rust-lint:
+    name: rust / lint
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy && rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - run: cargo doc --workspace --no-deps --all-features --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  rust-test:
+    name: rust / test (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --all-features --locked
 
-  # Long known-answer runs, named one by one. A blanket `-- --ignored` would
-  # also start the three 60-million-iteration ML-DSA runs (several core-hours
-  # each, more than a hosted runner allows); those are a manual check before
-  # a release: scripts/deep-vectors.sh.
-  long-vectors:
+  rust-msrv:
+    name: rust / msrv
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
-      - name: SHA-3 and SHAKE large-data vectors (several gibibytes)
-        run: cargo test -p latticegate-keccak --release --locked --test acvp -- --ignored
-      - name: ML-KEM accumulated digests, one million cases per parameter set
-        run: cargo test -p latticegate-mlkem --release --locked --test accumulated -- --ignored
-      - name: ML-KEM stack use stays within its budget
-        run: cargo test -p latticegate-mlkem --release --locked --test stack_usage -- --ignored stack_use_is_within_budget
-
-  msrv:
-    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install "$MSRV" "$MSRV_CLASSICAL" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: msrv
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Everything except the `classical` feature builds with the MSRV
         run: |
           cargo "+$MSRV" check --workspace --lib --bins --locked
@@ -82,37 +159,62 @@ jobs:
       - name: All features, `classical` included, build with its own MSRV
         run: cargo "+$MSRV_CLASSICAL" check --workspace --lib --bins --locked --all-features
 
-  no-std:
+  rust-deny:
+    name: rust / dependency policy
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+
+  # ------------------------------------------------------------- assurance
+
+  no-std:
+    name: assurance / no_std builds
+    needs: changes
+    if: needs.changes.outputs.primitives == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal --target thumbv7em-none-eabihf,wasm32-unknown-unknown && rustup default "$RUST_VERSION"
       - name: Primitives build without std, alloc or an operating system
         run: |
           for target in thumbv7em-none-eabihf wasm32-unknown-unknown; do
-            cargo build --release --no-default-features --target "$target" \
+            cargo build --release --no-default-features --locked --target "$target" \
               -p latticegate-keccak -p latticegate-ct -p latticegate-rng \
               -p latticegate-mlkem -p latticegate-mldsa
           done
 
   vectors:
+    name: assurance / vectors match upstream
+    needs: changes
+    if: needs.changes.outputs.primitives == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Vendored test vectors are byte-identical to upstream at the pinned commits
         run: scripts/fetch-vectors.sh
 
   constant-time:
+    name: assurance / constant-time (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.primitives == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The division scan runs on the runner; the Valgrind checks run in the
       # container built from tools/ct-valgrind/Dockerfile, which pins the
-      # same compiler version.
+      # same compiler version. No build cache here: these binaries are the
+      # evidence, so they are built from source every time.
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       - name: Valgrind controls (a deliberate leak must be reported)
         run: scripts/ct-valgrind.sh controls
@@ -124,7 +226,11 @@ jobs:
         run: scripts/check-no-division.sh
 
   interop:
+    name: assurance / interop
+    needs: changes
+    if: needs.changes.outputs.primitives == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -137,32 +243,113 @@ jobs:
       - name: Differential tests against independent implementations
         run: scripts/interop.sh
 
-  npm:
+  # Long known-answer runs, named one by one. A blanket `-- --ignored` would
+  # also start the three 60-million-iteration ML-DSA runs (several core-hours
+  # each, more than a hosted runner allows); those are a manual check before
+  # a release: scripts/deep-vectors.sh.
+  long-vectors:
+    name: assurance / long vectors
+    needs: changes
+    if: needs.changes.outputs.long == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 10
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-          cache: pnpm
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - name: SHA-3 and SHAKE large-data vectors (several gibibytes)
+        run: cargo test -p latticegate-keccak --release --locked --test acvp -- --ignored
+      - name: ML-KEM accumulated digests, one million cases per parameter set
+        run: cargo test -p latticegate-mlkem --release --locked --test accumulated -- --ignored
+      - name: ML-KEM stack use stays within its budget
+        run: cargo test -p latticegate-mlkem --release --locked --test stack_usage -- --ignored stack_use_is_within_budget
+
+  # -------------------------------------------------------------------- js
+
+  # Builds the WebAssembly module and the package once; the other js jobs
+  # download the result and run side by side.
+  js-build:
+    name: js / build
+    needs: changes
+    if: needs.changes.outputs.js == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-js
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown && rustup default "$RUST_VERSION"
-      - run: pnpm install --frozen-lockfile
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: wasm
+          workspaces: bindings/wasm -> ../../target/wasm
+          cache-directories: target/tools
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm --filter latticegate build
+      # Everything the build writes into the package directory: dist/ and
+      # the licence files it copies in (they are not tracked in git, and the
+      # tarball check in `js / package` expects them).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: latticegate-build
+          path: |
+            packages/latticegate/dist
+            packages/latticegate/LICENSE-APACHE
+            packages/latticegate/LICENSE-MIT
+          if-no-files-found: error
+          retention-days: 3
+
+  js-package:
+    name: js / package
+    needs: js-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-js
+        with:
+          download-build: "true"
       - run: pnpm --filter latticegate test
       - run: pnpm --filter latticegate typecheck
       - run: pnpm --filter latticegate lint
       - name: The packed tarball works by name, on every export
         run: pnpm --filter latticegate test:exports
-      - name: Planted bugs in the auth kit are caught by its tests
-        run: pnpm --filter latticegate test:mutants
-      - name: Example app
-        run: |
-          pnpm --filter tanstack-start-auth test
-          pnpm --filter tanstack-start-auth typecheck
-          pnpm --filter tanstack-start-auth lint
+
+  js-planted-bugs:
+    name: js / planted bugs are caught
+    needs: js-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-js
+        with:
+          download-build: "true"
+      - run: pnpm --filter latticegate test:mutants
+
+  js-example:
+    name: js / example
+    needs: js-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-js
+        with:
+          download-build: "true"
+      - run: pnpm --filter tanstack-start-auth test
+      - run: pnpm --filter tanstack-start-auth typecheck
+      - run: pnpm --filter tanstack-start-auth lint
+
+  js-recipes-mcp:
+    name: js / recipes and mcp
+    needs: js-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-js
+        with:
+          download-build: "true"
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       - name: Every recipe's TypeScript and Rust code runs
         run: node scripts/check-recipes.mjs --rust
       - name: MCP server
@@ -171,8 +358,41 @@ jobs:
           pnpm --filter latticegate-mcp typecheck
           pnpm --filter latticegate-mcp lint
 
-  deny:
+  # ------------------------------------------------------------------ gate
+
+  ci:
+    name: ci
+    if: always()
+    needs:
+      - changes
+      - docs
+      - sign-off
+      - rust-lint
+      - rust-test
+      - rust-msrv
+      - rust-deny
+      - no-std
+      - vectors
+      - constant-time
+      - interop
+      - long-vectors
+      - js-build
+      - js-package
+      - js-planted-bugs
+      - js-example
+      - js-recipes-mcp
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      - name: Every job passed, or was skipped on purpose
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, sys
+          results = {job: info["result"] for job, info in json.loads(os.environ["NEEDS"]).items()}
+          for job, result in sorted(results.items()):
+              print(f"{result:10} {job}")
+          bad = {job: result for job, result in results.items() if result not in ("success", "skipped")}
+          sys.exit(f"not green: {bad}" if bad else 0)
+          EOF

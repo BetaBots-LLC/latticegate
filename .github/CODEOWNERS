@@ -1,0 +1,17 @@
+# Who is asked to review a pull request. Later rules override earlier ones.
+# See GOVERNANCE.md for who the maintainers are and how that changes.
+
+*                                   @ashaller2017
+
+# Changes here need the reviewer described in CONTRIBUTING.md,
+# "Rules for the primitives".
+/crates/keccak/                     @ashaller2017
+/crates/ct/                         @ashaller2017
+/crates/ct-grind/                   @ashaller2017
+/crates/mlkem/                      @ashaller2017
+/crates/mldsa/                      @ashaller2017
+
+# Release and CI definitions decide what gets published and what "green" means.
+/.github/                           @ashaller2017
+/scripts/publish-*.sh               @ashaller2017
+/deny.toml                          @ashaller2017

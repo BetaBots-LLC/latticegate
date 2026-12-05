@@ -1,0 +1,37 @@
+name: Set up JavaScript
+description: >-
+  pnpm, Node.js and the workspace's dependencies, exactly as locked. Optionally
+  the WebAssembly build of the npm package that the `js / build` job uploaded.
+
+inputs:
+  download-build:
+    description: >-
+      Download the `latticegate-build` artifact (dist/ and the licence files
+      the build copies in) into packages/latticegate.
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      with:
+        version: 10
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 26
+        cache: pnpm
+    - run: pnpm install --frozen-lockfile
+      shell: bash
+    - if: inputs.download-build == 'true'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: latticegate-build
+        path: packages/latticegate
+    - if: inputs.download-build == 'true'
+      name: The build output is complete
+      shell: bash
+      run: |
+        test -s packages/latticegate/dist/index.js
+        test -s packages/latticegate/dist/wasm/latticegate_bg.wasm
+        test -s packages/latticegate/LICENSE-APACHE
+        test -s packages/latticegate/LICENSE-MIT
