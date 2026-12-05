@@ -1,0 +1,32 @@
+# Keeps the pinned GitHub Actions and the dependency lockfiles current.
+# Version updates arrive weekly and grouped; security updates arrive at once.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directories:
+      - /
+      - /interop
+      - /bindings/wasm
+      - /tools/ct-valgrind/harness
+      - /crates/mldsa/tools/ct-valgrind
+    schedule:
+      interval: weekly
+    groups:
+      rust:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      javascript:
+        patterns: ["*"]

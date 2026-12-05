@@ -142,11 +142,11 @@ enable it, so this crate does not. Alternatively build with
     instruction, which is not a branch).
   - `tools/ct-valgrind` runs key generation, `generate` with its consistency
     test, signing and key import under Valgrind memcheck with every secret
-    marked undefined (linux/arm64). Opt-level 3 is clean. Opt-levels 1, s
-    and z are clean too once `latticegate-ct`'s Valgrind declassify reads its
-    value back from memory (review finding SC-4: a small fix in that crate,
-    verified on a scratch copy); until then they report the
-    `DECLASSIFY:` sites. x86-64 has not been run under Valgrind.
+    marked undefined. Opt-levels 3, 1, s and z are clean on linux/arm64 and
+    on linux/amd64 (the latter under emulation on 2026-12-05; CI runs both
+    natively on every change). Levels 1, s and z reported the `DECLASSIFY:`
+    sites until `latticegate-ct`'s Valgrind declassify was fixed to read its
+    value back from memory (review finding SC-4).
 
   Neither is a proof. They look for known failure modes (divisions, sign
   branches) and for taint reaching a branch or address on the inputs run.

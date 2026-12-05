@@ -108,8 +108,9 @@ declassifications (`t̂`, the range-check bit, the self-test outcome) and the
 in-place byte declassifications (`ρ`, `c`) go through `src/ct_util.rs`, which
 stores the value, issues the Valgrind request between two `black_box(&mut …)`
 barriers and reloads it, so that the declassified copy is the one used at
-every optimisation level (`latticegate-ct`'s own value declassification is
-not reliable below opt-level 3; `tests/ct_declassify_upstream.rs`).
+every optimisation level (`latticegate-ct`'s own value declassification was
+not reliable below opt-level 3 until it was fixed the same way;
+`tests/ct_declassify_upstream.rs` is the regression test).
 
 | Site | Value made public | Why disclosure is safe |
 |---|---|---|
@@ -197,8 +198,9 @@ opt-levels 3, 2, 1, `s` and `z` on both targets**. Before the declassifications 
 through `src/ct_util.rs`, the same check reported 447 errors from 19
 contexts at opt-level 1 (all at declassification sites, because
 `latticegate-ct`'s value declassification lets the compiler reuse the
-undefined register; see `tests/ct_declassify_upstream.rs`, which still
-reproduces that defect in `latticegate-ct` at opt-level 1). In the same
+undefined register; `tests/ct_declassify_upstream.rs` reproduced that defect
+at opt-level 1 until `latticegate-ct` was fixed on 2026-12-05, and now runs
+in the gate as its regression test). In the same
 setup a mutant whose ciphertext comparison in
 `ct_util::conditional_assign_if_equal` branches (`if a == b`) is reported at
 opt-level 3 on both targets (aarch64: 7 127 errors from 54 contexts;

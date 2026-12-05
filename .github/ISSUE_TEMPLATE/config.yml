@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/BetaBots-LLC/latticegate/security/advisories/new
+    about: Wrong outputs, timing leaks, accepted forgeries, secrets left in memory. Never open a public issue for these.
+  - name: Ask a question or share what you are building
+    url: https://github.com/BetaBots-LLC/latticegate/discussions
+    about: Usage questions, migration advice and ideas go to Discussions.

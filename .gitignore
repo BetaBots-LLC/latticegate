@@ -5,3 +5,6 @@ node_modules/
 dist/
 pkg/
 *.profraw
+
+# Local tool caches
+.impeccable/

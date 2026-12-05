@@ -1,0 +1,28 @@
+name: Feature request
+description: A framework, runtime, identity provider or algorithm you need, or an API that would make migration easier.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe your stack and the step of your post-quantum migration that is blocked or awkward.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help?
+      description: An API sketch, a command, a configuration example. Say which standard or draft applies, if any.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today instead?
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      description: latticegate implements standardized post-quantum algorithms only. Classical algorithms are accepted solely to verify existing tokens during a migration.
+      options:
+        - label: This request fits that scope, or I explain above why the scope should change.
+          required: true

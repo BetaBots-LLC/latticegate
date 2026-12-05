@@ -1,0 +1,43 @@
+cff-version: 1.2.0
+message: >-
+  If you use latticegate in research, please cite the software. The
+  side-channel approach of the project follows the survey listed under
+  "references".
+type: software
+title: "latticegate: post-quantum authentication toolkit"
+abstract: >-
+  ML-DSA signed tokens (FIPS 204, RFC 9964), ML-KEM key establishment
+  (FIPS 203) and migration policy profiles as data, in safe Rust with a
+  command-line tool and a WebAssembly package for JavaScript. Experimental
+  and unaudited.
+authors:
+  - name: "The latticegate authors"
+repository-code: "https://github.com/BetaBots-LLC/latticegate"
+url: "https://github.com/BetaBots-LLC/latticegate"
+license:
+  - Apache-2.0
+  - MIT
+version: 0.1.0
+keywords:
+  - post-quantum cryptography
+  - ML-DSA
+  - ML-KEM
+  - JSON Web Token
+  - side-channel analysis
+references:
+  - type: article
+    title: >-
+      Roadmap of post-quantum cryptography standardization: Side-channel
+      attacks and countermeasures
+    authors:
+      - family-names: Shaller
+        given-names: A.
+      - family-names: Zamir
+        given-names: L.
+      - family-names: Nojoumian
+        given-names: M.
+    journal: "Information and Computation"
+    volume: "295"
+    issue: "Part B"
+    year: 2023
+    doi: 10.1016/j.ic.2023.105112

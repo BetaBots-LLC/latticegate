@@ -98,6 +98,19 @@ environment variable.
 
 Nothing is published to crates.io or npm yet; build from this repository.
 
+## Using latticegate with an AI assistant
+
+The project is written to be used correctly by coding assistants as well as
+people: one obvious call per task, required options instead of defaults you
+can forget, unknown options rejected instead of ignored, and stable error
+codes whose messages say what to change.
+
+- Point your assistant at [llms.txt](llms.txt): the rules, the quick starts
+  and links to every guide, in one small file.
+- [context7.json](context7.json) carries the same rules for documentation
+  servers such as Context7.
+- Assistants working *in* this repository read [AGENTS.md](AGENTS.md).
+
 ## How it is checked
 
 - **Vectors:** NIST ACVP, C2SP Wycheproof and CCTV, pinned in [vectors/](vectors/README.md);
@@ -107,8 +120,9 @@ Nothing is published to crates.io or npm yet; build from this repository.
   a mutation script shows the harness catches eight planted bugs; the token
   layer is tested against Node.js and panva/jose.
 - **Timing:** secrets never choose a branch, an index or a division; this is
-  checked on compiled binaries with Valgrind taint tracking and a division
-  scan ([ADR 0003](docs/decisions/0003-constant-time-strategy.md)). These are
+  checked on compiled binaries in CI, on x86-64 and arm64, with Valgrind
+  taint tracking at several optimisation levels and a division scan
+  ([ADR 0003](docs/decisions/0003-constant-time-strategy.md)). These are
   targeted checks, not a guarantee.
 - **No `unsafe`** in any primitive.
 
@@ -130,8 +144,10 @@ Details and the assurance track: [docs/roadmap.md](docs/roadmap.md).
 
 ## Contributing and security
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as
-described in [SECURITY.md](SECURITY.md). Much of this code was drafted with AI
+Read [CONTRIBUTING.md](CONTRIBUTING.md), the [Code of Conduct](CODE_OF_CONDUCT.md)
+and [GOVERNANCE.md](GOVERNANCE.md). Questions go to
+[Discussions](https://github.com/BetaBots-LLC/latticegate/discussions).
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Much of this code was drafted with AI
 assistance and is awaiting line-by-line human review:
 [docs/ai-assistance.md](docs/ai-assistance.md).
 

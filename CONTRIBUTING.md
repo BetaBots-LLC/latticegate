@@ -15,15 +15,27 @@ is evidence, and the rules below are short on purpose.
 
 ```sh
 cargo test --workspace --all-features          # unit, vector and property tests
-cargo test --workspace --all-features --release -- --ignored   # long accumulated runs
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo fmt --all -- --check
 scripts/fetch-vectors.sh                       # vendored vectors match upstream pins
 scripts/ct-valgrind.sh                         # constant-time checks (needs Docker)
+scripts/check-no-division.sh                   # no division instructions in the primitives
+scripts/interop.sh                             # agreement with other implementations
 ```
 
-The minimum supported Rust version is 1.85. Continuous integration runs all of
-the above, plus `no_std` builds for an embedded target and WebAssembly.
+Longer runs, named one by one (a blanket `-- --ignored` also starts
+measurement tests and the 60-million-iteration runs below):
+
+```sh
+cargo test -p latticegate-keccak --release --test acvp -- --ignored         # gibibytes of SHA-3 input, minutes
+cargo test -p latticegate-mlkem --release --test accumulated -- --ignored   # a million cases per parameter set, minutes
+scripts/deep-vectors.sh                        # ML-DSA, 60 million cases per parameter set: hours, before a release
+```
+
+The minimum supported Rust version is 1.85; the optional `classical` feature
+of `latticegate-jose` and the CLI needs 1.87. Continuous integration runs all
+of the above except `scripts/deep-vectors.sh`, plus `no_std` builds for an
+embedded target and WebAssembly.
 
 ## Rules for the primitives
 

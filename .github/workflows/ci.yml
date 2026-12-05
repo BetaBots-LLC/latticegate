@@ -18,6 +18,9 @@ env:
   # it deliberately: a new compiler can change the machine code.
   RUST_VERSION: "1.96.0"
   MSRV: "1.85.0"
+  # The optional `classical` feature (RS256, ES256 and EdDSA verification for
+  # migrations) depends on the `rsa` crate, which needs a newer compiler.
+  MSRV_CLASSICAL: "1.87.0"
 
 jobs:
   lint:
@@ -41,16 +44,37 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
-      - run: cargo test --workspace --all-features
-      # The long accumulated known-answer runs (a million ML-KEM cases).
-      - run: cargo test --workspace --all-features --release -- --ignored
+      - run: cargo test --workspace --all-features --locked
+
+  # Long known-answer runs, named one by one. A blanket `-- --ignored` would
+  # also start the three 60-million-iteration ML-DSA runs (several core-hours
+  # each, more than a hosted runner allows); those are a manual check before
+  # a release: scripts/deep-vectors.sh.
+  long-vectors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - name: SHA-3 and SHAKE large-data vectors (several gibibytes)
+        run: cargo test -p latticegate-keccak --release --locked --test acvp -- --ignored
+      - name: ML-KEM accumulated digests, one million cases per parameter set
+        run: cargo test -p latticegate-mlkem --release --locked --test accumulated -- --ignored
+      - name: ML-KEM stack use stays within its budget
+        run: cargo test -p latticegate-mlkem --release --locked --test stack_usage -- --ignored stack_use_is_within_budget
 
   msrv:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install "$MSRV" --profile minimal && rustup default "$MSRV"
-      - run: cargo check --workspace --lib --all-features
+      - run: rustup toolchain install "$MSRV" "$MSRV_CLASSICAL" --profile minimal
+      - name: Everything except the `classical` feature builds with the MSRV
+        run: |
+          cargo "+$MSRV" check --workspace --lib --bins --locked
+          cargo "+$MSRV" check -p latticegate -p latticegate-cli --lib --bins --locked --features hybrid
+          cargo "+$MSRV" check -p latticegate-mlkem -p latticegate-mldsa --lib --locked --features hazmat
+      - name: All features, `classical` included, build with its own MSRV
+        run: cargo "+$MSRV_CLASSICAL" check --workspace --lib --bins --locked --all-features
 
   no-std:
     runs-on: ubuntu-24.04
@@ -80,8 +104,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Valgrind taint checks on release binaries (native architecture)
-        run: scripts/ct-valgrind.sh
+      # The division scan runs on the runner; the Valgrind checks run in the
+      # container built from tools/ct-valgrind/Dockerfile, which pins the
+      # same compiler version.
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - name: Valgrind controls (a deliberate leak must be reported)
+        run: scripts/ct-valgrind.sh controls
+      - name: ML-KEM under Valgrind with secrets marked undefined
+        run: scripts/ct-valgrind.sh mlkem
+      - name: ML-DSA under Valgrind with secrets marked undefined
+        run: scripts/ct-valgrind.sh mldsa
       - name: No division instructions in the primitives
         run: scripts/check-no-division.sh
 
