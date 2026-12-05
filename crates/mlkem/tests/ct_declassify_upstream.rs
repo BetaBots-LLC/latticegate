@@ -1,8 +1,10 @@
-//! Reproduction of a defect in `latticegate-ct` that this crate works around
-//! (it is not part of this crate's Valgrind gate, `tests/ct_valgrind.rs`).
+//! Regression test for a defect that `latticegate-ct` had and that this crate
+//! worked around. It runs in the Valgrind gate next to `tests/ct_valgrind.rs`
+//! (`scripts/ct-valgrind.sh mlkem`) and must be clean at every optimisation
+//! level.
 //!
 //! In builds with the test-only `valgrind` feature, `latticegate-ct`'s value
-//! declassification (`Choice::declassify`, `declassify_u8`/`u16`/`u32`) does
+//! declassification (`Choice::declassify`, `declassify_u8`/`u16`/`u32`) did
 //!
 //! ```text
 //! let cell = [value];
@@ -22,13 +24,13 @@
 //! gate reported 447 errors from 19 contexts at opt-level 1, all at
 //! declassification sites.
 //!
-//! This file keeps the minimal reproduction for `latticegate-ct`, where the
-//! fix belongs (route the value through memory that the request is seen to
-//! modify, as `ct_util::declassify_u8` does). Outside Valgrind it is a no-op
-//! and passes. Under Valgrind (see `tests/ct_valgrind.rs` for the container
-//! command, with `--test ct_declassify_upstream`) it passes at opt-level 3
-//! and reports the defect (exit status 99) at opt-levels 1, `s` and `z`
-//! until `latticegate-ct` is fixed.
+//! `latticegate-ct` now routes the value through a mutable cell that the
+//! request is seen to modify and reads it back through `black_box(&mut …)`,
+//! as `ct_util::declassify_u8` here does. This file keeps the minimal
+//! reproduction so that the defect cannot return unnoticed. Outside Valgrind
+//! it is a no-op and passes. Under Valgrind it passed at opt-level 3 and
+//! reported the defect (exit status 99) at opt-levels 1, `s` and `z` before
+//! the fix; it passes at all five levels since.
 
 #![allow(missing_docs)]
 

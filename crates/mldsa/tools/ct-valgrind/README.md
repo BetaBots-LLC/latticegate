@@ -22,13 +22,13 @@ crates/mldsa/tools/ct-valgrind/run.sh
 ```
 
 The script builds at opt-level 3 (the release profile) and at 1, s and z.
-Opt-level 3 is gating. At 1, s and z the current `latticegate-ct` reports
-every `DECLASSIFY:` site, because its scalar declassify returns the value
-from a register that still carries the taint (review finding SC-4); with that
-fix (a volatile read of the declassified value) applied to a scratch copy of `latticegate-ct`, all four levels
-are clean. Those levels become gating once `latticegate-ct` is fixed.
+Every level is gating. Until `latticegate-ct`'s scalar declassify was fixed
+to read the declassified value back from memory (review finding SC-4), it
+returned the value from a register that still carried the taint, and levels
+1, s and z reported every `DECLASSIFY:` site.
 
-Results on linux/arm64 (Docker on Apple Silicon), Rust 1.96: opt-level 3
-clean; the positive control reported at every level. x86-64 has not been run
-under Valgrind; CI's `constant-time` job runs on both architectures once it
-calls this script.
+Results with Rust 1.96 on 2026-12-05: all four levels clean, and the positive
+control reported at every level, on linux/arm64 (Docker on Apple Silicon)
+and on linux/amd64 (the same container under emulation). CI's
+`constant-time` job runs this natively on both architectures
+(`scripts/ct-valgrind.sh mldsa`).

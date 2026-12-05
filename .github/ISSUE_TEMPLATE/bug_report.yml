@@ -1,0 +1,65 @@
+name: Bug report
+description: Something behaves differently from the documentation or a standard. Not for vulnerabilities.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If this could let an attacker forge a token, recover a secret or crash a service, stop and
+        [report it privately](https://github.com/BetaBots-LLC/latticegate/security/advisories/new) instead.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - npm package (latticegate)
+        - CLI
+        - latticegate-jose (JWT, JWK)
+        - latticegate (core, PKIX, hybrids)
+        - latticegate-policy (profiles, token budgets)
+        - latticegate-mldsa
+        - latticegate-mlkem
+        - latticegate-keccak / -ct / -rng
+        - Example app
+        - Documentation
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Output of `latticegate info`, the package version, or a commit hash.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system and CPU, and the Rust, Node.js, Deno, Bun or browser version.
+      placeholder: macOS 26 arm64, Node.js 26.1
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The smallest program or command that shows the problem. A failing test is ideal.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened
+      description: Include the full error text and its error code (for example `ERR_JWT_AUDIENCE_MISMATCH`).
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: This is not a security vulnerability.
+          required: true
+        - label: The report contains no real private keys, tokens or seeds.
+          required: true

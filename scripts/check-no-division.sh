@@ -63,9 +63,15 @@ fi
 failed=0
 for crate in "${CRATES[@]}"; do
   stem="${crate//-/_}"
-  rm -f "$CARGO_TARGET_DIR"/release/deps/"$stem"-*.o
-  cargo rustc --quiet --locked -p "$crate" --release --lib -- --emit=obj
-  obj="$(ls -t "$CARGO_TARGET_DIR"/release/deps/"$stem"-*.o | head -1)"
+  # An explicit output path: where cargo keeps intermediate objects differs
+  # between cargo versions. One object per crate needs codegen-units = 1,
+  # which the workspace release profile sets.
+  obj="$WORK/$stem.o"
+  cargo rustc --quiet --locked -p "$crate" --release --lib -- --emit=obj="$obj"
+  if [ ! -s "$obj" ]; then
+    echo "check-no-division: no object file was produced for $crate" >&2
+    exit 2
+  fi
   "$OBJDUMP" -d "$obj" >"$WORK/$stem.s"
   lines="$(wc -l <"$WORK/$stem.s" | tr -d ' ')"
   hits="$(grep -Ec "$PATTERN" "$WORK/$stem.s" || true)"
