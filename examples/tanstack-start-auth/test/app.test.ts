@@ -354,7 +354,11 @@ describe("token-authenticated service route (step 3b)", () => {
         ),
         "ERR_JWT_EXPIRED",
       ],
-      ["signature cut short", valid.slice(0, -10), "ERR_JWT_SIGNATURE_INVALID"],
+      // Cut by a multiple of four characters, so that what is left is still
+      // canonical base64url and the refusal is about the signature. Any other
+      // length leaves stray bits in the last character, which are non-zero for
+      // about one signature in 200 and make the token malformed instead.
+      ["signature cut short", valid.slice(0, -12), "ERR_JWT_SIGNATURE_INVALID"],
       ["two parts", `${header}.${payload}`, "ERR_JWT_MALFORMED"],
       [
         "unsigned",

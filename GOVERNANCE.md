@@ -8,8 +8,10 @@ that changes.
 
 - **Steward.** [Beta Bots LLC](https://github.com/BetaBots-LLC) hosts the
   repository and holds the package names. The code is and stays under
-  Apache-2.0 OR MIT; there is no contributor licence agreement, and
-  contributions are accepted under the same two licences.
+  Apache-2.0 OR MIT; there is no contributor licence agreement.
+  Contributions are accepted under the same two licences, and each commit
+  is signed off under the Developer Certificate of Origin
+  ([CONTRIBUTING.md](CONTRIBUTING.md)).
 - **Maintainers.** People with merge rights. Today that is the founder
   ([ashaller2017](https://github.com/ashaller2017)). Maintainers review and
   merge pull requests, cut releases and handle security reports.
@@ -47,7 +49,8 @@ A release is a tag on `main` with every CI job passing, the long
 known-answer runs of `scripts/deep-vectors.sh` recorded for that commit, and
 an entry in [CHANGELOG.md](CHANGELOG.md). The procedure, and how the
 registries are set up to accept releases from this repository without stored
-tokens, is in [docs/releasing.md](docs/releasing.md). Version numbers are tied to
+tokens, is in [docs/releasing.md](docs/releasing.md); what a version number
+promises is in [docs/versioning.md](docs/versioning.md). Version numbers are tied to
 evidence, not to features: 1.0 of the primitives waits for an independent
 audit ([docs/roadmap.md](docs/roadmap.md#assurance-track-runs-alongside-gates-the-version-numbers)).
 

@@ -8,6 +8,7 @@
 
 ## Checklist
 
+- [ ] Every commit is signed off (`git commit -s`; [why](../CONTRIBUTING.md#sign-off-developer-certificate-of-origin)).
 - [ ] `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings` and `cargo test --workspace --all-features` pass.
 - [ ] New behaviour has a test; a bug fix has a test that failed before it.
 - [ ] Documentation and examples match the code (README examples are compiled or run in CI).

@@ -1,15 +1,35 @@
 # Contributing
 
-Thank you for looking. This is cryptographic software, so the bar for changes
-is evidence, and the rules below are short on purpose.
+Thank you for looking. latticegate is cryptographic software used for
+authentication, so the bar for changes is evidence. The rules are short on
+purpose.
 
-## Before you start
+## Where to start
 
+- **Issues labelled [`good first issue`](https://github.com/BetaBots-LLC/latticegate/labels/good%20first%20issue)**
+  are small, self-contained and have a clear definition of done.
+  [`help wanted`](https://github.com/BetaBots-LLC/latticegate/labels/help%20wanted)
+  marks larger ones.
+- **Questions and ideas** go to
+  [Discussions](https://github.com/BetaBots-LLC/latticegate/discussions).
+  For anything bigger than a bug fix, open an issue or a discussion before
+  writing code, so that nobody builds something that cannot be merged.
+- **Suspected vulnerabilities** go through [SECURITY.md](SECURITY.md), never
+  through issues or pull requests.
 - Read [docs/architecture.md](docs/architecture.md) and the decision records
   in [docs/decisions/](docs/decisions/). They explain why the code looks the
   way it does.
-- Suspected vulnerabilities go through [SECURITY.md](SECURITY.md), not issues
-  or pull requests.
+
+Most contributions fall into one of these, from the easiest to review to the
+hardest:
+
+| You want to | Look at | What a reviewer will ask for |
+| --- | --- | --- |
+| Fix or add documentation, a recipe | `docs/`, `docs/recipes/` | Recipe code runs (`node scripts/check-recipes.mjs --rust`) |
+| Add a framework adapter (JavaScript) | `packages/latticegate/src/hono.ts` as the model | A few lines over `createAuthenticator`, tested against the real framework, added to the shared adapter test cases |
+| Add or change a policy profile | `crates/policy/profiles/` | A citation to the primary source for every rule |
+| Change the token, key or middleware code | `crates/jose`, `crates/tower`, `packages/latticegate` | The same behaviour in Rust and TypeScript, a test that fails before the change, no option that is silently ignored |
+| Change a primitive | `crates/mlkem`, `crates/mldsa`, `crates/keccak`, `crates/ct` | Everything under "Rules for the primitives" below |
 
 ## Building and testing
 
@@ -17,6 +37,13 @@ is evidence, and the rules below are short on purpose.
 cargo test --workspace --all-features          # unit, vector and property tests
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo fmt --all -- --check
+
+pnpm install
+pnpm --filter latticegate build                # needs the wasm32-unknown-unknown Rust target
+pnpm --filter latticegate test
+pnpm --filter tanstack-start-auth test
+
+python3 scripts/check-links.py                 # documentation links
 scripts/fetch-vectors.sh                       # vendored vectors match upstream pins
 scripts/ct-valgrind.sh                         # constant-time checks (needs Docker)
 scripts/check-no-division.sh                   # no division instructions in the primitives
@@ -33,9 +60,56 @@ scripts/deep-vectors.sh                        # ML-DSA, 60 million cases per pa
 ```
 
 The minimum supported Rust version is 1.85; the optional `classical` feature
-of `latticegate-jose` and the CLI needs 1.87. Continuous integration runs all
-of the above except `scripts/deep-vectors.sh`, plus `no_std` builds for an
-embedded target and WebAssembly.
+of `latticegate-jose` and the CLI needs 1.87. Node.js 20 or later and pnpm 10.
+
+## Pull requests
+
+1. Fork, branch from `main`, and keep a pull request to one topic.
+2. Sign off every commit (see below) and use a
+   [Conventional Commits](https://www.conventionalcommits.org) subject:
+   `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`.
+3. Fill in the pull-request template: what changed, how you checked it.
+4. CI runs the job groups your change touches (documentation only: under a
+   minute; JavaScript: a few minutes; a primitive: everything, including the
+   constant-time checks on two architectures). The single required check is
+   `ci`.
+5. A maintainer reviews. Expect questions about evidence rather than style:
+   formatting and lints are automatic.
+
+User-visible changes add a line to [CHANGELOG.md](CHANGELOG.md) under
+"Unreleased". What counts as a breaking change is in
+[docs/versioning.md](docs/versioning.md).
+
+### Sign-off (Developer Certificate of Origin)
+
+Every commit carries a line
+
+```
+Signed-off-by: Your Name <you@example.com>
+```
+
+with the name and address you commit with. `git commit -s` adds it. By adding
+it you certify the [Developer Certificate of Origin](https://developercertificate.org/):
+in short, that you wrote the change or have the right to submit it under the
+project's licence. This is the practice of the reference post-quantum
+implementations this project is measured against, and it matters more, not
+less, when part of a change was drafted by a tool. CI checks it; if it fails:
+
+```sh
+git commit --amend --signoff --no-edit     # the last commit
+git rebase --signoff main                  # every commit on your branch
+```
+
+There is no contributor licence agreement.
+
+### AI assistance
+
+Contributions drafted with an AI system are welcome and disclosed: say so in
+the pull request, and add an `Assisted-by:` or `Co-Authored-By:` trailer
+naming the tool to the commits it helped write. You remain responsible for
+every line and you still sign off. Assistants working in this repository
+follow [AGENTS.md](AGENTS.md); see also
+[docs/ai-assistance.md](docs/ai-assistance.md).
 
 ## Rules for the primitives
 
@@ -62,16 +136,19 @@ These apply to `crates/keccak`, `crates/ct`, `crates/mlkem` and
    every change to arithmetic, sampling, encoding, comparison or selection
    code.
 
-## Commits
+## Rules for everything above the primitives
 
-- Conventional commit messages (`feat:`, `fix:`, `docs:`, `test:`,
-  `refactor:`, `chore:`).
-- Sign off your commits (`git commit -s`) to certify the
-  [Developer Certificate of Origin](https://developercertificate.org/).
-- If an AI tool helped write a change, say so in the commit message with an
-  `Assisted-by:` or `Co-Authored-By:` trailer naming the tool. You remain
-  responsible for every line. See
-  [docs/ai-assistance.md](docs/ai-assistance.md).
+1. **Fail closed.** An option the code does not implement is an error, never
+   ignored. Algorithms, issuer and audience come from configuration, never
+   from the token.
+2. **Every error message says what to do next**, and error codes are stable
+   API.
+3. **No regular expression runs on input a client controls**, and parsing
+   untrusted input takes time linear in its length.
+4. **A secret never appears** in an error message, a log line, a debug
+   representation or a URL.
+5. **Same behaviour in Rust and TypeScript** for the pieces that exist in both
+   ([ADR 0005](docs/decisions/0005-http-middleware-and-its-dependencies.md)).
 
 ## Documentation
 

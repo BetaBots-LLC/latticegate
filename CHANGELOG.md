@@ -5,7 +5,8 @@ Notable changes to latticegate. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). All crates and the
 npm package share one version number.
 
-Before 1.0, a minor version may change public APIs. Every release is
+Before 1.0, a minor version may change public APIs
+([docs/versioning.md](docs/versioning.md) says what counts as a change). Every release is
 **experimental and unaudited** until this file says otherwise; see
 [docs/compliance.md](docs/compliance.md) for what each maturity label means.
 

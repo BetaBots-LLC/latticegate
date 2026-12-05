@@ -103,7 +103,13 @@ package, 24 for the example, 26 for `scripts/interop.sh`.
   configuration are synchronous, so that a mistake fails at start-up.
 - New web examples use TanStack Start.
 - Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`,
-  `chore:`, `refactor:`, `test:`).
+  `chore:`, `refactor:`, `test:`). Commits are signed off by the person who
+  makes them (`git commit -s`, the Developer Certificate of Origin); a tool
+  never signs off, it is named in an `Assisted-by:` or `Co-Authored-By:`
+  trailer.
+- CI runs only the job groups a change touches (`scripts/ci-areas.py`); the
+  one required check is `ci`. What counts as a breaking change:
+  [docs/versioning.md](docs/versioning.md).
 - A change of architecture, defaults, dependencies of a primitive, or an added
   algorithm needs a decision record in `docs/decisions/` ([GOVERNANCE.md](GOVERNANCE.md)).
 - A change to a policy profile cites the primary source for the rule.
