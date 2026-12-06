@@ -23,7 +23,7 @@ claim.
 
 | Entry point | What it is | Best for |
 | --- | --- | --- |
-| [`llms.txt`](../llms.txt) | The rules that keep generated code correct, quick starts in TypeScript, Rust and the CLI, and links to every guide. About 9 KB. | Any assistant that can fetch a URL. |
+| [`llms.txt`](../llms.txt) | The rules that keep generated code correct, quick starts in TypeScript, Rust and the CLI, how to install, and links to every guide. About 14 KB. | Any assistant that can fetch a URL. |
 | [`llms-full.txt`](../llms-full.txt) | The same rules followed by every guide in full: the npm package, the Rust crates, the CLI, profiles, the error reference, all recipes, the example and the compliance page. | Assistants with a large context window, or offline use. |
 | Context7 | The documentation index `context7.json` configures, with the same rules. | Assistants with the Context7 MCP server. |
 | [MCP server](../packages/mcp/README.md) (`latticegate-mcp`) | Tools that compute answers (policy decisions, token size budgets, token inspection and verification, error explanations, key generation) and serve the recipes. | Claude Code, Claude Desktop, Cursor, VS Code. |
@@ -68,17 +68,13 @@ network requests. Its tools:
 | `list_recipes`, `get_recipe` | The [recipes](recipes/README.md), whose code runs in CI. |
 | `generate_signing_key` | A new ML-DSA private key written to a 0600 file; only the public key is returned. |
 
-It is not on npm yet. Build it from a checkout and register
-`node /absolute/path/to/latticegate/packages/mcp/dist/index.js`; once
-published, `npx -y latticegate-mcp`. Setup for Claude Code
-(`claude mcp add`), Claude Desktop, Cursor and VS Code is in the
-[server's README](../packages/mcp/README.md#set-it-up-in-your-assistant).
+Register the command `npx -y latticegate-mcp` (Node.js 20 or later). Setup
+for Claude Code (`claude mcp add`), Claude Desktop, Cursor and VS Code is in
+the [server's README](../packages/mcp/README.md#set-it-up-in-your-assistant),
+which also shows how to run it from a checkout of this repository.
 
 ```sh
-pnpm install
-pnpm --filter latticegate build
-pnpm --filter latticegate-mcp build
-claude mcp add --transport stdio latticegate -- node "$PWD/packages/mcp/dist/index.js"
+claude mcp add --transport stdio latticegate -- npx -y latticegate-mcp
 ```
 
 ## The agent skill

@@ -3,11 +3,11 @@
 SHA-3 (SHA3-224, -256, -384, -512) and SHAKE (SHAKE128, SHAKE256) as specified
 in [FIPS 202](https://doi.org/10.6028/NIST.FIPS.202), in safe, `no_std` Rust
 with no allocation. It is the hashing foundation of the
-[latticegate](../../README.md) implementations of ML-KEM and ML-DSA.
+[latticegate](https://github.com/BetaBots-LLC/latticegate/blob/main/README.md) implementations of ML-KEM and ML-DSA.
 
 > [!warning]
 > Unaudited, and not FIPS 140-3 validated. See
-> [docs/compliance.md](../../docs/compliance.md).
+> [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
 
 ```rust
 use latticegate_keccak::{Sha3_256, Shake256};
@@ -32,7 +32,7 @@ reader.squeeze(&mut block); // call as often as needed
 ## Tests
 
 The NIST ACVP sample vectors for all six functions, vendored under
-[`vectors/acvp/`](../../vectors): functional tests, Monte Carlo tests,
+[`vectors/acvp/`](https://github.com/BetaBots-LLC/latticegate/tree/main/vectors): functional tests, Monte Carlo tests,
 variable-output tests and (as an ignored-by-default test, because it hashes
 several gibibytes) the large-data tests. Bit-oriented cases in the vector
 files do not apply to a byte-oriented implementation and are counted, not

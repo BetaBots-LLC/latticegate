@@ -12,10 +12,11 @@ and the command-line tool where they have the feature), and lists what can go
 wrong with links to the [error reference](../errors.md).
 
 latticegate is experimental and unaudited: do not rely on it to protect
-production secrets yet ([compliance.md](../compliance.md)). Version 0.1.0 is
-not on npm or crates.io; build it from this repository
-([npm package](../../packages/latticegate/README.md#building-from-source),
-[CLI](../../crates/cli/README.md#install)).
+production secrets yet ([compliance.md](../compliance.md)). Install it with
+`npm install latticegate`; in Rust, `cargo add` the crate a recipe names
+(for example `latticegate-jose`); the
+[command-line tool](../../crates/cli/README.md#install) with
+`cargo install latticegate-cli --locked`.
 
 | Recipe | Use it to |
 | --- | --- |

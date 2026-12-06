@@ -102,7 +102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 ```toml
-latticegate-policy = { git = "https://github.com/BetaBots-LLC/latticegate" }
+latticegate-policy = "0.1"
 ```
 
 ## Command line

@@ -62,12 +62,22 @@ jobs:
       - name: Dry run
         if: env.DRY_RUN == '1'
         run: scripts/publish-crates.sh --dry-run
-      - name: Short-lived crates.io token for this run
+      # The first version of a crate is published by hand (docs/releasing.md),
+      # so for that release there is nothing left to do here, and no trusted
+      # publisher exists yet to ask for a token.
+      - name: Which crates still need this version?
         if: env.DRY_RUN == '0'
+        id: pending
+        run: |
+          pending="$(scripts/publish-crates.sh --pending | tr '\n' ' ')"
+          echo "pending: ${pending:-none}"
+          echo "crates=$pending" >>"$GITHUB_OUTPUT"
+      - name: Short-lived crates.io token for this run
+        if: env.DRY_RUN == '0' && steps.pending.outputs.crates != ''
         id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
       - name: Publish to crates.io
-        if: env.DRY_RUN == '0'
+        if: env.DRY_RUN == '0' && steps.pending.outputs.crates != ''
         run: scripts/publish-crates.sh --execute
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

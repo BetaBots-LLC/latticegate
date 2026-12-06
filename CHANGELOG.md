@@ -2,18 +2,25 @@
 
 Notable changes to latticegate. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html). All crates and the
-npm package share one version number.
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). All crates and
+both npm packages share one version number.
 
 Before 1.0, a minor version may change public APIs
-([docs/versioning.md](docs/versioning.md) says what counts as a change). Every release is
-**experimental and unaudited** until this file says otherwise; see
-[docs/compliance.md](docs/compliance.md) for what each maturity label means.
+([docs/versioning.md](docs/versioning.md) says what counts as a change).
+Every release is **experimental and unaudited** until this file says
+otherwise; see [docs/compliance.md](docs/compliance.md) for what each
+maturity label means.
 
 ## [Unreleased]
 
-Nothing is published to crates.io or npm yet. The first release, 0.1.0, will
-contain what is on `main`:
+## [0.1.0] - 2026-12-05
+
+The first release, to crates.io and npm. Experimental and unaudited: the
+primitives are tested against the official vectors and other
+implementations, and their compiled code is checked for secret-dependent
+timing, but they have had neither a line-by-line human review nor an
+independent audit, and nothing here is FIPS 140-3 validated. Do not rely on
+it to protect production secrets yet.
 
 ### Added
 
@@ -29,10 +36,10 @@ contain what is on `main`:
   accepts classical and post-quantum tokens side by side during a migration.
 - `latticegate-tower`: a Tower layer and axum extractor that admit only
   requests with a valid ML-DSA access token (`typ` `at+jwt` by default) and
-  answer 400, 401, 403 or 503 as RFC 6750 describes, and `RemoteJwks`, a JWK Set cache with one shared
-  fetch, a refetch cool-down, a timeout and size limits. An HTTPS client
-  (rustls with aws-lc-rs, X25519MLKEM768 offered first) is behind the `fetch`
-  feature.
+  answer 400, 401, 403 or 503 as RFC 6750 describes, and `RemoteJwks`, a
+  JWK Set cache with one shared fetch, a refetch cool-down, a timeout and
+  size limits. An HTTPS client (rustls with aws-lc-rs, X25519MLKEM768
+  offered first) is behind the `fetch` feature.
 - `latticegate-policy`: the profiles `cnsa2-strict`, `cnsa2-transitional`,
   `nist-default`, `eu-hybrid`, `pq-web` and `compat` as versioned data, a
   decision engine, and token size budgets.
@@ -57,4 +64,5 @@ contain what is on `main`:
   Node.js; Valgrind taint checks and a division-instruction scan on compiled
   binaries.
 
-[Unreleased]: https://github.com/BetaBots-LLC/latticegate/commits/main
+[Unreleased]: https://github.com/BetaBots-LLC/latticegate/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/BetaBots-LLC/latticegate/releases/tag/v0.1.0

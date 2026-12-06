@@ -65,6 +65,11 @@ Both scripts skip what is already published, so they can be re-run after an
 interruption. Packages published this way have no provenance statement;
 every later version, published by the workflow, has one.
 
+Then tag the commit and push the tag (`git tag v0.1.0 && git push origin
+v0.1.0`). The release workflow sees that nothing is left to publish, so it
+asks neither registry for anything; it builds the command-line binaries and
+creates the GitHub release.
+
 ### Trusted publishing (no stored tokens)
 
 After the first release, tell each registry to accept releases from this

@@ -5,24 +5,27 @@ that reads `Authorization: Bearer <token>`, verifies the token as an ML-DSA
 JWT ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964)) against the
 issuer's published keys, and lets the request through only if every check
 passes. For axum, tonic-style stacks and plain hyper services. The token
-checks are those of [`latticegate-jose`](../jose); this crate adds the HTTP
+checks are those of [`latticegate-jose`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose); this crate adds the HTTP
 side and a remote JWK Set cache.
 
 > [!warning] Status: experimental and unaudited
-> Token verification is done by [`latticegate-jose`](../jose) on top of
-> [`latticegate-mldsa`](../mldsa) (FIPS 204, tested against the NIST ACVP,
+> Token verification is done by [`latticegate-jose`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose) on top of
+> [`latticegate-mldsa`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mldsa) (FIPS 204, tested against the NIST ACVP,
 > Wycheproof and CCTV vectors). None of it has been reviewed by a third
 > party, and none of it is FIPS 140-3 validated. See
-> [docs/compliance.md](../../docs/compliance.md).
+> [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
 
 ## Five-minute start
 
 ```toml
 [dependencies]
-latticegate-tower = { path = "crates/tower", features = ["axum", "fetch"] }
+latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
+
+Or run `cargo add latticegate-tower --features axum,fetch`. The API
+documentation is on [docs.rs](https://docs.rs/latticegate-tower).
 
 ```rust,no_run
 use axum::{Router, routing::get};
@@ -232,7 +235,7 @@ async fn check(auth: &AuthLayer, headers: &HeaderMap) -> Response<String> {
 ## Key rotation and what happens during it
 
 `RemoteJwks` behaves like `createRemoteJwkSet` of the JavaScript kit
-([`latticegate/jwks`](../../packages/latticegate/README.md#auth-kit-reference)),
+([`latticegate/jwks`](https://github.com/BetaBots-LLC/latticegate/blob/main/packages/latticegate/README.md#auth-kit-reference)),
 with the same rules, defaults and limits. An automated adversarial review
 of this crate was run and its findings fixed; no human has reviewed it.
 

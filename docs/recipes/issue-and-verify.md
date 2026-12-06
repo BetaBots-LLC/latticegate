@@ -2,9 +2,10 @@
 
 **Use it when** your auth server issues access tokens and your APIs accept
 them, and the signature must be post-quantum: ML-DSA-65, as standardized
-for JOSE in RFC 9964. `createIssuer` from `latticegate/issuer` signs OAuth
-access tokens in the RFC 9068 shape (`typ: "at+jwt"`, `iss`, `aud`, `iat`,
-`exp` five minutes later, a random `jti`) and publishes its public keys; the
+for JOSE in RFC 9964. `createIssuer` from `latticegate/issuer` signs access
+tokens typed as RFC 9068 defines (`typ: "at+jwt"`, `iss`, `aud`, `iat`,
+`exp` five minutes later, a random `jti`; you supply `sub`, and `client_id`
+if the token is for an OAuth client) and publishes its public keys; the
 APIs verify with the middleware ([Protect an API](protect-an-api.md)). For a
 single token outside HTTP (a script, a test, a message on a queue) see
 [Sign and verify one token](single-token.md).
@@ -108,10 +109,10 @@ fn main() -> Result<(), latticegate_jose::Error> {
 }
 ```
 
-`Cargo.toml`, until the crate is on crates.io:
+`Cargo.toml`:
 
 ```toml
-latticegate-jose = { git = "https://github.com/BetaBots-LLC/latticegate" }
+latticegate-jose = "0.1"
 ```
 
 ## Command line

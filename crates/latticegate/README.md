@@ -7,18 +7,21 @@ implemented exactly as specified, PKCS#8 and SubjectPublicKeyInfo key files,
 and a report of what is actually running.
 
 > [!warning] Status: experimental — unaudited
-> The cryptography underneath ([`latticegate-mldsa`](../mldsa),
-> [`latticegate-mlkem`](../mlkem)) implements FIPS 204 and FIPS 203 and is
+> The cryptography underneath ([`latticegate-mldsa`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mldsa),
+> [`latticegate-mlkem`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mlkem)) implements FIPS 204 and FIPS 203 and is
 > tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors. Nothing in
 > this repository has been independently audited, and it is **not** a FIPS
 > 140-3 validated module. Do not rely on it to protect production secrets
-> yet; see [docs/compliance.md](../../docs/compliance.md).
+> yet; see [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
 
 ```toml
 [dependencies]
-latticegate = { path = "crates/latticegate" }                        # ML-DSA, ML-KEM
-# latticegate = { path = "crates/latticegate", features = ["hybrid"] } # + X25519MLKEM768, X-Wing
+latticegate = "0.1"                                          # ML-DSA, ML-KEM
+# latticegate = { version = "0.1", features = ["hybrid"] }   # + X25519MLKEM768, X-Wing
 ```
+
+Or run `cargo add latticegate` (`--features hybrid` for the hybrids). The
+API documentation is on [docs.rs](https://docs.rs/latticegate).
 
 ## Sign and verify
 
@@ -74,7 +77,7 @@ fn main() -> Result<(), latticegate::Error> {
 ```
 
 A private key **is** its seed (32 bytes for ML-DSA, 64 for ML-KEM, 32 for
-X-Wing; [ADR 0004](../../docs/decisions/0004-seed-only-private-keys.md)).
+X-Wing; [ADR 0004](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0004-seed-only-private-keys.md)).
 Import accepts all three PKCS#8 forms of RFC 9881 and RFC 9935 (seed,
 expanded, both) and fails closed: a "both" key whose halves disagree, an
 expanded key that fails validation, or a `publicKey` field that belongs to
@@ -192,7 +195,7 @@ repository (`latticegate-mldsa`, `latticegate-mlkem`, `latticegate-keccak`,
 (PEM) and, with `hybrid`, `x25519-dalek` with `curve25519-dalek` (X25519).
 `backend::active().components()` lists exactly the ones in your build. The key
 types keep backend keys in private enums, so a validated backend
-([ADR 0002](../../docs/decisions/0002-first-party-primitives-with-a-backend-seam.md))
+([ADR 0002](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0002-first-party-primitives-with-a-backend-seam.md))
 can be added later without changing this API.
 
 ## Security notes
@@ -227,7 +230,7 @@ can be added later without changing this API.
   own glue compares secrets without early exit and decodes PEM Base64 with
   the constant-time `base64ct`. X25519 is `x25519-dalek`'s.
 - **Not protected:** power and electromagnetic analysis, fault injection,
-  and everything else listed in the [threat model](../../docs/threat-model.md).
+  and everything else listed in the [threat model](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/threat-model.md).
 
 ## Testing
 

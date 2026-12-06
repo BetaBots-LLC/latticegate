@@ -36,15 +36,13 @@ Node.js, Deno, Bun and Cloudflare Workers.
 
 ## Install
 
-> [!note]
-> Version 0.1.0 is not published to npm yet. Until it is, build it from
-> this repository ([Building from source](#building-from-source)) and
-> install the directory or the tarball `pnpm pack` makes.
-
 ```sh
 npm install latticegate          # or: pnpm add / yarn add / bun add latticegate
 deno add npm:latticegate
 ```
+
+To build the package yourself from this repository, see
+[Building from source](#building-from-source).
 
 No configuration: the right build is picked by the `exports` conditions of
 your runtime or bundler, and the WebAssembly module loads on first use.
@@ -60,7 +58,7 @@ deployed without `node_modules`; see [Server bundles](#server-bundles).)
 
 An issuer that signs post-quantum access tokens, and an API that accepts
 nothing else. The defaults are the protective choice and need no setting:
-tokens are ML-DSA-65 access tokens in the RFC 9068 shape (`typ: at+jwt`,
+tokens are ML-DSA-65 access tokens typed as RFC 9068 defines (`typ: at+jwt`,
 five minutes), the API accepts the algorithms the `pq-web` policy profile
 allows, fetches and caches the issuer's keys within fixed limits, and
 answers refused requests without saying why. Three options weaken these
@@ -235,7 +233,7 @@ export default {
 A request reaches your handler only with a token from your issuer, for your
 API, unexpired, with the required scopes. Every other request is answered
 here, as RFC 6750 (Section 3.1) says and exactly as the Rust layer
-[`latticegate-tower`](../../crates/tower) answers, and the answer never says
+[`latticegate-tower`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/tower) answers, and the answer never says
 why; the reason (an `ERR_*` code) goes to `onError`:
 
 | Request | Status | `WWW-Authenticate` | `onError` code |
@@ -257,7 +255,7 @@ Do not hand these tokens to page JavaScript, and never put one in a cookie:
 an ML-DSA-65 token is about 4.7 KB and browsers only have to keep 4096 bytes
 per cookie. Keep the token on the server and give the browser an opaque
 session cookie ([`latticegate/session`](#latticegatesession-opaque-session-cookies)).
-[`examples/tanstack-start-auth`](../../examples/tanstack-start-auth) is the
+[`examples/tanstack-start-auth`](https://github.com/BetaBots-LLC/latticegate/tree/main/examples/tanstack-start-auth) is the
 whole flow.
 
 ## Five-minute tour
@@ -503,7 +501,7 @@ policy.profiles // ["cnsa2-strict", "cnsa2-transitional", "nist-default", "eu-hy
 ```
 
 `profile` is a built-in name or `{ toml: "..." }` for your own profile file
-(format in [docs/profiles.md](../../docs/profiles.md)). `use` is `"sign"`,
+(format in [docs/profiles.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/profiles.md)). `use` is `"sign"`,
 `"verify"` or `"key-establishment"`. Decisions are `allowed`, `deprecated`
 (still accepted, with the last day in `until`) or `denied`, with a `reason`,
 whether the algorithm is quantum-vulnerable, and the published sources
@@ -861,7 +859,7 @@ HMAC is this project's reading.)
 
 ### Differences from the Rust layer
 
-[`latticegate-tower`](../../crates/tower) answers every row of the table in
+[`latticegate-tower`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/tower) answers every row of the table in
 [Protect an API in five minutes](#protect-an-api-in-five-minutes) with the
 same status and `WWW-Authenticate`, sends `Cache-Control: no-store` on every
 refusal, and follows the same cache, cool-down and early-refresh rules. What
@@ -937,7 +935,7 @@ native module there.
 
 Several runtimes now ship ML-DSA and ML-KEM in WebCrypto, following the
 WICG "Modern Algorithms in the Web Cryptography API" draft. As of
-2026-12-04 (sources in [docs/research/12-frontend-mobile.md](../../docs/research/12-frontend-mobile.md)):
+2026-12-04 (sources in [docs/research/12-frontend-mobile.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/research/12-frontend-mobile.md)):
 
 | Runtime | Native WebCrypto ML-DSA / ML-KEM |
 | --- | --- |
@@ -1007,7 +1005,7 @@ is served from another origin, that origin must also be allowed by
   supports the algorithm, or store the seed encrypted under one.
 - **Assurance.** Unaudited; not FIPS 140-3 validated; maturity
   `experimental — unaudited` in `info()`. If you need validated
-  cryptography, see [docs/compliance.md](../../docs/compliance.md).
+  cryptography, see [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
 - **Not in this build.** Classical algorithms (ES256, RS256 and the others
   a migration must accept) are not included, so this package verifies
   post-quantum tokens only; the Rust crate `latticegate-jose` has them
@@ -1072,7 +1070,7 @@ compressed than a speed build, which was 1.4 to 2 times faster.
 
 Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 3.8 KB, ML-DSA-65 about 5.0 KB, ML-DSA-87 about 6.7 KB; ES256 about 0.7 KB
-(exact table in the [`latticegate-jose` README](../../crates/jose/README.md#token-sizes)).
+(exact table in the [`latticegate-jose` README](https://github.com/BetaBots-LLC/latticegate/blob/main/crates/jose/README.md#token-sizes)).
 
 ## Testing
 
@@ -1083,7 +1081,7 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/node-crosscheck.test.ts` | Against Node.js's native ML-DSA and ML-KEM (WebCrypto and `node:crypto`, OpenSSL 3.5), both directions, every parameter set: same seed gives the same public key; signatures with and without contexts; encapsulation; JWTs issued here verify there and the reverse. |
 | `test/jwt.test.ts` | Issue and verify for all three parameter sets; every rejection path of the verifier (length, base64url canonicity, JWE, duplicate members, `none`, HMAC, unknown and disallowed algorithms, `crit`, `b64`, `typ`, claim types, missing `iss`/`exp`/`aud`, unknown issuer, `kid` and algorithm binding, ambiguous keys, embedded `jwk`/`jku` ignored, tampering of each part, truncations, `exp`/`nbf`/`iat` with leeway boundaries, audience); every option check. |
 | `test/jwk.test.ts` | RFC 9964 Appendix A.1 keys and thumbprints; import and export; JWK Sets; every rejection path. |
-| `test/policy.test.ts` | Every cell of the decisions table in [docs/profiles.md](../../docs/profiles.md) (36 algorithms × 6 profiles); dated decisions; budgets equal real token lengths. |
+| `test/policy.test.ts` | Every cell of the decisions table in [docs/profiles.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/profiles.md) (36 algorithms × 6 profiles); dated decisions; budgets equal real token lengths. |
 | `test/robustness.test.ts` | 1,500 rounds of random and mutated input through every parsing entry point: every failure is a `LatticegateError`, nothing traps, no mutated token verifies. Then 25 kinds of JavaScript value (numbers, `BigInt`, arrays, objects, symbols, functions, invalid dates) in every argument and every option member of every function: never a trap, a `TypeError` or `ERR_INTERNAL`. |
 | `test/memory-residue.test.ts` | Scans the module's whole linear memory after every call that handled a secret (ML-KEM seeds and shared secrets, ML-DSA seeds, JWK `priv` text, including a private JWK passed where a public one belongs): no copy remains. |
 | `test/info.test.ts` | The honest-labelling fields. |
@@ -1098,7 +1096,7 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `scripts/test-exports.mjs` | Packs the tarball and installs it into a fresh project: exact file list, `.wasm` not inlined, every `exports` condition and every auth-kit subpath, unexported paths refused, no kit module loaded by the root entry, use by name from Node.js, Deno and Bun (the kit included, with no framework installed), TypeScript consumers with `NodeNext` and `Bundler` resolution (the adapters against the real Hono, Express, Fastify and TanStack Start types), and a Vite SSR bundle (of the kit too) with `ssr.noExternal` (runs where the package is installed; fails with a clear `ERR_WASM_LOAD` where it is not; works after `init(bytes)`; never pairs with another installed version). |
 | `scripts/test-browser.mjs` | Real Chrome: Vite build under a strict CSP, the CSP failure path, no bundler, Vite dev server; cross-check against Chrome's native ML-DSA and ML-KEM in both directions. |
 | `scripts/test-workerd.mjs` | Wrangler bundling and a local workerd run (needs `WRANGLER=/path/to/wrangler`). |
-| [`bindings/wasm/tests`](../../bindings/wasm/tests) | The same logic natively in Rust, with a longer randomized test. |
+| [`bindings/wasm/tests`](https://github.com/BetaBots-LLC/latticegate/tree/main/bindings/wasm/tests) | The same logic natively in Rust, with a longer randomized test. |
 
 ```sh
 pnpm test            # vitest
@@ -1126,7 +1124,7 @@ pnpm --filter latticegate build      # = node packages/latticegate/scripts/build
 
 [`scripts/build.mjs`](scripts/build.mjs) runs every step: `cargo build
 --release --target wasm32-unknown-unknown` of
-[`bindings/wasm`](../../bindings/wasm); `wasm-bindgen --target web` with the
+[`bindings/wasm`](https://github.com/BetaBots-LLC/latticegate/tree/main/bindings/wasm); `wasm-bindgen --target web` with the
 CLI version that matches the crate in `bindings/wasm/Cargo.lock` (installed
 under `target/tools` if missing; wasm-pack is not used); `wasm-opt -Oz` from
 the pinned `binaryen` package; `tsc`. The binding crate has its own Cargo

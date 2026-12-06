@@ -121,7 +121,12 @@ latticegate <command> --json  # every command can print exactly one JSON object 
 
 ## Installing
 
-Version 0.1.0 is not yet on npm or crates.io. Until it is: in Rust, use a git dependency (`latticegate-jose = { git = "https://github.com/BetaBots-LLC/latticegate" }`); for JavaScript, build `packages/latticegate` from the repository; for the CLI, `cargo install --locked --git https://github.com/BetaBots-LLC/latticegate latticegate-cli`.
+Every crate and both npm packages share one version number (0.1.0 is the first).
+
+- TypeScript and JavaScript: `npm install latticegate` (or `pnpm add latticegate`, `yarn add latticegate`, `bun add latticegate`, `deno add npm:latticegate`). Node.js 20 or later.
+- Rust: `cargo add latticegate-jose` (tokens); likewise `latticegate-tower` (axum and Tower middleware, features `axum` and `fetch`), `latticegate` (core), `latticegate-policy` (profiles). In `Cargo.toml`: `latticegate-jose = "0.1"`, or with features `latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }`. API documentation: `https://docs.rs/<crate>`, for example https://docs.rs/latticegate-jose.
+- Command line: `cargo install latticegate-cli --locked` (the binary is `latticegate`), or a prebuilt archive for Linux, macOS or Windows from https://github.com/BetaBots-LLC/latticegate/releases.
+- MCP server for assistants: `npx -y latticegate-mcp`.
 
 ## Choosing what to use
 
@@ -207,15 +212,13 @@ Node.js, Deno, Bun and Cloudflare Workers.
 
 ## Install
 
-> [!note]
-> Version 0.1.0 is not published to npm yet. Until it is, build it from
-> this repository ([Building from source](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#building-from-source)) and
-> install the directory or the tarball `pnpm pack` makes.
-
 ```sh
 npm install latticegate          # or: pnpm add / yarn add / bun add latticegate
 deno add npm:latticegate
 ```
+
+To build the package yourself from this repository, see
+[Building from source](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#building-from-source).
 
 No configuration: the right build is picked by the `exports` conditions of
 your runtime or bundler, and the WebAssembly module loads on first use.
@@ -231,7 +234,7 @@ deployed without `node_modules`; see [Server bundles](https://raw.githubusercont
 
 An issuer that signs post-quantum access tokens, and an API that accepts
 nothing else. The defaults are the protective choice and need no setting:
-tokens are ML-DSA-65 access tokens in the RFC 9068 shape (`typ: at+jwt`,
+tokens are ML-DSA-65 access tokens typed as RFC 9068 defines (`typ: at+jwt`,
 five minutes), the API accepts the algorithms the `pq-web` policy profile
 allows, fetches and caches the issuer's keys within fixed limits, and
 answers refused requests without saying why. Three options weaken these
@@ -674,7 +677,7 @@ policy.profiles // ["cnsa2-strict", "cnsa2-transitional", "nist-default", "eu-hy
 ```
 
 `profile` is a built-in name or `{ toml: "..." }` for your own profile file
-(format in [docs/profiles.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/profiles.md)). `use` is `"sign"`,
+(format in [docs/profiles.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/profiles.md)). `use` is `"sign"`,
 `"verify"` or `"key-establishment"`. Decisions are `allowed`, `deprecated`
 (still accepted, with the last day in `until`) or `denied`, with a `reason`,
 whether the algorithm is quantum-vulnerable, and the published sources
@@ -1108,7 +1111,7 @@ native module there.
 
 Several runtimes now ship ML-DSA and ML-KEM in WebCrypto, following the
 WICG "Modern Algorithms in the Web Cryptography API" draft. As of
-2026-12-04 (sources in [docs/research/12-frontend-mobile.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/research/12-frontend-mobile.md)):
+2026-12-04 (sources in [docs/research/12-frontend-mobile.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/research/12-frontend-mobile.md)):
 
 | Runtime | Native WebCrypto ML-DSA / ML-KEM |
 | --- | --- |
@@ -1178,7 +1181,7 @@ is served from another origin, that origin must also be allowed by
   supports the algorithm, or store the seed encrypted under one.
 - **Assurance.** Unaudited; not FIPS 140-3 validated; maturity
   `experimental — unaudited` in `info()`. If you need validated
-  cryptography, see [docs/compliance.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/compliance.md).
+  cryptography, see [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
 - **Not in this build.** Classical algorithms (ES256, RS256 and the others
   a migration must accept) are not included, so this package verifies
   post-quantum tokens only; the Rust crate `latticegate-jose` has them
@@ -1243,7 +1246,7 @@ compressed than a speed build, which was 1.4 to 2 times faster.
 
 Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 3.8 KB, ML-DSA-65 about 5.0 KB, ML-DSA-87 about 6.7 KB; ES256 about 0.7 KB
-(exact table in the [`latticegate-jose` README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/jose/README.md#token-sizes)).
+(exact table in the [`latticegate-jose` README](https://github.com/BetaBots-LLC/latticegate/blob/main/crates/jose/README.md#token-sizes)).
 
 ## Testing
 
@@ -1254,7 +1257,7 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/node-crosscheck.test.ts` | Against Node.js's native ML-DSA and ML-KEM (WebCrypto and `node:crypto`, OpenSSL 3.5), both directions, every parameter set: same seed gives the same public key; signatures with and without contexts; encapsulation; JWTs issued here verify there and the reverse. |
 | `test/jwt.test.ts` | Issue and verify for all three parameter sets; every rejection path of the verifier (length, base64url canonicity, JWE, duplicate members, `none`, HMAC, unknown and disallowed algorithms, `crit`, `b64`, `typ`, claim types, missing `iss`/`exp`/`aud`, unknown issuer, `kid` and algorithm binding, ambiguous keys, embedded `jwk`/`jku` ignored, tampering of each part, truncations, `exp`/`nbf`/`iat` with leeway boundaries, audience); every option check. |
 | `test/jwk.test.ts` | RFC 9964 Appendix A.1 keys and thumbprints; import and export; JWK Sets; every rejection path. |
-| `test/policy.test.ts` | Every cell of the decisions table in [docs/profiles.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/profiles.md) (36 algorithms × 6 profiles); dated decisions; budgets equal real token lengths. |
+| `test/policy.test.ts` | Every cell of the decisions table in [docs/profiles.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/profiles.md) (36 algorithms × 6 profiles); dated decisions; budgets equal real token lengths. |
 | `test/robustness.test.ts` | 1,500 rounds of random and mutated input through every parsing entry point: every failure is a `LatticegateError`, nothing traps, no mutated token verifies. Then 25 kinds of JavaScript value (numbers, `BigInt`, arrays, objects, symbols, functions, invalid dates) in every argument and every option member of every function: never a trap, a `TypeError` or `ERR_INTERNAL`. |
 | `test/memory-residue.test.ts` | Scans the module's whole linear memory after every call that handled a secret (ML-KEM seeds and shared secrets, ML-DSA seeds, JWK `priv` text, including a private JWK passed where a public one belongs): no copy remains. |
 | `test/info.test.ts` | The honest-labelling fields. |
@@ -1329,14 +1332,17 @@ tells you how much classical traffic is left.
 > against the RFC 9964 examples and against two independent implementations
 > (Node.js `node:crypto`/WebCrypto and panva/jose). None of it has been
 > reviewed by a third party, and none of it is FIPS 140-3 validated. See
-> [docs/compliance.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/compliance.md).
+> [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
 
 ## Five-minute start
 
 ```toml
 [dependencies]
-latticegate-jose = { path = "crates/jose" }
+latticegate-jose = "0.1"
 ```
+
+Or run `cargo add latticegate-jose`. The API documentation is on
+[docs.rs](https://docs.rs/latticegate-jose).
 
 Issue a token on one side, verify it on the other:
 
@@ -1431,7 +1437,7 @@ statements: the algorithm in the allow-list and the
 the `classical` feature (off by default):
 
 ```toml
-latticegate-jose = { path = "crates/jose", features = ["classical"] }
+latticegate-jose = { version = "0.1", features = ["classical"] }
 ```
 
 ```rust
@@ -1544,7 +1550,7 @@ and nginx's default buffer for one header line is 8 KiB. Check your own
 limits with `key.jwt_len(&claims)` before issuing, and prefer an opaque
 session cookie with the token kept server-side. The verifier rejects tokens
 over 16 KiB before decoding them (`VerifierBuilder::max_token_len`). The
-project's named profiles ([docs/profiles.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/profiles.md)) also
+project's named profiles ([docs/profiles.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/profiles.md)) also
 set a maximum token size of 8000 bytes; `profile::PQ_WEB` and
 `profile::CNSA2` carry only their algorithm lists, so add
 `.max_token_len(8000)` if you follow a profile in full.
@@ -1692,16 +1698,19 @@ side and a remote JWK Set cache.
 > [`latticegate-mldsa`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mldsa) (FIPS 204, tested against the NIST ACVP,
 > Wycheproof and CCTV vectors). None of it has been reviewed by a third
 > party, and none of it is FIPS 140-3 validated. See
-> [docs/compliance.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/compliance.md).
+> [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
 
 ## Five-minute start
 
 ```toml
 [dependencies]
-latticegate-tower = { path = "crates/tower", features = ["axum", "fetch"] }
+latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
+
+Or run `cargo add latticegate-tower --features axum,fetch`. The API
+documentation is on [docs.rs](https://docs.rs/latticegate-tower).
 
 ```rust,no_run
 use axum::{Router, routing::get};
@@ -1911,7 +1920,7 @@ async fn check(auth: &AuthLayer, headers: &HeaderMap) -> Response<String> {
 ## Key rotation and what happens during it
 
 `RemoteJwks` behaves like `createRemoteJwkSet` of the JavaScript kit
-([`latticegate/jwks`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#auth-kit-reference)),
+([`latticegate/jwks`](https://github.com/BetaBots-LLC/latticegate/blob/main/packages/latticegate/README.md#auth-kit-reference)),
 with the same rules, defaults and limits. An automated adversarial review
 of this crate was run and its findings fixed; no human has reviewed it.
 
@@ -2102,13 +2111,16 @@ and a report of what is actually running.
 > tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors. Nothing in
 > this repository has been independently audited, and it is **not** a FIPS
 > 140-3 validated module. Do not rely on it to protect production secrets
-> yet; see [docs/compliance.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/compliance.md).
+> yet; see [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
 
 ```toml
 [dependencies]
-latticegate = { path = "crates/latticegate" }                        # ML-DSA, ML-KEM
-# latticegate = { path = "crates/latticegate", features = ["hybrid"] } # + X25519MLKEM768, X-Wing
+latticegate = "0.1"                                          # ML-DSA, ML-KEM
+# latticegate = { version = "0.1", features = ["hybrid"] }   # + X25519MLKEM768, X-Wing
 ```
+
+Or run `cargo add latticegate` (`--features hybrid` for the hybrids). The
+API documentation is on [docs.rs](https://docs.rs/latticegate).
 
 ## Sign and verify
 
@@ -2164,7 +2176,7 @@ fn main() -> Result<(), latticegate::Error> {
 ```
 
 A private key **is** its seed (32 bytes for ML-DSA, 64 for ML-KEM, 32 for
-X-Wing; [ADR 0004](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0004-seed-only-private-keys.md)).
+X-Wing; [ADR 0004](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0004-seed-only-private-keys.md)).
 Import accepts all three PKCS#8 forms of RFC 9881 and RFC 9935 (seed,
 expanded, both) and fails closed: a "both" key whose halves disagree, an
 expanded key that fails validation, or a `publicKey` field that belongs to
@@ -2282,7 +2294,7 @@ repository (`latticegate-mldsa`, `latticegate-mlkem`, `latticegate-keccak`,
 (PEM) and, with `hybrid`, `x25519-dalek` with `curve25519-dalek` (X25519).
 `backend::active().components()` lists exactly the ones in your build. The key
 types keep backend keys in private enums, so a validated backend
-([ADR 0002](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0002-first-party-primitives-with-a-backend-seam.md))
+([ADR 0002](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0002-first-party-primitives-with-a-backend-seam.md))
 can be added later without changing this API.
 
 ## Security notes
@@ -2317,7 +2329,7 @@ can be added later without changing this API.
   own glue compares secrets without early exit and decodes PEM Base64 with
   the constant-time `base64ct`. X25519 is `x25519-dalek`'s.
 - **Not protected:** power and electromagnetic analysis, fault injection,
-  and everything else listed in the [threat model](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/threat-model.md).
+  and everything else listed in the [threat model](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/threat-model.md).
 
 ## Testing
 
@@ -2371,19 +2383,33 @@ tokens still fit through my infrastructure?**
 > tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors. It has not
 > been independently audited and is **not** a FIPS 140-3 validated module. Do
 > not rely on it to protect production secrets yet. `latticegate info` says
-> so every time; [docs/compliance.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/compliance.md) says what would
+> so every time; [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md) says what would
 > change that.
 
 ## Install
 
-Nothing is published yet. From a checkout of this repository:
-
 ```sh
-cargo install --locked --path crates/cli        # installs `latticegate`
+cargo install latticegate-cli --locked   # installs the binary `latticegate`
 latticegate --version
 ```
 
 Rust 1.85 or later. The optional features are described [below](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/cli/README.md#features).
+
+Or download a prebuilt binary from
+[GitHub Releases](https://github.com/BetaBots-LLC/latticegate/releases):
+archives for Linux (x86-64, arm64), macOS (arm64, x86-64) and Windows
+(x86-64), named `latticegate-<version>-<target>.tar.gz` (`.zip` for
+Windows), built with both optional features. Each archive has a signed
+build attestation, and the release lists every archive's SHA-256 in
+`SHA256SUMS`:
+
+```sh
+gh attestation verify latticegate-0.1.0-x86_64-unknown-linux-gnu.tar.gz --repo BetaBots-LLC/latticegate
+sha256sum --check --ignore-missing SHA256SUMS   # or: shasum -a 256 --check --ignore-missing SHA256SUMS
+```
+
+From a checkout of this repository:
+`cargo install --locked --path crates/cli`.
 
 ## Five-minute tour
 
@@ -2567,7 +2593,7 @@ examples and exit statuses.
 | Default | One level down |
 | --- | --- |
 | ML-DSA-65 for new keys, ML-KEM-768 for KEM keys | `--alg`, or `--profile` to take the profile's default |
-| Private keys are seeds ([ADR 0004](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0004-seed-only-private-keys.md)), in files created 0600, never overwritten | `--force` to replace a file; `--out -` to a pipe |
+| Private keys are seeds ([ADR 0004](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0004-seed-only-private-keys.md)), in files created 0600, never overwritten | `--force` to replace a file; `--out -` to a pipe |
 | Private keys and shared secrets never printed to a terminal | `--force-terminal` |
 | `jwt sign` prints the issued token on standard output (it is not refused on a terminal; a token is a credential, so redirect it to a file or pipe it) | `--out FILE` writes it owner-only (0600) |
 | Several output files are written all or none: a refused or failed command removes the files it wrote | — |
@@ -2661,8 +2687,11 @@ $ latticegate verify --json --key issuer.pub.jwk --signature notes.sig notes.txt
 | `classical` | off | Verification-only ES256, Ed25519, EdDSA, RS256 and PS256 for `jwt verify --accept-classical`, so a verifier can accept existing tokens during a migration. Every one is quantum-vulnerable and is reported as such on every token. Needs Rust 1.87 (see [latticegate-jose](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose)). |
 
 ```sh
-cargo install --locked --path crates/cli --features classical
+cargo install latticegate-cli --locked --features classical   # or --features hybrid, or both: --features classical,hybrid
 ```
+
+The prebuilt binaries on GitHub Releases are built with both features; each
+stays off until a command asks for it (`--accept-classical`, `--alg X-Wing`).
 
 ## Security notes
 
@@ -2678,7 +2707,7 @@ cargo install --locked --path crates/cli --features classical
   appears meanwhile is not replaced). A private key file other users can read
   triggers a warning with the `chmod` to run. Wiping is best effort: copies
   in the page cache, swap, the terminal, `serde_json`'s parser or registers
-  are out of reach (see the [threat model](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/threat-model.md)).
+  are out of reach (see the [threat model](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/threat-model.md)).
 - **Hex** for seeds and shared secrets is encoded and decoded without
   branches or table lookups on digit values; Base64 uses the constant-time
   `base64ct`. Nothing is described as constant-time beyond that.
@@ -2691,7 +2720,7 @@ cargo install --locked --path crates/cli --features classical
   every use is stated in a warning.
 - **Not protected:** a compromised machine, the terminal's scrollback when you
   pass `--force-terminal`, shell history if you put secrets in arguments
-  yourself, and everything else the [threat model](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/threat-model.md)
+  yourself, and everything else the [threat model](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/threat-model.md)
   lists. Windows: output files are created with the directory's default
   permissions; the owner-only mode is Unix-only.
 
@@ -2706,7 +2735,7 @@ cargo install --locked --path crates/cli --features classical
 - Custom profile files: only the six built-in profiles can be named
   (`latticegate-policy` can load custom profiles; this tool does not yet).
 - A validated (FIPS 140-3) backend: there is none yet
-  ([ADR 0002](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0002-first-party-primitives-with-a-backend-seam.md)).
+  ([ADR 0002](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0002-first-party-primitives-with-a-backend-seam.md)).
 
 ## Testing
 
@@ -4121,10 +4150,11 @@ and the command-line tool where they have the feature), and lists what can go
 wrong with links to the [error reference](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md).
 
 latticegate is experimental and unaudited: do not rely on it to protect
-production secrets yet ([compliance.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/compliance.md)). Version 0.1.0 is
-not on npm or crates.io; build it from this repository
-([npm package](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#building-from-source),
-[CLI](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/cli/README.md#install)).
+production secrets yet ([compliance.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/compliance.md)). Install it with
+`npm install latticegate`; in Rust, `cargo add` the crate a recipe names
+(for example `latticegate-jose`); the
+[command-line tool](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/cli/README.md#install) with
+`cargo install latticegate-cli --locked`.
 
 | Recipe | Use it to |
 | --- | --- |
@@ -4430,11 +4460,11 @@ malformed `Authorization` header, 401 for a missing or invalid token, 403
 for a missing scope, 503 when the keys cannot be fetched, always with an
 empty body and `Cache-Control: no-store`; the reason goes to `on_reject`.
 
-`Cargo.toml`, until the crate is on crates.io (`fetch` is the built-in
-HTTPS client for `RemoteJwks`; `axum` is the `Auth` extractor):
+`Cargo.toml` (`fetch` is the built-in HTTPS client for `RemoteJwks`;
+`axum` is the `Auth` extractor):
 
 ```toml
-latticegate-tower = { git = "https://github.com/BetaBots-LLC/latticegate", features = ["axum", "fetch"] }
+latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -4571,9 +4601,10 @@ Every setting that weakens a default says so in its name: `any_audience()`,
 
 **Use it when** your auth server issues access tokens and your APIs accept
 them, and the signature must be post-quantum: ML-DSA-65, as standardized
-for JOSE in RFC 9964. `createIssuer` from `latticegate/issuer` signs OAuth
-access tokens in the RFC 9068 shape (`typ: "at+jwt"`, `iss`, `aud`, `iat`,
-`exp` five minutes later, a random `jti`) and publishes its public keys; the
+for JOSE in RFC 9964. `createIssuer` from `latticegate/issuer` signs access
+tokens typed as RFC 9068 defines (`typ: "at+jwt"`, `iss`, `aud`, `iat`,
+`exp` five minutes later, a random `jti`; you supply `sub`, and `client_id`
+if the token is for an OAuth client) and publishes its public keys; the
 APIs verify with the middleware ([Protect an API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md)). For a
 single token outside HTTP (a script, a test, a message on a queue) see
 [Sign and verify one token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/single-token.md).
@@ -4677,10 +4708,10 @@ fn main() -> Result<(), latticegate_jose::Error> {
 }
 ```
 
-`Cargo.toml`, until the crate is on crates.io:
+`Cargo.toml`:
 
 ```toml
-latticegate-jose = { git = "https://github.com/BetaBots-LLC/latticegate" }
+latticegate-jose = "0.1"
 ```
 
 ## Command line
@@ -5731,7 +5762,7 @@ and never sign new tokens with them.
 `Cargo.toml` (the `classical` feature is off by default and needs Rust 1.87):
 
 ```toml
-latticegate-jose = { git = "https://github.com/BetaBots-LLC/latticegate", features = ["classical"] }
+latticegate-jose = { version = "0.1", features = ["classical"] }
 ```
 
 ```rust
@@ -5889,9 +5920,9 @@ classical token lifetime, delete the classical branch and the old library.
 ## Command line
 
 The CLI accepts classical tokens only when built with the `classical`
-feature (`cargo install --locked --path crates/cli --features classical`)
-and run with `--accept-classical` and the classical algorithm in the
-allow-list. Here `jwks.json` holds the issuer's ES256 and ML-DSA-65 public
+feature (`cargo install latticegate-cli --locked --features classical`; the
+prebuilt binaries on GitHub Releases have it) and run with
+`--accept-classical` and the classical algorithm in the allow-list. Here `jwks.json` holds the issuer's ES256 and ML-DSA-65 public
 keys and `legacy.jwt` is an ES256 token:
 
 ```console
@@ -6038,7 +6069,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 ```toml
-latticegate-policy = { git = "https://github.com/BetaBots-LLC/latticegate" }
+latticegate-policy = "0.1"
 ```
 
 ## Command line
@@ -6336,7 +6367,7 @@ fn main() -> Result<(), latticegate::Error> {
 ```
 
 ```toml
-latticegate = { git = "https://github.com/BetaBots-LLC/latticegate" }
+latticegate = "0.1"
 ```
 
 ## Command line
@@ -6936,7 +6967,7 @@ claim.
 
 | Entry point | What it is | Best for |
 | --- | --- | --- |
-| [`llms.txt`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/llms.txt) | The rules that keep generated code correct, quick starts in TypeScript, Rust and the CLI, and links to every guide. About 9 KB. | Any assistant that can fetch a URL. |
+| [`llms.txt`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/llms.txt) | The rules that keep generated code correct, quick starts in TypeScript, Rust and the CLI, how to install, and links to every guide. About 14 KB. | Any assistant that can fetch a URL. |
 | [`llms-full.txt`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/llms-full.txt) | The same rules followed by every guide in full: the npm package, the Rust crates, the CLI, profiles, the error reference, all recipes, the example and the compliance page. | Assistants with a large context window, or offline use. |
 | Context7 | The documentation index `context7.json` configures, with the same rules. | Assistants with the Context7 MCP server. |
 | [MCP server](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/mcp/README.md) (`latticegate-mcp`) | Tools that compute answers (policy decisions, token size budgets, token inspection and verification, error explanations, key generation) and serve the recipes. | Claude Code, Claude Desktop, Cursor, VS Code. |
@@ -6981,17 +7012,13 @@ network requests. Its tools:
 | `list_recipes`, `get_recipe` | The [recipes](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/README.md), whose code runs in CI. |
 | `generate_signing_key` | A new ML-DSA private key written to a 0600 file; only the public key is returned. |
 
-It is not on npm yet. Build it from a checkout and register
-`node /absolute/path/to/latticegate/packages/mcp/dist/index.js`; once
-published, `npx -y latticegate-mcp`. Setup for Claude Code
-(`claude mcp add`), Claude Desktop, Cursor and VS Code is in the
-[server's README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/mcp/README.md#set-it-up-in-your-assistant).
+Register the command `npx -y latticegate-mcp` (Node.js 20 or later). Setup
+for Claude Code (`claude mcp add`), Claude Desktop, Cursor and VS Code is in
+the [server's README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/mcp/README.md#set-it-up-in-your-assistant),
+which also shows how to run it from a checkout of this repository.
 
 ```sh
-pnpm install
-pnpm --filter latticegate build
-pnpm --filter latticegate-mcp build
-claude mcp add --transport stdio latticegate -- node "$PWD/packages/mcp/dist/index.js"
+claude mcp add --transport stdio latticegate -- npx -y latticegate-mcp
 ```
 
 ## The agent skill

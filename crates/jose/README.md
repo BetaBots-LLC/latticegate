@@ -9,19 +9,22 @@ tells you how much classical traffic is left.
 
 > [!warning] Status: unaudited
 > This crate implements RFC 9964 on top of
-> [`latticegate-mldsa`](../mldsa), which implements FIPS 204 and is tested
+> [`latticegate-mldsa`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mldsa), which implements FIPS 204 and is tested
 > against the NIST ACVP, Wycheproof and CCTV vectors. This crate is tested
 > against the RFC 9964 examples and against two independent implementations
 > (Node.js `node:crypto`/WebCrypto and panva/jose). None of it has been
 > reviewed by a third party, and none of it is FIPS 140-3 validated. See
-> [docs/compliance.md](../../docs/compliance.md).
+> [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
 
 ## Five-minute start
 
 ```toml
 [dependencies]
-latticegate-jose = { path = "crates/jose" }
+latticegate-jose = "0.1"
 ```
+
+Or run `cargo add latticegate-jose`. The API documentation is on
+[docs.rs](https://docs.rs/latticegate-jose).
 
 Issue a token on one side, verify it on the other:
 
@@ -116,7 +119,7 @@ statements: the algorithm in the allow-list and the
 the `classical` feature (off by default):
 
 ```toml
-latticegate-jose = { path = "crates/jose", features = ["classical"] }
+latticegate-jose = { version = "0.1", features = ["classical"] }
 ```
 
 ```rust
@@ -229,7 +232,7 @@ and nginx's default buffer for one header line is 8 KiB. Check your own
 limits with `key.jwt_len(&claims)` before issuing, and prefer an opaque
 session cookie with the token kept server-side. The verifier rejects tokens
 over 16 KiB before decoding them (`VerifierBuilder::max_token_len`). The
-project's named profiles ([docs/profiles.md](../../docs/profiles.md)) also
+project's named profiles ([docs/profiles.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/profiles.md)) also
 set a maximum token size of 8000 bytes; `profile::PQ_WEB` and
 `profile::CNSA2` carry only their algorithm lists, so add
 `.max_token_len(8000)` if you follow a profile in full.
@@ -323,7 +326,7 @@ above the workspace minimum of 1.85, so the `classical` feature does too
 - Composite ML-DSA + classical algorithms (an Internet-Draft); HashML-DSA,
   which RFC 9964 deliberately does not register.
 - Fetching JWK Sets over HTTP: this crate parses them;
-  [`latticegate-tower`](../tower) fetches, caches and refreshes them
+  [`latticegate-tower`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/tower) fetches, caches and refreshes them
   (`RemoteJwks`).
 - DPoP (RFC 9449) proof validation, although `Header::with_member("jwk", …)`
   lets you build a proof.

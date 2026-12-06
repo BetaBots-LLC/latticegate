@@ -80,7 +80,7 @@ fn main() -> Result<(), latticegate::Error> {
 ```
 
 ```toml
-latticegate = { git = "https://github.com/BetaBots-LLC/latticegate" }
+latticegate = "0.1"
 ```
 
 ## Command line

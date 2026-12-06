@@ -8,10 +8,10 @@ ML-DSA, HashML-DSA (pre-hash) and the external-μ interface.
 > [!warning] Status: unaudited
 > This crate implements FIPS 204 and is tested against the NIST ACVP sample
 > vectors, the C2SP Wycheproof vectors and the C2SP CCTV vectors at the
-> commits pinned in [`vectors/PINS.txt`](../../vectors/PINS.txt). It has not
+> commits pinned in [`vectors/PINS.txt`](https://github.com/BetaBots-LLC/latticegate/blob/main/vectors/PINS.txt). It has not
 > been reviewed by a third party and it is **not FIPS 140-3 validated**; it
 > holds no CAVP certificate. If you need validated cryptography today, see
-> [docs/compliance.md](../../docs/compliance.md).
+> [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
 
 ## Usage
 
@@ -182,7 +182,7 @@ enable it, so this crate does not. Alternatively build with
 - **Compiler and hardware.** Source-level discipline is not a guarantee:
   neither Rust nor LLVM promises to preserve it, and the binary checks cover
   specific targets, optimisation levels and compiler versions only
-  ([ADR 0003](../../docs/decisions/0003-constant-time-strategy.md)). This crate
+  ([ADR 0003](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0003-constant-time-strategy.md)). This crate
   is not described as constant-time, and certainly not as guaranteed
   constant-time. The properties are stated for optimised builds without
   debug assertions: the dev and test profiles add `debug_assert!` and

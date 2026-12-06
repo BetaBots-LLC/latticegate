@@ -1,7 +1,7 @@
 ---
 title: Roadmap
 status: living document
-date: 2026-12-04
+date: 2026-12-05
 ---
 
 # Roadmap
@@ -28,6 +28,9 @@ from each section.
 - Built to be used correctly by AI coding assistants: `llms.txt`, recipes
   whose code runs in CI, an error reference, an MCP server and an agent
   skill ([ai-assistants.md](ai-assistants.md)).
+- The first release to crates.io and npm, and the command-line tool as
+  prebuilt binaries with build attestations on GitHub Releases
+  ([releasing.md](releasing.md)).
 
 Everything in 0.1 is labelled experimental and unaudited.
 
@@ -72,8 +75,6 @@ This does not make the provider's own login post-quantum: a forged
 provider token would still be exchanged. It moves everything behind the
 exchange to post-quantum signatures today, and leaves one well-marked
 place to change when the provider catches up.
-
-Then the first release to crates.io and npm, with build provenance.
 
 ## 0.3 — The gateway
 

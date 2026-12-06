@@ -25,7 +25,7 @@ and never sign new tokens with them.
 `Cargo.toml` (the `classical` feature is off by default and needs Rust 1.87):
 
 ```toml
-latticegate-jose = { git = "https://github.com/BetaBots-LLC/latticegate", features = ["classical"] }
+latticegate-jose = { version = "0.1", features = ["classical"] }
 ```
 
 ```rust
@@ -183,9 +183,9 @@ classical token lifetime, delete the classical branch and the old library.
 ## Command line
 
 The CLI accepts classical tokens only when built with the `classical`
-feature (`cargo install --locked --path crates/cli --features classical`)
-and run with `--accept-classical` and the classical algorithm in the
-allow-list. Here `jwks.json` holds the issuer's ES256 and ML-DSA-65 public
+feature (`cargo install latticegate-cli --locked --features classical`; the
+prebuilt binaries on GitHub Releases have it) and run with
+`--accept-classical` and the classical algorithm in the allow-list. Here `jwks.json` holds the issuer's ES256 and ML-DSA-65 public
 keys and `legacy.jwt` is an ES256 token:
 
 ```console
