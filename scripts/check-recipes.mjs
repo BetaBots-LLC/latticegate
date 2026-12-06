@@ -8,10 +8,11 @@
 // TypeScript: every block fenced ```ts (or ```typescript) is written to its
 // own ES module under target/check-recipes/ts, type-checked with the
 // TypeScript compiler of packages/latticegate under `strict` and
-// `noUncheckedIndexedAccess`, and run with Node.js (which strips the types),
+// `noUncheckedIndexedAccess`, and run with Node.js (which strips the types;
+// a block that imports node:test runs under `node --test`),
 // importing "latticegate" from the built workspace package and the
-// frameworks (hono, express, fastify, @tanstack/react-start, better-auth)
-// from packages/latticegate's devDependencies. A block fails if it does not
+// frameworks (hono, express, fastify, @tanstack/react-start, better-auth) and
+// zod from packages/latticegate's devDependencies. A block fails if it does not
 // type-check, throws, rejects, or exits with a non-zero status. Blocks
 // fenced ```ts no-run are fragments: they are counted, not run.
 //
@@ -198,7 +199,7 @@ mkdirSync(join(tsDir, "node_modules", "@tanstack"), { recursive: true });
 mkdirSync(join(tsDir, "node_modules", "@types"), { recursive: true });
 symlinkSync(packageDir, join(tsDir, "node_modules", "latticegate"), "dir");
 // The frameworks the recipes use, from packages/latticegate's devDependencies.
-for (const name of ["hono", "express", "fastify", "@tanstack/react-start", "@types/express", "better-auth"]) {
+for (const name of ["hono", "express", "fastify", "@tanstack/react-start", "@types/express", "better-auth", "zod"]) {
   const source = join(packageDir, "node_modules", name);
   if (!existsSync(source)) {
     console.error(`${name} is not installed in packages/latticegate; run: pnpm install`);
@@ -257,7 +258,9 @@ if (tsBlocks.length > 0) {
 
 let tsPassed = 0;
 for (const block of tsBlocks) {
-  const run = spawnSync(process.execPath, ["--import", "./fixture.mjs", block.file], {
+  // A block written as tests (node:test) runs under the test runner, as its reader would run it: `node --test`.
+  const asTest = /from "node:test"/.test(block.code) ? ["--test"] : [];
+  const run = spawnSync(process.execPath, ["--import", "./fixture.mjs", ...asTest, block.file], {
     cwd: tsDir,
     encoding: "utf8",
     timeout: 120_000,

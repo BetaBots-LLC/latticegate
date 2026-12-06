@@ -15,6 +15,7 @@
  * @module
  */
 
+export type { ClaimsOf, ClaimsSchema, StandardSchemaV1, TypedClaims, VerifiedClaims } from "./claims.js";
 export { type ErrorCode, type ErrorKind, LatticegateError } from "./errors.js";
 export { type Info, info, version, warnings } from "./info.js";
 export type { JwkSet, JwsAlgorithm, KeyPairWithId, PrivateJwk, PublicJwk, PublicKeyWithId } from "./jwk.js";

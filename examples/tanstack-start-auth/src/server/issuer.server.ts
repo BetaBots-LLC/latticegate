@@ -103,10 +103,12 @@ export async function createIssuer(options: {
     tokens,
     browserDemo,
     async sign(claims, signOptions) {
-      if (claims.aud !== undefined && typeof claims.aud !== "string") {
+      const { aud, ...rest } = claims;
+      if (aud !== undefined && typeof aud !== "string") {
         throw new Error("this example signs for one audience at a time");
       }
-      return (await forAudience(claims.aud ?? SERVICE_AUDIENCE)).sign(claims, signOptions);
+      // The latticegate issuer sets aud itself (and refuses it in the claims): pick the issuer by it.
+      return (await forAudience(aud ?? SERVICE_AUDIENCE)).sign(rest, signOptions);
     },
   };
 }

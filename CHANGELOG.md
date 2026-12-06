@@ -13,46 +13,7 @@ maturity label means.
 
 ## [Unreleased]
 
-### Added
-
-- `latticegate/exchange`: keep a hosted identity provider and make
-  everything behind it post-quantum. `createTokenExchange` verifies a
-  provider's RS256, ES256 or EdDSA token once (WebCrypto only, a strict JOSE
-  parser, the provider's keys through the remote JWK Set cache) and mints a
-  short-lived ML-DSA access token for one of your services, as a function
-  and as an RFC 8693 token endpoint (`handler` for Fetch, `nodeHandler` for
-  Express and Fastify). Presets `clerk`, `auth0`, `supabase` and `oidc` each
-  accept one kind of token (Supabase projects on the shared HS256 secret are
-  refused). Minted tokens never outlive the provider's, carry only `sub`
-  unless mapped, grant no scope unless allowed, and record their classical
-  origin in `latticegate_upstream`. The provider's own login stays classical:
-  a forged provider token would still be exchanged. Tokens the provider
-  restricted are refused rather than unbound (sender-constrained `cnf`,
-  `authorization_details`, ID tokens); impersonation and agent sessions
-  (`act`) are carried as `act.sub`, or refused with `actors: "refuse"`;
-  Auth0 machine-to-machine tokens and Supabase anonymous users only on
-  request; `onExchange` lets an application refuse a provider token it has
-  seen before. Classical keys held for this are refused by name by
-  `jwt.verify` and `latticegate/auth`, which stay post-quantum only. Six
-  error codes:
-  `ERR_EXCHANGE_REQUEST`, `ERR_EXCHANGE_GRANT_TYPE`, `ERR_EXCHANGE_TARGET`,
-  `ERR_EXCHANGE_SCOPE`, `ERR_EXCHANGE_TOKEN_KIND`, `ERR_EXCHANGE_DENIED`.
-- `latticegate/better-auth`: a Better Auth plugin, `postQuantumTokens`, that
-  issues ML-DSA access tokens for the signed-in user (server-only, from the
-  session in the database; an impersonated session gets `act.sub`, the
-  administrator) and serves their JWK Set. `better-auth` is an optional peer
-  dependency; Better Auth without a database or secondary storage is
-  refused.
-- Recipes for exchanging Clerk, Auth0 and Supabase tokens and for Better
-  Auth.
-
-### Changed
-
-- `createIssuer`, `createAuthenticator` (static `keys`) and
-  `createRemoteJwkSet` (`fetch`) read their options once, at creation:
-  changing the objects passed in afterwards no longer changes them.
-
-## [0.1.0] - 2026-12-05
+## [0.1.0] - 2026-12-06
 
 The first release, to crates.io and npm. Experimental and unaudited: the
 primitives are tested against the official vectors and other
@@ -73,35 +34,103 @@ it to protect production secrets yet.
   feature.
 - `latticegate-jose`: ML-DSA JWS, JWT and JWK (RFC 9964), and a verifier that
   accepts classical and post-quantum tokens side by side during a migration.
+  `AccessTokenIssuer` and `AccessClaims`, the one way to issue access tokens
+  in Rust: tokens typed `at+jwt` whose `iss`, `aud`, `iat`, `exp` (300 s by
+  default, at most 86,400 s) and random `jti` the issuer sets itself (claims
+  that name them, or the test marker `latticegate_test_token`, are
+  refused); a token longer than a verifier accepts by
+  default (16 KiB) is not signed, and the error names its largest claim; a
+  public JWK Set with next and previous keys for rotation.
 - `latticegate-tower`: a Tower layer and axum extractor that admit only
   requests with a valid ML-DSA access token (`typ` `at+jwt` by default) and
   answer 400, 401, 403 or 503 as RFC 6750 describes, and `RemoteJwks`, a
   JWK Set cache with one shared fetch, a refetch cool-down, a timeout and
   size limits. An HTTPS client (rustls with aws-lc-rs, X25519MLKEM768
-  offered first) is behind the `fetch` feature.
+  offered first) is behind the `fetch` feature. `ServeJwks` (feature
+  `axum`) serves an issuer's JWK Set with the headers of `jwksResponse()`
+  and refuses a set `RemoteJwks` would refuse. `TestIssuer` (feature
+  `testing`, for `[dev-dependencies]`): valid tokens, the failure cases
+  worth testing and a layer that trusts them, without an identity provider;
+  every other `AuthLayer` refuses a token carrying the claim
+  `latticegate_test_token` (`Rejection::TestToken`, 401 `invalid_token`).
 - `latticegate-policy`: the profiles `cnsa2-strict`, `cnsa2-transitional`,
   `nist-default`, `eu-hybrid`, `pq-web` and `compat` as versioned data, a
-  decision engine, and token size budgets.
+  decision engine, and token size budgets. A did-you-mean for every name the
+  registry knows (`registry::suggest`: case, hyphens, underscores and spaces
+  ignored, then an edit distance of at most 2, or 1 for names of four
+  characters or fewer; nothing for a name as close to two algorithms, for
+  `HS256`, `ES256K` or names over 128 bytes), the same in the Rust API, the
+  command-line tool and the npm package.
 - The `latticegate` command-line tool: `keygen`, `sign`, `verify`, `kem`,
-  `jwt`, `jwk`, `policy`, `doctor`, `info`.
+  `jwt`, `jwk`, `policy`, `doctor`, `info` (`did_you_mean` in `--json`
+  output for an unknown algorithm name).
 - The `latticegate` npm package: the same API in TypeScript on a WebAssembly
-  build, for browsers, Node.js, Deno, Bun and Cloudflare Workers.
+  build, for browsers, Node.js, Deno, Bun and Cloudflare Workers. Every
+  `LatticegateError` has a stable `code`, a `kind` and `docs`, the URL of its
+  entry in the error reference.
 - The auth kit, as subpath exports of the npm package: `latticegate/issuer`
-  (signing and key rotation), `latticegate/jwks` (a cached remote JWK Set
-  that `jwt.verify` accepts), `latticegate/session` (an opaque session
-  cookie), `latticegate/auth` (bearer authentication for any framework) and
+  (signing and key rotation; it sets `iss`, `aud`, `iat`, `exp` and `jti`
+  itself, requires `sub` and validates `scope`, as the Rust issuer does),
+  `latticegate/jwks` (a cached remote JWK Set that `jwt.verify` accepts),
+  `latticegate/session` (an opaque session cookie, with a list of secrets to
+  rotate the cookie secret without signing anyone out), `latticegate/auth`
+  (bearer authentication for any framework that hands over a `Request`) and
   `requireAuth` middleware in `latticegate/hono`, `/express`, `/fastify` and
-  `/tanstack-start`. New error kinds `request` and `unavailable` and seven
-  error codes for them.
+  `/tanstack-start`.
+- Typed, validated claims: a `claims` option taking any Standard Schema
+  (zod, valibot, arktype; no dependency) on `jwt.verify`,
+  `createAuthenticator` and every `requireAuth`. A token whose claims the
+  schema refuses is answered 401; the verified claims have the schema's
+  output type in every adapter (Express and Fastify: `auth.from(req)`); for
+  the claims the token decides (who, for whom, until when, how they
+  authenticated, what they may do) a schema may require and narrow, never
+  supply or change.
+- `latticegate/testing`: `createTestIssuer`, a test issuer with a fresh key,
+  the failure cases worth testing and the options for the middleware under
+  test. It runs only in a test run, and every verifier not built from its
+  options refuses its tokens (`latticegate_test_token`), as in Rust.
+- `latticegate/exchange`: keep a hosted identity provider and make
+  everything behind it post-quantum. `createTokenExchange` verifies a
+  provider's RS256, ES256 or EdDSA token once (WebCrypto only, a strict JOSE
+  parser, the provider's keys through the remote JWK Set cache) and mints a
+  short-lived ML-DSA access token for one of your services, as a function
+  and as an RFC 8693 token endpoint (`handler` for Fetch, `nodeHandler` for
+  Express and Fastify). Presets `clerk`, `auth0`, `supabase` and `oidc` each
+  accept one kind of token (Supabase projects on the shared HS256 secret are
+  refused). Minted tokens never outlive the provider's, carry only `sub`
+  unless mapped, grant no scope unless allowed, and record their classical
+  origin in `latticegate_upstream`. The provider's own login stays classical:
+  a forged provider token would still be exchanged. Tokens the provider
+  restricted are refused rather than unbound (sender-constrained `cnf`,
+  `authorization_details`, ID tokens); impersonation and agent sessions
+  (`act`) are carried as `act.sub`, or refused with `actors: "refuse"`;
+  Auth0 machine-to-machine tokens and Supabase anonymous users only on
+  request; `onExchange` lets an application refuse a provider token it has
+  seen before. Classical keys held for this are refused by name by
+  `jwt.verify` and `latticegate/auth`, which stay post-quantum only.
+- `latticegate/better-auth`: a Better Auth plugin, `postQuantumTokens`, that
+  issues ML-DSA access tokens for the signed-in user (server-only, from the
+  session in the database; an impersonated session gets `act.sub`, the
+  administrator) and serves their JWK Set. `better-auth` is an optional peer
+  dependency.
+- Error messages that say what to do next, the safe fix first, in Rust and
+  TypeScript alike: a token issued for another service or of another kind
+  is fixed at the issuer, and a setting that widens the verifier is named
+  only for when this service's configuration is the mistake.
 - A TanStack Start example with a complete post-quantum sign-in flow.
+- Recipes whose code runs in CI (`docs/recipes`): protecting an API in Hono,
+  Express, Fastify, TanStack Start, axum and any other framework, issuing
+  and rotating keys, typed claims, testing protected routes, server-side
+  sessions, service-to-service calls, exchanging Clerk, Auth0 and Supabase
+  tokens, Better Auth, migrations, profiles and token sizes; and the parity
+  of the Rust and TypeScript kits (`docs/parity.md`).
 - For AI coding assistants: `llms.txt` and `llms-full.txt`, an error
-  reference (`docs/errors.md`), recipes whose code runs in CI
-  (`docs/recipes`), the `latticegate-mcp` MCP server (`packages/mcp`), and an
-  agent skill and Cursor rule (`skills/`).
+  reference (`docs/errors.md`), the `latticegate-mcp` MCP server
+  (`packages/mcp`), and an agent skill and Cursor rule (`skills/`).
 - Verification: pinned NIST ACVP, Wycheproof and C2SP CCTV vectors;
   differential tests against AWS-LC, RustCrypto, libcrux, `fips204`, Go and
   Node.js; Valgrind taint checks and a division-instruction scan on compiled
-  binaries.
+  binaries; mutation checks of the auth kit's security-relevant lines.
 
 [Unreleased]: https://github.com/BetaBots-LLC/latticegate/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/BetaBots-LLC/latticegate/releases/tag/v0.1.0

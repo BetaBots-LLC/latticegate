@@ -50,15 +50,20 @@ const { claims } = await jwt.verify(token, publicKey, {
 **Rust** ([full guide](crates/jose/README.md)):
 
 ```rust
-use latticegate_jose::{Algorithm, Claims, Issuer, SigningKey, Verifier, profile};
+use latticegate_jose::{AccessClaims, AccessTokenIssuer, Issuer, SigningKey, Verifier, profile};
 
-let key = SigningKey::generate(Algorithm::MlDsa65)?;
-let token = key.sign_jwt(&Claims::new("https://id.example.com", "user-123", "orders-api"))?;
+let issuer = AccessTokenIssuer::builder()
+    .issuer("https://id.example.com")
+    .audience("orders-api")
+    .key(SigningKey::from_jwk(&private_jwk)?) // from your secret store
+    .build()?;
+let token = issuer.sign(&AccessClaims::new("user-123").scope("orders:read"))?;
 
 let verifier = Verifier::builder()
     .allow(profile::PQ_WEB)
-    .issuer(Issuer::new("https://id.example.com").key(key.verifying_key()))
+    .issuer(Issuer::new("https://id.example.com").key_set(issuer.jwk_set()))
     .audience("orders-api")
+    .require_type("at+jwt")
     .build()?;
 let verified = verifier.verify(&token)?;
 ```
@@ -88,8 +93,8 @@ app.use("/api/*", requireAuth({
 
 It fetches and caches the issuer's keys, accepts only post-quantum access
 tokens, and answers refused requests as RFC 6750 describes without saying
-why. `createIssuer` (`latticegate/issuer`) signs the tokens and publishes the
-keys, with rotation; `createSessionManager` (`latticegate/session`) keeps the
+why. `createIssuer` (`latticegate/issuer`; in Rust `AccessTokenIssuer` and
+`ServeJwks`) signs the tokens and publishes the keys, with rotation; `createSessionManager` (`latticegate/session`) keeps the
 token on the server behind an opaque cookie.
 
 **A whole login flow:** [examples/tanstack-start-auth](examples/tanstack-start-auth)
@@ -110,11 +115,11 @@ environment variable.
 | [`latticegate-mlkem`](crates/mlkem) | ML-KEM-512/768/1024 (FIPS 203), safe `no_std` Rust |
 | [`latticegate-mldsa`](crates/mldsa) | ML-DSA-44/65/87 (FIPS 204), pure, HashML-DSA and external μ |
 | [`latticegate`](crates/latticegate) | Algorithm chosen at run time, PKIX keys (RFC 9881, RFC 9935), hybrids X25519MLKEM768 (RFC 10024) and X-Wing behind a feature |
-| [`latticegate-jose`](crates/jose) | RFC 9964 JWS, JWT and JWK; a verifier that accepts classical and post-quantum tokens side by side during migration |
-| [`latticegate-tower`](crates/tower) | Tower and axum middleware: admits only requests with a valid ML-DSA bearer token, keeps the issuer's JWK Set fresh, answers 400, 401, 403 or 503 as RFC 6750 describes |
+| [`latticegate-jose`](crates/jose) | RFC 9964 JWS, JWT and JWK; `AccessTokenIssuer` for access tokens; a verifier that accepts classical and post-quantum tokens side by side during migration |
+| [`latticegate-tower`](crates/tower) | Tower and axum middleware: admits only requests with a valid ML-DSA bearer token, keeps the issuer's JWK Set fresh, answers 400, 401, 403 or 503 as RFC 6750 describes; `ServeJwks` for the issuer's keys; `TestIssuer` (feature `testing`) to test protected routes |
 | [`latticegate-policy`](crates/policy) | Profiles as versioned data — `cnsa2-strict`, `cnsa2-transitional`, `nist-default`, `eu-hybrid`, `pq-web`, `compat` — with dates and sources ([docs/profiles.md](docs/profiles.md)) |
 | [`latticegate` CLI](crates/cli) | Keys, signatures, tokens, profiles, and `doctor` for token sizes |
-| [`latticegate` on npm](packages/latticegate) | The same API in TypeScript, built to WebAssembly, plus the auth kit: `latticegate/issuer`, `/jwks`, `/session`, `/auth` and middleware for Hono, Express, Fastify and TanStack Start |
+| [`latticegate` on npm](packages/latticegate) | The same API in TypeScript, built to WebAssembly, plus the auth kit: `latticegate/issuer`, `/jwks`, `/session`, `/auth`, middleware for Hono, Express, Fastify and TanStack Start (and [any other framework](docs/recipes/any-framework.md)), typed claims with any Standard Schema, `/testing` to test protected routes, `/exchange` for Clerk, Auth0, Supabase and OpenID Connect tokens, and `/better-auth`. The same behaviour as the Rust kit: [docs/parity.md](docs/parity.md) |
 | [`latticegate-mcp`](packages/mcp) | MCP server that gives AI assistants computed answers: policy decisions, token sizes, token inspection, error explanations |
 | [`latticegate-keccak`](crates/keccak), [`-ct`](crates/ct), [`-rng`](crates/rng) | SHA-3/SHAKE, constant-time helpers, randomness |
 
@@ -179,9 +184,8 @@ defends against and what it doesn't: [docs/threat-model.md](docs/threat-model.md
 2. **Make existing identity providers post-quantum:** verify Clerk, Auth0 or
    Okta tokens at the edge and exchange them for ML-DSA tokens between your
    services (RFC 8693); plugins for Better Auth, Keycloak and Ory.
-   The first part is on `main` and ships in the release after 0.1.0:
-   `latticegate/exchange` (Clerk, Auth0, Supabase Auth and any OpenID
-   Connect provider) and `latticegate/better-auth`
+   The first part is in 0.1.0: `latticegate/exchange` (Clerk, Auth0,
+   Supabase Auth and any OpenID Connect provider) and `latticegate/better-auth`
    ([guide](packages/latticegate/README.md#keep-your-identity-provider-make-everything-behind-it-post-quantum)).
    The provider's own sign-in and token stay classical: a forged provider
    token would still be exchanged.

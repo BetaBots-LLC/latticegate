@@ -1,0 +1,697 @@
+//! Issuing OAuth 2.0 access tokens (RFC 9068) and publishing the keys that
+//! verify them.
+
+use core::fmt;
+use std::sync::Arc;
+
+use latticegate_rng::{SecureRandom, SystemRandom};
+use serde_json::{Map, Value};
+
+use crate::jws::{self, Header};
+use crate::jwt::{Clock, DEFAULT_LIFETIME_SECS, SystemClock};
+use crate::{Algorithm, Error, JwkSet, SigningKey, VerifyingKey, b64};
+
+/// The `typ` header of an OAuth 2.0 access token: `"at+jwt"` (RFC 9068,
+/// Section 2.1). Every token of an [`AccessTokenIssuer`] carries it, and the
+/// `latticegate-tower` layer requires it by default, so that an ID token or
+/// another JWT of the same issuer is never taken for an access token
+/// (RFC 8725, Section 3.11).
+pub const ACCESS_TOKEN_TYPE: &str = "at+jwt";
+
+/// The longest lifetime an [`AccessTokenIssuer`] gives a token: one day
+/// (86 400 seconds), as in the TypeScript `createIssuer`. The default is
+/// [`DEFAULT_LIFETIME_SECS`] (five minutes).
+pub const MAX_LIFETIME_SECS: i64 = 86_400;
+
+/// The claims an [`AccessTokenIssuer`] sets on every token itself. An
+/// [`AccessClaims`] that names one of them in [`extra`](AccessClaims::extra)
+/// is refused by [`AccessTokenIssuer::sign`].
+pub const ISSUER_CLAIMS: [&str; 6] = ["iss", "aud", "iat", "exp", "nbf", "jti"];
+
+/// The claim that marks a token as issued by a test helper
+/// ([`AccessTokenIssuer::sign_test_token`]). [`AccessTokenIssuer::sign`]
+/// refuses claims that name it, and every verifier of `latticegate-tower`
+/// and of the npm package that was not built by a test issuer refuses a
+/// token carrying it, whatever its value: a test issuer wired into a real
+/// service by mistake fails loudly, and a real issuer cannot produce tokens
+/// that look like test tokens.
+pub const TEST_TOKEN_CLAIM: &str = "latticegate_test_token";
+
+/// Bytes of randomness in every `jti`: 128 bits, as the TypeScript issuer.
+const JTI_BYTES: usize = 16;
+
+/// The latest time an [`AccessTokenIssuer`] signs at, or lets a token
+/// expire at: 9999-12-31T23:59:59Z, in seconds since the Unix epoch. Every
+/// value up to it is exact in a JavaScript number (below 2^53).
+const LATEST_TIME: i64 = 253_402_300_799;
+
+/// The claims a caller chooses for an access token issued by an
+/// [`AccessTokenIssuer`]: the subject, optionally `client_id` and `scope`,
+/// and claims of your own.
+///
+/// Every token is typed `at+jwt` as RFC 9068 defines and always carries
+/// `iss`, `aud`, `iat`, `exp` and `jti`, which the issuer sets. You supply
+/// `sub`, and `client_id` if the token is for an OAuth client: RFC 9068,
+/// Section 2.2 requires `client_id` in a complete access token, and this
+/// crate does not invent one, so a token without it is not a complete RFC
+/// 9068 access token (verifiers of this project accept it all the same).
+///
+/// There is no field for `iss`, `aud`, `iat`, `exp`, `nbf` or `jti`: the
+/// issuer owns them ([`ISSUER_CLAIMS`]). Naming one of them in
+/// [`extra`](Self::extra) (for example with [`with`](Self::with)) makes
+/// [`AccessTokenIssuer::sign`] return [`Error::Configuration`] instead of
+/// signing, so no call can mint a token for another audience or one that
+/// outlives the issuer's lifetime.
+///
+/// ```
+/// use latticegate_jose::AccessClaims;
+///
+/// let claims = AccessClaims::new("user-123")
+///     .client_id("orders-web")
+///     .scope("orders:read orders:write")
+///     .with("tenant", "acme");
+/// assert_eq!(claims.sub, "user-123");
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct AccessClaims {
+    /// Subject (`sub`): the user, or the client for a token issued to a
+    /// client on its own behalf (RFC 9068, Section 2.2). Must not be empty.
+    pub sub: String,
+    /// The OAuth client the token was issued to (`client_id`, RFC 9068,
+    /// Section 2.2; RFC 8693, Section 4.3). RFC 9068 requires it; set it
+    /// whenever the token is issued to an OAuth client.
+    pub client_id: Option<String>,
+    /// Space-delimited scopes (`scope`, RFC 9068, Section 2.2.3; RFC 6749,
+    /// Section 3.3), such as `"orders:read orders:write"`.
+    pub scope: Option<String>,
+    /// Every other claim. Must not name a claim the issuer owns
+    /// ([`ISSUER_CLAIMS`]) or one of the fields above.
+    pub extra: Map<String, Value>,
+}
+
+impl AccessClaims {
+    /// Claims about `subject` (`sub`), without a client, scope or other
+    /// claims.
+    #[must_use]
+    pub fn new(subject: impl Into<String>) -> Self {
+        Self {
+            sub: subject.into(),
+            client_id: None,
+            scope: None,
+            extra: Map::new(),
+        }
+    }
+
+    /// Sets `client_id`.
+    #[must_use]
+    pub fn client_id(mut self, client_id: impl Into<String>) -> Self {
+        self.client_id = Some(client_id.into());
+        self
+    }
+
+    /// Sets `scope`: one or more scopes separated by single spaces
+    /// (RFC 6749, Section 3.3), such as `"orders:read orders:write"`.
+    #[must_use]
+    pub fn scope(mut self, scope: impl Into<String>) -> Self {
+        self.scope = Some(scope.into());
+        self
+    }
+
+    /// Adds a claim of your own. The claims the issuer owns
+    /// ([`ISSUER_CLAIMS`]), `sub`, `client_id` and `scope` cannot be set
+    /// this way: [`AccessTokenIssuer::sign`] refuses such claims and says
+    /// what to do instead.
+    #[must_use]
+    pub fn with(mut self, name: impl Into<String>, value: impl Into<Value>) -> Self {
+        self.extra.insert(name.into(), value.into());
+        self
+    }
+
+    /// The claims as a JSON object, without the issuer's claims; refuses
+    /// anything the issuer owns or a malformed `scope`.
+    fn checked(&self) -> Result<Map<String, Value>, Error> {
+        if self.sub.is_empty() {
+            return config(
+                "the subject (sub) is empty; pass the ID of the user, or of the client for a \
+                 token it gets on its own behalf, to AccessClaims::new",
+            );
+        }
+        if self.client_id.as_deref() == Some("") {
+            return config(
+                "client_id is empty; pass the OAuth client's ID, or leave client_id out",
+            );
+        }
+        if let Some(scope) = &self.scope {
+            if !is_scope(scope) {
+                return config(
+                    "scope must be one or more scopes separated by single spaces, each visible \
+                     ASCII without quotes or backslashes (RFC 6749, Section 3.3), such as \
+                     \"orders:read orders:write\"; leave scope out for a token without scopes",
+                );
+            }
+        }
+        for name in self.extra.keys() {
+            if let Some(message) = owned_claim_message(name) {
+                return Err(Error::Configuration(message));
+            }
+        }
+        let mut claims = self.extra.clone();
+        claims.insert("sub".into(), self.sub.clone().into());
+        if let Some(client_id) = &self.client_id {
+            claims.insert("client_id".into(), client_id.clone().into());
+        }
+        if let Some(scope) = &self.scope {
+            claims.insert("scope".into(), scope.clone().into());
+        }
+        Ok(claims)
+    }
+}
+
+/// Why a claim in [`AccessClaims::extra`] cannot be set there, if it
+/// cannot.
+fn owned_claim_message(name: &str) -> Option<String> {
+    let name_shown = crate::error::sanitize(name);
+    Some(match name {
+        "iss" => format!(
+            "claim \"{name_shown}\" is set by the issuer (AccessTokenIssuerBuilder::issuer); remove \
+             it from the claims, or build another AccessTokenIssuer for that issuer"
+        ),
+        "aud" => format!(
+            "claim \"{name_shown}\" is set by the issuer (AccessTokenIssuerBuilder::audience); \
+             remove it from the claims, or build another AccessTokenIssuer for that audience (it \
+             can load the same private JWK)"
+        ),
+        "iat" | "exp" | "nbf" => format!(
+            "claim \"{name_shown}\" is set by the issuer: remove it from the claims. Tokens are \
+             valid from the moment they are issued, for AccessTokenIssuerBuilder::expires_in \
+             seconds (default {DEFAULT_LIFETIME_SECS}, at most {MAX_LIFETIME_SECS})"
+        ),
+        "jti" => format!(
+            "claim \"{name_shown}\" is set by the issuer to 128 random bits for every token; \
+             remove it from the claims"
+        ),
+        TEST_TOKEN_CLAIM => format!(
+            "claim \"{name_shown}\" marks tokens of a test issuer, and every verifier outside \
+             tests refuses a token that carries it; remove it from the claims (test helpers \
+             sign with AccessTokenIssuer::sign_test_token)"
+        ),
+        "sub" | "client_id" | "scope" => format!(
+            "claim \"{name_shown}\" has its own field: set it with AccessClaims::new (sub), \
+             AccessClaims::client_id or AccessClaims::scope, not with AccessClaims::with"
+        ),
+        _ => return None,
+    })
+}
+
+/// RFC 6749, Section 3.3: `scope = scope-token *( SP scope-token )`,
+/// `scope-token = 1*( %x21 / %x23-5B / %x5D-7E )`.
+fn is_scope(scope: &str) -> bool {
+    scope.split(' ').all(|token| {
+        !token.is_empty()
+            && token.bytes().all(|byte| {
+                byte == 0x21 || (0x23..=0x5b).contains(&byte) || (0x5d..=0x7e).contains(&byte)
+            })
+    })
+}
+
+fn config<T>(message: &str) -> Result<T, Error> {
+    Err(Error::Configuration(message.to_owned()))
+}
+
+/// Issues OAuth 2.0 access tokens (RFC 9068) signed with ML-DSA, and
+/// publishes the keys that verify them. The Rust counterpart of
+/// `createIssuer` in the `latticegate/issuer` npm module.
+///
+/// Every token has the header `typ` [`ACCESS_TOKEN_TYPE`] (`"at+jwt"`) and
+/// the claims `iss` (this issuer), `aud` (its one audience), `iat` (now),
+/// `exp` (`iat` plus the lifetime: 300 seconds by default, at most
+/// [`MAX_LIFETIME_SECS`]) and a random 128-bit `jti`, plus the
+/// [`AccessClaims`] you pass. The issuer owns those claims: you cannot set
+/// or override them. Tokens it issues pass a
+/// `latticegate_tower::AuthLayer` with its default settings, and a
+/// [`Verifier`](crate::Verifier) that trusts [`jwk_set`](Self::jwk_set).
+///
+/// ```
+/// use latticegate_jose::{AccessClaims, AccessTokenIssuer, Algorithm, SigningKey};
+///
+/// // At start-up: the private JWK comes from your secret store.
+/// # let private_jwk = SigningKey::generate(Algorithm::MlDsa65)?.to_jwk();
+/// let issuer = AccessTokenIssuer::builder()
+///     .issuer("https://id.example.com")
+///     .audience("orders-api")
+///     .key(SigningKey::from_jwk(&private_jwk)?)
+///     .build()?;
+///
+/// // After sign-in:
+/// let token = issuer.sign(&AccessClaims::new("user-123").scope("orders:read"))?;
+///
+/// // GET /.well-known/jwks.json serves this (public keys only):
+/// let jwks = issuer.jwk_set().to_json();
+/// # assert!(!token.is_empty() && jwks.contains("ML-DSA-65") && !jwks.contains("priv"));
+/// # Ok::<(), latticegate_jose::Error>(())
+/// ```
+///
+/// # Key rotation
+///
+/// Publish the next key before signing with it, and keep publishing the
+/// old one until its last token has expired. Each step is a new issuer
+/// built with the same issuer name and audience:
+///
+/// 1. `.key(current).next_key(next.verifying_key())`: verifiers fetch the
+///    next key; nothing signs with it yet.
+/// 2. Once every verifier has the new set (its cache lifetime plus the
+///    JWK Set's `max-age`, ten minutes with the defaults):
+///    `.key(next).previous_key(current.verifying_key())`.
+/// 3. Once the old key's last token has expired (its lifetime plus the
+///    verifiers' leeway): `.key(next)`, and delete the old private key.
+pub struct AccessTokenIssuer {
+    issuer: String,
+    audience: String,
+    key: SigningKey,
+    next: Vec<VerifyingKey>,
+    previous: Vec<VerifyingKey>,
+    expires_in: i64,
+    clock: Arc<dyn Clock>,
+}
+
+impl fmt::Debug for AccessTokenIssuer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kids = |keys: &[VerifyingKey]| -> Vec<String> {
+            keys.iter().map(|key| key.kid().to_owned()).collect()
+        };
+        f.debug_struct("AccessTokenIssuer")
+            .field("issuer", &self.issuer)
+            .field("audience", &self.audience)
+            .field("key", &self.key)
+            .field("next", &kids(&self.next))
+            .field("previous", &kids(&self.previous))
+            .field("expires_in", &self.expires_in)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AccessTokenIssuer {
+    /// Starts building an issuer. Required: the
+    /// [`issuer`](AccessTokenIssuerBuilder::issuer) name, one
+    /// [`audience`](AccessTokenIssuerBuilder::audience) and one signing
+    /// [`key`](AccessTokenIssuerBuilder::key).
+    #[must_use]
+    pub fn builder() -> AccessTokenIssuerBuilder {
+        AccessTokenIssuerBuilder {
+            issuers: Vec::new(),
+            audiences: Vec::new(),
+            keys: Vec::new(),
+            next: Vec::new(),
+            previous: Vec::new(),
+            expires_in: DEFAULT_LIFETIME_SECS,
+            clock: Arc::new(SystemClock),
+        }
+    }
+
+    /// Signs an access token for `claims`, with randomness from the
+    /// operating system for the `jti` and the (hedged) signature.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Configuration`] if `claims` names a claim the issuer owns
+    /// ([`ISSUER_CLAIMS`]), the test marker ([`TEST_TOKEN_CLAIM`]), or sets
+    /// `sub`, `client_id` or `scope` through
+    /// [`AccessClaims::with`], if `sub` or `client_id` is empty, if `scope`
+    /// is not space-delimited scopes, if the claims nest deeper than a
+    /// verifier reads, if the token would be longer than a verifier accepts
+    /// by default ([`jws::DEFAULT_MAX_TOKEN_LEN`], 16 KiB; the message names
+    /// the largest claim), or if the clock reads a time before 1970 or one
+    /// whose expiry falls after 9999-12-31; [`Error::Random`] if the random
+    /// source fails. Nothing is signed in any of these cases.
+    pub fn sign(&self, claims: &AccessClaims) -> Result<String, Error> {
+        self.sign_with_rng(claims, &mut SystemRandom)
+    }
+
+    /// As [`sign`](Self::sign), with a caller-supplied random source for
+    /// the `jti` and the signature. Use an approved random bit generator: a
+    /// predictable source makes `jti` values guessable.
+    ///
+    /// # Errors
+    ///
+    /// As [`sign`](Self::sign).
+    pub fn sign_with_rng<R: SecureRandom + ?Sized>(
+        &self,
+        claims: &AccessClaims,
+        rng: &mut R,
+    ) -> Result<String, Error> {
+        self.sign_inner(claims, rng, false)
+    }
+
+    /// Signs a token marked as a test token: as [`sign`](Self::sign), plus
+    /// the claim [`TEST_TOKEN_CLAIM`]` = true`. For test helpers only (the
+    /// `testing` feature of `latticegate-tower` uses it): every verifier
+    /// that was not built by a test issuer refuses the token.
+    ///
+    /// # Errors
+    ///
+    /// As [`sign`](Self::sign).
+    pub fn sign_test_token(&self, claims: &AccessClaims) -> Result<String, Error> {
+        self.sign_inner(claims, &mut SystemRandom, true)
+    }
+
+    fn sign_inner<R: SecureRandom + ?Sized>(
+        &self,
+        claims: &AccessClaims,
+        rng: &mut R,
+        test_token: bool,
+    ) -> Result<String, Error> {
+        let mut claims = claims.checked()?;
+        if test_token {
+            claims.insert(TEST_TOKEN_CLAIM.into(), true.into());
+        }
+        let (iat, exp) = self.times()?;
+        let mut jti = [0u8; JTI_BYTES];
+        rng.fill(&mut jti).map_err(|_| Error::Random)?;
+        claims.insert("iss".into(), self.issuer.clone().into());
+        claims.insert("aud".into(), self.audience.clone().into());
+        claims.insert("iat".into(), iat.into());
+        claims.insert("exp".into(), exp.into());
+        claims.insert("jti".into(), b64::encode(&jti).into());
+        let claims = Value::Object(claims);
+        let payload = crate::jwt::serialize_claims(&claims)?;
+        let header = Header::new().with_type(ACCESS_TOKEN_TYPE);
+        self.check_size(&header, &payload, &claims)?;
+        jws::sign_with_rng(&self.key, &header, &payload, rng)
+    }
+
+    /// `iat` and `exp` from the clock: refused unless both lie between
+    /// 1970-01-01 and 9999-12-31, so that a broken clock can neither issue
+    /// a token that never expires nor one dated before the epoch.
+    fn times(&self) -> Result<(i64, i64), Error> {
+        let now = self.clock.now();
+        if !(0..=LATEST_TIME).contains(&now) {
+            return Err(Error::Configuration(format!(
+                "the issuer's clock reads {now} seconds since 1970-01-01T00:00:00Z, outside 0 to \
+                 {LATEST_TIME} (9999-12-31T23:59:59Z), so no token was signed; fix the system \
+                 clock, or the Clock passed to AccessTokenIssuerBuilder::clock"
+            )));
+        }
+        let exp = now
+            .checked_add(self.expires_in)
+            .filter(|exp| *exp <= LATEST_TIME)
+            .ok_or_else(|| {
+                Error::Configuration(format!(
+                    "a token issued at {now} would expire after 9999-12-31T23:59:59Z, so no \
+                     token was signed; fix the system clock, or the Clock passed to \
+                     AccessTokenIssuerBuilder::clock"
+                ))
+            })?;
+        Ok((now, exp))
+    }
+
+    /// Refuses a token longer than a verifier accepts by default
+    /// ([`jws::DEFAULT_MAX_TOKEN_LEN`]), naming its largest claim.
+    fn check_size(&self, header: &Header, payload: &[u8], claims: &Value) -> Result<(), Error> {
+        let algorithm = self.key.algorithm();
+        let header_len = header.to_json(algorithm, self.key.kid()).len();
+        let signature_len = algorithm.signature_len().unwrap_or(0);
+        let len = crate::size::compact_len(header_len, payload.len(), signature_len);
+        let max = jws::DEFAULT_MAX_TOKEN_LEN;
+        if len.is_some_and(|len| len <= max) {
+            return Ok(());
+        }
+        let largest = claims.as_object().and_then(|claims| {
+            claims
+                .iter()
+                .map(|(name, value)| (name, name.len().saturating_add(value.to_string().len())))
+                .max_by_key(|(_, size)| *size)
+        });
+        let (name, size) = largest.map_or((String::new(), 0), |(name, size)| {
+            (crate::error::sanitize(name), size)
+        });
+        Err(Error::Configuration(format!(
+            "the token would be {} bytes, more than the {max} bytes a verifier accepts by \
+             default (jws::DEFAULT_MAX_TOKEN_LEN), so every default verifier would refuse it; \
+             its largest claim is \"{name}\" (about {size} bytes of JSON): keep access tokens \
+             small, and put large data behind an identifier the API can look up",
+            len.map_or_else(|| "over usize::MAX".to_owned(), |len| len.to_string()),
+        )))
+    }
+
+    /// The public JWK Set to serve at `/.well-known/jwks.json`: the signing
+    /// key's public key, then the [`next`](AccessTokenIssuerBuilder::next_key)
+    /// keys, then the [`previous`](AccessTokenIssuerBuilder::previous_key)
+    /// keys. A [`JwkSet`] holds public keys only, so it never contains
+    /// private material; [`JwkSet::to_json`] is the document.
+    #[must_use]
+    pub fn jwk_set(&self) -> JwkSet {
+        let mut set = JwkSet::new().with_key(self.key.verifying_key());
+        for key in self.next.iter().chain(&self.previous) {
+            set = set.with_key(key.clone());
+        }
+        set
+    }
+
+    /// The `iss` of every token.
+    #[must_use]
+    pub fn issuer(&self) -> &str {
+        &self.issuer
+    }
+
+    /// The `aud` of every token.
+    #[must_use]
+    pub fn audience(&self) -> &str {
+        &self.audience
+    }
+
+    /// The `kid` of the signing key, in the header of every token.
+    #[must_use]
+    pub fn key_id(&self) -> &str {
+        self.key.kid()
+    }
+
+    /// The signing key's algorithm.
+    #[must_use]
+    pub fn algorithm(&self) -> Algorithm {
+        self.key.algorithm()
+    }
+
+    /// The signing key's public key.
+    #[must_use]
+    pub fn verifying_key(&self) -> VerifyingKey {
+        self.key.verifying_key()
+    }
+
+    /// The lifetime of every token, in seconds.
+    #[must_use]
+    pub fn expires_in(&self) -> i64 {
+        self.expires_in
+    }
+}
+
+/// Builds an [`AccessTokenIssuer`]. Every inconsistency is reported by
+/// [`build`](Self::build), with what to change.
+pub struct AccessTokenIssuerBuilder {
+    issuers: Vec<String>,
+    audiences: Vec<String>,
+    keys: Vec<SigningKey>,
+    next: Vec<VerifyingKey>,
+    previous: Vec<VerifyingKey>,
+    expires_in: i64,
+    clock: Arc<dyn Clock>,
+}
+
+impl fmt::Debug for AccessTokenIssuerBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AccessTokenIssuerBuilder")
+            .field("issuers", &self.issuers)
+            .field("audiences", &self.audiences)
+            .field("keys", &self.keys)
+            .field("next", &self.next)
+            .field("previous", &self.previous)
+            .field("expires_in", &self.expires_in)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AccessTokenIssuerBuilder {
+    /// The `iss` of every token, usually your origin, such as
+    /// `"https://id.example.com"`. Required, once.
+    #[must_use]
+    pub fn issuer(mut self, issuer: impl Into<String>) -> Self {
+        self.issuers.push(issuer.into());
+        self
+    }
+
+    /// The `aud` of every token: the one API the tokens are for, such as
+    /// `"orders-api"`. Required, once: for several APIs, build one issuer
+    /// per API (they can load the same private JWK).
+    #[must_use]
+    pub fn audience(mut self, audience: impl Into<String>) -> Self {
+        self.audiences.push(audience.into());
+        self
+    }
+
+    /// The private key every token is signed with, usually
+    /// `SigningKey::from_jwk(&private_jwk)?` with the JWK from your secret
+    /// store. Required, once.
+    #[must_use]
+    pub fn key(mut self, key: SigningKey) -> Self {
+        self.keys.push(key);
+        self
+    }
+
+    /// Publishes the public key you will sign with next, so that every
+    /// verifier has it before the first token signed with it arrives. Call
+    /// it again for more keys.
+    #[must_use]
+    pub fn next_key(mut self, key: VerifyingKey) -> Self {
+        self.next.push(key);
+        self
+    }
+
+    /// Publishes the public key you signed with before, so that its tokens
+    /// keep verifying until they expire. Call it again for more keys.
+    #[must_use]
+    pub fn previous_key(mut self, key: VerifyingKey) -> Self {
+        self.previous.push(key);
+        self
+    }
+
+    /// The lifetime of every token, in **seconds**: from 1 to
+    /// [`MAX_LIFETIME_SECS`] (one day); default [`DEFAULT_LIFETIME_SECS`]
+    /// (five minutes). Short-lived tokens limit what a stolen one is worth.
+    #[must_use]
+    pub fn expires_in(mut self, seconds: i64) -> Self {
+        self.expires_in = seconds;
+        self
+    }
+
+    /// Uses another clock for `iat` and `exp` (default: the system clock).
+    /// For tests.
+    #[must_use]
+    pub fn clock(mut self, clock: impl Clock + 'static) -> Self {
+        self.clock = Arc::new(clock);
+        self
+    }
+
+    /// Checks the configuration and builds the issuer.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Configuration`], saying what to change, when the issuer
+    /// name, the audience or the signing key is missing, empty or given
+    /// more than once; when the lifetime is outside 1 to
+    /// [`MAX_LIFETIME_SECS`] seconds; or when a key is published twice (the
+    /// same key ID, or the same public key, among the signing key, the next
+    /// keys and the previous keys).
+    pub fn build(mut self) -> Result<AccessTokenIssuer, Error> {
+        let issuer = match self.issuers.as_slice() {
+            [] => {
+                return config(
+                    "no issuer name: add .issuer(\"https://id.example.com\"), the iss of every \
+                     token (usually your origin; verifiers trust it by this exact value)",
+                );
+            }
+            [one] if one.is_empty() => {
+                return config(
+                    "the issuer name is empty: pass the iss of your tokens, such as \
+                     \"https://id.example.com\", to .issuer(..)",
+                );
+            }
+            [one] => one.clone(),
+            [..] => {
+                return config(
+                    ".issuer(..) was called more than once: an AccessTokenIssuer signs as one \
+                     issuer; build one per issuer name",
+                );
+            }
+        };
+        let audience = match self.audiences.as_slice() {
+            [] => {
+                return config(
+                    "no audience: add .audience(\"orders-api\"), the API the tokens are for; \
+                     verifiers refuse tokens issued for other APIs (RFC 8725, Section 3.9)",
+                );
+            }
+            [one] if one.is_empty() => {
+                return config(
+                    "the audience is empty: pass the API the tokens are for, such as \
+                     \"orders-api\", to .audience(..)",
+                );
+            }
+            [one] => one.clone(),
+            [..] => {
+                return config(
+                    ".audience(..) was called more than once: an AccessTokenIssuer issues tokens \
+                     for one API; build one issuer per API (each can load the same private JWK)",
+                );
+            }
+        };
+        if self.keys.len() > 1 {
+            return config(
+                ".key(..) was called more than once: an issuer signs with one key; publish the \
+                 key you will switch to with .next_key(..) and the one you signed with before \
+                 with .previous_key(..)",
+            );
+        }
+        let Some(key) = self.keys.pop() else {
+            return config(
+                "no signing key: add .key(SigningKey::from_jwk(&private_jwk)?) with the private \
+                 JWK from your secret store (make one with \
+                 SigningKey::generate(Algorithm::MlDsa65)?.to_jwk(), or `latticegate keygen`)",
+            );
+        };
+        if !(1..=MAX_LIFETIME_SECS).contains(&self.expires_in) {
+            return Err(Error::Configuration(format!(
+                "expires_in is {} seconds; a token lifetime must be from 1 to {MAX_LIFETIME_SECS} \
+                 seconds (one day), and it is in seconds, not milliseconds (default \
+                 {DEFAULT_LIFETIME_SECS})",
+                self.expires_in
+            )));
+        }
+        let mut published: Vec<VerifyingKey> = vec![key.verifying_key()];
+        for candidate in self.next.iter().chain(&self.previous) {
+            let duplicate = published
+                .iter()
+                .any(|known| known.kid() == candidate.kid() || known == candidate);
+            if duplicate {
+                return Err(Error::Configuration(format!(
+                    "the key with kid \"{}\" is published twice (as the signing key, a next key \
+                     or a previous key, or the same public key under two key IDs); list each key \
+                     once",
+                    crate::error::sanitize(candidate.kid())
+                )));
+            }
+            published.push(candidate.clone());
+        }
+        Ok(AccessTokenIssuer {
+            issuer,
+            audience,
+            key,
+            next: self.next,
+            previous: self.previous,
+            expires_in: self.expires_in,
+            clock: self.clock,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_scope, owned_claim_message};
+
+    #[test]
+    fn scopes_follow_rfc_6749() {
+        for ok in ["orders:read", "a b", "!#[]~", "https://api.example.com/x"] {
+            assert!(is_scope(ok), "{ok}");
+        }
+        for bad in ["", " a", "a ", "a  b", "a\"b", "a\\b", "caf\u{e9}", "a\tb"] {
+            assert!(!is_scope(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn every_owned_claim_has_a_message() {
+        for name in super::ISSUER_CLAIMS {
+            assert!(owned_claim_message(name).is_some(), "{name}");
+        }
+        assert!(owned_claim_message("tenant").is_none());
+    }
+}

@@ -143,9 +143,9 @@ describe("defaults", () => {
       "ERR_JWT_TYPE_MISMATCH",
     );
     // Item 12: the message says what to do.
-    expect(mismatch.message).toContain('issue access tokens with typ "at+jwt"');
+    expect(mismatch.message).toContain("the issuer must issue the kind this service requires");
     expect(mismatch.message).toContain('{ type: "at+jwt" }');
-    expect(mismatch.message).toContain("or set the typ option");
+    expect(mismatch.message).toContain("Change the typ option only if this service's configuration is the mistake");
     const jwtTyp = createAuthenticator({ issuer: ISSUER, audience: AUDIENCE, keys, typ: "JWT" });
     expect((await jwtTyp.authenticate({ authorization: `Bearer ${plain}` })).claims.sub).toBe("a");
     const now = Math.floor(Date.now() / 1000);
@@ -185,7 +185,10 @@ describe("defaults", () => {
 
   it("a scope claim that is not a string is an invalid token when scopes are required (401, as latticegate-tower)", async () => {
     const { f, auth } = await setup();
-    const token = await f.issuer.sign({ sub: "a", scope: ["orders:read"] as never });
+    // The issuer refuses to sign such a claim; a token from elsewhere can still carry it.
+    const token = await jwt.sign({ iss: ISSUER, aud: AUDIENCE, sub: "a", scope: ["orders:read"] }, f.privateKey, {
+      type: "at+jwt",
+    });
     const error = await rejects(auth.authenticate({ authorization: `Bearer ${token}` }), "ERR_JWT_INVALID_CLAIM");
     expect(error.message).toContain("RFC 9068");
     expect(auth.failure(error)).toMatchObject({
@@ -215,14 +218,16 @@ describe("defaults", () => {
       audience: AUDIENCE,
       keys: JSON.stringify(await f.issuer.jwks()),
     });
-    expect((await staticKeys.authenticate({ authorization: `Bearer ${await f.issuer.sign({})}` })).issuer).toBe(ISSUER);
+    expect(
+      (await staticKeys.authenticate({ authorization: `Bearer ${await f.issuer.sign({ sub: "u" })}` })).issuer,
+    ).toBe(ISSUER);
     const slow = createAuthenticator({
       issuer: ISSUER,
       audience: AUDIENCE,
       keys: createRemoteJwkSet(JWKS_URL, { cooldown: 45, fetch: async () => new Response("x", { status: 500 }) }),
     });
     const error = await slow
-      .authenticate({ authorization: `Bearer ${await f.issuer.sign({})}` })
+      .authenticate({ authorization: `Bearer ${await f.issuer.sign({ sub: "u" })}` })
       .catch((e: unknown) => e);
     expect(slow.failure(error)).toMatchObject({ status: 503, headers: { "retry-after": "45" } });
   });
@@ -595,7 +600,7 @@ describe("start-up checks (finding F5)", () => {
     expect((caught as LatticegateError).code).toBe("ERR_CONFIGURATION");
     expect((caught as LatticegateError).message).toContain("another copy of latticegate");
     const error = await rejects(
-      jwt.verify(await f.issuer.sign({}), foreign as never, {
+      jwt.verify(await f.issuer.sign({ sub: "u" }), foreign as never, {
         algorithms: ["ML-DSA-65"],
         issuer: ISSUER,
         audience: AUDIENCE,

@@ -62,7 +62,10 @@
 //!   the X25519MLKEM768 hybrid key exchange first). Without it, bring your
 //!   own client through [`JwksFetcher`]; the crate then depends on no HTTP
 //!   client and no TLS library.
-//! * `axum`: the [`Auth`] extractor.
+//! * `axum`: the [`Auth`] extractor, and [`ServeJwks`], the route an
+//!   issuer serves its JWK Set with.
+//! * `testing`: [`TestIssuer`], tokens and a layer for testing protected
+//!   routes without an identity provider. For `[dev-dependencies]` only.
 //!
 //! [Tower]: https://docs.rs/tower
 //! [axum]: https://docs.rs/axum
@@ -76,9 +79,13 @@ mod bearer;
 mod error;
 #[cfg(feature = "fetch")]
 mod fetch;
+#[cfg(feature = "axum")]
+mod jwks;
 mod layer;
 mod rejection;
 mod remote;
+#[cfg(feature = "testing")]
+mod testing;
 mod token;
 
 /// The token library this crate builds on, re-exported so that one
@@ -91,6 +98,8 @@ pub use crate::axum::{Auth, MissingAuthLayer};
 pub use crate::error::ConfigError;
 #[cfg(feature = "fetch")]
 pub use crate::fetch::{HttpsFetcher, MAX_RESPONSE_HEAD_LEN};
+#[cfg(feature = "axum")]
+pub use crate::jwks::{JWKS_CACHE_CONTROL, JWKS_CONTENT_TYPE, ServeJwks};
 pub use crate::layer::{AuthLayer, AuthLayerBuilder, AuthService, DEFAULT_TYPE, ResponseFuture};
 pub use crate::rejection::{MalformedCredentials, Rejection};
 pub use crate::remote::{
@@ -98,9 +107,11 @@ pub use crate::remote::{
     DEFAULT_TIMEOUT, FetchError, JwksFetcher, KeySetError, MAX_CACHE_LIFETIME, MAX_COOLDOWN,
     MAX_REDIRECTS, MIN_COOLDOWN, RemoteJwks, RemoteJwksBuilder, Timer, TokioTimer,
 };
-pub use crate::token::VerifiedToken;
+#[cfg(feature = "testing")]
+pub use crate::testing::TestIssuer;
+pub use crate::token::{TEST_TOKEN_CLAIM, VerifiedToken};
 
-/// Compiles the README examples as doctests (they need both features).
-#[cfg(all(doctest, feature = "axum", feature = "fetch"))]
+/// Compiles the README examples as doctests (they need every feature).
+#[cfg(all(doctest, feature = "axum", feature = "fetch", feature = "testing"))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;

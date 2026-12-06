@@ -66,9 +66,9 @@ const cases: Array<[string, HeadersInit]> = [
   ["no token", {}],
   ["two credentials", [["authorization", `Bearer ${good}`], ["authorization", `Bearer ${good}`]]],
   ["malformed header", { authorization: `Bearer ${good} trailing` }],
-  ["expired", { authorization: `Bearer ${await issuer.sign({ scope: "orders:read" }, { currentDate: new Date(Date.now() - 3_600_000) })}` }],
+  ["expired", { authorization: `Bearer ${await issuer.sign({ sub: "user-123", scope: "orders:read" }, { currentDate: new Date(Date.now() - 3_600_000) })}` }],
   ["forged", { authorization: `Bearer ${header}.${forgedClaims.toString("base64url")}.${signature}` }],
-  ["missing scope", { authorization: `Bearer ${await issuer.sign({ scope: "orders:write" })}` }],
+  ["missing scope", { authorization: `Bearer ${await issuer.sign({ sub: "user-123", scope: "orders:write" })}` }],
 ];
 for (const [name, headers] of cases) {
   const response = await handle(new Request("https://api.example.com/orders", { headers }));

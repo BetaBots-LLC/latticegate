@@ -10,14 +10,17 @@
  * @module
  */
 
+import { applyClaimsSchema, type ClaimsOf, type ClaimsSchema, claimsSchemaOption } from "./claims.js";
 import { invalidArgument, LatticegateError } from "./errors.js";
 import type { JwkSet, JwsAlgorithm, PrivateJwk, PublicJwk } from "./jwk.js";
 import {
+  acceptsTestTokens,
   CLASSICAL_KEYS_REFUSED,
   isClassicalKeySource,
   type KeySnapshot,
   keySourceOf,
   type RemoteJwkSet,
+  TEST_TOKEN_CLAIM,
 } from "./keysource.js";
 import { epochSeconds, integer, json, jsonText, knownOptions, runWithSecretText, text } from "./util.js";
 import { jwtSign, jwtVerify } from "./wasm/latticegate.js";
@@ -79,6 +82,20 @@ interface VerifyOptionsBase {
   readonly typ?: string;
   /** The time to check `exp`, `nbf` and `iat` against. Default: now. */
   readonly currentDate?: Date;
+  /**
+   * A Standard Schema of the claims (zod, valibot, arktype, ...), run after
+   * every other check has passed. Tokens whose claims it refuses are
+   * rejected with `ERR_JWT_CLAIMS_REJECTED`; the result's `claims` then have
+   * the schema's output type. For the claims the token decides (`iss`,
+   * `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, `scope`, `client_id`, `act`,
+   * `may_act`, `auth_time`, `acr`, `amr`, `roles`, `groups`,
+   * `entitlements`, `azp`, `sid`, `cnf`, `latticegate_upstream`,
+   * `latticegate_test_token`) a schema may require and narrow, never supply
+   * or change: an output that changes or adds one is refused with
+   * `ERR_CONFIGURATION`, one that leaves one out gets it back from the
+   * token. An asynchronous schema has 5 seconds.
+   */
+  readonly claims?: ClaimsSchema;
 }
 
 /**
@@ -93,7 +110,7 @@ export type VerifyOptions = VerifyOptionsBase &
   );
 
 /** What {@link verify} returns. */
-export interface VerifiedJwt<C extends JwtClaims = JwtClaims> {
+export interface VerifiedJwt<C = JwtClaims> {
   /** The claims, after every check passed. */
   readonly claims: C;
   /** The protected header. */
@@ -138,6 +155,7 @@ export async function sign(claims: JwtClaims, privateKey: PrivateJwk | string, o
     invalidArgument("claims must be an object, for example { iss, sub, aud }");
   }
   knownOptions(options, SIGN_OPTIONS, "options", "ERR_INVALID_ARGUMENT", SIGN_HINTS);
+  if (options !== undefined) options = { ...options }; // one read of each option
   const claimsJson = json(claims, "claims");
   const key = jsonText(privateKey, "privateKey");
   const now = epochSeconds(options?.currentDate, "options.currentDate");
@@ -170,6 +188,7 @@ const VERIFY_OPTIONS = [
   "maxTokenLength",
   "typ",
   "currentDate",
+  "claims",
 ] as const;
 
 /**
@@ -182,7 +201,9 @@ const VERIFY_HINTS: Readonly<Record<string, string>> = {
   maxTokenAge:
     "jwt.verify does not limit the age of a token beyond exp; issue short-lived tokens (jwt.sign's expiresIn, default 300 s) or compare claims.iat yourself",
   requiredClaims:
-    "exp, iss and aud are always required; check any other claim you need in claims after jwt.verify resolves",
+    "exp, iss and aud are always required; for any other claim, pass a schema of the claims: claims: z.object({ ... })",
+  schema: "did you mean claims (a Standard Schema of the claims, such as z.object({ ... }))?",
+  claimsSchema: "did you mean claims (a Standard Schema of the claims, such as z.object({ ... }))?",
   algorithm: 'did you mean algorithms (an array, for example ["ML-DSA-65"])?',
   alg: 'did you mean algorithms (an array, for example ["ML-DSA-65"])?',
   iss: "did you mean issuer?",
@@ -193,7 +214,8 @@ const VERIFY_HINTS: Readonly<Record<string, string>> = {
   currentTime: "did you mean currentDate (a Date)?",
   now: "did you mean currentDate (a Date)?",
   type: "did you mean typ (the required typ header)?",
-  ignoreExpiration: "expired tokens are always rejected; use clockTolerance (at most 600 s) for clock skew",
+  ignoreExpiration:
+    "expired tokens are always rejected: the client must get a new token. If clocks disagree, synchronize them; clockTolerance (seconds, default 60, at most 600) only covers small skew",
   complete: "jwt.verify always returns the header and the claims",
 };
 
@@ -206,7 +228,9 @@ const VERIFY_HINTS: Readonly<Record<string, string>> = {
  * `crit`, `b64`, `typ`); claims JSON; `iss` equals `issuer`; key selection
  * by `alg` and `kid` among the keys you passed (keys embedded in the
  * token are never used); signature; `exp` (required), `nbf`, `iat` and
- * `aud`.
+ * `aud`; a test token (`ERR_JWT_TEST_TOKEN`, unless the keys are those of a
+ * test issuer's `authenticatorOptions()`); last, the `claims` schema if one is
+ * given (`ERR_JWT_CLAIMS_REJECTED`).
  *
  * @param publicKeys The issuer's public JWK, an array of them, its JWK Set,
  *   or a remote JWK Set (`createRemoteJwkSet` from `latticegate/jwks`). With
@@ -224,11 +248,21 @@ const VERIFY_HINTS: Readonly<Record<string, string>> = {
  * });
  * ```
  */
+export async function verify<S extends ClaimsSchema>(
+  token: string,
+  publicKeys: VerificationKeys,
+  options: VerifyOptions & { readonly claims: S },
+): Promise<VerifiedJwt<ClaimsOf<S>>>;
 export async function verify<C extends JwtClaims = JwtClaims>(
   token: string,
   publicKeys: VerificationKeys,
   options: VerifyOptions,
-): Promise<VerifiedJwt<C>> {
+): Promise<VerifiedJwt<C>>;
+export async function verify(
+  token: string,
+  publicKeys: VerificationKeys,
+  options: VerifyOptions,
+): Promise<VerifiedJwt<JwtClaims>> {
   if (typeof token !== "string") {
     invalidArgument("token must be a string (the compact JWT, without a 'Bearer ' prefix)");
   }
@@ -239,9 +273,11 @@ export async function verify<C extends JwtClaims = JwtClaims>(
     invalidArgument("options are required: { algorithms, issuer, audience }");
   }
   knownOptions(options, VERIFY_OPTIONS, "options", "ERR_CONFIGURATION", VERIFY_HINTS);
+  options = { ...options }; // one read of each option
   if (options.algorithms !== undefined && !Array.isArray(options.algorithms)) {
     invalidArgument('options.algorithms must be an array, for example ["ML-DSA-65"]');
   }
+  const schema = claimsSchemaOption(options.claims, "options.claims");
   if (isClassicalKeySource(publicKeys)) {
     throw new LatticegateError("ERR_CONFIGURATION", `publicKeys ${CLASSICAL_KEYS_REFUSED}`, "configuration");
   }
@@ -285,7 +321,28 @@ export async function verify<C extends JwtClaims = JwtClaims>(
     "options",
   );
   const verifyWith = (keyText: string) =>
-    runWithSecretText(keyText, (keyBytes) => JSON.parse(jwtVerify(token, keyBytes, optionsJson)) as VerifiedJwt<C>);
+    runWithSecretText(keyText, (keyBytes) => JSON.parse(jwtVerify(token, keyBytes, optionsJson)) as VerifiedJwt);
+  const verified = await verifyWithKeys(source, keys, verifyWith);
+  // After every other check, so that only a token a trusted key really signed is reported as a test token.
+  if (Object.hasOwn(verified.claims, TEST_TOKEN_CLAIM) && !acceptsTestTokens(publicKeys)) {
+    throw new LatticegateError(
+      "ERR_JWT_TEST_TOKEN",
+      `the token carries ${TEST_TOKEN_CLAIM}: a test issuer (latticegate/testing) made it, and a test token reached a real ` +
+        "verifier, which never accepts one. A test issuer is wired into code that verifies real requests, or its key is " +
+        "trusted there: remove it. In tests, build the verifier from the test issuer's authenticatorOptions()",
+      "policy",
+    );
+  }
+  if (schema === undefined) return verified;
+  // Last: the schema sees only a token that passed every other check.
+  return { ...verified, claims: await applyClaimsSchema(schema, verified.claims) };
+}
+
+async function verifyWithKeys(
+  source: ReturnType<typeof keySourceOf>,
+  keys: string | undefined,
+  verifyWith: (keyText: string) => Promise<VerifiedJwt>,
+): Promise<VerifiedJwt> {
   if (source === undefined) {
     return verifyWith(keys as string);
   }

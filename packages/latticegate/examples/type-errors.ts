@@ -3,6 +3,7 @@
 // fails if one is not.
 
 import { jwk, jwt, mldsa } from "latticegate";
+import { z } from "zod";
 
 const privateKey = await jwk.generate();
 const publicKey = await jwk.toPublic(privateKey);
@@ -54,3 +55,14 @@ await jwt.sign({ iss: "i" }, publicKey);
 // Durations are seconds.
 // @ts-expect-error "1h" is not a number of seconds
 await jwt.sign({ iss: "i" }, privateKey, { expiresIn: "1h" });
+
+// With a claims schema, the claims have its type: a claim it does not declare is an error.
+const typed = await jwt.verify(token, publicKey, {
+  algorithms: ["ML-DSA-65"],
+  issuer: "https://id.example.com",
+  audience: "api",
+  claims: z.object({ orgId: z.string() }),
+});
+const orgId: string = typed.claims.orgId;
+// @ts-expect-error orgID is not orgId
+console.log(orgId, typed.claims.orgID);

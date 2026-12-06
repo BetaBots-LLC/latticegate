@@ -143,7 +143,7 @@ fn policy_errors_and_listings() {
     let run = dir.run(&["policy", "check", "mldsa65"]);
     run.expect(2);
     assert!(
-        run.stderr.contains("ML-DSA-65"),
+        run.stderr.contains("did you mean \"ML-DSA-65\"?"),
         "suggests the right name: {}",
         run.stderr
     );
@@ -297,5 +297,78 @@ fn doctor_single_algorithm_agrees_with_the_policy_crate() {
         };
         assert_eq!(limits(&profile), limits(&single), "{transport}");
         assert_eq!(profile["sizes"], single["sizes"], "{transport}");
+    }
+}
+
+/// Issue #10: `policy check` and `doctor --alg` suggest the registry's
+/// closest name, the same one the Rust API (`registry::suggest`) gives, as
+/// text and as `did_you_mean` in `--json` output.
+#[test]
+fn unknown_names_get_the_registrys_suggestion() {
+    let dir = Dir::new();
+    for (typo, expected) in [
+        ("mldsa65", "ML-DSA-65"),
+        ("ml_dsa_44", "ML-DSA-44"),
+        ("RS257", "RS256"),
+        ("es-256", "ES256"),
+        ("ML-DSA-44-ed25519", "ML-DSA-44-Ed25519"),
+    ] {
+        assert_eq!(
+            latticegate_policy::registry::suggest(typo),
+            Some(expected),
+            "{typo}"
+        );
+        for command in [vec!["policy", "check", typo], vec!["doctor", "--alg", typo]] {
+            let run = dir.run(&command);
+            run.expect(2);
+            assert!(
+                run.stderr
+                    .contains(&format!("did you mean \"{expected}\"?")),
+                "{command:?}: {}",
+                run.stderr
+            );
+            let mut json_command = command.clone();
+            json_command.push("--json");
+            let run = dir.run(&json_command);
+            run.expect(2);
+            let error = &run.json()["error"];
+            assert_eq!(error["did_you_mean"], expected, "{command:?}");
+            assert_eq!(error["code"], "usage");
+            assert!(
+                error["hint"].as_str().unwrap().contains(expected),
+                "{error}"
+            );
+        }
+    }
+    // The KEM names only the registry knows.
+    let run = dir.run(&["policy", "check", "mlkem512", "--json"]);
+    assert_eq!(run.json()["error"]["did_you_mean"], "MLKEM512");
+    let run = dir.run(&["policy", "check", "ml_kem_512", "--json"]);
+    assert_eq!(run.json()["error"]["did_you_mean"], "ML-KEM-512");
+}
+
+#[test]
+fn names_that_are_not_typos_get_no_suggestion() {
+    let dir = Dir::new();
+    for name in [
+        "HS256",
+        "ES256K",
+        "secp256k1",
+        "Dilithium3",
+        "ML-DSA-45",
+        "none",
+    ] {
+        assert_eq!(latticegate_policy::registry::suggest(name), None, "{name}");
+        for command in [vec!["policy", "check", name], vec!["doctor", "--alg", name]] {
+            let run = dir.run(&command);
+            run.expect(2);
+            assert!(!run.stderr.contains("did you mean"), "{}", run.stderr);
+            assert!(run.stderr.contains("hint: "), "{}", run.stderr);
+            let mut json_command = command.clone();
+            json_command.push("--json");
+            let run = dir.run(&json_command);
+            run.expect(2);
+            assert!(run.json()["error"].get("did_you_mean").is_none());
+        }
     }
 }

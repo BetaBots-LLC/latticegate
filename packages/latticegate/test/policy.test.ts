@@ -4,6 +4,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { nearest } from "../dist/util.js";
 import { jwk, jwt, policy, rejectsWith } from "./helpers.js";
 
 const DATE = "2026-12-04";
@@ -150,20 +151,69 @@ describe("argument checks reported against the policy functions", () => {
     }
   });
 
-  it("check suggests the exact name for a name that differs in punctuation, case or two letters", async () => {
-    for (const [given, suggested] of [
-      ["mldsa65", "ML-DSA-65"],
-      ["ML_DSA_87", "ML-DSA-87"],
-      ["ES-256", "ES256"],
-      ["RS257", "RS256"],
-      ["ml-dsa-65", "ML-DSA-65"], // the registry's own case-only suggestion is kept
-    ] as const) {
-      const error = await rejectsWith(policy.check("pq-web", given, "verify"), "ERR_UNKNOWN_ALGORITHM");
-      expect(error.message).toContain(`did you mean "${suggested}"?`);
-      expect(error.message.match(/did you mean/g)).toHaveLength(1);
-      expect((await policy.check("pq-web", suggested, "verify")).algorithm).toBe(suggested);
+  it("check suggests what the Rust registry suggests (parity with crates/policy's tests and the CLI)", async () => {
+    // The expected values are read from crates/policy/tests/registry.rs, so the three surfaces cannot drift.
+    const rust = readFileSync(new URL("../../../crates/policy/tests/registry.rs", import.meta.url), "utf8");
+    const body = (name: string) => {
+      const start = rust.indexOf(`fn ${name}()`);
+      expect(start, name).toBeGreaterThan(-1);
+      return rust.slice(start, rust.indexOf("\n}\n", start));
+    };
+    const suggested = [
+      ...body("near_misses_get_the_closest_registered_name").matchAll(/\("([^"]*)", "([^"]*)"\)/g),
+    ].map(([, typo = "", expected = ""]) => [typo, expected] as const);
+    const none = [...body("names_that_are_not_typos_get_no_suggestion").matchAll(/^\s*"([^"]*)",/gm)].map(
+      ([, n = ""]) => n,
+    );
+    expect(suggested.length).toBeGreaterThan(15);
+    expect(none).toEqual(expect.arrayContaining(["HS256", "HS384", "ES256K", "ML-DSA-45", "secp256k1"]));
+    for (const [typo, expected] of suggested) {
+      const error = await rejectsWith(policy.check("pq-web", typo, "verify"), "ERR_UNKNOWN_ALGORITHM");
+      expect(error.message, typo).toContain(`did you mean "${expected}"?`);
+      expect(error.message.match(/did you mean/g), typo).toHaveLength(1);
     }
-    const none = await rejectsWith(policy.check("pq-web", "zzz", "verify"), "ERR_UNKNOWN_ALGORITHM");
-    expect(none.message).not.toContain("did you mean");
+    for (const name of none.filter((n) => n.trim() !== "")) {
+      const error = await rejectsWith(policy.check("pq-web", name, "verify"), "ERR_UNKNOWN_ALGORITHM");
+      expect(error.message, name).not.toContain("did you mean");
+    }
+    // The cases of the review: none for another parameter set, HMAC or ES256K; the right name for a spelling.
+    for (const [typo, expected] of [
+      ["ML-DSA-45", undefined],
+      ["ML-DSA-64", undefined],
+      ["ML-DSA-84", undefined],
+      ["HS256", undefined],
+      ["HS384", undefined],
+      ["ES256K", undefined],
+      ["mldsa65", "ML-DSA-65"],
+      ["ML_DSA_65", "ML-DSA-65"],
+      ["mlkem768", "MLKEM768"],
+    ] as const) {
+      const message = (await rejectsWith(policy.check("pq-web", typo, "verify"), "ERR_UNKNOWN_ALGORITHM")).message;
+      if (expected === undefined) expect(message, typo).not.toContain("did you mean");
+      else expect(message, typo).toContain(`did you mean "${expected}"?`);
+    }
+  });
+
+  it("jwt.verify's algorithms get the registry's suggestion, only when it is an ML-DSA name", async () => {
+    const key = await jwk.toPublic(await jwk.generate());
+    for (const [typo, expected] of [
+      ["mldsa65", "ML-DSA-65"],
+      ["ML_DSA_44", "ML-DSA-44"],
+      ["ML-DSA-45", undefined],
+      ["ML-DSA-64", undefined],
+      ["HS256", undefined],
+    ] as const) {
+      const error = await rejectsWith(
+        jwt.verify("a.b.c", key, { algorithms: [typo as never], issuer: "i", audience: "a" }),
+        "ERR_UNKNOWN_ALGORITHM",
+      );
+      if (expected === undefined) expect(error.message, typo).not.toContain("did you mean");
+      else expect(error.message, typo).toContain(`did you mean "${expected}"?`);
+    }
+  });
+
+  it("option names: no did-you-mean on a tie, and a weakening option only with its condition", () => {
+    expect(nearest("ab", ["aa", "bb"])).toBeUndefined();
+    expect(nearest("clockTolerence", ["clockTolerance", "currentDate"])).toBe("clockTolerance");
   });
 });

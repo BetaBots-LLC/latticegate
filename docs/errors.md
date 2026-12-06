@@ -1,7 +1,7 @@
 ---
 title: Error reference
 status: living document
-date: 2026-12-05
+date: 2026-12-06
 ---
 
 # Error reference
@@ -42,6 +42,11 @@ try {
 
 - **Match on `code`**, or on `kind` for coarse handling. Codes are stable
   API; new codes may be added in minor releases, so keep a default branch.
+- **`error.docs` links here.** Every `LatticegateError` has a `docs`
+  property: the URL of its code's section on this page
+  (`https://github.com/BetaBots-LLC/latticegate/blob/main/docs/errors.md#err_jwt_expired`),
+  built from the code. Log it next to the code, or follow it from a stack
+  trace. The message and `toString()` do not include it.
 - **`latticegate/exchange` reuses the token codes.** A provider's token
   that fails a check gets the same `ERR_JWT_*` code `jwt.verify` would give
   (an HS256 token is `ERR_JWT_ALGORITHM_NOT_ALLOWED`, a Clerk token from
@@ -73,7 +78,7 @@ try {
 | `configuration` | Verifier or policy options are missing, unknown or contradictory. A bug in the calling code. | 500 |
 | `key` | A key could not be imported. | 500 if it is your key; 400 if a client sent it |
 | `malformed` | The token is not well formed. Nothing was verified. | 401 |
-| `policy` | A well-formed token was rejected by your options: algorithm, issuer, key, type, time, audience; or a valid token lacks a required scope; or a token exchange asks for an audience, a scope or a subject your exchange's policy does not allow. | 401; 403 for `ERR_INSUFFICIENT_SCOPE` only; at the token endpoint of `latticegate/exchange`, 400 with `invalid_request`, `invalid_target` or `invalid_scope` |
+| `policy` | A well-formed token was rejected by your options: algorithm, issuer, key, type, time, audience, claims schema; or a valid token lacks a required scope; or a token exchange asks for an audience, a scope or a subject your exchange's policy does not allow; or a session ended before an operation on it. | 401; 403 for `ERR_INSUFFICIENT_SCOPE` only; at the token endpoint of `latticegate/exchange`, 400 with `invalid_request`, `invalid_target` or `invalid_scope`; for `ERR_SESSION_GONE`, 401 with the clearing cookie |
 | `signature` | The signature does not verify: possible forgery or tampering. | 401 |
 | `request` | An HTTP request does not carry exactly one well-formed bearer token, or is not a valid RFC 8693 token-exchange request. Nothing was verified. | 401 without an error code (no token, another scheme); 400 `invalid_request` (a malformed `Authorization` header, more than one); at the token endpoint of `latticegate/exchange`, 400 `invalid_request` or `unsupported_grant_type`, or 405 |
 | `unavailable` | The issuer's JWK Set could not be fetched or used. Nothing about the token was decided. | 503, with `Retry-After` |
@@ -97,10 +102,17 @@ option name is not one the function supports (for every function except
 milliseconds (`exp: Date.now()`); the whole `Authorization` header passed to
 `jwt.verify` (`"Bearer eyJ..."`); a key or signature passed as base64 text
 where bytes are expected; a `BigInt` or a cycle in the claims; a date that
-is not `YYYY-MM-DD`. From the auth kit: `issuer.sign` with `exp`, `iat` or
-`nbf` in the claims (the issuer owns the lifetime: use `expiresIn`), or
-with an `iss` or `aud` other than the issuer's; a session `update` after
-the session was destroyed, rotated or expired.
+is not `YYYY-MM-DD`. From the auth kit: `issuer.sign` without a `sub` (a
+non-empty string), with a `scope` that is not scope names separated by
+single spaces (RFC 6749, Section 3.3), or with `iss`, `aud`, `exp`, `iat`,
+`nbf` or `jti` in the claims, which the issuer sets itself, even to the
+same value (use `expiresIn` for the lifetime; another issuer for another
+API); claims that are not a plain object (a class instance, an array;
+`issuer.sign` and `tokenFor` sign one JSON copy of an object literal), or
+that carry `latticegate_test_token`, which only the test issuer sets; a
+`latticegate/testing` token with two failure options; a session `update`,
+`rotate` or `destroy` given something that is not a session object (a
+session that has ended is [`ERR_SESSION_GONE`](#err_session_gone)).
 
 **What to change:** read the message, which names the argument and the
 expected form. Times are whole seconds since 1970; durations are seconds.
@@ -144,10 +156,13 @@ name in `algorithms`; `policy.check`.
 
 **Most likely cause:** a near miss (`"mldsa65"`, `"ML-DSA65"`,
 `"Dilithium3"`); names are exact and case-sensitive. The message suggests
-the correct spelling where there is one (`policy.check` too: `"mldsa65"`
-gets `did you mean "ML-DSA-65"?`). For `policy.check`: a name outside
-the registry (`EdDSA`, `HS256`, `Kyber768`; see
-[profiles.md](profiles.md#writing-a-custom-profile) for the names it holds).
+the closest registered name where one is close (`"mldsa65"` and
+`"ML DSA 65"` get `did you mean "ML-DSA-65"?`, `"RS257"` gets `"RS256"`;
+`HS256`, `ES256K`, `Dilithium3` and a name as close to two algorithms, such
+as `"ML-DSA-64"`, get none), in Rust, the CLI and `policy.check` alike.
+For `policy.check`: a name outside the registry (`EdDSA`, `HS256`,
+`Kyber768`; see [profiles.md](profiles.md#writing-a-custom-profile) for the
+names it holds).
 
 **What to change:** use the exact names `"ML-DSA-44"`, `"ML-DSA-65"`,
 `"ML-DSA-87"`, `"ML-KEM-512"`, `"ML-KEM-768"`, `"ML-KEM-1024"`.
@@ -247,7 +262,8 @@ and let the package measure them.
 
 Raised by: `jwt.verify`; and, at start-up, the factories of the auth kit
 (`requireAuth` and `createAuthenticator`, `createRemoteJwkSet`,
-`createIssuer`, `createSessionManager`) and the middleware's `ready()`.
+`createIssuer`, `createSessionManager`, `createTestIssuer`) and the
+middleware's `ready()`.
 
 **What it means:** the options are missing, unknown or contradict each
 other, so nothing could be checked or issued as asked. This is a bug in the
@@ -272,7 +288,18 @@ the message names the closest correct one); `clockTolerance` in milliseconds
 makes one); `createIssuer` without `audience` (an issuer is made for one
 API, or one list of APIs); a `jwksUri` over plain http to a host other than
 exactly `localhost`, `127.0.0.0/8` or `[::1]`; a private JWK in `keys`,
-`previousKeys` or `nextKeys`; a classical algorithm in `algorithms`.
+`previousKeys` or `nextKeys`; a classical algorithm in `algorithms`; a
+`claims` schema that is not a Standard Schema, or whose output changes or
+adds a claim the token decides (`sub`, `exp`, ...: see
+[`ERR_JWT_CLAIMS_REJECTED`](#err_jwt_claims_rejected)); `auth.from(req)`
+(Express, Fastify) for a request the middleware did not let through;
+`createTestIssuer` (`latticegate/testing`) outside a test run (`NODE_ENV`
+is not exactly `test` and no test runner's variable is set, or the
+environment cannot be read: set `NODE_ENV=test` for the test run, or pass
+`dangerouslyAllowOutsideTests: true` only for an end-to-end test of a
+production build), or its `fetch` asked for a URL other than its `jwksUri`;
+a `claims` schema that throws (also from a getter of its result) or has not
+answered within 5 seconds.
 
 **What to change:** what the message names. Pass `algorithms`, `issuer` and
 `audience` (or `jwksUri`) from your own configuration. Check anything else
@@ -442,7 +469,8 @@ fractional part.
 
 **What to change:** fix the issuer. `jwt.sign` writes integer seconds and
 refuses claims of the wrong type, so tokens it makes do not have this
-problem.
+problem. (Claims your own `claims` schema refuses are
+[`ERR_JWT_CLAIMS_REJECTED`](#err_jwt_claims_rejected), kind `policy`.)
 
 ## Kind `policy`
 
@@ -628,6 +656,64 @@ issuer writes.
 **What to change:** set `audience` to the name the issuer uses for this
 service. Never widen it to accept other services' tokens.
 
+### ERR_JWT_CLAIMS_REJECTED
+
+Raised by: `jwt.verify`, `createAuthenticator` and the framework adapters,
+when you pass a `claims` schema (a Standard Schema, such as a zod, valibot
+or arktype schema).
+
+**What it means:** the token passed every other check (signature, issuer,
+audience, expiry), but its claims do not match your `claims` schema. The
+message names the paths of the schema's issues (`orgId, roles.1`), never
+the values or the schema's own messages, which may quote them. The
+middleware answers 401 `invalid_token`, before it checks scopes (403).
+
+**Most likely cause:** the issuer does not put a claim the schema requires
+in its tokens (an `orgId` it adds only for some users), or writes it in
+another form (a number where the schema wants a string); or the schema is
+stricter than the tokens you want to accept.
+
+**What to change:** make the issuer write the claims as the schema
+describes them (`createIssuer`'s `sign` takes any claims), or loosen the
+schema (`.optional()`) for tokens that may lack the claim. A schema that
+changes or supplies a claim the token decides (`iss`, `sub`, `aud`, `exp`,
+`nbf`, `iat`, `jti`, `scope`, `client_id`, `act`, `may_act`, `auth_time`,
+`acr`, `amr`, `roles`, `groups`, `entitlements`, `azp`, `sid`, `cnf`,
+`latticegate_upstream`, `latticegate_test_token`) is a different error,
+[`ERR_CONFIGURATION`](#err_configuration): for those, a schema may require
+and narrow, never supply or change; put a transformed value under another
+name.
+
+```ts no-run
+const auth = requireAuth({ issuer, audience: "orders-api", jwksUri, claims: z.object({ orgId: z.string() }) });
+// onError: ERR_JWT_CLAIMS_REJECTED "... do not match the claims schema (zod) at orgId; ..."
+```
+
+### ERR_JWT_TEST_TOKEN
+
+Raised by: `jwt.verify`, `createAuthenticator` and the framework adapters.
+
+**What it means:** the token passed every check of the signature, issuer,
+audience and time, and it carries the claim `latticegate_test_token`,
+which marks the tokens of a test issuer (`createTestIssuer` from
+`latticegate/testing`). Only a verifier built from that test issuer's
+`authenticatorOptions()` accepts such a token; every other one refuses it,
+even if it trusts the test issuer's key. The middleware answers 401
+`invalid_token`.
+
+**Most likely cause:** a test issuer reached code that verifies real
+requests: it was imported into the app instead of a test, its key was
+published at the app's `jwksUri` (or its `fetch` replaced the global one
+outside a test), or a test builds its verifier with `jwksUri` or the test
+issuer's `jwks()` instead of its `authenticatorOptions()`.
+
+**What to change:** remove the test issuer from code that serves real
+users; tokens come from your real issuer (`createIssuer`). In a test, build
+the middleware from the test issuer's options:
+`requireAuth({ ...issuer.authenticatorOptions(), scopes })`. In Rust, the same
+rule refuses the token with `Rejection::TestToken` unless the layer came
+from `TestIssuer::layer`.
+
 ### ERR_INSUFFICIENT_SCOPE
 
 Raised by: `latticegate/auth` and the framework adapters, when a route
@@ -739,6 +825,36 @@ organization), or a lookup in `mapClaims` that failed.
 **What to change:** if it was deliberate, nothing. Otherwise read the
 attached `cause`, and make `mapClaims` and `scopes` return a value for every
 subject that should get a token.
+
+### ERR_SESSION_GONE
+
+Raised by: `latticegate/session`: `update` and `rotate`.
+
+**What it means:** the session has ended (it was destroyed, rotated to a
+new ID, or expired) between the moment you read it and this call, and
+nothing was changed: an update does not bring a signed-out session back,
+and of two concurrent rotations of one session, the second gets this
+error. `destroy` never raises it: sign-out is idempotent, and a session
+that has already ended is what it was asked for.
+
+**Most likely cause:** a race with another request of the same user (a
+sign-out in another tab, a concurrent rotation), or a session that reached
+its absolute lifetime (`maxAge`) during the request.
+
+**What to change:** treat it as a sign-out: answer with
+`sessions.clearCookie` and ask the user to sign in again. It is not a bug in
+your arguments (those are [`ERR_INVALID_ARGUMENT`](#err_invalid_argument)).
+
+```ts no-run
+try {
+  await sessions.update(session, data);
+} catch (error) {
+  if (error instanceof LatticegateError && error.code === "ERR_SESSION_GONE") {
+    return new Response(null, { status: 401, headers: { "set-cookie": sessions.clearCookie } });
+  }
+  throw error;
+}
+```
 
 ## Kind `signature`
 
@@ -1044,11 +1160,14 @@ there is no direct equivalent.
 | [`ERR_JWT_NOT_YET_VALID`](#err_jwt_not_yet_valid) | policy | `NotYetValid` | — | 1 (`token-rejected`) | no |
 | [`ERR_JWT_ISSUED_IN_FUTURE`](#err_jwt_issued_in_future) | policy | `IssuedInFuture` | — | 1 (`token-rejected`) | no |
 | [`ERR_JWT_AUDIENCE_MISMATCH`](#err_jwt_audience_mismatch) | policy | `AudienceMismatch` | — | 1 (`token-rejected`) | no |
+| [`ERR_JWT_CLAIMS_REJECTED`](#err_jwt_claims_rejected) | policy | — | — | — (npm package only) | no |
+| [`ERR_JWT_TEST_TOKEN`](#err_jwt_test_token) | policy | — | — (`latticegate_tower::Rejection::TestToken`) | — | no |
 | [`ERR_INSUFFICIENT_SCOPE`](#err_insufficient_scope) | policy | — | — (`latticegate_tower::Rejection::InsufficientScope`) | — | no |
 | [`ERR_EXCHANGE_TARGET`](#err_exchange_target) | policy | — | — | — (npm package only) | no |
 | [`ERR_EXCHANGE_SCOPE`](#err_exchange_scope) | policy | — | — | — (npm package only) | no |
 | [`ERR_EXCHANGE_TOKEN_KIND`](#err_exchange_token_kind) | policy | — | — | — (npm package only) | no |
 | [`ERR_EXCHANGE_DENIED`](#err_exchange_denied) | policy | — | — | — (npm package only) | no |
+| [`ERR_SESSION_GONE`](#err_session_gone) | policy | — | — | — (npm package only) | no |
 | [`ERR_JWT_SIGNATURE_INVALID`](#err_jwt_signature_invalid) | signature | `InvalidSignature` | — | 1 (`token-rejected`, kind `signature`) | **yes** |
 | [`ERR_SIGNATURE_INVALID`](#err_signature_invalid) | signature | — | `InvalidSignature` | 1 (`invalid-signature`) | **yes** |
 | [`ERR_BEARER_MISSING`](#err_bearer_missing) | request | — | — (`latticegate_tower::Rejection::MissingCredentials`, `OtherScheme`) | — | no |

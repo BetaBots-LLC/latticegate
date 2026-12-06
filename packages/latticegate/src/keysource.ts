@@ -69,6 +69,41 @@ export function isClassicalKeySource(value: unknown): boolean {
   return typeof value === "object" && value !== null && classicalSources.has(value);
 }
 
+/**
+ * The claim every token of a test issuer (`latticegate/testing`) carries.
+ * Verifiers refuse a token that has it, unless their keys are the key set
+ * of the test issuer's `authenticatorOptions()`: a test issuer wired into
+ * something that verifies real requests fails loudly, even if its key was
+ * also trusted there.
+ */
+export const TEST_TOKEN_CLAIM = "latticegate_test_token";
+
+/** Issuers made by `latticegate/testing`: the only issuers that may put the test marker in a token. */
+const testIssuers = new WeakSet<object>();
+
+/** Lets `issuer` (one `latticegate/testing` made) sign tokens that carry {@link TEST_TOKEN_CLAIM}. */
+export function markTestIssuer(issuer: object): void {
+  testIssuers.add(issuer);
+}
+
+/** Whether `issuer` may sign a token carrying {@link TEST_TOKEN_CLAIM}. */
+export function signsTestTokens(issuer: object): boolean {
+  return testIssuers.has(issuer);
+}
+
+/** Key sets made by `latticegate/testing` for its `authenticatorOptions()`: the only verifiers that accept test tokens. */
+const testSources = new WeakSet<object>();
+
+/** Marks `handle` as the key set of a test issuer. */
+export function markTestKeys(handle: object): void {
+  testSources.add(handle);
+}
+
+/** Whether `value` is the key set of a test issuer (and so accepts its test tokens). */
+export function acceptsTestTokens(value: unknown): boolean {
+  return typeof value === "object" && value !== null && testSources.has(value);
+}
+
 /** What `jwt.verify` and `latticegate/auth` say when they are given a classical key set. */
 export const CLASSICAL_KEYS_REFUSED =
   "is the classical (RS256, ES256 or EdDSA) key set of an identity provider, which latticegate/exchange uses to " +

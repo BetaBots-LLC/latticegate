@@ -34,15 +34,24 @@ impl fmt::Display for MalformedCredentials {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::MultipleAuthorizationHeaders => {
-                "the request has more than one Authorization header"
+                "the request has more than one Authorization header; the client must send exactly \
+                 one"
             }
             Self::NotVisibleAscii => {
-                "the Authorization header contains bytes that are not visible ASCII"
+                "the Authorization header contains bytes that are not visible ASCII; the client \
+                 must send `Bearer <token>` with the token exactly as issued"
             }
-            Self::EmptyToken => "the Authorization header has the Bearer scheme but no token",
-            Self::WhitespaceInToken => "the bearer token contains whitespace",
+            Self::EmptyToken => {
+                "the Authorization header has the Bearer scheme but no token; the client must \
+                 send `Authorization: Bearer <token>`"
+            }
+            Self::WhitespaceInToken => {
+                "the bearer token contains whitespace; the client must send the token as one word, \
+                 after `Bearer` and a single space"
+            }
             Self::InvalidCharacter => {
-                "the bearer token contains a character outside the b64token syntax"
+                "the bearer token contains a character outside the b64token syntax; the client \
+                 must send the token exactly as issued, without quotes, commas or other additions"
             }
         })
     }
@@ -59,7 +68,7 @@ impl fmt::Display for MalformedCredentials {
 /// | --- | --- | --- |
 /// | [`MissingCredentials`](Self::MissingCredentials), [`OtherScheme`](Self::OtherScheme) | 401 | `Bearer` |
 /// | [`MalformedCredentials`](Self::MalformedCredentials) | 400 | `Bearer error="invalid_request"` |
-/// | [`InvalidToken`](Self::InvalidToken) | 401 | `Bearer error="invalid_token"` |
+/// | [`InvalidToken`](Self::InvalidToken), [`TestToken`](Self::TestToken) | 401 | `Bearer error="invalid_token"` |
 /// | [`InsufficientScope`](Self::InsufficientScope) | 403 | `Bearer error="insufficient_scope", scope="…"` |
 /// | [`KeysUnavailable`](Self::KeysUnavailable) | 503 | none; `Retry-After: <seconds>` |
 #[derive(Clone, Debug)]
@@ -78,6 +87,11 @@ pub enum Rejection {
     /// an algorithm that is not allowed (including every classical one and
     /// `none`), or claims that do not match the claims type.
     InvalidToken(latticegate_jose::Error),
+    /// The token verified, but carries [`TEST_TOKEN_CLAIM`](crate::TEST_TOKEN_CLAIM):
+    /// it was made by a `TestIssuer` (feature `testing`), and this layer
+    /// was not. Answered as an invalid token (401). A test issuer, or its
+    /// key, is wired into this service by mistake.
+    TestToken,
     /// The token is valid but lacks scopes the layer requires (RFC 6750,
     /// Section 3.1: `insufficient_scope`, 403). Only this crate constructs
     /// it.
@@ -106,9 +120,10 @@ impl Rejection {
     #[must_use]
     pub fn status(&self) -> StatusCode {
         match self {
-            Self::MissingCredentials | Self::OtherScheme | Self::InvalidToken(_) => {
-                StatusCode::UNAUTHORIZED
-            }
+            Self::MissingCredentials
+            | Self::OtherScheme
+            | Self::InvalidToken(_)
+            | Self::TestToken => StatusCode::UNAUTHORIZED,
             Self::MalformedCredentials(_) => StatusCode::BAD_REQUEST,
             Self::InsufficientScope { .. } => StatusCode::FORBIDDEN,
             Self::KeysUnavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
@@ -123,7 +138,9 @@ impl Rejection {
             Self::MalformedCredentials(_) => {
                 HeaderValue::from_static(r#"Bearer error="invalid_request""#)
             }
-            Self::InvalidToken(_) => HeaderValue::from_static(r#"Bearer error="invalid_token""#),
+            Self::InvalidToken(_) | Self::TestToken => {
+                HeaderValue::from_static(r#"Bearer error="invalid_token""#)
+            }
             Self::InsufficientScope { required, .. } => {
                 // The scope attribute is sent only if every scope is a
                 // scope-token (RFC 6749, Section 3.3: visible ASCII without
@@ -197,19 +214,14 @@ impl fmt::Display for Rejection {
                 "the Authorization header uses a scheme other than Bearer; this service accepts \
                  only `Authorization: Bearer <access token>` (RFC 6750)",
             ),
-            Self::MalformedCredentials(why) => write!(
-                f,
-                "{why}; the client must send exactly one `Authorization: Bearer <token>` header \
-                 (RFC 6750, Section 2.1)"
-            ),
-            Self::InvalidToken(error @ latticegate_jose::Error::TypeMismatch) => write!(
-                f,
-                "the bearer token was refused: {error}; the issuer must sign access tokens with \
-                 the typ header the layer requires (\"at+jwt\" unless set with require_type, \
-                 RFC 9068), or configure the layer with .require_type(..), or, giving up the \
-                 check, .any_type()"
-            ),
+            Self::MalformedCredentials(why) => write!(f, "{why} (RFC 6750, Section 2.1)"),
             Self::InvalidToken(error) => write!(f, "the bearer token was refused: {error}"),
+            Self::TestToken => f.write_str(
+                "the bearer token is a test token (it carries the claim latticegate_test_token \
+                 that TestIssuer sets), and this layer was not built by a TestIssuer; a test \
+                 issuer, or its key, is wired into this service by mistake: remove it from the \
+                 service's configuration",
+            ),
             Self::InsufficientScope { missing, required } => write!(
                 f,
                 "the token lacks the scope(s) \"{}\"; the client must obtain a token with the \

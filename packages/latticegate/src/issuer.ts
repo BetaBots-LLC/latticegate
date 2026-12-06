@@ -18,8 +18,9 @@
  * `typ: "at+jwt"`, claims `iss` (always this issuer's), `aud`, `iat`, `exp`
  * (five minutes by default) and a random `jti`. Verifiers made with
  * `latticegate/auth` expect exactly that. RFC 9068 also requires `sub` and
- * `client_id`: pass them in the claims (`client_id` when the token is issued
- * to an OAuth client); the issuer does not invent them.
+ * `client_id`: pass them in the claims (`sub` is required; `client_id` when
+ * the token is issued to an OAuth client); the issuer does not invent them,
+ * and refuses `iss`, `aud`, `exp`, `iat`, `nbf` and `jti` from the caller.
  *
  * Rotation: see {@link IssuerOptions.previousKeys} and the package README
  * ("Key rotation").
@@ -29,7 +30,7 @@
 
 import "#platform";
 import { configurationError, invalidArgument, LatticegateError } from "./errors.js";
-import { base64url, privateMember, randomBytes } from "./http.js";
+import { base64url, missingKeyMessage, privateMember, randomBytes } from "./http.js";
 import {
   type JwkSet,
   type JwsAlgorithm,
@@ -40,7 +41,8 @@ import {
   toPublic,
 } from "./jwk.js";
 import { type JwtClaims, sign as signJwt } from "./jwt.js";
-import { knownOptions } from "./util.js";
+import { signsTestTokens, TEST_TOKEN_CLAIM } from "./keysource.js";
+import { knownOptions, plainCopy } from "./util.js";
 
 /** Options for {@link createIssuer}. */
 export interface IssuerOptions {
@@ -72,8 +74,6 @@ export interface IssuerOptions {
   readonly audience: string | readonly string[];
   /** Token lifetime in seconds. Default 300 (five minutes), at most 86400. */
   readonly expiresIn?: number;
-  /** The `typ` header. Default `"at+jwt"` (RFC 9068 access tokens). */
-  readonly type?: string;
 }
 
 /** Options for {@link Issuer.sign}. */
@@ -95,11 +95,14 @@ export interface Issuer {
   /** The signing key's public JWK. */
   readonly publicKey: PublicJwk;
   /**
-   * Signs a token. Adds `iss` (refused if the claims name another issuer),
-   * `aud` (the `audience` option; another `aud` in the claims is refused), `iat` (now, or `currentDate`), `exp` (`iat` plus
-   * `expiresIn`, at most 86,400 s) and a random `jti` unless the claims have
-   * one. `exp`, `iat` and `nbf` in the claims are refused: the issuer owns
-   * the token's lifetime.
+   * Signs a token for `claims`, which must have `sub` (a non-empty string:
+   * RFC 9068, Section 2.2) and may have `scope` (scope names separated by
+   * single spaces, RFC 6749, Section 3.3). Adds `iss` (this issuer), `aud`
+   * (the `audience` option), `iat` (now, or `currentDate`), `exp` (`iat` plus
+   * `expiresIn`, at most 86,400 s) and a random `jti`. `iss`, `aud`, `exp`,
+   * `iat`, `nbf` and `jti` in the claims are refused, even with the value
+   * the issuer would set: the issuer sets them, so no call can mint a token
+   * for another audience, with a longer life or a chosen `jti`.
    */
   sign(claims: JwtClaims, options?: IssueOptions): Promise<string>;
   /** The public JWK Set to serve at `/.well-known/jwks.json`: the current key, then `nextKeys`, then `previousKeys`. */
@@ -118,7 +121,7 @@ export const jwksHeaders: Readonly<Record<string, string>> = Object.freeze({
   "x-content-type-options": "nosniff",
 });
 
-const OPTIONS = ["issuer", "key", "previousKeys", "nextKeys", "audience", "expiresIn", "type"] as const;
+const OPTIONS = ["issuer", "key", "previousKeys", "nextKeys", "audience", "expiresIn"] as const;
 const HINTS: Readonly<Record<string, string>> = {
   privateKey: "the option is key (the private JWK, an object or its JSON text)",
   privateJwk: "the option is key (the private JWK, an object or its JSON text)",
@@ -126,7 +129,8 @@ const HINTS: Readonly<Record<string, string>> = {
   algorithm: "the algorithm is the key's alg; make the key with jwk.generate(algorithm)",
   iss: "did you mean issuer?",
   aud: "did you mean audience?",
-  typ: "did you mean type?",
+  typ: 'the issuer signs access tokens, typed "at+jwt" (RFC 9068) as verifiers require; for another kind of token, use jwt.sign',
+  type: 'the issuer signs access tokens, typed "at+jwt" (RFC 9068) as verifiers require; for another kind of token, use jwt.sign',
   keys: "the signing key is key; keys published for verification only are previousKeys and nextKeys",
 };
 const SIGN_OPTIONS = ["expiresIn", "currentDate"] as const;
@@ -142,6 +146,7 @@ export async function createIssuer(options: IssuerOptions): Promise<Issuer> {
     configurationError("createIssuer needs { issuer, key }");
   }
   knownOptions(options, OPTIONS, "options", "ERR_CONFIGURATION", HINTS);
+  options = { ...options }; // one read of each option
   if (typeof options.issuer !== "string" || options.issuer === "") {
     configurationError('options.issuer must be the iss of your tokens, such as "https://id.example.com"');
   }
@@ -152,13 +157,8 @@ export async function createIssuer(options: IssuerOptions): Promise<Issuer> {
   const nextInput = copyList(options.nextKeys);
   const previousInput = copyList(options.previousKeys);
   const audienceInput = options.audience;
-  const typeInput = options.type;
   if (options.key === undefined || options.key === "") {
-    configurationError(
-      "options.key is missing: pass the private JWK (for example process.env.ISSUER_PRIVATE_JWK). Make one with\n" +
-        "  node -e \"import('latticegate').then(async ({ jwk }) => console.log(JSON.stringify(await jwk.generate())))\"\n" +
-        "and store the output in your secret manager.",
-    );
+    configurationError(missingKeyMessage("the private JWK", "ISSUER_PRIVATE_JWK"));
   }
   let keyText: string;
   if (typeof options.key === "string") {
@@ -196,10 +196,6 @@ export async function createIssuer(options: IssuerOptions): Promise<Issuer> {
       configurationError(`options.expiresIn must be whole seconds between 1 and 86400, got ${String(e)}`);
     }
   }
-  if (typeInput !== undefined && (typeof typeInput !== "string" || typeInput === "")) {
-    configurationError('options.type must be a non-empty string such as "at+jwt"');
-  }
-  const type = typeInput ?? "at+jwt";
   const next = await publishedKeys(nextInput, "nextKeys");
   const previous = await publishedKeys(previousInput, "previousKeys");
   const seen = new Set([keyId]);
@@ -218,23 +214,31 @@ export async function createIssuer(options: IssuerOptions): Promise<Issuer> {
   const set = await keySet([publicKey, ...next, ...previous]);
   const setText = JSON.stringify(set);
 
-  return Object.freeze({
+  const self: Issuer = Object.freeze({
     issuer,
     keyId,
     algorithm: publicKey.alg,
     publicKey,
-    async sign(claims: JwtClaims, signOptions?: IssueOptions): Promise<string> {
-      if (typeof claims !== "object" || claims === null || Array.isArray(claims)) {
-        invalidArgument("claims must be an object, for example { sub: user.id }");
-      }
-      knownOptions(signOptions, SIGN_OPTIONS, "options", "ERR_INVALID_ARGUMENT", {
+    async sign(given: JwtClaims, givenOptions?: IssueOptions): Promise<string> {
+      // One plain copy of each, taken first: everything below checks and signs only the copies.
+      const claims = plainCopy(given, "claims") as JwtClaims;
+      knownOptions(givenOptions, SIGN_OPTIONS, "options", "ERR_INVALID_ARGUMENT", {
         audience: "the audience is the issuer's audience option; create another issuer for another audience",
         issuer: "every token of this issuer has its iss; create another issuer for another iss",
-        type: "the typ header is the issuer's type option",
+        type: 'the issuer signs access tokens, typed "at+jwt"',
       });
-      if (claims.iss !== undefined && claims.iss !== issuer) {
+      const signOptions = givenOptions === undefined ? undefined : { ...givenOptions };
+      // The issuer sets iss and aud, even to the values it would set: one rule, with no exception to explain.
+      if (claims.iss !== undefined) {
         invalidArgument(
-          `claims.iss is ${JSON.stringify(claims.iss)}, but this issuer signs as ${JSON.stringify(issuer)}; leave iss out, or create another issuer for that iss`,
+          `claims.iss is set by the issuer (every token of this issuer has iss ${JSON.stringify(issuer)}); ` +
+            "leave it out, or create another issuer for another iss",
+        );
+      }
+      if (claims.aud !== undefined) {
+        invalidArgument(
+          `claims.aud is set by the issuer (every token of this issuer is for ${JSON.stringify(audience)}); leave it out. ` +
+            "One issuer serves one audience: for another API, create another issuer with the same key",
         );
       }
       // The issuer owns the time claims: iat is always now (or currentDate), exp
@@ -248,23 +252,103 @@ export async function createIssuer(options: IssuerOptions): Promise<Issuer> {
           );
         }
       }
-      if (claims.aud !== undefined && JSON.stringify(claims.aud) !== JSON.stringify(audience)) {
+      if (Object.hasOwn(claims, TEST_TOKEN_CLAIM) && !signsTestTokens(self)) {
         invalidArgument(
-          `claims.aud is ${JSON.stringify(claims.aud)}, but this issuer's tokens are for ${JSON.stringify(audience)}; leave aud out, or create another issuer for that audience`,
+          `claims.${TEST_TOKEN_CLAIM} marks the tokens of a test issuer (latticegate/testing), which every real ` +
+            "verifier refuses; a real issuer never sets it: leave it out (and never copy user-editable data into it)",
         );
       }
-      const full: JwtClaims = { ...claims, iss: issuer, aud: audience };
-      full.jti ??= base64url(randomBytes(16));
+      if (claims.jti !== undefined) {
+        invalidArgument(
+          "claims.jti is set by the issuer: every token gets a fresh random jti (128 bits, base64url); leave it out",
+        );
+      }
+      if (typeof claims.sub !== "string" || claims.sub === "") {
+        const sub: unknown = claims.sub;
+        const given =
+          sub === undefined
+            ? "missing"
+            : sub === ""
+              ? "empty"
+              : sub === null
+                ? "null"
+                : Array.isArray(sub)
+                  ? "an array"
+                  : typeof sub === "object"
+                    ? "an object"
+                    : `a ${typeof sub}`;
+        invalidArgument(
+          `claims.sub is ${given}; ` +
+            "an access token names its subject (RFC 9068, Section 2.2): pass a non-empty string, such as the user's ID " +
+            '({ sub: user.id }) or the calling service\'s name ({ sub: "service:billing" })',
+        );
+      }
+      if (claims.client_id !== undefined && (typeof claims.client_id !== "string" || claims.client_id === "")) {
+        invalidArgument(
+          "claims.client_id must be the OAuth client's ID, a non-empty string (RFC 9068, Section 2.2); leave it out for a token that is not issued to a client",
+        );
+      }
+      if (claims.scope !== undefined && !isScope(claims.scope)) {
+        invalidArgument(
+          "claims.scope must be one string of scope names separated by single spaces, such as " +
+            '"orders:read orders:write" (RFC 6749, Section 3.3): no leading, trailing or double spaces, and only the ' +
+            'characters ! and # to ~ other than " and \\ in a name. For no scope, leave it out',
+        );
+      }
+      const full: JwtClaims = { ...claims, iss: issuer, aud: audience, jti: base64url(randomBytes(16)) };
       const expiresIn = signOptions?.expiresIn ?? defaultExpiresIn;
-      return signJwt(full, keyText, {
-        type,
+      const token = await signJwt(full, keyText, {
+        type: "at+jwt",
         ...(expiresIn === undefined ? {} : { expiresIn }),
         ...(signOptions?.currentDate === undefined ? {} : { currentDate: signOptions.currentDate }),
       });
+      if (token.length > MAX_TOKEN_LENGTH) tooLarge(token.length, full);
+      return token;
     },
     jwks: async (): Promise<JwkSet> => JSON.parse(setText) as JwkSet,
     jwksResponse: async (): Promise<Response> => new Response(setText, { headers: jwksHeaders }),
   });
+  return self;
+}
+
+/** The longest token a verifier accepts by default (`jwt.verify`'s `maxTokenLength`, Rust's `DEFAULT_MAX_TOKEN_LEN`). */
+const MAX_TOKEN_LENGTH = 16_384;
+
+/** Refuses a token that every default verifier would refuse, naming its largest claim (as Rust's issuer does). */
+function tooLarge(length: number, claims: JwtClaims): never {
+  let largest = "";
+  let size = 0;
+  for (const [name, value] of Object.entries(claims)) {
+    const bytes = name.length + JSON.stringify(value).length;
+    if (bytes > size) [largest, size] = [name, bytes];
+  }
+  return invalidArgument(
+    `the token would be ${length} bytes, more than the ${MAX_TOKEN_LENGTH} a verifier accepts by default, so every ` +
+      `default verifier would refuse it; its largest claim is ${JSON.stringify(largest.slice(0, 64))} (about ${size} bytes ` +
+      "of JSON): keep access tokens small, and put large data behind an identifier the API can look up",
+  );
+}
+
+/**
+ * Whether `value` is a `scope` value of RFC 6749, Section 3.3:
+ * `scope-token *( SP scope-token )`, `scope-token = 1*( %x21 / %x23-5B / %x5D-7E )`.
+ * One pass, no regular expression: the claims may carry text a client chose.
+ */
+function isScope(value: unknown): boolean {
+  if (typeof value !== "string" || value === "") return false;
+  let afterSpace = true; // a space at the start is a leading space
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code === 0x20) {
+      if (afterSpace) return false; // a leading or a double space
+      afterSpace = true;
+    } else if (code < 0x21 || code > 0x7e || code === 0x22 || code === 0x5c) {
+      return false;
+    } else {
+      afterSpace = false;
+    }
+  }
+  return !afterSpace; // a trailing space
 }
 
 /** A shallow copy of an array option (its entries are JWKs, read once), or the value itself if it is not an array. */

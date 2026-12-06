@@ -60,6 +60,7 @@ for (const subpath of [
   "tanstack-start",
   "exchange",
   "better-auth",
+  "testing",
 ]) {
   const own = [...closure(`${subpath}.js`)].filter((f) => !root.has(f));
   const [raw, gz] = size(own);

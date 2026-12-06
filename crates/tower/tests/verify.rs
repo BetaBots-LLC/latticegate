@@ -156,12 +156,16 @@ async fn access_tokens_are_required_by_default() {
             refused(&layer, &rejections, &token).await,
             JoseError::TypeMismatch
         );
-        // The hook gets a reason that says what to do.
+        // The hook gets a reason that says what to do, the safe way first:
+        // the issuer issues an access token; the layer changes only if its
+        // own configuration is wrong, and the check is never switched off.
         let reason = rejections.last().to_string();
         assert!(
             reason.contains("at+jwt")
+                && reason.contains("the issuer must issue")
                 && reason.contains("require_type")
-                && reason.contains("any_type"),
+                && reason.contains("only if this service's configuration is the mistake")
+                && !reason.contains("any_type"),
             "{reason}"
         );
     }

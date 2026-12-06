@@ -117,47 +117,80 @@ impl From<latticegate_jose::Error> for BindingError {
             E::TokenTooLarge { len, max } => (
                 "ERR_JWT_TOO_LARGE",
                 format!(
-                    "token is {len} bytes, more than the {max}-byte limit; raise the \
-                     maxTokenLength option if your tokens are legitimately this large"
+                    "token is {len} bytes, more than the {max}-byte limit; the issuer must issue \
+                     smaller tokens (fewer or shorter claims). Raise the maxTokenLength option only \
+                     if this service's configuration is the mistake (its issuer's tokens are meant to \
+                     be this large)"
                 ),
             ),
             E::Malformed(_) => ("ERR_JWT_MALFORMED", error.to_string()),
             E::InvalidClaim(_) => ("ERR_JWT_INVALID_CLAIM", error.to_string()),
-            E::InvalidKey(_) => ("ERR_JWK_INVALID", error.to_string()),
+            E::InvalidKey(what) => (
+                "ERR_JWK_INVALID",
+                format!(
+                    "invalid key: {what}; pass an AKP JWK as jwk.generate (private) or jwk.toPublic \
+                     (public) writes it"
+                ),
+            ),
             E::AlgorithmNotAllowed { algorithm } if algorithm == "none" => {
                 ("ERR_JWT_ALGORITHM_NOT_ALLOWED", error.to_string())
             }
             E::AlgorithmNotAllowed { algorithm } => (
                 "ERR_JWT_ALGORITHM_NOT_ALLOWED",
                 format!(
-                    "algorithm \"{algorithm}\" is not allowed; add it to the algorithms option \
-                     if you expect it (this build accepts ML-DSA-44, ML-DSA-65 and ML-DSA-87; \
-                     HMAC algorithms and \"none\" are never accepted)"
+                    "algorithm \"{algorithm}\" is not allowed here; the issuer must sign with an \
+                     algorithm this service allows. Add it to the algorithms option only if this \
+                     service's configuration is the mistake (this build accepts ML-DSA-44, ML-DSA-65 \
+                     and ML-DSA-87; classical algorithms, HMAC and \"none\" are never accepted)"
                 ),
             ),
             E::CriticalHeaderNotSupported { .. } => ("ERR_JWT_CRITICAL_HEADER", error.to_string()),
             E::UnencodedPayloadNotSupported => ("ERR_JWT_UNENCODED_PAYLOAD", error.to_string()),
             E::TypeMismatch => (
                 "ERR_JWT_TYPE_MISMATCH",
-                "token type (typ header) is not the one the typ option requires; issue access \
-                 tokens with typ \"at+jwt\" (createIssuer does; with jwt.sign pass { type: \
-                 \"at+jwt\" }), or set the typ option to the type your issuer uses"
+                "token type (typ header) is not the one this service requires, so it is another \
+                 kind of token (an ID token, for example); the issuer must issue the kind this \
+                 service requires (an access token is typed \"at+jwt\": createIssuer issues it so, \
+                 and jwt.sign with { type: \"at+jwt\" }). Change the typ option only if this \
+                 service's configuration is the mistake"
                     .to_owned(),
             ),
             E::UnknownIssuer { issuer } => (
                 "ERR_JWT_UNKNOWN_ISSUER",
                 format!(
-                    "issuer \"{issuer}\" is not trusted; the token's iss claim must equal the \
-                     issuer option"
+                    "issuer \"{issuer}\" is not one this service trusts; refuse the token, and have \
+                     the client get one from this service's issuer. Change the issuer option only \
+                     if this service's configuration is the mistake"
                 ),
             ),
-            E::KeyNotFound { .. } => ("ERR_JWT_KEY_NOT_FOUND", error.to_string()),
+            E::KeyNotFound { kid: Some(kid) } => (
+                "ERR_JWT_KEY_NOT_FOUND",
+                format!(
+                    "no trusted key with kid \"{kid}\" for this issuer and algorithm; refuse the \
+                     token, and if the issuer rotated its keys, reload its published JWK Set \
+                     (createRemoteJwkSet and jwksUri do this by themselves)"
+                ),
+            ),
+            E::KeyNotFound { kid: None } => (
+                "ERR_JWT_KEY_NOT_FOUND",
+                "no trusted key of this issuer matches the token's algorithm; the issuer must sign \
+                 with a key it publishes, for an algorithm this service allows. Add an algorithm \
+                 to the algorithms option only if this service's configuration is the mistake"
+                    .to_owned(),
+            ),
             E::AmbiguousKey { .. } => ("ERR_JWT_AMBIGUOUS_KEY", error.to_string()),
-            E::MissingClaim(_) => ("ERR_JWT_MISSING_CLAIM", error.to_string()),
+            E::MissingClaim(claim) => (
+                "ERR_JWT_MISSING_CLAIM",
+                format!(
+                    "required claim \"{claim}\" is missing; the issuer must include it \
+                     (createIssuer sets iss, aud and exp on every token)"
+                ),
+            ),
             E::AudienceMismatch => (
                 "ERR_JWT_AUDIENCE_MISMATCH",
-                "token is not intended for this audience: none of its aud values is in the \
-                 audience option"
+                "token was issued for another audience (aud claim), not for this service; the \
+                 client must get a token issued for this service's audience. Change the audience \
+                 option only if this service's configuration is the mistake"
                     .to_owned(),
             ),
             E::Expired { .. } => ("ERR_JWT_EXPIRED", error.to_string()),
@@ -192,18 +225,11 @@ impl From<latticegate_policy::ProfileError> for BindingError {
 
 impl From<latticegate_policy::UnknownAlgorithm> for BindingError {
     fn from(error: latticegate_policy::UnknownAlgorithm) -> Self {
-        Self::new(
-            "ERR_UNKNOWN_ALGORITHM",
-            "argument",
-            format!(
-                "unknown algorithm {:?}{}",
-                truncate(&error.name),
-                error
-                    .suggestion
-                    .map(|s| format!(" (did you mean {s:?}? names are case-sensitive)"))
-                    .unwrap_or_default()
-            ),
-        )
+        // The registry's own message: the name quoted with every character
+        // outside visible ASCII escaped, and its did-you-mean
+        // (`registry::suggest`), so that the npm package, the Rust API and the
+        // CLI suggest the same name for the same typo.
+        Self::new("ERR_UNKNOWN_ALGORITHM", "argument", error.to_string())
     }
 }
 

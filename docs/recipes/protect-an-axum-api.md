@@ -27,8 +27,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::{Router, routing::get};
-use latticegate_tower::jose::jws::Header;
-use latticegate_tower::jose::{Algorithm, Claims, SigningKey};
+use latticegate_tower::jose::{AccessClaims, AccessTokenIssuer, Algorithm, Claims, SigningKey};
 use latticegate_tower::{Auth, AuthLayer, RemoteJwks};
 use tower::ServiceExt as _;
 
@@ -52,19 +51,18 @@ async fn orders(Auth(token): Auth) -> String {
     format!("orders of {}", token.claims.sub.unwrap_or_default())
 }
 
-/// How an issuer built on latticegate-jose signs an access token: ML-DSA, `typ: "at+jwt"`.
-fn access_token(key: &SigningKey, scope: &str) -> Result<String, latticegate_tower::jose::Error> {
-    let claims = Claims::new("https://id.example.com", "user-123", "orders-api").with("scope", scope);
-    key.sign_jwt_with_header(&Header::jwt().with_type("at+jwt"), &claims)
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Building the production layer fetches nothing; the first request does.
     let _production = app(auth_layer()?);
 
-    // Try it without a network: the issuer's public key given directly.
-    let issuer = SigningKey::generate(Algorithm::MlDsa65)?;
+    // Try it without a network: an issuer, and the layer given its public key directly.
+    let private_jwk = SigningKey::generate(Algorithm::MlDsa65)?.to_jwk(); // from your secret store
+    let issuer = AccessTokenIssuer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .key(SigningKey::from_jwk(&private_jwk)?)
+        .build()?;
     let test_layer = AuthLayer::builder()
         .issuer("https://id.example.com")
         .audience("orders-api")
@@ -73,14 +71,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
     let app = app(test_layer);
 
-    let good = access_token(&issuer, "orders:read")?;
-    let no_scope = access_token(&issuer, "orders:write")?;
-    let not_access_token = issuer.sign_jwt(&Claims::new("https://id.example.com", "user-123", "orders-api"))?;
+    let good = issuer.sign(&AccessClaims::new("user-123").scope("orders:read"))?;
+    let no_scope = issuer.sign(&AccessClaims::new("user-123").scope("orders:write"))?;
+    // The same key signing a plain JWT (typ "JWT", like an ID token): not an access token.
+    let id_token = SigningKey::from_jwk(&private_jwk)?
+        .sign_jwt(&Claims::new("https://id.example.com", "user-123", "orders-api"))?;
     let cases = [
         (Some(format!("Bearer {good}")), StatusCode::OK),
         (None, StatusCode::UNAUTHORIZED),
         (Some(format!("Bearer {good} extra")), StatusCode::BAD_REQUEST),
-        (Some(format!("Bearer {not_access_token}")), StatusCode::UNAUTHORIZED), // typ "JWT", not "at+jwt"
+        (Some(format!("Bearer {id_token}")), StatusCode::UNAUTHORIZED),
         (Some(format!("Bearer {no_scope}")), StatusCode::FORBIDDEN),
     ];
     for (authorization, expected) in cases {
@@ -103,17 +103,68 @@ The crate's runnable example is
 the [TanStack Start example](../../examples/tanstack-start-auth/README.md)
 as its issuer.
 
+For your own tests, the `testing` feature of `latticegate-tower` gives a
+`TestIssuer`: valid, expired, wrong-audience, wrong-issuer, tampered and
+scope-less tokens, and a layer that trusts them
+([Test your routes](../../crates/tower/README.md#test-your-routes-feature-testing)).
+
 ## Issuing the tokens
 
 The layer accepts OAuth access tokens only: header `typ: "at+jwt"`
 (RFC 9068), so an ID token or another JWT of the same issuer is not taken
 for one. Issue them:
 
-- in Rust, with `sign_jwt_with_header(&Header::jwt().with_type("at+jwt"), &claims)`
-  as above (plain `sign_jwt` writes `typ: "JWT"`, which the layer refuses);
+- in Rust, with `AccessTokenIssuer` as above: it sets `iss`, `aud`, `iat`,
+  `exp` (five minutes by default, at most a day) and a random `jti` itself,
+  and refuses claims that try to set them. `ServeJwks` serves its public
+  keys where `RemoteJwks` fetches them, with the cache headers of the
+  TypeScript kit. Plain `sign_jwt` writes `typ: "JWT"`, which the layer
+  refuses.
 - in TypeScript, with `createIssuer` from `latticegate/issuer`, which issues
   that type by default ([Issue and verify a token](issue-and-verify.md)) and
   serves the JWK Set the layer fetches ([Publish a JWK Set](publish-jwks.md)).
+
+The issuer's side in Rust, with its JWK Set route:
+
+```rust
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode};
+use axum::Router;
+use latticegate_tower::ServeJwks;
+use latticegate_tower::jose::{AccessClaims, AccessTokenIssuer, Algorithm, SigningKey};
+use tower::ServiceExt as _;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let private_jwk = SigningKey::generate(Algorithm::MlDsa65)?.to_jwk(); // from your secret store
+    let issuer = AccessTokenIssuer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .key(SigningKey::from_jwk(&private_jwk)?)
+        .build()?;
+    let routes = Router::new()
+        .route_service("/.well-known/jwks.json", ServeJwks::new(&issuer.jwk_set())?);
+
+    // After your sign-in check: an access token for orders-api.
+    let token = issuer.sign(&AccessClaims::new("user-123").scope("orders:read"))?;
+    println!("{} bytes, key {}", token.len(), issuer.key_id());
+
+    // What a verifier's RemoteJwks gets from the route.
+    let request = Request::get("/.well-known/jwks.json").body(Body::empty())?;
+    let response = routes.oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "public, max-age=300");
+    let body = to_bytes(response.into_body(), 64 * 1024).await?;
+    assert!(!String::from_utf8(body.to_vec())?.contains("priv")); // public keys only
+    Ok(())
+}
+```
+
+To rotate the key, publish the next one first with `.next_key(..)`, then
+switch and keep the old one with `.previous_key(..)` until its tokens have
+expired ([Rotate a signing key](rotate-signing-key.md) explains the timing;
+the [`latticegate-jose` README](../../crates/jose/README.md#issue-access-tokens)
+has the Rust steps).
 
 ## Settings you may need
 
@@ -137,7 +188,8 @@ Every setting that weakens a default says so in its name: `any_audience()`,
 
 | Symptom | `Rejection` (in `on_reject`) | Fix |
 | --- | --- | --- |
-| 401 for every token from your issuer | `InvalidToken(TypeMismatch)` | Sign with `typ: "at+jwt"`, as above. |
+| 401 for every token from your issuer | `InvalidToken(TypeMismatch)` | Issue with `AccessTokenIssuer`: `typ: "at+jwt"`. |
+| 401, and the log says a test token reached the service | `TestToken` | A `TestIssuer`, or its key, is wired into this service: remove it. |
 | 401 for tokens of a new key, right after a rotation | `InvalidToken(KeyNotFound)` | The issuer must publish the next key before signing with it: [Rotate a signing key](rotate-signing-key.md). |
 | 503 with `Retry-After` | `KeysUnavailable` | The service cannot fetch the JWK Set: check the URL (https) and the network path. |
 | 403 | `InsufficientScope` | The token's `scope` claim lacks a required scope. |

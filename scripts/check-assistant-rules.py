@@ -8,7 +8,11 @@
   required verifier options, the default algorithm, the forgery codes,
   private keys, cookies) and the rules of the auth kit (await createIssuer,
   the middleware instead of jwt.verify per handler, typ at+jwt, the status
-  codes 400/401/403/503 that never say why, onError);
+  codes 400/401/403/503 that never say why, onError), what the issuer sets
+  itself (one issuer per API, AccessTokenIssuer in Rust, a refused token is
+  fixed at the issuer), typed claims (a Standard Schema,
+  ERR_JWT_CLAIMS_REJECTED) and the test issuer (tests only, verifiers built
+  from authenticatorOptions(), ERR_JWT_TEST_TOKEN elsewhere);
 - the skill and the Cursor rule have the frontmatter their tools need.
 
 Usage: python3 scripts/check-assistant-rules.py   (exit status 1 on any problem)
@@ -47,6 +51,18 @@ RULES = [
     ("gives the middleware's status codes", r"400.{0,60}401.{0,80}403.{0,60}503"),
     ("says responses never say why", r"never says? why"),
     ("says the reason goes to onError", r"onError"),
+    # Issuing: the issuer owns the claims that decide where and how long a token is valid.
+    ("says the issuer sets iss, aud, iat, exp and jti itself", r"\biss\W+aud\W+iat\W+exp\W+(and\W+)?jti\W+itself"),
+    ("says one issuer serves one API", r"one issuer per API"),
+    ("names the Rust issuer", r"AccessTokenIssuer"),
+    ("says a refused token is fixed at the issuer, not by widening the verifier", r"fixed at the issuer"),
+    # Typed claims.
+    ("says required claims are described with a Standard Schema", r"Standard Schema"),
+    ("names the code of a token the claims schema refuses", r"ERR_JWT_CLAIMS_REJECTED"),
+    # latticegate/testing.
+    ("says the test issuer is for tests only", r"createTestIssuer.{0,80}\btests only\b"),
+    ("says to build the verifier under test from authenticatorOptions", r"authenticatorOptions\(\)"),
+    ("says every other verifier refuses test tokens", r"ERR_JWT_TEST_TOKEN"),
 ]
 
 

@@ -510,6 +510,7 @@ fn parse_jwk_text(jwk: &str) -> Result<Map<String, Value>, Error> {
             JsonError::Duplicate => "the JWK has a duplicate member name",
             JsonError::NotObject => "a JWK is a JSON object",
             JsonError::Syntax => "the JWK is not valid JSON",
+            JsonError::TooDeep => "the JWK is nested more than 127 levels deep",
         })
     })
 }
@@ -698,6 +699,7 @@ impl JwkSet {
                 JsonError::Duplicate => "the JWK Set has a duplicate member name",
                 JsonError::NotObject => "a JWK Set is a JSON object with a keys array",
                 JsonError::Syntax => "the JWK Set is not valid JSON",
+                JsonError::TooDeep => "the JWK Set is nested more than 127 levels deep",
             })
         })?;
         let Some(Value::Array(entries)) = document.remove("keys") else {

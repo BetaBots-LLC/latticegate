@@ -98,9 +98,13 @@ console.log(refused.status, refused.headers.get("www-authenticate")); // 403 Bea
 
 Things to get right:
 
-- **One audience per service.** The issuer puts the callee's name in `aud`;
-  the callee refuses tokens for anyone else, so a token billing obtained for
-  orders cannot be replayed against payments.
+- **One audience per service, one issuer per audience.** The issuer puts
+  the callee's name in `aud`; the callee refuses tokens for anyone else, so
+  a token billing obtained for orders cannot be replayed against payments.
+  `createIssuer` enforces it on the issuing side: an issuer signs for the
+  one `audience` it was created with, and `sign` refuses another `aud`. A
+  caller of several services gets its tokens from several issuers that
+  share one key (below).
 - **Scopes say what, `sub` says who.** Require the scope in the middleware;
   check the calling service's identity in the handler where it matters.
 - **Short tokens, cached.** The default five-minute lifetime is fine for
@@ -109,6 +113,30 @@ Things to get right:
   about 4.7 KB on the wire.
 - **The callee never trusts the caller's word** for the issuer or the keys:
   `issuer`, `audience` and `jwksUri` are the callee's configuration.
+
+### Calling several services
+
+One issuer serves one audience. For a second callee, create a second issuer
+with the same key and the same `issuer`: verifiers see one issuer and one
+JWK Set, and each token names exactly one service.
+
+```ts
+import { createIssuer } from "latticegate/issuer";
+
+const shared = { issuer: "https://id.example.com", key: process.env.ISSUER_PRIVATE_JWK };
+const forOrders = await createIssuer({ ...shared, audience: "orders-api" });
+const forPayments = await createIssuer({ ...shared, audience: "payments-api" });
+
+const toOrders = await forOrders.sign({ sub: "service:billing", scope: "orders:read" });
+const toPayments = await forPayments.sign({ sub: "service:billing", scope: "payments:write" });
+console.log(toOrders.length > 0 && toPayments.length > 0); // true: one token per service
+console.log(JSON.stringify(await forOrders.jwks()) === JSON.stringify(await forPayments.jwks())); // true: one JWK Set
+
+// An issuer never signs for another audience: a token for orders cannot be made to name payments.
+await forOrders.sign({ sub: "service:billing", aud: "payments-api" }).catch((error: { code: string }) => {
+  console.log(error.code); // ERR_INVALID_ARGUMENT
+});
+```
 
 A Rust callee uses the same tokens behind `AuthLayer`
 ([Protect an axum API](protect-an-axum-api.md)).

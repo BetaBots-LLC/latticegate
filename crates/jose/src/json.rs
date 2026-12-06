@@ -11,11 +11,17 @@ use core::fmt;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 
+/// How deeply arrays and objects may nest: 127 levels, the most
+/// `serde_json`'s recursion limit (128) lets through.
+pub(crate) const MAX_DEPTH: usize = 127;
+
 /// Why a JSON text was rejected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum JsonError {
-    /// Not valid JSON (or not UTF-8, or nested too deeply).
+    /// Not valid JSON (or not UTF-8).
     Syntax,
+    /// Arrays and objects nested more than [`MAX_DEPTH`] levels deep.
+    TooDeep,
     /// An object has two members with the same name.
     Duplicate,
     /// Valid JSON, but not an object.
@@ -28,8 +34,11 @@ pub(crate) fn parse_object(bytes: &[u8]) -> Result<Map<String, Value>, JsonError
         Ok(Strict(Value::Object(map))) => Ok(map),
         Ok(_) => Err(JsonError::NotObject),
         Err(error) => {
-            if error.to_string().starts_with(DUPLICATE_MARKER) {
+            let text = error.to_string();
+            if text.starts_with(DUPLICATE_MARKER) {
                 Err(JsonError::Duplicate)
+            } else if text.starts_with("recursion limit exceeded") {
+                Err(JsonError::TooDeep)
             } else {
                 Err(JsonError::Syntax)
             }
@@ -138,6 +147,16 @@ mod tests {
         assert_eq!(parse_object(b"{\"a\":\"\xff\"}"), Err(JsonError::Syntax));
         assert_eq!(parse_object(br#"{"a":"\ud800"}"#), Err(JsonError::Syntax));
         let deep = format!("{}{}", "{\"a\":".repeat(10_000), "}".repeat(10_000));
-        assert_eq!(parse_object(deep.as_bytes()), Err(JsonError::Syntax));
+        assert_eq!(parse_object(deep.as_bytes()), Err(JsonError::TooDeep));
+    }
+
+    #[test]
+    fn the_depth_limit_is_max_depth() {
+        let nested = |depth: usize| format!("{}1{}", "{\"a\":".repeat(depth), "}".repeat(depth));
+        assert!(parse_object(nested(MAX_DEPTH).as_bytes()).is_ok());
+        assert_eq!(
+            parse_object(nested(MAX_DEPTH + 1).as_bytes()),
+            Err(JsonError::TooDeep)
+        );
     }
 }

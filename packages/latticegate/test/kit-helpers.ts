@@ -7,6 +7,7 @@ import { expect } from "vitest";
 import { createIssuer, type Issuer } from "../dist/issuer.js";
 import { createRemoteJwkSet, type RemoteJwkSetOptions } from "../dist/jwks.js";
 import { jwk, jwt, LatticegateError, type PrivateJwk } from "../dist/node.js";
+import { expectSafeAdvice } from "./advice.js";
 
 export const ISSUER = "https://id.example.com";
 export const JWKS_URL = "https://id.example.com/.well-known/jwks.json";
@@ -120,6 +121,22 @@ export async function rejects(promise: Promise<unknown>, code: string): Promise<
   const error = caught as LatticegateError;
   expect(error.code, error.message).toBe(code);
   expect(error.message.length).toBeGreaterThan(20);
+  expectSafeAdvice(error.message);
+  return error;
+}
+
+/** Asserts that `call` throws a LatticegateError whose message matches `message`, and whose advice is safe. */
+export function throws(call: () => unknown, message: RegExp): LatticegateError {
+  let caught: unknown;
+  try {
+    call();
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught, `expected a throw matching ${message}`).toBeInstanceOf(LatticegateError);
+  const error = caught as LatticegateError;
+  expect(error.message).toMatch(message);
+  expectSafeAdvice(error.message);
   return error;
 }
 

@@ -102,8 +102,9 @@ fn unknown_algorithm_with_suggestion() {
     }
     assert_eq!(
         e.to_string(),
-        "key_establishment.allowed[1] (ml-kem-768): unknown algorithm \"ml-kem-768\" (did you mean \
-         \"ML-KEM-768\"? names are case-sensitive)"
+        "key_establishment.allowed[1] (ml-kem-768): unknown algorithm \"ml-kem-768\"; did you mean \
+         \"ML-KEM-768\"? Names are exact, as JOSE alg values are: letter case, hyphens and digits \
+         all count"
     );
 }
 

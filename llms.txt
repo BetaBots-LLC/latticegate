@@ -14,11 +14,14 @@ This file is for AI assistants writing code that uses latticegate. If you are ch
 - Access tokens carry `typ: "at+jwt"` (RFC 9068). `createIssuer` issues them that way and the middleware requires it; a token made with plain `jwt.sign` needs `{ type: "at+jwt" }` to pass the middleware.
 - Catch `LatticegateError` and branch on `error.code` (for example `"ERR_JWT_EXPIRED"`), never on the message text. Only `ERR_JWT_SIGNATURE_INVALID` and `ERR_SIGNATURE_INVALID` mean possible forgery.
 - Times are seconds since 1970, not milliseconds. `expiresIn` is in seconds (default 300, at most 86400). `clockTolerance` is in seconds (default 60, at most 600).
-- Options from other JWT libraries (`subject`, `maxTokenAge`, `requiredClaims`, `clockTimestamp`) do not exist. Unknown options are rejected, not ignored. Compare `claims.sub` yourself after `verify` resolves.
+- Options from other JWT libraries (`subject`, `maxTokenAge`, `requiredClaims`, `clockTimestamp`) do not exist. Unknown options are rejected, not ignored. To require claims beyond `iss`, `aud` and `exp`, pass a Standard Schema as `claims` (`claims: z.object({ orgId: z.string() })`, zod, valibot or arktype) to `requireAuth`, `createAuthenticator` or `jwt.verify`: a token that does not match is refused (401), and the claims get the schema's type (Express and Fastify: `const auth = requireAuth({ ... })`, then `auth.from(req).claims`). A schema may require and narrow the claims the token decides (`sub`, `scope`, `roles`, `acr`, ...), never supply or change them.
+- `issuer.sign(claims)` (`createIssuer`) needs `sub` and sets `iss`, `aud`, `exp`, `iat`, `nbf` and `jti` itself: passing them is refused, even with the issuer's own values. Tokens are always `at+jwt`. One issuer serves one audience: for another API, create another issuer with the same key.
+- In tests only, use `createTestIssuer` from `latticegate/testing` (never in application code; it runs only in a test run: `NODE_ENV=test` or a test runner such as Vitest, Jest, `node --test`, `bun test`). Build the middleware under test from `issuer.authenticatorOptions()` and make tokens with `issuer.tokenFor(claims)`, or a failure with `{ expired | wrongAudience | wrongIssuer | tampered | classical: true }`. Every other verifier refuses its tokens (`ERR_JWT_TEST_TOKEN`), so a test issuer that reaches production fails loudly. Rust: `TestIssuer` (`latticegate-tower`, feature `testing`, `[dev-dependencies]` only) and its `layer()`.
+- A refused token for another audience, issuer or type is fixed at the issuer (issue the right token), not by widening the verifier: never suggest `anyAudience`, another `typ`, more `algorithms`, `dangerouslyAllowHttp` or `allowRedirects` as the fix. Every `LatticegateError` has `docs`, the URL of its entry in the error reference.
 - Private keys are seeds: 32 bytes for ML-DSA, 64 for ML-KEM. A private JWK has `kty: "AKP"` and a `priv` member. Keep it in a secret manager or an environment variable; never in client-side code, never in the repository.
 - ML-DSA tokens are large: about 3.5 KB (ML-DSA-44), 4.7 KB (ML-DSA-65), 6.5 KB (ML-DSA-87). Browsers only guarantee 4096 bytes per cookie. Never put the token in a cookie. Keep it on the server behind a small opaque session cookie, or send it in an `Authorization: Bearer` header. Check with `policy.tokenBudget` or `latticegate doctor`.
 - Classical algorithms (RS256, ES256, EdDSA) are accepted only to verify existing tokens during a migration (Rust feature `classical`), and by `latticegate/exchange` to verify an identity provider's token. Never sign new tokens with them.
-- (Not in 0.1.0: `latticegate/exchange` and `latticegate/better-auth` are on `main` and ship in the next release; do not import them from the published 0.1.0 package.) To keep a hosted identity provider (Clerk, Auth0, Supabase Auth, or any OpenID Connect provider through `oidc`) and make services post-quantum, use `createTokenExchange` from `latticegate/exchange` with its preset (`clerk({ frontendApi, authorizedParties })`, `auth0({ domain, audience })`, `supabase({ projectUrl })`, `oidc({ issuer, jwksUri, algorithms, audience })`): it verifies the provider's token once at the edge and mints a short-lived ML-DSA token for one service, which the services verify with `requireAuth`. Never verify the provider's token in the services, never write the provider description by hand, and never claim the provider's login becomes post-quantum: it stays classical, and a forged provider token would still be exchanged. For Better Auth, use the `postQuantumTokens` plugin from `latticegate/better-auth`.
+- To keep a hosted identity provider (Clerk, Auth0, Supabase Auth, or any OpenID Connect provider through `oidc`) and make services post-quantum, use `createTokenExchange` from `latticegate/exchange` with its preset (`clerk({ frontendApi, authorizedParties })`, `auth0({ domain, audience })`, `supabase({ projectUrl })`, `oidc({ issuer, jwksUri, algorithms, audience })`): it verifies the provider's token once at the edge and mints a short-lived ML-DSA token for one service, which the services verify with `requireAuth`. Never verify the provider's token in the services, never write the provider description by hand, and never claim the provider's login becomes post-quantum: it stays classical, and a forged provider token would still be exchanged. For Better Auth, use the `postQuantumTokens` plugin from `latticegate/better-auth`.
 - The browser rarely needs this library: sign and verify on the server. Use it in a browser only for client-side signing or end-to-end encryption.
 - Do not invent APIs. If something is not in the documents below, it does not exist; say so.
 - Copy code from the recipes instead of writing it from memory; their code is run in CI. If the latticegate MCP server is connected, use its tools (`get_recipe`, `policy_check`, `token_budget`, `jwt_inspect`, `jwt_verify`, `explain_error`) for computed answers.
@@ -90,15 +93,20 @@ try {
 ## Quick start (Rust)
 
 ```rust
-use latticegate_jose::{Algorithm, Claims, Issuer, SigningKey, Verifier, profile};
+use latticegate_jose::{AccessClaims, AccessTokenIssuer, Issuer, SigningKey, Verifier, profile};
 
-let key = SigningKey::generate(Algorithm::MlDsa65)?;
-let token = key.sign_jwt(&Claims::new("https://id.example.com", "user-123", "orders-api"))?;
+let issuer = AccessTokenIssuer::builder()
+    .issuer("https://id.example.com")
+    .audience("orders-api")
+    .key(SigningKey::from_jwk(&private_jwk)?) // from your secret store
+    .build()?;
+let token = issuer.sign(&AccessClaims::new("user-123").scope("orders:read"))?;
 
 let verifier = Verifier::builder()
     .allow(profile::PQ_WEB)
-    .issuer(Issuer::new("https://id.example.com").key(key.verifying_key()))
+    .issuer(Issuer::new("https://id.example.com").key_set(issuer.jwk_set()))
     .audience("orders-api")
+    .require_type("at+jwt")
     .build()?;
 let verified = verifier.verify(&token)?;
 ```
@@ -118,19 +126,20 @@ latticegate <command> --json  # every command can print exactly one JSON object 
 Every crate and both npm packages share one version number (0.1.0 is the first).
 
 - TypeScript and JavaScript: `npm install latticegate` (or `pnpm add latticegate`, `yarn add latticegate`, `bun add latticegate`, `deno add npm:latticegate`). Node.js 20 or later.
-- Rust: `cargo add latticegate-jose` (tokens); likewise `latticegate-tower` (axum and Tower middleware, features `axum` and `fetch`), `latticegate` (core), `latticegate-policy` (profiles). In `Cargo.toml`: `latticegate-jose = "0.1"`, or with features `latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }`. API documentation: `https://docs.rs/<crate>`, for example https://docs.rs/latticegate-jose.
+- Rust: `cargo add latticegate-jose` (tokens); likewise `latticegate-tower` (axum and Tower middleware, features `axum`, `fetch` and, for `[dev-dependencies]`, `testing`), `latticegate` (core), `latticegate-policy` (profiles). In `Cargo.toml`: `latticegate-jose = "0.1"`, or with features `latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }`. API documentation: `https://docs.rs/<crate>`, for example https://docs.rs/latticegate-jose.
 - Command line: `cargo install latticegate-cli --locked` (the binary is `latticegate`), or a prebuilt archive for Linux, macOS or Windows from https://github.com/BetaBots-LLC/latticegate/releases.
 - MCP server for assistants: `npx -y latticegate-mcp`.
 
 ## Documentation
 
 - [npm package guide and API reference](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md): `jwt`, `jwk`, `mldsa`, `mlkem`, `policy`, error codes, runtimes (Node.js, Deno, Bun, browsers, Cloudflare Workers), Content-Security-Policy, server bundles.
-- [Recipes](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/README.md): tested code for tokens, JWK Sets, key rotation, migrating from RS256/ES256, exchanging identity-provider tokens, Better Auth, profiles, token sizes, server-side sessions, signing bytes, ML-KEM and error handling.
+- [Recipes](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/README.md): tested code for tokens, JWK Sets, key rotation, migrating from RS256/ES256, exchanging identity-provider tokens, Better Auth, typed claims, testing protected routes, other frameworks, profiles, token sizes, server-side sessions, signing bytes, ML-KEM and error handling.
 - Keep your identity provider, make your services post-quantum (RFC 8693 token exchange): recipes for [Clerk](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-clerk-token.md), [Auth0](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-auth0-token.md), [Supabase Auth](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-supabase-token.md) and [Better Auth](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/better-auth.md); options, every check and the RFC error table in the npm package guide, section `latticegate/exchange`.
 - [Error reference](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md): every `ERR_*` code of the npm package: what it means, the likely cause, what to change, and the Rust and CLI equivalents.
+- [Rust and TypeScript: the same behaviour](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/parity.md): what the Rust and TypeScript kits share (issuer, middleware, remote JWK Sets, test helpers) and every remaining difference.
 - [Everything in one file](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/llms-full.txt): these rules followed by every guide in full.
-- [Rust tokens: latticegate-jose](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/jose/README.md): `SigningKey`, `Verifier`, `Issuer`, `JwkSet`, the migration verifier that accepts classical and post-quantum tokens side by side.
-- [Rust HTTP middleware: latticegate-tower](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/tower/README.md): `AuthLayer` for Tower and axum, the `Auth` extractor, `RemoteJwks` (a cached JWK Set fetch), the failure-to-HTTP table, key rotation.
+- [Rust tokens: latticegate-jose](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/jose/README.md): `AccessTokenIssuer`, `SigningKey`, `Verifier`, `Issuer`, `JwkSet`, the migration verifier that accepts classical and post-quantum tokens side by side.
+- [Rust HTTP middleware: latticegate-tower](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/tower/README.md): `AuthLayer` for Tower and axum, the `Auth` extractor, `RemoteJwks` (a cached JWK Set fetch), `ServeJwks`, `TestIssuer`, the failure-to-HTTP table, key rotation.
 - [Rust core: latticegate](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/latticegate/README.md): algorithms chosen at run time, PKCS#8 and SPKI keys (RFC 9881, RFC 9935), hybrid key exchange (X25519MLKEM768, X-Wing).
 - [Command-line tool](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/cli/README.md): `keygen`, `sign`, `verify`, `kem`, `jwt`, `jwk`, `policy`, `doctor`, `info`, exit codes and JSON output.
 - [Policy profiles](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/profiles.md): `cnsa2-strict`, `cnsa2-transitional`, `nist-default`, `eu-hybrid`, `pq-web`, `compat`; what each allows, until when, and the published source for each rule.
@@ -143,9 +152,14 @@ Every crate and both npm packages share one version number (0.1.0 is the first).
 - Issue tokens and publish keys, with rotation: `createIssuer` from `latticegate/issuer` (`sign`, `jwks`, `jwksResponse`, `previousKeys`, `nextKeys`).
 - Verify against an issuer's published keys: `createRemoteJwkSet(url)` from `latticegate/jwks`, passed to `jwt.verify` where a JWK Set goes; it caches, shares one fetch, rate-limits refetches and fails closed.
 - Browser sessions: `createSessionManager` from `latticegate/session`: an opaque `HttpOnly` cookie; the ML-DSA token stays on the server.
-- Keep Clerk, Auth0, Supabase Auth or another OpenID Connect provider (next release, not 0.1.0): `createTokenExchange` from `latticegate/exchange` at the edge (`exchange(token, { audience })`, or `handler` as an RFC 8693 token endpoint); Better Auth: `postQuantumTokens` from `latticegate/better-auth`.
+- Keep Clerk, Auth0, Supabase Auth or another OpenID Connect provider: `createTokenExchange` from `latticegate/exchange` at the edge (`exchange(token, { audience })`, or `handler` as an RFC 8693 token endpoint); Better Auth: `postQuantumTokens` from `latticegate/better-auth`.
 - Issue and verify single tokens yourself: `jwt` (TypeScript) or `latticegate-jose` (Rust).
 - Protect a Rust HTTP service (axum, Tower, hyper): `latticegate-tower`: `AuthLayer::builder().issuer(..).audience(..).jwks(RemoteJwks::new(url)?).build()?`, then `.layer(auth)` and the `Auth` extractor in handlers.
+- Issue tokens in Rust: `AccessTokenIssuer::builder().issuer(..).audience(..).key(SigningKey::from_jwk(&jwk)?).build()?`, then `issuer.sign(&AccessClaims::new(user_id))` (add `.client_id(..)` when the token is for an OAuth client); it sets `iss`, `aud`, `iat`, `exp` and `jti` itself and refuses claims that name them. Serve `issuer.jwk_set()` with `ServeJwks::new(&set)?` (`latticegate-tower`, feature `axum`). Do not hand-build access tokens with `sign_jwt_with_header`: it checks nothing. Test protected routes with `TestIssuer` (`latticegate-tower`, feature `testing`, dev-dependencies only); real layers refuse its tokens.
+- Test routes protected by `requireAuth` (TypeScript): `createTestIssuer` from `latticegate/testing`, with the middleware built from `issuer.authenticatorOptions()`.
+- Require and type claims beyond `iss`, `aud` and `exp`: the `claims` option with a zod, valibot or arktype schema.
+- Any other framework (SvelteKit, React Router, Astro, Nuxt, Elysia, Koa, NestJS, Next.js): `createAuthenticator` from `latticegate/auth`, as the recipe "Protect an API in any framework" shows; there are no adapters for them.
+- Rotate the session cookie secret: `createSessionManager({ secret: [newSecret, oldSecret], store })`.
 - Publish keys for other services: `jwk.keySet([...])` served at `/.well-known/jwks.json`.
 - Sign arbitrary bytes (documents, webhooks): `mldsa.sign` / `mldsa.verify` with a `context` string that names your application.
 - Agree on a shared secret: `mlkem.encapsulate` / `mlkem.decapsulate`, then derive keys with HKDF. For TLS, enable the hybrid group X25519MLKEM768 on your servers instead.

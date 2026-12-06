@@ -185,7 +185,8 @@ separate orders service.
 ## Any other framework: `createAuthenticator`
 
 Cloudflare Workers, Bun, Deno, or anything that hands you a `Request`, a
-Node.js request or a header object:
+Node.js request or a header object (SvelteKit, React Router, Astro, Nuxt,
+Elysia, Koa, NestJS and Next.js: [Protect an API in any framework](any-framework.md)):
 
 ```ts
 import { createAuthenticator } from "latticegate/auth";
@@ -229,6 +230,7 @@ console.log(ok.status, await ok.json()); // 200 { user: "user-123", scopes: ["or
 | `scopes` | none | Scopes every request must have; otherwise 403. Check finer-grained scopes in the handler with the verified token's `scopes`. |
 | `clockTolerance` | 60 | Seconds of clock skew, at most 600. |
 | `onError` | none | `(error, request) => void`: every refusal, for your log; also a configuration problem found right after creation (with `request` undefined). |
+| `claims` | none | A Standard Schema (zod, valibot, ...) of the claims your routes rely on; a token whose claims it refuses gets 401, and `claims` are typed ([Require and type the claims](typed-claims.md)). |
 
 The factories (`requireAuth`, `createAuthenticator`) are synchronous and
 check their options at once: a wrong option, or `algorithms` that the static

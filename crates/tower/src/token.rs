@@ -5,6 +5,15 @@ use serde::Deserialize;
 use serde::de::{DeserializeOwned, Deserializer, Error as _};
 use serde_json::Value;
 
+/// The claim every token of a `TestIssuer` (feature `testing`) carries, with
+/// the value `true`. Every [`AuthLayer`](crate::AuthLayer) that was not
+/// built by a `TestIssuer` refuses a token that carries it, whatever its
+/// value ([`Rejection::TestToken`](crate::Rejection::TestToken)), so that a
+/// test issuer wired into a real service by mistake fails loudly, even if
+/// its key is trusted too. The npm package applies the same rule to the
+/// same claim name.
+pub const TEST_TOKEN_CLAIM: &str = latticegate_jose::TEST_TOKEN_CLAIM;
+
 /// A token that passed every check of the layer. [`AuthLayer`](crate::AuthLayer)
 /// inserts it into the request extensions before calling your service:
 /// `request.extensions().get::<VerifiedToken>()`, or the
@@ -67,6 +76,8 @@ pub(crate) enum ScopeClaim {
 /// [`Verifier::verify_as`](latticegate_jose::Verifier::verify_as).
 pub(crate) struct WithScope<C> {
     pub(crate) scope: ScopeClaim,
+    /// The token carries [`TEST_TOKEN_CLAIM`].
+    pub(crate) test_token: bool,
     pub(crate) claims: C,
 }
 
@@ -78,7 +89,12 @@ impl<'de, C: DeserializeOwned> Deserialize<'de> for WithScope<C> {
             Some(Value::String(text)) => ScopeClaim::Text(text.clone()),
             Some(_) => ScopeClaim::NotText,
         };
+        let test_token = value.get(TEST_TOKEN_CLAIM).is_some();
         let claims = C::deserialize(value).map_err(D::Error::custom)?;
-        Ok(Self { scope, claims })
+        Ok(Self {
+            scope,
+            test_token,
+            claims,
+        })
     }
 }

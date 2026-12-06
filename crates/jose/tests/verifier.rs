@@ -815,7 +815,7 @@ fn an_audience_and_any_audience_cannot_be_combined() {
         .clock(FixedClock(NOW))
         .build();
     assert!(
-        matches!(&outcome, Err(Error::Configuration(message)) if message.contains("choose one")),
+        matches!(&outcome, Err(Error::Configuration(message)) if message.contains("keep .audience(..)")),
         "{outcome:?}"
     );
     // The audience alone still rejects a token for another service.

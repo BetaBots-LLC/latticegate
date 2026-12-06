@@ -1,8 +1,5 @@
 # Exchange a Clerk session token for a post-quantum token
 
-> [!note] Not in 0.1.0
-> This recipe uses a module that is on `main` and ships in the next release.
-
 **Use it when** your users sign in with [Clerk](https://clerk.com) and the
 services behind your app should accept post-quantum tokens only. Clerk signs
 its session tokens with RS256 and you cannot change that, so do not try:

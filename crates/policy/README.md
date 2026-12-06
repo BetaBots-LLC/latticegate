@@ -6,7 +6,10 @@ cryptography.
 
 - `registry`: every algorithm identifier the toolkit may meet (JOSE, TLS 1.3
   groups, application-layer KEMs, HashML-DSA), with sizes from the standards.
-  Unknown names are an error.
+  Unknown names are an error that suggests the closest registered name
+  (`registry::suggest`: `mldsa65` → `ML-DSA-65`, `RS257` → `RS256`; nothing
+  for `HS256` or `Dilithium3`), the suggestion the command-line tool shows
+  too.
 - `profile`: six built-in profiles (`cnsa2-strict`, `cnsa2-transitional`,
   `nist-default`, `eu-hybrid`, `pq-web`, `compat`) as TOML data in
   [`profiles/`](profiles), with a citation for every rule, and validation for

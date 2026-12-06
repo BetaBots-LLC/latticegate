@@ -11,10 +11,8 @@
  * @module
  */
 
-import { invalidArgument, LatticegateError } from "./errors.js";
-import { algorithms as mldsaAlgorithms } from "./mldsa.js";
-import { algorithms as mlkemAlgorithms } from "./mlkem.js";
-import { civilDate, integer, json, knownOptions, nearest, oneOf, run, text } from "./util.js";
+import { invalidArgument } from "./errors.js";
+import { civilDate, integer, json, knownOptions, oneOf, run, text } from "./util.js";
 import { policyCheck, policyProfile, policyTokenBudget } from "./wasm/latticegate.js";
 
 /** The built-in profiles. See `docs/profiles.md` in the repository. */
@@ -120,62 +118,8 @@ export async function check(
   const role = oneOf(use, ["sign", "verify", "key-establishment"] as const, "use");
   knownOptions(options, ["date"], "options");
   const date = civilDate(options?.date);
-  try {
-    return await run(() => JSON.parse(policyCheck(spec, name, role, date)) as PolicyDecision);
-  } catch (error) {
-    throw await withSuggestion(error, name);
-  }
-}
-
-let knownNames: Promise<readonly string[]> | undefined;
-
-/**
- * Algorithm names to suggest from: the ML-DSA and ML-KEM names and every
- * algorithm a built-in profile lists. (The registry itself only suggests a
- * name that differs in letter case.)
- */
-function algorithmNames(): Promise<readonly string[]> {
-  knownNames ??= (async () => {
-    const names = new Set<string>([...mldsaAlgorithms, ...mlkemAlgorithms]);
-    for (const name of profiles) {
-      const summary = await describe(name);
-      for (const algorithm of [
-        ...summary.signatures.allowed,
-        ...summary.signatures.transitional.flatMap((group) => group.algorithms),
-        ...summary.keyEstablishment.allowed,
-        ...summary.keyEstablishment.transitional.flatMap((group) => group.algorithms),
-      ]) {
-        names.add(algorithm);
-      }
-    }
-    return [...names];
-  })().catch((error: unknown) => {
-    knownNames = undefined;
-    throw error;
-  });
-  return knownNames;
-}
-
-/** `error`, with a did-you-mean added when it is an unknown algorithm name without one. */
-async function withSuggestion(error: unknown, name: string): Promise<unknown> {
-  if (
-    !(error instanceof LatticegateError) ||
-    error.code !== "ERR_UNKNOWN_ALGORITHM" ||
-    /did you mean/i.test(error.message)
-  ) {
-    return error;
-  }
-  const names = await algorithmNames().catch(() => [] as readonly string[]);
-  const squash = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
-  // Same letters and digits ("mldsa65", "ES-256"), else at most two edits ("RS257").
-  const suggestion = names.find((candidate) => squash(candidate) === squash(name)) ?? nearest(name, names);
-  if (suggestion === undefined) return error;
-  return new LatticegateError(
-    error.code,
-    `${error.message} (did you mean ${JSON.stringify(suggestion)}? names are exact, as JOSE alg values are)`,
-    error.kind,
-    { cause: error },
-  );
+  // An unknown name is refused by the registry, with its did-you-mean (the same as Rust's and the CLI's).
+  return run(() => JSON.parse(policyCheck(spec, name, role, date)) as PolicyDecision);
 }
 
 /** A token to size up for {@link tokenBudget}. */

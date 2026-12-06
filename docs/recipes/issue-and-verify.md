@@ -52,14 +52,16 @@ console.log(verified.claims.sub, verified.algorithm, verified.header.typ, verifi
 console.log(`${token.length} bytes`); // about 4.7 KB: never put it in a cookie
 ```
 
-`issuer.sign(claims, { expiresIn? })` adds `iss` and `aud` (always this
-issuer's and its `audience`: claims that name another are refused), `iat`,
-`exp` (`iat` plus `expiresIn`) and a random `jti`. The issuer owns a token's
-lifetime: `exp`, `iat` and `nbf` in the claims are refused, so set the
-lifetime with `expiresIn` (seconds, default 300, at most 86,400) on the
-issuer or the call. An issuer is made for one audience (or one list of
+`issuer.sign(claims, { expiresIn? })` takes `sub` (required: a non-empty
+string, RFC 9068, Section 2.2), `scope` if any (scope names separated by
+single spaces, RFC 6749, Section 3.3) and your own claims, and adds `iss`
+and `aud` (this issuer's and its `audience`), `iat`, `exp` (`iat` plus
+`expiresIn`) and a random `jti`. The issuer sets those itself: `iss`, `aud`,
+`exp`, `iat`, `nbf` and `jti` in the claims are refused, even with the value
+it would set, so set the lifetime with `expiresIn` (seconds, default 300, at
+most 86,400) on the issuer or the call. An issuer is made for one audience (or one list of
 audiences); for another API create another issuer, which may share the key.
-Other options of `createIssuer`: `type` (default `"at+jwt"`), and
+Tokens are always typed `at+jwt`; other options of `createIssuer`:
 `previousKeys` / `nextKeys` for rotation
 ([Rotate a signing key](rotate-signing-key.md)). `createIssuer` returns a
 Promise: `await` it.
@@ -79,24 +81,30 @@ Rules that keep this safe:
 
 ## Rust
 
-An issuer built on `latticegate-jose` signs the same access tokens with
-`sign_jwt_with_header`; a service verifies with a `Verifier` (or, for an
-HTTP service, `AuthLayer`: [Protect an axum API](protect-an-axum-api.md)):
+An issuer built on `latticegate-jose` issues the same access tokens with
+`AccessTokenIssuer` (it sets `iss`, `aud`, `iat`, `exp` and `jti` itself);
+a service verifies with a `Verifier` (or, for an HTTP service, `AuthLayer`:
+[Protect an axum API](protect-an-axum-api.md)):
 
 ```rust
-use latticegate_jose::jws::Header;
-use latticegate_jose::{Algorithm, Claims, Issuer, SigningKey, Verifier, profile};
+use latticegate_jose::{
+    AccessClaims, AccessTokenIssuer, Algorithm, Issuer, SigningKey, Verifier, profile,
+};
 
 fn main() -> Result<(), latticegate_jose::Error> {
-    // Issuer: make a key once and keep key.to_jwk() (a zeroizing string) in your secret store.
-    let key = SigningKey::generate(Algorithm::MlDsa65)?;
-    let claims = Claims::new("https://id.example.com", "user-123", "orders-api").with("scope", "orders:read");
-    let token = key.sign_jwt_with_header(&Header::jwt().with_type("at+jwt"), &claims)?;
+    // Issuer: make a key once and keep its private JWK (key.to_jwk()) in your secret store.
+    let private_jwk = SigningKey::generate(Algorithm::MlDsa65)?.to_jwk();
+    let issuer = AccessTokenIssuer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .key(SigningKey::from_jwk(&private_jwk)?)
+        .build()?;
+    let token = issuer.sign(&AccessClaims::new("user-123").scope("orders:read"))?;
 
-    // Service: trust the issuer's public key, name the allowed algorithms, say who you are.
+    // Service: trust the issuer's published keys, name the allowed algorithms, say who you are.
     let verifier = Verifier::builder()
         .allow(profile::PQ_WEB) // ML-DSA-65 and ML-DSA-44
-        .issuer(Issuer::new("https://id.example.com").key(key.verifying_key()))
+        .issuer(Issuer::new("https://id.example.com").key_set(issuer.jwk_set()))
         .audience("orders-api")
         .require_type("at+jwt") // only access tokens
         .build()?;
@@ -156,7 +164,7 @@ claims:
 | Symptom | Code | Fix |
 | --- | --- | --- |
 | The auth server does not start: the key or `audience` is missing, or the key is invalid | [`ERR_CONFIGURATION`](../errors.md#err_configuration), [`ERR_JWK_INVALID`](../errors.md#err_jwk_invalid) | Set `ISSUER_PRIVATE_JWK` to the JSON of `jwk.generate()` (the message gives the command) and pass `audience`. |
-| `issuer.sign` refuses the claims | [`ERR_INVALID_ARGUMENT`](../errors.md#err_invalid_argument) | The claims set `exp`, `iat` or `nbf` (use `expiresIn`), or an `iss` or `aud` other than the issuer's (create another issuer for another API). |
+| `issuer.sign` refuses the claims | [`ERR_INVALID_ARGUMENT`](../errors.md#err_invalid_argument) | `sub` is missing or empty; `scope` is not names separated by single spaces; or the claims set `iss`, `aud`, `exp`, `iat`, `nbf` or `jti`, which the issuer sets (use `expiresIn` for the lifetime, and another issuer for another API). |
 | APIs answer 401 to tokens made with `jwt.sign` | [`ERR_JWT_TYPE_MISMATCH`](../errors.md#err_jwt_type_mismatch) | Issue with `createIssuer`, or `jwt.sign(claims, key, { type: "at+jwt" })`. |
 | APIs answer 401 right after the key changed | [`ERR_JWT_KEY_NOT_FOUND`](../errors.md#err_jwt_key_not_found) | Publish the next key before signing with it: [Rotate a signing key](rotate-signing-key.md). |
 | APIs answer 403 | [`ERR_INSUFFICIENT_SCOPE`](../errors.md#err_insufficient_scope) | Put the scope the API requires in the token's `scope` claim. |

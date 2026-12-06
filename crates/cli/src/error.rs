@@ -107,3 +107,19 @@ pub(crate) fn from_core(error: &latticegate::Error, what: &str) -> CliError {
         _ => CliError::input("invalid-input", format!("{what}: {error}")),
     }
 }
+
+/// An algorithm name the policy registry does not know: the registry's
+/// message (with its did-you-mean), the suggestion as `did_you_mean` in
+/// `--json` output, and `hint` when there is no suggestion.
+pub(crate) fn unknown_algorithm(
+    error: &latticegate_policy::UnknownAlgorithm,
+    hint: &str,
+) -> CliError {
+    let usage = CliError::usage(error.to_string());
+    match error.suggestion {
+        Some(suggestion) => usage
+            .hint(format!("run the command again with {suggestion:?}"))
+            .detail("did_you_mean", suggestion),
+        None => usage.hint(hint),
+    }
+}

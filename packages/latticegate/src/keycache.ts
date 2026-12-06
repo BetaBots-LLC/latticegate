@@ -60,11 +60,14 @@ const HINTS: Readonly<Record<string, string>> = {
   cacheMaxAge: "did you mean maxAge (seconds)?",
   cooldownDuration: "did you mean cooldown (seconds)?",
   timeoutDuration: "did you mean timeout (seconds)?",
-  allowHttp: "http is refused except for loopback hosts; if you must, the option is dangerouslyAllowHttp: true",
-  insecure: "http is refused except for loopback hosts; if you must, the option is dangerouslyAllowHttp: true",
+  allowHttp:
+    "http is refused except for loopback hosts: serve the JWK Set over https. Only if this service's network is one you trust completely, the option is dangerouslyAllowHttp: true",
+  insecure:
+    "http is refused except for loopback hosts: serve the JWK Set over https. Only if this service's network is one you trust completely, the option is dangerouslyAllowHttp: true",
   headers: "custom request headers are not supported; pass your own fetch if the issuer needs them",
   agent: "pass your own fetch (the fetch option) to use a custom agent or proxy",
-  staleIfError: "a stale JWK Set is never used past maxAge; raise maxAge if the issuer is often unreachable",
+  staleIfError:
+    "a stale JWK Set is never used past maxAge, so that a withdrawn key stops being trusted; make the issuer's JWK Set reachable. Only if it is often unreachable and a withdrawn key may stay trusted longer, raise maxAge (at most 86400)",
 };
 
 /** The largest JWK Set accepted, in bytes: 32 ML-DSA-87 keys (about 3.6 KB each) with room to spare. */
@@ -253,8 +256,8 @@ export function checkUrl(input: unknown, allowHttp: boolean, what: string): URL 
   if (url.protocol === "http:" && !allowHttp && !isLoopback(url.hostname)) {
     configurationError(
       `${what} ${displayUrl(url)} uses http: anyone on the network path could replace the issuer's keys and sign tokens ` +
-        "you would accept. Use https. (http is accepted for localhost, 127.0.0.1 and [::1]; for a network you trust " +
-        "completely, there is dangerouslyAllowHttp: true.)",
+        "you would accept. Use https. (http is accepted for localhost, 127.0.0.0/8 and [::1]. Only if this service " +
+        "and the issuer share a network you trust completely, there is dangerouslyAllowHttp: true.)",
     );
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
@@ -269,7 +272,7 @@ export function checkUrl(input: unknown, allowHttp: boolean, what: string): URL 
  * normalises them (`127.1` and `2130706433` become `127.0.0.1`). Not
  * `*.localhost` or `localhost.`, which a resolver may send anywhere.
  */
-function isLoopback(hostname: string): boolean {
+export function isLoopback(hostname: string): boolean {
   return hostname === "localhost" || hostname === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
 }
 
@@ -365,7 +368,8 @@ async function fetchAndParse<S>(
         "ERR_JWKS_UNAVAILABLE",
         `GET ${displayUrl(url)} failed (${redact(reason)}); check that the issuer is reachable from this server` +
           (/redirect/i.test(reason)
-            ? ". The issuer answered with a redirect: configure the final URL, or set allowRedirects: true"
+            ? ". The issuer answered with a redirect: configure the final URL of the JWK Set (where the redirect leads). " +
+              "Only if this issuer must be reached through a redirect on its own origin, set allowRedirects: true"
             : ""),
         "unavailable",
         { cause: error },
@@ -376,7 +380,8 @@ async function fetchAndParse<S>(
       await response.body?.cancel().catch(() => undefined);
       throw new LatticegateError(
         "ERR_JWKS_UNAVAILABLE",
-        `GET ${displayUrl(url)} answered with a redirect; configure the final URL of the JWK Set, or set allowRedirects: true`,
+        `GET ${displayUrl(url)} answered with a redirect; configure the final URL of the JWK Set (where the redirect leads). ` +
+          "Only if this issuer must be reached through a redirect on its own origin, set allowRedirects: true",
         "unavailable",
       );
     }
