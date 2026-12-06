@@ -20,4 +20,4 @@ cryptography.
 
 The profiles are this project's reading of published guidance. Adopting one
 does not make a product compliant with, approved under, or certified against
-any of the documents it cites. See [docs/profiles.md](../../docs/profiles.md).
+any of the documents it cites. See [docs/profiles.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/profiles.md).

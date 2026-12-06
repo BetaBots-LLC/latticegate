@@ -8,7 +8,8 @@
 # which crates.io requires to be published with a personal token
 # (docs/releasing.md).
 #
-# Usage: scripts/publish-crates.sh --dry-run     package and build everything, upload nothing
+# Usage: scripts/publish-crates.sh --pending     list the crates whose current version is not on crates.io yet
+#        scripts/publish-crates.sh --dry-run     package and build everything, upload nothing
 #        scripts/publish-crates.sh --dry-run --allow-dirty   the same, with uncommitted changes
 #        scripts/publish-crates.sh --execute     publish (irreversible: a version can be yanked, never replaced)
 #
@@ -35,9 +36,9 @@ CRATES=(
 
 mode="${1:-}"
 case "$mode" in
-  --dry-run | --execute) ;;
+  --pending | --dry-run | --execute) ;;
   *)
-    echo "usage: scripts/publish-crates.sh --dry-run | --execute" >&2
+    echo "usage: scripts/publish-crates.sh --pending | --dry-run | --execute" >&2
     exit 2
     ;;
 esac
@@ -67,6 +68,31 @@ check_order
 version="$(cargo metadata --format-version 1 --no-deps --quiet \
   | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "latticegate"))')"
 
+# Whether this version of a crate is on crates.io. Anything other than a clear
+# yes or no (a network error, a rate limit) stops the script: guessing "no"
+# would attempt to publish, and guessing "yes" would skip a crate.
+published() {
+  local status
+  status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 30 \
+    --user-agent "latticegate-release (https://github.com/BetaBots-LLC/latticegate)" \
+    "https://crates.io/api/v1/crates/$1/$version")"
+  case "$status" in
+    200) return 0 ;;
+    404) return 1 ;;
+    *)
+      echo "publish-crates: crates.io answered $status for $1 $version; try again" >&2
+      exit 1
+      ;;
+  esac
+}
+
+if [ "$mode" = "--pending" ]; then
+  for crate in "${CRATES[@]}"; do
+    published "$crate" || echo "$crate"
+  done
+  exit 0
+fi
+
 if [ "$mode" = "--dry-run" ]; then
   # All crates at once: cargo resolves the not-yet-published ones against
   # each other, which a crate-by-crate dry run cannot do.
@@ -78,14 +104,6 @@ if [ "$mode" = "--dry-run" ]; then
   echo "publish-crates: dry run of ${#CRATES[@]} crates at version $version succeeded; nothing was uploaded"
   exit 0
 fi
-
-published() {
-  local status
-  status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
-    --user-agent "latticegate-release (https://github.com/BetaBots-LLC/latticegate)" \
-    "https://crates.io/api/v1/crates/$1/$version")"
-  [ "$status" = "200" ]
-}
 
 for crate in "${CRATES[@]}"; do
   if published "$crate"; then

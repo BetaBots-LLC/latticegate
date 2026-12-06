@@ -12,11 +12,11 @@ malformed `Authorization` header, 401 for a missing or invalid token, 403
 for a missing scope, 503 when the keys cannot be fetched, always with an
 empty body and `Cache-Control: no-store`; the reason goes to `on_reject`.
 
-`Cargo.toml`, until the crate is on crates.io (`fetch` is the built-in
-HTTPS client for `RemoteJwks`; `axum` is the `Auth` extractor):
+`Cargo.toml` (`fetch` is the built-in HTTPS client for `RemoteJwks`;
+`axum` is the `Auth` extractor):
 
 ```toml
-latticegate-tower = { git = "https://github.com/BetaBots-LLC/latticegate", features = ["axum", "fetch"] }
+latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```

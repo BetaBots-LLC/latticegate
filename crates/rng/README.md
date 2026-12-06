@@ -1,7 +1,7 @@
 # latticegate-rng
 
 The small, fallible random-source trait used by the
-[latticegate](../../README.md) primitives, and an implementation backed by
+[latticegate](https://github.com/BetaBots-LLC/latticegate/blob/main/README.md) primitives, and an implementation backed by
 the operating system.
 
 ```rust

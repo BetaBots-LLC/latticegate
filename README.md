@@ -118,7 +118,17 @@ environment variable.
 | [`latticegate-mcp`](packages/mcp) | MCP server that gives AI assistants computed answers: policy decisions, token sizes, token inspection, error explanations |
 | [`latticegate-keccak`](crates/keccak), [`-ct`](crates/ct), [`-rng`](crates/rng) | SHA-3/SHAKE, constant-time helpers, randomness |
 
-Nothing is published to crates.io or npm yet; build from this repository.
+## Install
+
+```sh
+npm install latticegate                  # or pnpm, yarn, bun; Deno: deno add npm:latticegate
+cargo add latticegate-jose               # or any crate above; API docs at https://docs.rs/<crate>
+cargo install latticegate-cli --locked   # the `latticegate` command
+```
+
+Prebuilt `latticegate` binaries for Linux, macOS and Windows are on
+[GitHub Releases](https://github.com/BetaBots-LLC/latticegate/releases).
+Each package's guide (linked in the table) has the details.
 
 ## Using latticegate with an AI assistant
 

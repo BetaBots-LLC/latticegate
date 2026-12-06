@@ -2,7 +2,7 @@
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server that gives
 AI coding assistants **computed answers** about post-quantum authentication
-with [latticegate](../latticegate/README.md), instead of guesses: what your
+with [latticegate](https://github.com/BetaBots-LLC/latticegate/blob/main/packages/latticegate/README.md), instead of guesses: what your
 API middleware answers for a request and why, which algorithms a policy
 profile allows and until when, whether ML-DSA tokens fit your cookies and
 proxies, why a token is rejected and what to change, and tested code for
@@ -12,7 +12,7 @@ each task.
 > latticegate's ML-DSA and ML-KEM code has not been independently audited
 > and is not FIPS 140-3 validated. This server runs the same WebAssembly
 > build as the `latticegate` npm package. See
-> [docs/compliance.md](../../docs/compliance.md).
+> [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
 
 The server holds no state and makes no network requests. The documents it
 serves (the error reference, the recipes and `llms.txt`) are bundled into it
@@ -20,10 +20,18 @@ at build time. Only one tool touches the file system:
 `generate_signing_key`, which writes one new file and never returns the
 private key.
 
-## Not on npm yet
+## Run it
 
-Version 0.1.0 is **not published**. `npx -y latticegate-mcp` will work once
-it is; until then, run it from a checkout of the repository:
+```sh
+npx -y latticegate-mcp        # speaks MCP on stdin/stdout; press Ctrl-C to stop
+```
+
+Node.js 20 or later. You rarely run it by hand: each assistant below starts
+it with this command.
+
+### From a checkout
+
+For contributors, or to run changes that are not released yet:
 
 ```sh
 git clone https://github.com/BetaBots-LLC/latticegate
@@ -34,9 +42,9 @@ pnpm --filter latticegate-mcp build
 node packages/mcp/dist/index.js        # speaks MCP on stdin/stdout; press Ctrl-C to stop
 ```
 
-In the client configurations below, use `node` with the absolute path of
-`packages/mcp/dist/index.js` in place of `npx -y latticegate-mcp`. Node.js 20
-or later.
+To use this build from an assistant, put `node` with the absolute path of
+`packages/mcp/dist/index.js` in place of `npx -y latticegate-mcp` in the
+configurations below.
 
 ## Set it up in your assistant
 
@@ -45,11 +53,11 @@ Each client starts the server itself; you only register the command.
 ### Claude Code
 
 ```sh
-# once published:
 claude mcp add --transport stdio latticegate -- npx -y latticegate-mcp
-# from a checkout:
-claude mcp add --transport stdio latticegate -- node /absolute/path/to/latticegate/packages/mcp/dist/index.js
 ```
+
+From a checkout:
+`claude mcp add --transport stdio latticegate -- node /absolute/path/to/latticegate/packages/mcp/dist/index.js`.
 
 Add `--scope project` to write it to `.mcp.json` in the project root for
 everyone who clones the project, or `--scope user` for all your projects.
@@ -94,7 +102,7 @@ project):
 ```
 
 The rules for assistants are also available as a Cursor project rule:
-[skills/cursor/latticegate.mdc](../../skills/cursor/latticegate.mdc).
+[skills/cursor/latticegate.mdc](https://github.com/BetaBots-LLC/latticegate/blob/main/skills/cursor/latticegate.mdc).
 
 ### VS Code (GitHub Copilot)
 
@@ -137,10 +145,10 @@ failures as tool errors that say what to change.
 | `policy_describe` | `profile` | What the profile allows, its default for new keys, the classical algorithms it tolerates with their dates, its token and TLS rules. |
 | `token_budget` | `profile`, `claims` or `payloadBytes`, `transport?`, `otherHeaderBytes?`, `requestLineBytes?`, `cookieName?`, `cookieAttributes?`, `kid?`, `typ?`, `date?` | Whether the largest token the profile allows fits browser cookies, nginx, Apache, Node.js, HAProxy, Envoy, AWS, Cloudflare and HTTP/2, with the exceeded limits and their sources. |
 | `jwt_inspect` | `token` | The header and claims, decoded **without verifying** (every line of text is labelled `UNVERIFIED`), the token's size, its algorithm and whether that is post-quantum or quantum-vulnerable, its times, and warnings. |
-| `jwt_verify` | `token`, `keys` (public JWK, array or JWK Set), `algorithms`, `issuer`, `audience` or `anyAudience`, `typ?`, `clockTolerance?`, `currentDate?` | Real verification with `jwt.verify`. A rejection comes back with its code, kind and the fix from the [error reference](../../docs/errors.md); a valid token that the middleware would refuse for its `typ` is flagged. |
+| `jwt_verify` | `token`, `keys` (public JWK, array or JWK Set), `algorithms`, `issuer`, `audience` or `anyAudience`, `typ?`, `clockTolerance?`, `currentDate?` | Real verification with `jwt.verify`. A rejection comes back with its code, kind and the fix from the [error reference](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/errors.md); a valid token that the middleware would refuse for its `typ` is flagged. |
 | `auth_check` | `authorization?` (the header value, or several), `keys`, `issuer`, `audience` or `anyAudience`, `scopes?`, `typ?`, `algorithms?` or `profile?`, `clockTolerance?` | Runs the API middleware (`createAuthenticator`, which `requireAuth` wraps and `latticegate-tower` matches) on one request, after the start-up check `ready()`: the status, `WWW-Authenticate` / `Retry-After` and body the client gets, and the `ERR_*` code `onError` would log, with its fix. The answer to "why does my API say 401?". |
 | `explain_error` | `code` | The error reference entry for any `ERR_*` code: meaning, likely cause, fix, kind, possible forgery, how the middleware answers it, Rust and CLI equivalents. |
-| `list_recipes` | none | The [recipes](../../docs/recipes/README.md), with ids and when to use each. |
+| `list_recipes` | none | The [recipes](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/recipes/README.md), with ids and when to use each. |
 | `get_recipe` | `id` | One recipe as Markdown, with code that the project runs in CI. |
 | `generate_signing_key` | `path` (absolute, must not exist), `algorithm?` | Writes a new ML-DSA private JWK to `path` with mode 0600 and refuses to overwrite; returns only the public JWK, the key ID, the path and the next steps (`createIssuer`, the JWK Set route, `requireAuth`). Warns if the file is inside a git work tree. |
 
@@ -151,7 +159,7 @@ What it does not do, on purpose: sign tokens (that would need a private key
 in a tool call), fetch JWK Sets or anything else over the network (so
 `auth_check` takes the keys a `jwksUri` would return, not the URL), verify
 classical tokens (the npm package has no classical algorithms; see the
-[migration recipe](../../docs/recipes/migration-verify.md)), or accept custom
+[migration recipe](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/recipes/migration-verify.md)), or accept custom
 TOML profiles (built-in profiles only).
 
 ## Security

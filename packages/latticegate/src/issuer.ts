@@ -14,10 +14,12 @@
  * return issuer.jwksResponse();
  * ```
  *
- * Tokens are OAuth access tokens in the RFC 9068 shape by default: header
+ * Tokens are access tokens typed as RFC 9068 defines: header
  * `typ: "at+jwt"`, claims `iss` (always this issuer's), `aud`, `iat`, `exp`
  * (five minutes by default) and a random `jti`. Verifiers made with
- * `latticegate/auth` expect exactly that.
+ * `latticegate/auth` expect exactly that. RFC 9068 also requires `sub` and
+ * `client_id`: pass them in the claims (`client_id` when the token is issued
+ * to an OAuth client); the issuer does not invent them.
  *
  * Rotation: see {@link IssuerOptions.previousKeys} and the package README
  * ("Key rotation").

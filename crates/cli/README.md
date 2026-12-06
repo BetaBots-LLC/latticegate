@@ -15,24 +15,38 @@ tokens still fit through my infrastructure?**
   HTTP/2, with an exit status that can gate CI.
 
 > [!warning] Status: experimental — unaudited
-> The cryptography underneath ([`latticegate-mldsa`](../mldsa),
-> [`latticegate-mlkem`](../mlkem)) implements FIPS 204 and FIPS 203 and is
+> The cryptography underneath ([`latticegate-mldsa`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mldsa),
+> [`latticegate-mlkem`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mlkem)) implements FIPS 204 and FIPS 203 and is
 > tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors. It has not
 > been independently audited and is **not** a FIPS 140-3 validated module. Do
 > not rely on it to protect production secrets yet. `latticegate info` says
-> so every time; [docs/compliance.md](../../docs/compliance.md) says what would
+> so every time; [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md) says what would
 > change that.
 
 ## Install
 
-Nothing is published yet. From a checkout of this repository:
-
 ```sh
-cargo install --locked --path crates/cli        # installs `latticegate`
+cargo install latticegate-cli --locked   # installs the binary `latticegate`
 latticegate --version
 ```
 
 Rust 1.85 or later. The optional features are described [below](#features).
+
+Or download a prebuilt binary from
+[GitHub Releases](https://github.com/BetaBots-LLC/latticegate/releases):
+archives for Linux (x86-64, arm64), macOS (arm64, x86-64) and Windows
+(x86-64), named `latticegate-<version>-<target>.tar.gz` (`.zip` for
+Windows), built with both optional features. Each archive has a signed
+build attestation, and the release lists every archive's SHA-256 in
+`SHA256SUMS`:
+
+```sh
+gh attestation verify latticegate-0.1.0-x86_64-unknown-linux-gnu.tar.gz --repo BetaBots-LLC/latticegate
+sha256sum --check --ignore-missing SHA256SUMS   # or: shasum -a 256 --check --ignore-missing SHA256SUMS
+```
+
+From a checkout of this repository:
+`cargo install --locked --path crates/cli`.
 
 ## Five-minute tour
 
@@ -216,7 +230,7 @@ examples and exit statuses.
 | Default | One level down |
 | --- | --- |
 | ML-DSA-65 for new keys, ML-KEM-768 for KEM keys | `--alg`, or `--profile` to take the profile's default |
-| Private keys are seeds ([ADR 0004](../../docs/decisions/0004-seed-only-private-keys.md)), in files created 0600, never overwritten | `--force` to replace a file; `--out -` to a pipe |
+| Private keys are seeds ([ADR 0004](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0004-seed-only-private-keys.md)), in files created 0600, never overwritten | `--force` to replace a file; `--out -` to a pipe |
 | Private keys and shared secrets never printed to a terminal | `--force-terminal` |
 | `jwt sign` prints the issued token on standard output (it is not refused on a terminal; a token is a credential, so redirect it to a file or pipe it) | `--out FILE` writes it owner-only (0600) |
 | Several output files are written all or none: a refused or failed command removes the files it wrote | — |
@@ -307,17 +321,20 @@ $ latticegate verify --json --key issuer.pub.jwk --signature notes.sig notes.txt
 | Feature | Default | Adds |
 | --- | --- | --- |
 | `hybrid` | off | X-Wing for `keygen` and `kem` (and the X25519MLKEM768 TLS group in `info`). X-Wing follows **draft-connolly-cfrg-xwing-kem-11**, an Internet-Draft: it is draft-pinned, and the wire format may change with a later revision. |
-| `classical` | off | Verification-only ES256, Ed25519, EdDSA, RS256 and PS256 for `jwt verify --accept-classical`, so a verifier can accept existing tokens during a migration. Every one is quantum-vulnerable and is reported as such on every token. Needs Rust 1.87 (see [latticegate-jose](../jose)). |
+| `classical` | off | Verification-only ES256, Ed25519, EdDSA, RS256 and PS256 for `jwt verify --accept-classical`, so a verifier can accept existing tokens during a migration. Every one is quantum-vulnerable and is reported as such on every token. Needs Rust 1.87 (see [latticegate-jose](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose)). |
 
 ```sh
-cargo install --locked --path crates/cli --features classical
+cargo install latticegate-cli --locked --features classical   # or --features hybrid, or both: --features classical,hybrid
 ```
+
+The prebuilt binaries on GitHub Releases are built with both features; each
+stays off until a command asks for it (`--accept-classical`, `--alg X-Wing`).
 
 ## Security notes
 
 - **What runs.** Every cryptographic operation is done by the
-  [`latticegate`](../latticegate) core (signatures, KEM, PKCS#8) and
-  [`latticegate-jose`](../jose) (tokens), on the first-party primitives. This
+  [`latticegate`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/latticegate) core (signatures, KEM, PKCS#8) and
+  [`latticegate-jose`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose) (tokens), on the first-party primitives. This
   crate adds no cryptography of its own. `latticegate info` lists every
   component.
 - **Private keys.** Read into buffers that are wiped when dropped and sized
@@ -327,7 +344,7 @@ cargo install --locked --path crates/cli --features classical
   appears meanwhile is not replaced). A private key file other users can read
   triggers a warning with the `chmod` to run. Wiping is best effort: copies
   in the page cache, swap, the terminal, `serde_json`'s parser or registers
-  are out of reach (see the [threat model](../../docs/threat-model.md)).
+  are out of reach (see the [threat model](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/threat-model.md)).
 - **Hex** for seeds and shared secrets is encoded and decoded without
   branches or table lookups on digit values; Base64 uses the constant-time
   `base64ct`. Nothing is described as constant-time beyond that.
@@ -340,7 +357,7 @@ cargo install --locked --path crates/cli --features classical
   every use is stated in a warning.
 - **Not protected:** a compromised machine, the terminal's scrollback when you
   pass `--force-terminal`, shell history if you put secrets in arguments
-  yourself, and everything else the [threat model](../../docs/threat-model.md)
+  yourself, and everything else the [threat model](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/threat-model.md)
   lists. Windows: output files are created with the directory's default
   permissions; the owner-only mode is Unix-only.
 
@@ -355,7 +372,7 @@ cargo install --locked --path crates/cli --features classical
 - Custom profile files: only the six built-in profiles can be named
   (`latticegate-policy` can load custom profiles; this tool does not yet).
 - A validated (FIPS 140-3) backend: there is none yet
-  ([ADR 0002](../../docs/decisions/0002-first-party-primitives-with-a-backend-seam.md)).
+  ([ADR 0002](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0002-first-party-primitives-with-a-backend-seam.md)).
 
 ## Testing
 
