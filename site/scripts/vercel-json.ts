@@ -34,11 +34,17 @@ const permissionsPolicy = [
 
 const header = (key: string, value: string) => ({ key, value });
 
+// Vercel chooses its pnpm from the package.json next to the lockfile. This
+// repository's root has none, so Vercel falls back to an old pnpm that
+// cannot read the lockfile. The commands therefore name the version
+// themselves: the pnpm 10 that CI uses (.github/actions/setup-js).
+const PNPM = "npx --yes pnpm@10.34.9";
+
 export const vercelJson = {
   $schema: "https://openapi.vercel.sh/vercel.json",
   framework: null,
-  installCommand: "pnpm install --frozen-lockfile --filter latticegate-site",
-  buildCommand: "pnpm build",
+  installCommand: `${PNPM} install --frozen-lockfile --filter latticegate-site`,
+  buildCommand: `${PNPM} run build`,
   outputDirectory: ".output/public",
   cleanUrls: true,
   trailingSlash: false,

@@ -31,7 +31,8 @@ export const pageHead = ({
 }: PageHeadInput) => {
   const url = siteUrl(path === "/" ? "/" : path);
   const image = siteUrl(ogImagePath(path));
-  const alt = imageAlt ?? `${title}, latticegate`;
+  // Most titles already end in the site's name; do not say it twice.
+  const alt = imageAlt ?? (title.toLowerCase().includes(SITE_NAME.toLowerCase()) ? title : `${title}, ${SITE_NAME}`);
   return {
     meta: [
       { title },
@@ -44,6 +45,7 @@ export const pageHead = ({
       { property: "og:description", content: description },
       { property: "og:url", content: url },
       { property: "og:image", content: image },
+      { property: "og:image:type", content: "image/png" },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
       { property: "og:image:alt", content: alt },

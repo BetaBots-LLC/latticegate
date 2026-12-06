@@ -44,15 +44,16 @@ another origin.
 
 The site is hosted on Vercel. [vercel.json](vercel.json) is generated
 (`pnpm --filter latticegate-site vercel-json`) and holds the build commands,
-the redirects and the security headers. The project settings that are not in
-that file:
+the redirects and the security headers. Its install and build commands name
+the pnpm version themselves (`npx pnpm@10...`): Vercel takes its pnpm from the
+`package.json` next to the lockfile, and the repository root has none. The
+project settings that are not in that file:
 
 | Setting | Value |
 | --- | --- |
 | Root Directory | `site`, with "Include files outside the root directory in the Build Step" on |
 | Framework Preset | Other |
 | Node.js Version | 24.x or later (`package.json` asks for 24 or later) |
-| Environment variable `ENABLE_EXPERIMENTAL_COREPACK` | `1` (uses the pnpm version in `package.json`) |
 | Environment variable `VERCEL_DEEP_CLONE` | `true`: asks for the full git history, so that each page shows the date its source last changed. Not in Vercel's documentation; after the first deployment, check the "Updated" date of a page whose source is old. Without the full history a page shows a later date than it should, and nothing else breaks |
 | Environment variable `SITE_URL` | `https://latticegate.dev` (optional; it is the default for production builds) |
 | Domains | `latticegate.dev`, and `www.latticegate.dev` redirecting to it |
