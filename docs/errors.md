@@ -42,6 +42,15 @@ try {
 
 - **Match on `code`**, or on `kind` for coarse handling. Codes are stable
   API; new codes may be added in minor releases, so keep a default branch.
+- **`latticegate/exchange` reuses the token codes.** A provider's token
+  that fails a check gets the same `ERR_JWT_*` code `jwt.verify` would give
+  (an HS256 token is `ERR_JWT_ALGORITHM_NOT_ALLOWED`, a Clerk token from
+  another origin `ERR_JWT_AUDIENCE_MISMATCH`), and a provider's key set that
+  cannot be fetched or used gets `ERR_JWKS_UNAVAILABLE` or `ERR_JWKS_INVALID`
+  (a Supabase project still on the shared HS256 secret publishes no key at
+  all). Its own refusals are the `ERR_EXCHANGE_*` codes. Its token endpoint
+  answers each with an RFC 6749 error code; the table is in the
+  [package README](../packages/latticegate/README.md#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens).
 - **Only two codes mean possible forgery or tampering**:
   [`ERR_JWT_SIGNATURE_INVALID`](#err_jwt_signature_invalid) (a token) and
   [`ERR_SIGNATURE_INVALID`](#err_signature_invalid) (a message). Both have
@@ -64,9 +73,9 @@ try {
 | `configuration` | Verifier or policy options are missing, unknown or contradictory. A bug in the calling code. | 500 |
 | `key` | A key could not be imported. | 500 if it is your key; 400 if a client sent it |
 | `malformed` | The token is not well formed. Nothing was verified. | 401 |
-| `policy` | A well-formed token was rejected by your options: algorithm, issuer, key, type, time, audience; or a valid token lacks a required scope. | 401; 403 for `ERR_INSUFFICIENT_SCOPE` only |
+| `policy` | A well-formed token was rejected by your options: algorithm, issuer, key, type, time, audience; or a valid token lacks a required scope; or a token exchange asks for an audience, a scope or a subject your exchange's policy does not allow. | 401; 403 for `ERR_INSUFFICIENT_SCOPE` only; at the token endpoint of `latticegate/exchange`, 400 with `invalid_request`, `invalid_target` or `invalid_scope` |
 | `signature` | The signature does not verify: possible forgery or tampering. | 401 |
-| `request` | An HTTP request does not carry exactly one well-formed bearer token. Nothing was verified. | 401 without an error code (no token, another scheme); 400 `invalid_request` (a malformed `Authorization` header, more than one) |
+| `request` | An HTTP request does not carry exactly one well-formed bearer token, or is not a valid RFC 8693 token-exchange request. Nothing was verified. | 401 without an error code (no token, another scheme); 400 `invalid_request` (a malformed `Authorization` header, more than one); at the token endpoint of `latticegate/exchange`, 400 `invalid_request` or `unsupported_grant_type`, or 405 |
 | `unavailable` | The issuer's JWK Set could not be fetched or used. Nothing about the token was decided. | 503, with `Retry-After` |
 | `random` | The runtime's random source failed. Nothing was generated. | 500 |
 | `runtime` | The WebAssembly module could not be loaded. | 500 |
@@ -168,7 +177,10 @@ Raised by: `jwt.verify` (a classical name in `algorithms`), `jwk.generate`,
 **What it means:** the algorithm exists, but this build of the npm package
 does not include it. The npm package signs and verifies ML-DSA only and
 offers no classical algorithms (`ES256`, `RS256`, `EdDSA` and the others)
-and no hybrid KEMs (`X-Wing`, `X25519MLKEM768`).
+and no hybrid KEMs (`X-Wing`, `X25519MLKEM768`). The one exception is
+`latticegate/exchange`, which verifies an identity provider's classical token
+once, with WebCrypto, to exchange it for an ML-DSA token; `jwt.verify` never
+accepts one.
 
 **Most likely cause:** trying to verify existing classical tokens with the
 npm package during a migration.
@@ -177,8 +189,11 @@ npm package during a migration.
 use the Rust migration verifier (`latticegate-jose` with the `classical`
 feature); see the recipe
 [Verify during a migration](recipes/migration-verify.md), which also says
-what the npm package does instead. For TLS, enable `X25519MLKEM768` in your
-server or load balancer; it is not an application-level API.
+what the npm package does instead. If the classical tokens come from an
+identity provider you keep, exchange them at your edge
+([Exchange a Clerk session token](recipes/exchange-clerk-token.md) and its
+siblings). For TLS, enable `X25519MLKEM768` in your server or load balancer;
+it is not an application-level API.
 
 ### ERR_CONTEXT_TOO_LONG
 
@@ -633,6 +648,98 @@ grants the scope. The adapters answer 403 with
 (RFC 6750, Sections 3 and 3.1), as `latticegate-tower` does. Do not answer
 401: the token itself is valid.
 
+### ERR_EXCHANGE_TARGET
+
+Raised by: `latticegate/exchange` (`exchange`, and the token endpoint).
+
+**What it means:** the exchange will not mint a token for the requested
+target: the `audience` is not one of the exchange's `audiences`, no audience
+was named while the exchange has several, more than one was named, or the
+request named a `resource` (the exchange issues tokens for an `audience`
+only). The token endpoint answers 400 `invalid_target` (RFC 8693, Section
+2.2.2).
+
+**Most likely cause:** a caller asking for a service the exchange was not
+configured for, or a client library that sends `resource` or several
+`audience` parameters.
+
+**What to change:** request one audience per token, by its exact name. If
+callers may legitimately reach that service, add it to `audiences`; each
+minted token is for one service only, so a token cannot be replayed from one
+to another.
+
+### ERR_EXCHANGE_SCOPE
+
+Raised by: `latticegate/exchange` (`exchange`, and the token endpoint).
+
+**What it means:** the requested `scope` is not a list of scope names
+separated by single spaces (RFC 6749, Section 3.3), or names a scope the
+exchange's `scopes` policy does not allow for this subject. Nothing is
+granted in part: the whole request is refused, and the token endpoint
+answers 400 `invalid_scope`.
+
+**Most likely cause:** a caller asking for more than the policy grants (for
+example a scope the user's Auth0 token does not carry, with a `scopes`
+function that passes Auth0's scopes through), or `scopes` not configured
+(the default grants none).
+
+**What to change:** request only scopes the policy allows, or extend
+`scopes` (an array, or a function of the provider token's claims). Never
+widen it to whatever is requested.
+
+### ERR_EXCHANGE_TOKEN_KIND
+
+Raised by: `latticegate/exchange`, after the provider's token verified.
+
+**What it means:** the provider's token is genuine but the exchange will not
+exchange it, because exchanging it would drop what its issuer required or
+mislabel who it is for. In every preset: a sender-constrained token (`cnf`:
+bound to a DPoP key or a mutual-TLS certificate whose possession the
+exchange cannot check), a token with `authorization_details` (RFC 9396), an
+ID token (`nonce`, `at_hash`, `c_hash`, `s_hash`), or a token in which
+someone acts for the subject (`act`) when the exchange has
+`actors: "refuse"`. Per preset: a Clerk token without `sid` (a JWT-template
+token) or with a session status other than `active`; an Auth0
+machine-to-machine token (`gty` `client-credentials`, a `sub` ending in
+`@clients`) unless `allowClientCredentials`; a Supabase token without a
+`session_id` (an API key), with the `anon` or `service_role` role, with a
+`client_id` (Supabase's OAuth server, for a third-party client), or of an
+anonymous user unless `allowAnonymous`. The token endpoint answers 400
+`invalid_request`, as RFC 8693, Section 2.2.2 requires for a subject token
+"unacceptable based on policy".
+
+**Most likely cause:** the app sends the wrong token (an ID token, a
+template token, an API key instead of the user's access token), the
+provider binds its tokens to DPoP or mutual TLS, or a user is impersonated,
+signed in anonymously, or not a user at all (a machine client).
+
+**What to change:** exchange the user's access or session token: Clerk's
+`getToken()` without a template, Supabase's `session.access_token`, an
+Auth0 access token for your API. Sender-constrained tokens are not
+supported: send an unbound access token to the exchange, or keep the bound
+token for the API it was issued for. If services should receive machine or
+anonymous subjects, set `allowClientCredentials` or `allowAnonymous` in the
+preset; for impersonation, keep the default `actors: "carry"` and have
+services read `act`.
+
+### ERR_EXCHANGE_DENIED
+
+Raised by: `latticegate/exchange`, when the `mapClaims` option, a `scopes`
+function or `onExchange` throws, or a `scopes` function returns something
+other than an array of scope names (checked after a JSON round trip).
+
+**What it means:** your own code refused the subject, or failed while
+deciding: no token was minted. The cause is attached to the error. The token
+endpoint answers 400 `invalid_request`. A replay check in `onExchange` that
+refuses a provider token it has seen before ends here.
+
+**Most likely cause:** a deliberate refusal (a banned user, an unknown
+organization), or a lookup in `mapClaims` that failed.
+
+**What to change:** if it was deliberate, nothing. Otherwise read the
+attached `cause`, and make `mapClaims` and `scopes` return a value for every
+subject that should get a token.
+
 ## Kind `signature`
 
 These are the only codes that say a token or a message may have been forged
@@ -677,7 +784,8 @@ await mldsa.verify("ML-DSA-65", publicKey, rawBody, signature, { context: "my-ap
 
 ## Kind `request`
 
-The request does not carry exactly one bearer token. Nothing was verified.
+The request does not carry exactly one bearer token, or is not a valid
+token-exchange request. Nothing was verified.
 
 ### ERR_BEARER_MISSING
 
@@ -734,6 +842,49 @@ follows a comma, which is how a Fetch `Headers` object joins two fields.
 adapters answer 400 with `WWW-Authenticate: Bearer error="invalid_request"`
 (RFC 6750, Section 3.1).
 
+### ERR_EXCHANGE_REQUEST
+
+Raised by: the token endpoint of `latticegate/exchange` (`handler`,
+`nodeHandler`).
+
+**What it means:** the request is not a valid RFC 8693 token-exchange
+request: a method other than `POST` (answered 405 with `Allow: POST`); a
+content type other than `application/x-www-form-urlencoded`; an
+`Authorization` header (this endpoint does not authenticate clients); a
+missing `grant_type`, `subject_token` or `subject_token_type`; a parameter
+given twice (RFC 6749, Section 3.2); a `subject_token_type` other than
+`urn:ietf:params:oauth:token-type:access_token` or `…:jwt`; a
+`requested_token_type` other than `…:access_token`; `actor_token`,
+`client_secret` or `client_assertion`; a body over 32 KiB, malformed (an
+empty pair, a pair without `=`, a bad percent escape, bytes a form never
+holds), or not complete within 10 seconds. Nothing was verified; the answer
+is 400 `invalid_request` (405 for the method).
+
+**Most likely cause:** a client that sends JSON, puts the provider's token in
+`Authorization: Bearer` instead of `subject_token`, uses an OAuth library's
+client authentication, or asks to exchange an ID token.
+
+**What to change:** send `POST` with `Content-Type:
+application/x-www-form-urlencoded` and the body
+`grant_type=urn:ietf:params:oauth:grant-type:token-exchange&subject_token=<the provider's token>&subject_token_type=urn:ietf:params:oauth:token-type:access_token`
+(and `audience`, `scope` if needed), each parameter once.
+
+### ERR_EXCHANGE_GRANT_TYPE
+
+Raised by: the token endpoint of `latticegate/exchange`.
+
+**What it means:** `grant_type` is not
+`urn:ietf:params:oauth:grant-type:token-exchange`. The endpoint does token
+exchange only, and answers 400 `unsupported_grant_type` (RFC 6749, Section
+5.2).
+
+**Most likely cause:** a client pointed at this endpoint for another grant
+(`authorization_code`, `client_credentials`, `refresh_token`): those belong
+to your identity provider.
+
+**What to change:** send `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`,
+or send other grants to your identity provider's token endpoint.
+
 ## Kind `unavailable`
 
 The issuer's keys could not be obtained, so nothing about the token was
@@ -762,8 +913,12 @@ never from the token.
 
 ### ERR_JWKS_INVALID
 
-Raised by: the middleware with `jwksUri`, and `jwt.verify` with a remote JWK
-Set from `latticegate/jwks`.
+Raised by: the middleware with `jwksUri`, `jwt.verify` with a remote JWK
+Set from `latticegate/jwks`, and `latticegate/exchange` for the provider's
+set (where usable means a classical key of an algorithm the preset allows,
+with an RSA modulus of 2048 to 8192 bits; a Supabase project still on the
+shared HS256 secret publishes no key, and the message says to switch it to
+asymmetric JWT signing keys).
 
 **What it means:** the issuer's JWK Set was fetched but cannot be used:
 larger than 128 KiB, not JSON, not an object with a `keys` array, more than
@@ -890,11 +1045,17 @@ there is no direct equivalent.
 | [`ERR_JWT_ISSUED_IN_FUTURE`](#err_jwt_issued_in_future) | policy | `IssuedInFuture` | — | 1 (`token-rejected`) | no |
 | [`ERR_JWT_AUDIENCE_MISMATCH`](#err_jwt_audience_mismatch) | policy | `AudienceMismatch` | — | 1 (`token-rejected`) | no |
 | [`ERR_INSUFFICIENT_SCOPE`](#err_insufficient_scope) | policy | — | — (`latticegate_tower::Rejection::InsufficientScope`) | — | no |
+| [`ERR_EXCHANGE_TARGET`](#err_exchange_target) | policy | — | — | — (npm package only) | no |
+| [`ERR_EXCHANGE_SCOPE`](#err_exchange_scope) | policy | — | — | — (npm package only) | no |
+| [`ERR_EXCHANGE_TOKEN_KIND`](#err_exchange_token_kind) | policy | — | — | — (npm package only) | no |
+| [`ERR_EXCHANGE_DENIED`](#err_exchange_denied) | policy | — | — | — (npm package only) | no |
 | [`ERR_JWT_SIGNATURE_INVALID`](#err_jwt_signature_invalid) | signature | `InvalidSignature` | — | 1 (`token-rejected`, kind `signature`) | **yes** |
 | [`ERR_SIGNATURE_INVALID`](#err_signature_invalid) | signature | — | `InvalidSignature` | 1 (`invalid-signature`) | **yes** |
 | [`ERR_BEARER_MISSING`](#err_bearer_missing) | request | — | — (`latticegate_tower::Rejection::MissingCredentials`, `OtherScheme`) | — | no |
 | [`ERR_BEARER_MALFORMED`](#err_bearer_malformed) | request | — | — (`latticegate_tower::Rejection::MalformedCredentials`) | — | no |
 | [`ERR_BEARER_MULTIPLE`](#err_bearer_multiple) | request | — | — (`latticegate_tower::MalformedCredentials::MultipleAuthorizationHeaders`) | — | no |
+| [`ERR_EXCHANGE_REQUEST`](#err_exchange_request) | request | — | — | — (npm package only) | no |
+| [`ERR_EXCHANGE_GRANT_TYPE`](#err_exchange_grant_type) | request | — | — | — (npm package only) | no |
 | [`ERR_JWKS_UNAVAILABLE`](#err_jwks_unavailable) | unavailable | — | — (`latticegate_tower::Rejection::KeysUnavailable`) | — (the CLI reads JWK Sets from files) | no |
 | [`ERR_JWKS_INVALID`](#err_jwks_invalid) | unavailable | — | — (`latticegate_tower::Rejection::KeysUnavailable`) | 3 (`no-usable-keys`) for a JWK Set file | no |
 | [`ERR_RANDOM_SOURCE`](#err_random_source) | random | `Random` | `RandomSource` | 5 (`random-source`) | no |

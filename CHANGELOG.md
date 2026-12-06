@@ -13,6 +13,45 @@ maturity label means.
 
 ## [Unreleased]
 
+### Added
+
+- `latticegate/exchange`: keep a hosted identity provider and make
+  everything behind it post-quantum. `createTokenExchange` verifies a
+  provider's RS256, ES256 or EdDSA token once (WebCrypto only, a strict JOSE
+  parser, the provider's keys through the remote JWK Set cache) and mints a
+  short-lived ML-DSA access token for one of your services, as a function
+  and as an RFC 8693 token endpoint (`handler` for Fetch, `nodeHandler` for
+  Express and Fastify). Presets `clerk`, `auth0`, `supabase` and `oidc` each
+  accept one kind of token (Supabase projects on the shared HS256 secret are
+  refused). Minted tokens never outlive the provider's, carry only `sub`
+  unless mapped, grant no scope unless allowed, and record their classical
+  origin in `latticegate_upstream`. The provider's own login stays classical:
+  a forged provider token would still be exchanged. Tokens the provider
+  restricted are refused rather than unbound (sender-constrained `cnf`,
+  `authorization_details`, ID tokens); impersonation and agent sessions
+  (`act`) are carried as `act.sub`, or refused with `actors: "refuse"`;
+  Auth0 machine-to-machine tokens and Supabase anonymous users only on
+  request; `onExchange` lets an application refuse a provider token it has
+  seen before. Classical keys held for this are refused by name by
+  `jwt.verify` and `latticegate/auth`, which stay post-quantum only. Six
+  error codes:
+  `ERR_EXCHANGE_REQUEST`, `ERR_EXCHANGE_GRANT_TYPE`, `ERR_EXCHANGE_TARGET`,
+  `ERR_EXCHANGE_SCOPE`, `ERR_EXCHANGE_TOKEN_KIND`, `ERR_EXCHANGE_DENIED`.
+- `latticegate/better-auth`: a Better Auth plugin, `postQuantumTokens`, that
+  issues ML-DSA access tokens for the signed-in user (server-only, from the
+  session in the database; an impersonated session gets `act.sub`, the
+  administrator) and serves their JWK Set. `better-auth` is an optional peer
+  dependency; Better Auth without a database or secondary storage is
+  refused.
+- Recipes for exchanging Clerk, Auth0 and Supabase tokens and for Better
+  Auth.
+
+### Changed
+
+- `createIssuer`, `createAuthenticator` (static `keys`) and
+  `createRemoteJwkSet` (`fetch`) read their options once, at creation:
+  changing the objects passed in afterwards no longer changes them.
+
 ## [0.1.0] - 2026-12-05
 
 The first release, to crates.io and npm. Experimental and unaudited: the

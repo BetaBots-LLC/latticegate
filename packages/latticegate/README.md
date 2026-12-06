@@ -23,10 +23,11 @@ Node.js, Deno, Bun and Cloudflare Workers.
 
 - [Install](#install)
 - [Protect an API in five minutes](#protect-an-api-in-five-minutes)
+- [Keep your identity provider, make everything behind it post-quantum](#keep-your-identity-provider-make-everything-behind-it-post-quantum)
 - [Five-minute tour](#five-minute-tour)
 - [Do you need post-quantum cryptography in the frontend?](#do-you-need-post-quantum-cryptography-in-the-frontend)
 - [API reference](#api-reference)
-- [Auth kit reference](#auth-kit-reference): [`latticegate/auth` and the adapters](#latticegateauth-and-the-framework-adapters), [`latticegate/jwks`](#latticegatejwks-remote-jwk-sets), [`latticegate/issuer`](#latticegateissuer-issuing-and-key-rotation), [`latticegate/session`](#latticegatesession-opaque-session-cookies)
+- [Auth kit reference](#auth-kit-reference): [`latticegate/auth` and the adapters](#latticegateauth-and-the-framework-adapters), [`latticegate/jwks`](#latticegatejwks-remote-jwk-sets), [`latticegate/issuer`](#latticegateissuer-issuing-and-key-rotation), [`latticegate/session`](#latticegatesession-opaque-session-cookies), [`latticegate/exchange`](#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens), [`latticegate/better-auth`](#latticegatebetter-auth-post-quantum-tokens-for-better-auth)
 - [Where it runs](#where-it-runs)
 - [Content-Security-Policy](#content-security-policy)
 - [What this build does not protect against](#what-this-build-does-not-protect-against)
@@ -48,7 +49,8 @@ No configuration: the right build is picked by the `exports` conditions of
 your runtime or bundler, and the WebAssembly module loads on first use.
 Everything that signs, verifies, generates or fetches returns a Promise, and
 so does `createIssuer`, which checks its key. `createAuthenticator`,
-`createRemoteJwkSet`, `createSessionManager`, `createMemorySessionStore` and
+`createRemoteJwkSet`, `createSessionManager`, `createMemorySessionStore`,
+`createTokenExchange` (with its provider presets), `postQuantumTokens` and
 the adapters' `requireAuth` are synchronous, so that a mistake in their
 options throws at start-up; awaiting them is harmless. (One exception to
 "nothing to configure": a server bundle that inlines the package and is
@@ -257,6 +259,148 @@ per cookie. Keep the token on the server and give the browser an opaque
 session cookie ([`latticegate/session`](#latticegatesession-opaque-session-cookies)).
 [`examples/tanstack-start-auth`](https://github.com/BetaBots-LLC/latticegate/tree/main/examples/tanstack-start-auth) is the
 whole flow.
+
+## Keep your identity provider, make everything behind it post-quantum
+
+> [!note] Not in 0.1.0
+> `latticegate/exchange` and `latticegate/better-auth` are on `main` and ship
+> in the next release. Until then, build the package from source to use them.
+
+Clerk, Auth0, Supabase Auth, Okta and Microsoft Entra sign their access
+tokens with RS256 or ES256, and their customers cannot change that. You do
+not have to leave them. `latticegate/exchange` verifies the provider's token
+once, at your edge, and exchanges it for a short-lived ML-DSA access token
+for one of your services (an OAuth 2.0 token exchange,
+[RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)). Every service behind the
+edge then accepts post-quantum tokens only, with the `requireAuth` of the
+previous section.
+
+> [!important] What stays classical
+> The provider's sign-in and the provider's token are still RS256 or ES256.
+> Anyone who can forge the provider's signature (with a large quantum
+> computer, or with the provider's private key) gets a token that the
+> exchange will exchange, and so reaches your services. The exchange does not
+> make your login post-quantum. It moves every hop behind it to ML-DSA today,
+> and it is the one place to change when your provider signs with ML-DSA.
+> Every token it mints records where it came from in its
+> `latticegate_upstream` claim, such as `{"iss": "https://clerk.example.com", "alg": "RS256"}`,
+> so a service can tell it apart from a token an ML-DSA issuer signed
+> directly.
+
+No option turns a signature, issuer, audience or time check off: the
+provider's algorithm, issuer, key set and audience rule come from a preset
+(`clerk`, `auth0`, `supabase`, or `oidc` for any other provider), never from
+the token; `none`, HMAC and keys named in the token are refused, and RSA keys
+under 2048 bits are never used; tokens their provider restricted
+(sender-constrained, ID tokens) are refused rather than unbound; when someone
+acts for the user (an impersonation), the minted token says so (`act`); a
+minted token lives five minutes (at most a day, with `expiresIn`) and never
+outlives the provider's token; it carries the provider token's `sub` and
+nothing else unless you map more, is for exactly one of your services, and
+grants no scope unless you allow it. Three options admit kinds of tokens
+refused by default, and their names say so: `allowClientCredentials` (Auth0
+machine tokens), `allowAnonymous` (Supabase anonymous users) and
+`allowUntypedTokens` (`oidc` providers whose access tokens have no `typ`).
+
+**1. Make the exchange's signing key** with the command of step 1 above, and
+keep it in your secret manager as `EXCHANGE_PRIVATE_JWK`.
+
+**2. Exchange Clerk session tokens at your edge:**
+
+<!-- tested: examples/kit/exchange-clerk.ts -->
+```ts
+import { Hono } from "hono";
+import { clerk, createTokenExchange } from "latticegate/exchange";
+
+export const tokens = createTokenExchange({
+  upstream: clerk({
+    frontendApi: "https://clerk.example.com", // your Frontend API URL (Clerk Dashboard, API keys)
+    authorizedParties: ["https://app.example.com"], // the origins of your app
+  }),
+  issuer: "https://edge.example.com", // the iss of the post-quantum tokens it mints
+  key: process.env.EXCHANGE_PRIVATE_JWK, // an ML-DSA private JWK, made as in step 1 above
+  audiences: ["orders-api"], // the services it mints tokens for
+});
+
+export const edge = new Hono()
+  .post("/oauth/token", (c) => tokens.handler(c.req.raw)) // the RFC 8693 token endpoint
+  .get("/.well-known/jwks.json", () => tokens.jwksResponse()); // the keys your services fetch
+```
+
+The Clerk preset accepts session tokens of your instance only: RS256, `iss`
+your Frontend API URL, `azp` (the origin that requested the token) one of
+`authorizedParties`, with an active session. A token without `azp`, a
+JWT-template token and a session that is still pending are refused.
+
+**3. Protect your services** as in
+[Protect an API in five minutes](#protect-an-api-in-five-minutes), with the
+exchange as their issuer:
+
+<!-- tested: examples/kit/exchange-service.ts -->
+```ts
+import { Hono } from "hono";
+import { requireAuth } from "latticegate/hono";
+
+// Unchanged from "Protect an API in five minutes": the exchange is your services' issuer.
+export const orders = new Hono()
+  .use(
+    "/api/*",
+    requireAuth({
+      issuer: "https://edge.example.com",
+      audience: "orders-api",
+      jwksUri: "https://edge.example.com/.well-known/jwks.json",
+    }),
+  )
+  .get("/api/orders", (c) => c.json({ user: c.get("auth").claims.sub }));
+```
+
+**4. Call a service.** Server code that receives Clerk's session token (in
+`Authorization: Bearer` from the browser, or in the `__session` cookie)
+exchanges it and calls the service with the post-quantum token:
+
+<!-- tested: examples/kit/exchange-call.ts -->
+```ts
+import { tokens } from "./exchange-clerk.js";
+
+// Server code that received Clerk's session token (Authorization: Bearer from the browser,
+// or the __session cookie) exchanges it, and calls the service with the ML-DSA token.
+export async function listOrders(clerkSessionToken: string): Promise<Response> {
+  const { accessToken } = await tokens.exchange(clerkSessionToken, { audience: "orders-api" });
+  return fetch("https://orders.internal.example.com/api/orders", {
+    headers: { authorization: `Bearer ${accessToken}` },
+  });
+}
+```
+
+From another process, the same exchange is one RFC 8693 request to the
+edge (the body is one line, wrapped here):
+
+```http
+POST /oauth/token HTTP/1.1
+Host: edge.example.com
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token=eyJhbGciOiJSUzI1NiIs…
+  &subject_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token&audience=orders-api
+```
+
+```http
+HTTP/1.1 200 OK
+Content-Type: application/json; charset=utf-8
+Cache-Control: no-store
+Pragma: no-cache
+
+{"access_token":"eyJhbGciOiJNTC1EU0EtNjUi…","issued_token_type":"urn:ietf:params:oauth:token-type:access_token","token_type":"Bearer","expires_in":53}
+```
+
+Clerk session tokens live 60 seconds, and a minted token never outlives the
+token it was exchanged for: exchange once per request, or reuse the minted
+token until shortly before `expires_in`. As with every ML-DSA token, keep it
+on the server; never hand it to page JavaScript. Auth0 and Supabase work the
+same way with their presets
+([recipes](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/recipes/README.md)); the options, every check and how
+each failure is answered are in the reference,
+[`latticegate/exchange`](#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens).
 
 ## Five-minute tour
 
@@ -556,6 +700,8 @@ implement. Match on `code`; messages may improve.
 | `ERR_INSUFFICIENT_SCOPE` | Kind `policy` (`latticegate/auth`): a valid token without a required scope; answered 403. |
 | `ERR_BEARER_MISSING`, `ERR_BEARER_MULTIPLE`, `ERR_BEARER_MALFORMED` | Kind `request` (`latticegate/auth`): no bearer token (401), or more than one, or a malformed `Authorization` header (400). Nothing was verified. |
 | `ERR_JWKS_UNAVAILABLE`, `ERR_JWKS_INVALID` | Kind `unavailable` (`latticegate/jwks`): the issuer's JWK Set cannot be fetched or used; answered 503. Nothing about the token was decided. |
+| `ERR_EXCHANGE_REQUEST`, `ERR_EXCHANGE_GRANT_TYPE` | Kind `request` (`latticegate/exchange`): not a valid RFC 8693 token-exchange request (`invalid_request`, `unsupported_grant_type`). Nothing was verified. |
+| `ERR_EXCHANGE_TARGET`, `ERR_EXCHANGE_SCOPE`, `ERR_EXCHANGE_TOKEN_KIND`, `ERR_EXCHANGE_DENIED` | Kind `policy` (`latticegate/exchange`): an audience or scope your policy does not allow (`invalid_target`, `invalid_scope`), a provider token of a kind the preset refuses, or a subject your `mapClaims` refused (`invalid_request`). |
 | `ERR_JWT_SIGNATURE_INVALID`, `ERR_SIGNATURE_INVALID` | Kind `signature`: the only codes that say a token (`jwt.verify`) or a message (`mldsa.verify`) may have been forged or tampered with. |
 | `ERR_UNKNOWN_PROFILE`, `ERR_PROFILE_INVALID`, `ERR_TOKEN_BUDGET` | Policy inputs. |
 | `ERR_RANDOM_SOURCE` | `crypto.getRandomValues` failed. Nothing was generated; there is no fallback. |
@@ -662,7 +808,9 @@ fetches nothing; the first verification does.
   toward the cool-down too, so tokens with invented `kid`s or an issuer that
   is down cause at most one fetch every 30 seconds. Tokens from another
   issuer or with an algorithm you do not accept are refused before any key is
-  looked up and never cause a fetch.
+  looked up and never cause a refetch. (With no set cached yet, the first
+  verification fetches it whatever the token, as `jwt.verify` loads the
+  current set before it parses the token.)
 - **Fail closed, no stale keys.** A fetch that fails or takes longer than
   `timeout` (default 5 s; the `AbortSignal` passed to `fetch` aborts it), an
   answer other than 200, more than 128 KiB or more than 32 keys, anything but
@@ -857,6 +1005,283 @@ Category 1 security"; on that basis the cookie does not carry an ML-DSA
 signature. (NIST IR 8547 does not name HMAC in that section; applying it to
 HMAC is this project's reading.)
 
+### `latticegate/exchange`: exchange provider tokens for post-quantum tokens
+
+> [!note] Not in 0.1.0
+> `latticegate/exchange` and `latticegate/better-auth` are on `main` and ship
+> in the next release. Until then, build the package from source to use them.
+
+`createTokenExchange(options)` is synchronous and checks its options at once
+(`ERR_CONFIGURATION`); the signing key is checked asynchronously, so `await
+tokens.ready()` at start-up. It fetches nothing until the first exchange.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `upstream` | required | The provider: `clerk(...)`, `auth0(...)`, `supabase(...)` or `oidc(...)`. A description written by hand is refused, so that no provider rule can be left out. |
+| `issuer` | required | The `iss` of the tokens it mints, which your services name in `requireAuth`. Must differ from the provider's issuer. |
+| `key` | required | The ML-DSA private JWK that signs minted tokens (an object or its JSON text). |
+| `audiences` | required | The services a caller may request a token for. Each minted token is for exactly one of them. |
+| `expiresIn` | 300 | Lifetime of minted tokens in seconds, at most 86,400, and never past the provider token's `exp`. |
+| `scopes` | none | The scopes a caller may be granted: an array, or a function of the provider token's claims (for example the scopes in an Auth0 token's `scope`). Nothing is granted that was not requested. |
+| `mapClaims` | none | `(claims) => object`: claims to add from the provider token's. It may not return `iss`, `sub`, `aud`, `exp`, `iat`, `nbf`, `jti`, `scope`, `act`, `may_act`, `cnf`, `typ`, `alg`, `kid` or `latticegate_upstream` (`ERR_CONFIGURATION`), and at most 4096 bytes of JSON. If it throws, the exchange is refused (`ERR_EXCHANGE_DENIED`): throw to refuse a subject. |
+| `clockTolerance` | 60 | Seconds of clock skew for the provider token's `nbf` and `iat`, at most 600. (Its `exp` gets none in effect: a minted token cannot outlive it.) |
+| `actors` | `"carry"` | A provider token in which someone acts for the subject (`act`: an impersonation, an agent session): `"carry"` mints `act: { sub: <the actor> }`, so the token tells the truth about who is acting; `"refuse"` does not exchange it (`ERR_EXCHANGE_TOKEN_KIND`), for services that do not read `act`. |
+| `onExchange` | none | `(event) => void`, called once per accepted exchange before signing, with `{ id, issuer, subject, actor, audience, expiresAt }`. Throw to refuse (`ERR_EXCHANGE_DENIED`): for example when `id` was seen before (see Replay, below). |
+| `previousKeys`, `nextKeys` | none | Published keys for [key rotation](#key-rotation), as in `createIssuer`. |
+| `onError` | none | `(error, request) => void`: every refusal, a start-up failure, and refetches of the provider's keys that fail while the cached set is still in use. |
+| `fetch`, `now` | `globalThis.fetch`, `Date.now` | For tests. |
+
+| Member | What it does |
+| --- | --- |
+| `exchange(subjectToken, { audience?, scope? })` | Verifies the provider's token and resolves to `{ accessToken, tokenType: "Bearer", issuedTokenType, expiresIn, expiresAt, audience, scope, subject, actor, upstream }`, or rejects with a `LatticegateError`. `audience` may be left out when `audiences` has one entry. |
+| `handler(request)` | The RFC 8693 token endpoint as a Fetch handler. Never rejects for anything a client sends. |
+| `nodeHandler(req, res)` | The same for Node.js `(req, res)` servers (Express, Fastify's raw request and reply, `node:http`). Never rejects; writes nothing if something else answered first (a timeout middleware) or the client is gone. |
+| `failure(error)` | `{ status, headers, body }` for an error `exchange` rejected with, as in the table below. |
+| `jwks()`, `jwksResponse()` | The public JWK Set of minted tokens, to serve where your services' `jwksUri` points. |
+| `ready()` | Resolves once the key works (and, for EdDSA, once WebCrypto here has Ed25519). |
+
+Presets: each accepts one kind of token and refuses the others it can tell
+apart. The facts behind each are cited in the source (`src/exchange.ts`)
+next to the constant they justify, from the provider's documentation as of
+2026-12-05.
+
+| Preset | Accepts | Refuses | Keys from |
+| --- | --- | --- | --- |
+| `clerk({ frontendApi, authorizedParties })` | Clerk session tokens: RS256, `iss` equal to `frontendApi`, `azp` one of `authorizedParties` (origins, compared exactly), `sid` present, `sts` absent or `"active"`, `typ` absent or `JWT` | Tokens without `azp` (Clerk's own SDK lets them through; here they are refused), JWT-template tokens (no `sid`), pending sessions | `<frontendApi>/.well-known/jwks.json` |
+| `auth0({ domain, audience, allowClientCredentials? })` | Auth0 access tokens of signed-in users for your API: RS256, `iss` `https://<domain>/` (trailing slash included), `aud` containing `audience` (your API Identifier, exact), `typ` `JWT` (Auth0 profile) or `at+jwt` (RFC 9068 profile). Machine-to-machine tokens only with `allowClientCredentials: true` (default `false`: a machine is another kind of subject, which a service may take for a user) | ID tokens (their `aud` is a client ID), tokens for other APIs, APIs signing with HS256 or PS256, client-credentials tokens (`gty` `client-credentials` or a `sub` ending in `@clients`; Auth0's RFC 9068 profile has no `gty`, so some cannot be told apart) | `https://<domain>/.well-known/jwks.json` |
+| `supabase({ projectUrl, allowAnonymous? })` | Supabase Auth access tokens of users with a session: ES256 or RS256 from the project's asymmetric signing keys, `iss` `<projectUrl>/auth/v1`, `aud` `"authenticated"`, a `session_id`, `typ` absent or `JWT`. Anonymous users (`is_anonymous`) only with `allowAnonymous: true` (default `false`: anyone can start an anonymous session where the project allows them, so a service would get a subject nobody vouched for) | Projects still on the shared HS256 secret (the error says to switch to asymmetric JWT signing keys), API keys (`anon`, `service_role`), tokens of Supabase's OAuth server for third-party clients (`client_id`), anonymous users by default, EdDSA (which Supabase lists as coming soon) | `<projectUrl>/auth/v1/.well-known/jwks.json` |
+| `oidc({ issuer, jwksUri, algorithms, audience, typ?, allowUntypedTokens? })` | JWT access tokens of any other provider (Okta, Microsoft Entra, Keycloak, ...): `iss` equal to `issuer`, `algorithms` some of RS256, ES256, EdDSA (required), `aud` containing `audience`, `typ` `at+jwt` (or the `typ` you name). Providers whose access tokens are untyped (Entra, Keycloak) need `allowUntypedTokens: true`, which also accepts no `typ` or `JWT`; their ID tokens are untyped too, so `audience` must then be your API's identifier, never a client ID | Tokens whose `typ` names another kind (`logout+jwt`, `secevent+jwt`, ...), untyped tokens by default, HMAC, `none`, PS256. Google cannot be used: its access tokens are opaque, not JWTs, and its JWTs are ID tokens | `jwksUri` (https; http only for a loopback host) |
+
+What is checked, in order, before a token is minted: the provider token's
+length (16 KiB at most); exactly three canonical base64url parts; a UTF-8
+JSON header and payload without duplicate member names, nested 32 levels at
+most; `alg` in the preset's list (`none`, `HS*` and everything else refused,
+before any key is fetched); no `crit`, no `b64`; `typ`; `iss`, compared
+exactly; the key, chosen by `kid` among the provider's keys only (a `jwk`,
+`jku`, `x5u` or `x5c` in the header is never used; an unknown `kid` makes one
+refetch at most per 30-second cool-down); the signature, with WebCrypto
+(`crypto.subtle`: RSASSA-PKCS1-v1_5 with SHA-256, ECDSA P-256 with SHA-256,
+Ed25519); `exp` (required), `nbf`, `iat`; the audience rule; `sub`
+(required); the claims that restrict a token (below); `act`; the preset's
+kind rules; the requested audience and scope against your policy;
+`mapClaims` and `onExchange`. The provider's JWK Set is fetched, cached and refreshed
+by the same code as [`createRemoteJwkSet`](#latticegatejwks-remote-jwk-sets),
+with the same limits, and validated for classical keys: an entry is used only
+if its `kty`, `crv`, `alg`, `use` and `key_ops` agree with an algorithm the
+preset allows, an RSA modulus has 2048 to 8192 bits and the exponent 65537,
+coordinates have the right length, a P-256 point is on the curve, and an
+Ed25519 key is neither of small order nor non-canonically encoded (runtimes
+differ there: on Bun and Deno a signature with R = identity and S = 0
+verifies under such a key for any message); private or symmetric key
+material anywhere refuses the whole set. Those keys are never usable by `jwt.verify`
+or `requireAuth`, which refuse the exchange's key set by name and accept
+ML-DSA keys only.
+
+Claims that restrict how a token may be used, or say who uses it, are
+handled as this table says (it is `RESTRICTING_CLAIMS` in the code). A
+restriction the exchange cannot enforce or carry is refused, never dropped:
+exchanging such a token for a plain bearer token would remove what its
+issuer required.
+
+| Claim | Registered in | What the exchange does |
+| --- | --- | --- |
+| `iss` | RFC 7519, Section 4.1.1 | **checked**: compared exactly with the preset's issuer |
+| `aud` | RFC 7519, Section 4.1.3 | **checked**: must contain the preset's audience (Clerk: azp instead) |
+| `azp` | OpenID Connect Core, Section 2 | **checked**: Clerk: must be one of `authorizedParties`; other presets ignore it |
+| `exp` | RFC 7519, Section 4.1.4 | **checked**: required; a minted token never outlives it |
+| `nbf` | RFC 7519, Section 4.1.5 | **checked**: not before, with the clock tolerance |
+| `iat` | RFC 7519, Section 4.1.6 | **checked**: not in the future, with the clock tolerance |
+| `sub` | RFC 7519, Section 4.1.2 | **carried**: required; it is the minted token's sub |
+| `cnf` | RFC 7800; DPoP (RFC 9449, jkt); mutual TLS (RFC 8705, x5t#S256) | **refused**: the token is bound to a key its holder must prove; the exchange cannot check that proof, so it will not unbind the token |
+| `authorization_details` | RFC 9396 | **refused**: limits what the token may be used for in a form the exchange cannot carry or enforce |
+| `act` | RFC 8693, Section 4.1 | **carried**: someone acts for the subject (impersonation, an agent): the minted token says so with `act.sub`, or the exchange refuses it (`actors: "refuse"`) |
+| `may_act` | RFC 8693, Section 4.4 | **ignored**: it authorizes a delegation the exchange never performs (`actor_token` is refused); it is not copied |
+| `scope` | RFC 8693, Section 4.2; RFC 9068 | **ignored**: not copied: the exchange's scopes policy decides (a scopes function can pass the provider's through) |
+| `client_id` | RFC 9068, Section 2.2 | **ignored**: not copied (Supabase: a token with it is refused) |
+| `nonce`, `at_hash`, `c_hash`, `s_hash` | OpenID Connect Core (nonce, at_hash, c_hash); FAPI 1.0 Advanced (s_hash) | **refused**: only ID tokens carry them, and ID tokens are never exchanged |
+| `jti` | RFC 7519, Section 4.1.7 | **ignored**: not copied (minted tokens get their own); it identifies the token to `onExchange` |
+| `auth_time`, `acr`, `amr` | OpenID Connect Core, Section 2; RFC 9470 | **ignored**: not copied; map them with `mapClaims` if services need them |
+
+**Not supported: DPoP- and mutual-TLS-bound subject tokens.** A token with
+`cnf` can only be used by whoever proves possession of the bound key (a DPoP
+proof, RFC 9449, or the client certificate, RFC 8705). The exchange's
+endpoint checks no such proof, so it refuses these tokens
+(`ERR_EXCHANGE_TOKEN_KIND`) rather than turn them into tokens anyone holding
+them could use.
+
+Every minted token is an access token signed with your ML-DSA key: `typ`
+`at+jwt`, `iss` your `issuer`, `sub` the provider's, `act: { sub }` when
+someone acts for the subject, `aud` the one requested, `iat`, `exp` (at most
+`expiresIn` later, never past the provider token's `exp`), a random `jti`,
+the granted `scope` if any, your mapped claims, and `latticegate_upstream`:
+`{ "iss": <the provider's issuer>, "alg": <the provider token's algorithm> }`.
+Every `alg` that claim can hold is quantum-vulnerable. It is a private claim
+(RFC 7519, Section 4.3).
+
+**Replay.** Three facts to design for. A provider's token can be exchanged
+any number of times until it expires: the endpoint authenticates no client,
+so whoever holds the token can exchange it. A minted token stays valid until
+it expires even if the provider's session is revoked after the exchange
+(five minutes by default; Clerk tokens give at most 60 seconds). And an
+ES256 token has two valid signatures, (r, s) and (r, n − s), both accepted
+because providers' signers (Go's `crypto/ecdsa`, which Supabase Auth uses,
+and WebCrypto) produce either: a replay check keyed on the token's text can
+be bypassed with the other one. To refuse reuse, remember `onExchange`'s
+`id` until `expiresAt` and throw when it comes again; `id` is derived from
+the validated claims (issuer and `jti`, or `sid` and `iat`, or a SHA-256 of
+the signed part), so both spellings of a signature give the same `id`.
+
+The token endpoint takes `POST` with `application/x-www-form-urlencoded`
+(`charset=utf-8` allowed), at most 32 KiB, arriving within 10 seconds:
+`grant_type=urn:ietf:params:oauth:grant-type:token-exchange`,
+`subject_token`, `subject_token_type`
+(`urn:ietf:params:oauth:token-type:access_token`, or `…:jwt`), and
+optionally `audience`, `scope` and `requested_token_type` (only
+`…:access_token`). Parameters it does not know are ignored and parameters
+without a value count as omitted, as RFC 6749 (Section 3.2) requires; a
+parameter given twice is refused. It answers RFC 8693 (Section 2.2.1) with
+`access_token`, `issued_token_type`, `token_type` `Bearer`, `expires_in` and
+`scope` when one was granted, and RFC 6749 (Section 5.2) errors, all with
+`Cache-Control: no-store` and `Pragma: no-cache`. The body never says why;
+the reason goes to `onError`:
+
+| Failure | `onError` code | Status | `error` |
+| --- | --- | --- | --- |
+| A method other than `POST` | `ERR_EXCHANGE_REQUEST` | 405, `Allow: POST` | `invalid_request` |
+| Another content type; an `Authorization` header (clients are not authenticated here); a missing or repeated parameter; another `subject_token_type` (an ID token, a refresh token, SAML) or `requested_token_type`; `actor_token`, `client_secret` or `client_assertion`; a body over 32 KiB, malformed, or not arriving within 10 s | `ERR_EXCHANGE_REQUEST` | 400 | `invalid_request` |
+| A `grant_type` other than token exchange | `ERR_EXCHANGE_GRANT_TYPE` | 400 | `unsupported_grant_type` |
+| An audience outside `audiences`, none when there are several, more than one; a `resource` | `ERR_EXCHANGE_TARGET` | 400 | `invalid_target` |
+| A malformed scope, or one outside the scopes policy | `ERR_EXCHANGE_SCOPE` | 400 | `invalid_scope` |
+| A provider token that is malformed, forged, expired or not yet valid; another issuer, audience, `azp`, key, `typ` or algorithm | `ERR_JWT_*` | 400 | `invalid_request` |
+| A valid provider token the exchange will not exchange: another kind (an ID token, a JWT-template token, an API key; machine or anonymous subjects by default), sender-constrained (`cnf`), with `authorization_details`, or with an actor under `actors: "refuse"` | `ERR_EXCHANGE_TOKEN_KIND` | 400 | `invalid_request` |
+| `mapClaims`, a `scopes` function or `onExchange` threw, or a `scopes` function returned something other than scope names | `ERR_EXCHANGE_DENIED` | 400 | `invalid_request` |
+| The provider's JWK Set cannot be fetched or used (a Supabase project still on HS256 publishes none) | `ERR_JWKS_UNAVAILABLE`, `ERR_JWKS_INVALID` | 503, `Retry-After` | `temporarily_unavailable` |
+| A key that does not work, `mapClaims` returning a claim it may not set, a body parser in front of `nodeHandler`, a bug | `ERR_CONFIGURATION`, `ERR_INTERNAL` | 500 | `server_error` |
+
+An invalid subject token is `invalid_request`, never `invalid_grant`:
+RFC 8693 (Section 2.2.2) requires that code "if either the subject_token or
+actor_token are invalid for any reason, or are unacceptable based on
+policy". `temporarily_unavailable`, 405 and 500 go beyond RFC 6749's list
+for the token endpoint, as RFC 8693 allows ("Other error codes may also be
+used, as appropriate").
+
+The endpoint does not authenticate clients: the provider's token is the
+credential, as it already is for your API. Expose it to your own servers (or
+behind a gateway that authenticates callers), over TLS, which RFC 6749
+requires of a token endpoint. Mounted in each framework:
+
+<!-- tested: examples/kit/exchange-mount.ts -->
+```ts
+import express from "express";
+import Fastify from "fastify";
+import { Hono } from "hono";
+import { tokens } from "./exchange-clerk.js";
+
+// Hono, and anything that hands you a Request (Cloudflare Workers, Bun, Deno):
+export const hono = new Hono().post("/oauth/token", (c) => tokens.handler(c.req.raw));
+
+// Express 5 or 4: mounted before any body parser, which would consume the form.
+export const app = express();
+app.post("/oauth/token", tokens.nodeHandler);
+
+// Fastify 5: a scope that leaves the request body to the exchange.
+export const fastify = Fastify();
+fastify.register(async (scope) => {
+  scope.removeAllContentTypeParsers();
+  scope.addContentTypeParser("*", (_request, _payload, done) => done(null));
+  scope.post("/oauth/token", async (request, reply) => {
+    reply.hijack();
+    await tokens.nodeHandler(request.raw, reply.raw);
+  });
+});
+
+// TanStack Start: a server route, in src/routes/oauth/token.ts
+// (https://tanstack.com/start/latest/docs/framework/react/guide/server-routes):
+//
+//   export const Route = createFileRoute("/oauth/token")({
+//     server: { handlers: { POST: ({ request }) => tokens.handler(request) } },
+//   });
+```
+
+Express's and Fastify's own body parsers would read the form before the
+exchange can check it for repeated parameters and its size; `nodeHandler`
+answers 500 and reports `ERR_CONFIGURATION` if one ran first.
+
+### `latticegate/better-auth`: post-quantum tokens for Better Auth
+
+> [!note] Not in 0.1.0
+> `latticegate/exchange` and `latticegate/better-auth` are on `main` and ship
+> in the next release. Until then, build the package from source to use them.
+
+A [Better Auth](https://www.better-auth.com) server plugin that signs ML-DSA
+access tokens for the signed-in user, with the defaults of `createIssuer`
+(`typ` `at+jwt`, five minutes, a random `jti`, `aud` from your options
+only), and serves their JWK Set. Better Auth is an optional peer
+dependency (1.7 or later).
+
+<!-- tested: examples/kit/better-auth.ts -->
+```ts
+import { betterAuth } from "better-auth";
+import { memoryAdapter } from "better-auth/adapters/memory";
+import { postQuantumTokens } from "latticegate/better-auth";
+
+export const auth = betterAuth({
+  baseURL: "https://app.example.com",
+  database: memoryAdapter({ user: [], session: [], account: [], verification: [] }), // yours in production
+  emailAndPassword: { enabled: true },
+  plugins: [
+    postQuantumTokens({
+      issuer: "https://app.example.com",
+      key: process.env.ISSUER_PRIVATE_JWK, // an ML-DSA private JWK, from your secret manager
+      audience: "orders-api",
+    }),
+  ],
+});
+
+// On your server, for the signed-in user of a request: a five-minute ML-DSA token for the orders API.
+// There is no HTTP route for it, so the browser never receives it.
+export const ordersToken = async (request: Request) =>
+  (await auth.api.postQuantumToken({ headers: request.headers })).token;
+
+// The orders API verifies it with requireAuth({ issuer: "https://app.example.com", audience: "orders-api",
+//   jwksUri: "https://app.example.com/api/auth/latticegate/jwks" }).
+```
+
+- `auth.api.postQuantumToken({ headers })` resolves to `{ token, expiresIn }`
+  for the user whose session cookie is in `headers`. It is server-only: it
+  has no HTTP route, so no browser can obtain a token. It reads the session
+  from Better Auth's database (or secondary storage), never from its cookie
+  cache, so a revoked session gets no token; Better Auth without a database
+  or secondary storage (stateless, where a session is only its signed
+  cookie) is refused when it starts. Signed out, it rejects with Better
+  Auth's 401. It takes no parameters (any is refused with 400): the audience
+  and the lifetime are the plugin's options, so a session cookie can never
+  obtain a token for another service.
+- An impersonated session (Better Auth's admin plugin marks it with
+  `impersonatedBy`) gets a token with the user's `sub` and `act: { sub:
+  <the administrator's user ID> }`, so the token tells the truth about who
+  is acting; `actors: "refuse"` issues none for such a session (403).
+- `GET <basePath>/latticegate/jwks` (`/api/auth/latticegate/jwks` by default)
+  serves the public JWK Set, with the headers of `jwksResponse()`.
+- Options: those of `createIssuer` (`issuer`, `key`, `audience`, `expiresIn`,
+  `previousKeys`, `nextKeys`), checked at once; `actors`; and `mapClaims({
+  user, session })` to add claims, which receives copies without the
+  session's `token` (the secret its cookie carries) and may not set `iss`,
+  `sub`, `aud`, `exp`, `iat`, `nbf`, `jti`, `act`, `may_act` or `cnf`; by
+  default a token carries the user's ID as `sub` and nothing else of the
+  user record. A key that does not work stops Better Auth when it
+  initialises its plugins.
+
+Why a plugin of its own rather than Better Auth's `jwt` plugin with a custom
+`jwt.sign` ([its documentation](https://www.better-auth.com/docs/plugins/jwt)):
+delegating signing there requires naming a classical algorithm in
+`jwks.keyPairConfig.alg`, which the plugin advertises in OpenID metadata;
+it turns off the plugin's JWK Set endpoint (`jwks.remoteUrl` is required),
+its server-side `verifyJWT` looks keys up in its own table, which would be
+empty, its default payload is the whole user record, and its `/token`
+endpoint and `set-auth-jwt` header hand tokens to the browser. A separate
+plugin leaves the `jwt` plugin, if you use it, honest about its algorithm.
+
 ### Differences from the Rust layer
 
 [`latticegate-tower`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/tower) answers every row of the table in
@@ -882,6 +1307,8 @@ still differs:
 - An `Authorization` value over 16,448 characters is refused here before
   any parsing (`ERR_JWT_TOO_LARGE`, 401); the Rust layer has its own header
   limits.
+- `latticegate/exchange` and `latticegate/better-auth` exist in TypeScript
+  only.
 
 ## Where it runs
 
@@ -1006,10 +1433,15 @@ is served from another origin, that origin must also be allowed by
 - **Assurance.** Unaudited; not FIPS 140-3 validated; maturity
   `experimental — unaudited` in `info()`. If you need validated
   cryptography, see [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
-- **Not in this build.** Classical algorithms (ES256, RS256 and the others
-  a migration must accept) are not included, so this package verifies
-  post-quantum tokens only; the Rust crate `latticegate-jose` has them
-  behind an off-by-default `classical` feature. Hybrid KEMs
+- **Not in this build.** `jwt.verify`, `latticegate/auth` and the
+  framework adapters verify post-quantum tokens only; classical algorithms
+  (ES256, RS256 and the others a migration must accept) are in the Rust crate
+  `latticegate-jose`, behind an off-by-default `classical` feature. The one
+  place this package accepts a classical signature is
+  [`latticegate/exchange`](#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens),
+  which verifies an identity provider's RS256, ES256 or EdDSA token with
+  WebCrypto, once, to exchange it for an ML-DSA token; its classical keys
+  are never usable by the post-quantum verifiers. Hybrid KEMs
   (X25519MLKEM768, X-Wing), PKCS#8/SPKI/PEM encodings, JWE, DPoP proof
   validation, verifier metrics and multi-issuer verifiers are not exposed
   either.
@@ -1022,19 +1454,21 @@ Shipped files of version 0.1.0 (`node scripts/size.mjs`):
 | --- | ---: | ---: |
 | WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 870,136 | 314,786 |
 | wasm-bindgen glue (`dist/wasm/latticegate.js`) | 30,272 | 5,034 |
-| TypeScript wrapper (`dist/*.js`, 23 files, unminified) | 141,506 | 40,283 |
+| TypeScript wrapper (`dist/*.js`, 27 files, unminified) | 250,589 | 69,790 |
 
 | Entry point (Node.js) | JavaScript it loads | gzip -9 |
 | --- | ---: | ---: |
-| `latticegate` (12 modules, plus the glue and the module above) | 48,502 | 14,203 |
-| `latticegate/jwks`: in addition (jwks.js, http.js) | +37,288 | +11,857 |
-| `latticegate/issuer`: in addition (issuer.js, http.js) | +23,537 | +7,650 |
+| `latticegate` (12 modules, plus the glue and the module above) | 49,857 | 14,585 |
+| `latticegate/jwks`: in addition (jwks.js, http.js, keycache.js) | +38,788 | +12,328 |
+| `latticegate/issuer`: in addition (issuer.js, http.js) | +24,194 | +7,872 |
 | `latticegate/session`: in addition (session.js, http.js) | +30,545 | +9,765 |
-| `latticegate/auth`: in addition (auth.js, http.js, jwks.js) | +54,626 | +16,457 |
-| `latticegate/hono`: in addition (hono.js, auth.js, http.js, jwks.js) | +56,213 | +16,905 |
-| `latticegate/express`: in addition (express.js, auth.js, http.js, jwks.js) | +56,366 | +16,967 |
-| `latticegate/fastify`: in addition (fastify.js, auth.js, http.js, jwks.js) | +57,817 | +17,439 |
-| `latticegate/tanstack-start`: in addition (tanstack-start.js, auth.js, http.js, jwks.js) | +58,590 | +17,570 |
+| `latticegate/auth`: in addition (auth.js, http.js, jwks.js, keycache.js) | +56,781 | +17,105 |
+| `latticegate/hono`: in addition (hono.js, auth.js, http.js, jwks.js, keycache.js) | +58,368 | +17,556 |
+| `latticegate/express`: in addition (express.js, auth.js, http.js, jwks.js, keycache.js) | +58,521 | +17,616 |
+| `latticegate/fastify`: in addition (fastify.js, auth.js, http.js, jwks.js, keycache.js) | +59,972 | +18,087 |
+| `latticegate/tanstack-start`: in addition (tanstack-start.js, auth.js, http.js, jwks.js, keycache.js) | +60,745 | +18,224 |
+| `latticegate/exchange`: in addition (exchange.js, classical.js, http.js, keycache.js, issuer.js) | +137,392 | +38,655 |
+| `latticegate/better-auth`: in addition (better-auth.js, issuer.js, http.js; Better Auth itself not counted) | +34,246 | +10,427 |
 
 The auth kit's subpaths are loaded only when imported; `import "latticegate"`
 loads none of them (`scripts/test-exports.mjs` checks this). Their sizes are
@@ -1090,10 +1524,16 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/session.test.ts` | Exact cookie attributes; no way to drop `HttpOnly`, `Secure` or `__Host-`; the 4096-byte refusal; secrets (length, repeated bytes, encoding); four request shapes; duplicate cookies; `crypto.subtle.verify`; seeded fuzzing of 1,500+ random, mutated and well-formed forged cookies (`FUZZ_SEED` to replay); absolute expiry; store eviction; hashed IDs; rotation, update and destroy. Strict Cookie parsing: the reviewer's comma injection (`pref=x,__Host-session=…`), exact names, no unquoting, duplicates refused, seeded fuzzing with attacker-chosen sibling cookies around the genuine one, 64 KiB headers parsed in linear time. Races with a store that has injected latency and failures: an update racing a sign-out, two concurrent rotations, a failing `delete` or `add` during a rotation, a failing `destroy`. Copies of session objects; the tag bound to the cookie name (two managers sharing a secret refuse each other's cookies; the earlier tag input refused); the manager's copy of the secret wiped after import. |
 | `test/auth.test.ts`, `test/auth-cases.ts` | 35 requests (scheme spellings, no header, other schemes, a token in the URL, two headers, two credentials, empty, whitespace, tab, non-ASCII, comma and padding in tokens, tampered, wrong audience, issuer, key and `typ`, expired, RS256, ES256, `none`, HS256, ML-DSA-87 outside the default allow-list, missing scopes, a JWK Set outage) through four request shapes, each checked for status, `WWW-Authenticate`, `Retry-After`, a body that names no reason and echoes nothing the client sent, and the code `onError` receives; the `pq-web` default and other profiles; `Retry-After` timing; scopes that could inject into `WWW-Authenticate` refused; `onError` for refetches nobody sees; no error message carrying a token, a cookie value or the session secret; 64 KiB hostile `Authorization` values (space and tab runs, commas, padding) answered in under 50 ms, and an over-long one refused before parsing; a transient policy failure not kept; a key source from another copy of the package refused at creation; every configuration error. |
 | `test/adapters.test.ts` | The same 35 requests through Hono (`app.request`), Express 5 and Express 4 and Fastify (route `preHandler` and `authPlugin`) over real sockets, and TanStack Start (`createMiddleware().server(requireAuth(...))` as for routes and server functions); typed `c.get("auth")`, `req.auth`, `request.auth`, `context.auth`; an `auth` value planted before the middleware replaced on success and cleared (or never passed on) on every refusal; GET, HEAD, OPTIONS, POST and DELETE, and two `Authorization` headers, through Hono on `@hono/node-server`, Express and Fastify (both forms) over real sockets. TanStack Start's real request handler is exercised by the example's end-to-end tests. |
-| `test/readme.test.ts` | Every TypeScript block of "Protect an API in five minutes" and "Auth kit reference" equals its file in `examples/kit/`, and each is run; the key command of step 1 is run as written; `examples/quickstart.ts` is run with Node.js. |
-| `scripts/mutate-kit.mjs` | Breaks 50 security-relevant lines of the kit one at a time, in `dist/` (the remote set's sharing, cool-down, cache age, early refresh, size, redirect, URL and key-material rules; the session tag, its label and cookie name, cookie parsing, the conditional store writes, copies, `HttpOnly` and the wiped secret; bearer parsing, its length limit and linear trim; the audience, scope, policy and start-up checks; the issuer's time and audience rules; clearing a planted `auth` in each adapter) and checks that a test fails for each. One more candidate, dropping `return` before `reply.send()` in the Fastify hook, is equivalent: Fastify stops the hook chain either way. |
+| `test/exchange.test.ts` | `latticegate/exchange` against fake providers whose keys WebCrypto makes (RSA, P-256, Ed25519), no network. Every preset's accepted token minted into an ML-DSA token that `createAuthenticator` accepts with its defaults. Algorithm confusion: HS256/384/512 tokens keyed with the provider's public key in nine encodings (PEM and DER, SPKI and PKCS#1, JWK, JWK Set, modulus bytes and text), `alg: none` with and without a signature in any spelling, RS256 where only ES256 is allowed and the reverse, ten other algorithm names, an attacker's key in `jwk`, `jku`, `x5u` or `x5c` (never fetched), another provider's `kid` (one refetch), a 1024-bit RSA key, a P-384 key, JWKs whose `alg`, `crv`, `use`, `key_ops` or exponent disagree, private or symmetric material, duplicate members and `kid`s in the set; 22 envelope defects. Token kinds per preset: Auth0 ID tokens and other APIs, Clerk without `azp` or with another, JWT-template tokens and pending sessions, Supabase API keys, `service_role`, OAuth-client tokens and HS256 projects. Claims: `exp` past, within the tolerance, now, missing, a string, `null`, infinite, far future; `nbf`, `iat`, `sub`; the minted `exp` never past the provider's or `expiresIn`; every owned claim refused from `mapClaims`; scope escalation; audiences. Isolation: the classical key set refused by name by `jwt.verify` and `createAuthenticator`, the provider's JWK Set (static or remote) verifying nothing, the provider's token refused by `requireAuth` and the minted one accepted. Configuration errors, outages (503, cool-down). 1,200 seeded random mutations of three providers' tokens (`FUZZ_SEED` to replay): none accepted, every failure a `LatticegateError`, none `ERR_INTERNAL`. |
+| `test/exchange-http.test.ts` | The RFC 8693 endpoint: the success shape, 41 malformed requests (content types, client authentication, every missing, repeated or unsupported parameter, token types, `resource`, actor and client credentials, scopes, forged tokens, form syntax, non-ASCII bytes), each checked for status, `error`, a generic description, `no-store`, `Pragma` and the `onError` code, and for leaking neither the token nor a client secret; other methods (405, `Allow`); a declared and a streamed body over 32 KiB (read no further than the limit); a body that never ends (fake timers); 503 and 500. Mounted in Hono, Express 5 and 4 (and the body-parser mistake reported) and Fastify over real sockets, two `Content-Type` fields included. Parameters only from the body (never the URL query), `+` and `%20` as spaces, no CORS header ever. `nodeHandler` under Express 4 and 5 and Fastify when something else answered first, with a destroyed socket, a client that leaves mid-body and a response whose writes throw: it never rejects (under Express 4 a rejection would end the process) and never writes twice. |
+| `test/exchange-restrictions.test.ts` | For every preset: sender-constrained tokens (DPoP `cnf.jkt`, mutual-TLS `cnf["x5t#S256"]`, any `cnf`) and `authorization_details` refused; ID-token claims (`nonce`, `at_hash`, `c_hash`, `s_hash`) refused, also from `oidc` with `allowUntypedTokens` and an `audience` that is a client ID. A Clerk impersonation token minted with `act.sub` the impersonator (and nothing else of `act`), `actors: "refuse"`, malformed `act`, `may_act` not copied. Auth0 client-credentials tokens and Supabase anonymous users refused by default, exchanged on request. `onExchange`: one `id` per provider token, the same for both spellings of an ES256 signature, refusing reuse. The README's claims table equals the code's. |
+| `test/exchange-hardening.test.ts` | `mapClaims` and `scopes` results checked after serialisation (`toJSON`, a Proxy); `createTokenExchange`, `createIssuer`, `createAuthenticator` and `createRemoteJwkSet` unaffected by changes to the objects passed in; the eight Ed25519 points of small order and four non-canonical encodings refused (a forged R = identity, S = 0 token included), real keys accepted; P-256 points off the curve refused; a token without `kid` among several keys, RSA moduli over 8192 bits or with a leading zero, a set of 33 keys, an `aud` of 65 entries, keys of an algorithm the preset does not allow, byte order marks. |
+| `test/exchange-differential.test.ts` | The classical verifier against panva's `jose`, configured alike (issuer, audience, algorithms, `typ` `at+jwt`, tolerance, time): 201 valid and mutated RS256, ES256 and EdDSA tokens over four key-set shapes (several keys per algorithm, keys without `kid`, two keys with one `kid`), including both spellings of an ES256 signature, over-long, all-zero and DER signatures, non-canonical base64url tails, numeric edges (`1e400`, `-0`, 2^53 + 1, a fractional `exp`), `__proto__`, byte order marks, escaped duplicate members, `aud` array edges, a non-string `iss` and the tolerance edges of `exp`, `nbf` and `iat`; then 900 seeded mutations over the whole base64url alphabet. Wherever `jose` rejects, the exchange rejects; the 22 kinds of token the exchange alone rejects are listed with the rule that makes it stricter. |
+| `test/better-auth.test.ts` | `latticegate/better-auth` against the real `better-auth` package with its in-memory adapter: the token verifies with `createAuthenticator` and carries nothing of the user but `sub`; signed out, with a forged cookie, or over HTTP at any path, nothing; parameters (`audience`, `expiresIn`) refused, so the cookie never yields a token for another audience; a revoked session refused while Better Auth's cookie cache still vouches for it; `mapClaims` and every claim it may not set; options; a broken key stopping Better Auth. After review: an administrator impersonating a user (with Better Auth's admin plugin) yields `act.sub`, or nothing with `actors: "refuse"`; `mapClaims` never sees the session's token and is checked after serialisation and capped at 4096 bytes; the token endpoint is defined server-only, without a path; stateless Better Auth does not start. |
+| `test/readme.test.ts` | Every TypeScript block of "Protect an API in five minutes", "Keep your identity provider, make everything behind it post-quantum" and "Auth kit reference" equals its file in `examples/kit/`, and each is run (the exchange against a fake Clerk instance, Better Auth in memory); the key command of step 1 is run as written; `examples/quickstart.ts` is run with Node.js. |
+| `scripts/mutate-kit.mjs` | Breaks 111 security-relevant lines of the kit one at a time, in `dist/` (the remote set's sharing, cool-down, cache age, early refresh, size, redirect, URL and key-material rules; the session tag, its label and cookie name, cookie parsing, the conditional store writes, copies, `HttpOnly` and the wiped secret; bearer parsing, its length limit and linear trim; the audience, scope, policy and start-up checks; the issuer's time and audience rules; clearing a planted `auth` in each adapter; the exchange's algorithm allow-list, audience and `azp` rule, issuer comparison, signature check, RSA size and encoding checks, `kid` selection and ambiguity, set and `aud` size limits, keys of other algorithms, duplicate members, byte order marks, private material in a provider's set, Ed25519 small-order and non-canonical keys, P-256 points off the curve, the refusal of `cnf`, `authorization_details` and ID-token claims, `act` carried or refused, Auth0 machine and Supabase anonymous subjects, `onExchange`, the isolation of classical keys from `jwt.verify` and `requireAuth`, the `exp` cap, claim ownership in `mapClaims` and its serialisation, the scopes policy and its serialisation, `oidc`'s `typ`, Clerk's and Supabase's session rules, repeated parameters, `+` in forms, the body limit and timeout, client authentication, `POST`, `nodeHandler` after another answer, option copies in four factories; the Better Auth plugin's store-only session, refusal of stateless Better Auth, missing HTTP route, refused parameters, claim ownership, size cap, impersonation and the session token kept from `mapClaims`) and checks that a test fails for each. Three more candidates are equivalent: dropping `return` before `reply.send()` in the Fastify hook (Fastify stops the hook chain either way), and, in the exchange, the classical verifier's own expiry check and the signature-length check (the `exp` cap and WebCrypto refuse the same tokens with the same codes). |
 | `examples/type-errors.ts` | Mistakes the type definitions reject at compile time under `strict` (forgotten `await` on `verify`, missing `algorithms` or `audience`, `audience` with `anyAudience`, options that do not exist such as `subject` or a misspelt `clockTolerance`, unknown algorithm names, signing with a public JWK, `expiresIn: "1h"`). |
-| `scripts/test-exports.mjs` | Packs the tarball and installs it into a fresh project: exact file list, `.wasm` not inlined, every `exports` condition and every auth-kit subpath, unexported paths refused, no kit module loaded by the root entry, use by name from Node.js, Deno and Bun (the kit included, with no framework installed), TypeScript consumers with `NodeNext` and `Bundler` resolution (the adapters against the real Hono, Express, Fastify and TanStack Start types), and a Vite SSR bundle (of the kit too) with `ssr.noExternal` (runs where the package is installed; fails with a clear `ERR_WASM_LOAD` where it is not; works after `init(bytes)`; never pairs with another installed version). |
+| `scripts/test-exports.mjs` | Packs the tarball and installs it into a fresh project: exact file list, `.wasm` not inlined, every `exports` condition and every auth-kit subpath (`latticegate/exchange` and `latticegate/better-auth` included), unexported paths refused, no kit module loaded by the root entry, use by name from Node.js, Deno and Bun (the kit included, an exchange against a fake provider among it, with no framework installed; `latticegate/better-auth` with Better Auth installed), TypeScript consumers with `NodeNext` and `Bundler` resolution (the adapters against the real Hono, Express, Fastify, TanStack Start and Better Auth types), and a Vite SSR bundle (of the kit too) with `ssr.noExternal` (runs where the package is installed; fails with a clear `ERR_WASM_LOAD` where it is not; works after `init(bytes)`; never pairs with another installed version). |
 | `scripts/test-browser.mjs` | Real Chrome: Vite build under a strict CSP, the CSP failure path, no bundler, Vite dev server; cross-check against Chrome's native ML-DSA and ML-KEM in both directions. |
 | `scripts/test-workerd.mjs` | Wrangler bundling and a local workerd run (needs `WRANGLER=/path/to/wrangler`). |
 | [`bindings/wasm/tests`](https://github.com/BetaBots-LLC/latticegate/tree/main/bindings/wasm/tests) | The same logic natively in Rust, with a longer randomized test. |

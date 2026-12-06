@@ -102,6 +102,40 @@ and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-c
 > compiler made in registers or on the stack, memory already written to swap,
 > or core dumps.
 
+## The token exchange: a classical trust root
+
+`latticegate/exchange` (npm) verifies an identity provider's RS256, ES256
+or EdDSA token and mints an ML-DSA token for one internal service
+([ADR 0006](decisions/0006-token-exchange-accepts-classical-signatures.md)).
+It is the one place the project trusts a classical signature.
+
+- **What it trusts.** The provider's public keys, fetched over https from
+  the URL the preset names, and the provider's signature over each token.
+  Everything a minted token says about the user (`sub`, an actor, the
+  mapped claims) is only as true as that signature.
+- **What an attacker with a large quantum computer, or with the provider's
+  private key, can do.** Forge provider tokens for any user, which the
+  exchange will exchange: the services behind it then accept tokens for
+  that user. Post-quantum signatures behind the exchange do not change
+  this; they remove the classical signature from every hop after the
+  exchange, so that the provider's key is the only one left to forge.
+- **What it limits.** Each minted token is for one service, lives five
+  minutes by default and never past the provider token's `exp`, grants no
+  scope the policy does not allow, and records its classical origin
+  (`latticegate_upstream`). Tokens the provider restricted are refused
+  rather than unbound (sender-constrained `cnf`, `authorization_details`,
+  ID tokens), and impersonation is carried (`act`) rather than hidden. The
+  exchange's endpoint authenticates no client: the provider's token is the
+  credential, so anyone holding one can exchange it, any number of times
+  until it expires, unless the application refuses reuse in `onExchange`.
+  A provider session revoked after an exchange keeps its minted tokens
+  valid until they expire. An attacker who can make the exchange fetch
+  other keys (a compromised DNS or TLS path to the provider) is in the same
+  position as one who holds the provider's key.
+- **When it ends.** When a provider signs with ML-DSA, its tokens can be
+  verified directly and the exchange removed; until then, it is the one
+  place to change.
+
 ## What a deployment must provide
 
 - **A trustworthy random source.** The library calls the operating system; if

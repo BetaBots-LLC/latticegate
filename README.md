@@ -179,6 +179,12 @@ defends against and what it doesn't: [docs/threat-model.md](docs/threat-model.md
 2. **Make existing identity providers post-quantum:** verify Clerk, Auth0 or
    Okta tokens at the edge and exchange them for ML-DSA tokens between your
    services (RFC 8693); plugins for Better Auth, Keycloak and Ory.
+   The first part is on `main` and ships in the release after 0.1.0:
+   `latticegate/exchange` (Clerk, Auth0, Supabase Auth and any OpenID
+   Connect provider) and `latticegate/better-auth`
+   ([guide](packages/latticegate/README.md#keep-your-identity-provider-make-everything-behind-it-post-quantum)).
+   The provider's own sign-in and token stay classical: a forged provider
+   token would still be exchanged.
 3. **The gateway:** a reverse proxy, in the spirit of nginx and Caddy, whose
    default configuration is post-quantum.
 4. **Later:** a self-hostable post-quantum OpenID Connect provider — after an

@@ -24,6 +24,10 @@ production secrets yet ([compliance.md](../compliance.md)). Install it with
 | [Protect an axum API](protect-an-axum-api.md) | The same in Rust: `AuthLayer` from `latticegate-tower` for axum and any Tower stack. |
 | [Issue and verify a token](issue-and-verify.md) | Issue ML-DSA access tokens on your auth server with `createIssuer`. |
 | [Call one service from another](service-to-service.md) | Send a token from the issuer with a call between services; the callee requires audience and scopes. |
+| [Exchange a Clerk session token](exchange-clerk-token.md) | Keep Clerk; verify its RS256 session token once at your edge and mint an ML-DSA token for your services (`createTokenExchange`, `clerk`, RFC 8693). |
+| [Exchange an Auth0 access token](exchange-auth0-token.md) | The same for Auth0 access tokens (`auth0`), with scopes passed through from Auth0. |
+| [Exchange a Supabase access token](exchange-supabase-token.md) | The same for Supabase Auth (`supabase`); projects still on the HS256 secret are refused. |
+| [Issue post-quantum tokens from Better Auth](better-auth.md) | A Better Auth plugin that issues ML-DSA tokens for the signed-in user (`postQuantumTokens`). |
 | [Keep the token on the server](server-side-session.md) | Give browsers an opaque session cookie (`createSessionManager`) and keep the token server-side. |
 | [Publish a JWK Set](publish-jwks.md) | Serve the issuer's public keys and let verifiers fetch and cache them (`jwksUri`, `createRemoteJwkSet`). |
 | [Rotate a signing key](rotate-signing-key.md) | Replace a signing key without refusing a valid token (`nextKeys`, `previousKeys`). |
@@ -40,7 +44,10 @@ Every TypeScript block in these pages is type-checked and run by
 `ts no-run` are fragments. Each block runs as a deployment would provide
 it: `ISSUER_PRIVATE_JWK` holds a private JWK, `SESSION_SECRET` 32 random
 bytes, and `https://id.example.com/.well-known/jwks.json` answers with that
-key's public JWK Set; no other network is reachable. `node
+key's public JWK Set; fake Clerk, Auth0 and Supabase instances (keys made
+with WebCrypto) serve their JWK Sets at the URLs those providers document and
+put one fresh token each in `CLERK_SESSION_TOKEN`, `AUTH0_ACCESS_TOKEN` and
+`SUPABASE_ACCESS_TOKEN`; no other network is reachable. `node
 scripts/check-recipes.mjs --rust` compiles and runs the Rust blocks.
 Command-line output is copied from real runs of the `latticegate` binary;
 key IDs, times and signatures differ on every run.

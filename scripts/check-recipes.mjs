@@ -10,8 +10,8 @@
 // TypeScript compiler of packages/latticegate under `strict` and
 // `noUncheckedIndexedAccess`, and run with Node.js (which strips the types),
 // importing "latticegate" from the built workspace package and the
-// frameworks (hono, express, fastify, @tanstack/react-start) from
-// packages/latticegate's devDependencies. A block fails if it does not
+// frameworks (hono, express, fastify, @tanstack/react-start, better-auth)
+// from packages/latticegate's devDependencies. A block fails if it does not
 // type-check, throws, rejects, or exits with a non-zero status. Blocks
 // fenced ```ts no-run are fragments: they are counted, not run.
 //
@@ -19,8 +19,13 @@
 // target/check-recipes/ts/fixture.mjs, loaded with --import):
 // ISSUER_PRIVATE_JWK holds a fresh private JWK, SESSION_SECRET 32 random
 // bytes, and https://id.example.com/.well-known/jwks.json answers with that
-// key's public JWK Set. Every other network request is refused, except to
-// loopback addresses, so a block cannot depend on the internet.
+// key's public JWK Set. Three fake identity providers stand in for Clerk,
+// Auth0 and Supabase Auth in the exchange recipes: their keys are made with
+// WebCrypto, their JWK Sets are served at the URLs the providers document,
+// and CLERK_SESSION_TOKEN, AUTH0_ACCESS_TOKEN and SUPABASE_ACCESS_TOKEN each
+// hold a fresh token of one of them, as the provider would hand it to an app.
+// Every other network request is refused, except to loopback addresses, so a
+// block cannot depend on the internet.
 //
 // Rust (--rust): every block fenced ```rust is a complete program with
 // `fn main`. Each becomes an example of a throwaway crate under
@@ -77,13 +82,64 @@ import { jwk } from "latticegate";
 
 process.env.ISSUER_PRIVATE_JWK ??= JSON.stringify(await jwk.generate());
 process.env.SESSION_SECRET ??= Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+process.env.BETTER_AUTH_SECRET ??= Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 const jwks = JSON.stringify(await jwk.keySet([await jwk.toPublic(process.env.ISSUER_PRIVATE_JWK)]));
 const JWKS_URL = "https://id.example.com/.well-known/jwks.json";
+
+// Fake identity providers for docs/recipes/exchange-*.md (no network): a key pair each, the JWK Set
+// at the documented URL, and one fresh token each, signed with WebCrypto.
+const enc = (value) => Buffer.from(typeof value === "string" ? value : JSON.stringify(value)).toString("base64url");
+async function fakeProvider(alg, kid) {
+  const pair = await crypto.subtle.generateKey(
+    alg === "RS256"
+      ? { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }
+      : { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const { kty, n, e, crv, x, y } = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const key = Object.fromEntries(Object.entries({ kty, n, e, crv, x, y, kid, alg, use: "sig" }).filter(([, v]) => v !== undefined));
+  const sign = async (claims) => {
+    const input = enc({ alg, kid, typ: "JWT" }) + "." + enc(claims);
+    const algorithm = alg === "RS256" ? { name: "RSASSA-PKCS1-v1_5" } : { name: "ECDSA", hash: "SHA-256" };
+    const signature = await crypto.subtle.sign(algorithm, pair.privateKey, new TextEncoder().encode(input));
+    return input + "." + Buffer.from(signature).toString("base64url");
+  };
+  return { jwks: JSON.stringify({ keys: [key] }), sign };
+}
+const now = Math.floor(Date.now() / 1000);
+const clerk = await fakeProvider("RS256", "ins_2recipe");
+const auth0 = await fakeProvider("RS256", "auth0-recipe-key");
+const supabase = await fakeProvider("ES256", "supabase-recipe-key");
+const PROVIDER_JWKS = new Map([
+  ["https://clerk.example.com/.well-known/jwks.json", clerk.jwks],
+  ["https://example.us.auth0.com/.well-known/jwks.json", auth0.jwks],
+  ["https://abcdefghijklmnopqrst.supabase.co/auth/v1/.well-known/jwks.json", supabase.jwks],
+]);
+// Claims as each provider documents them (see the presets' sources in packages/latticegate/src/exchange.ts).
+process.env.CLERK_SESSION_TOKEN ??= await clerk.sign({
+  azp: "https://app.example.com", exp: now + 60, fva: [0, -1], iat: now, iss: "https://clerk.example.com",
+  jti: "c0ffee", nbf: now - 10, sid: "sess_2recipe", sub: "user_2recipe", v: 2,
+});
+process.env.AUTH0_ACCESS_TOKEN ??= await auth0.sign({
+  iss: "https://example.us.auth0.com/", sub: "auth0|recipe", aud: ["https://api.example.com", "https://example.us.auth0.com/userinfo"],
+  azp: "recipe-client-id", iat: now, exp: now + 86400, scope: "openid profile read:orders",
+});
+process.env.SUPABASE_ACCESS_TOKEN ??= await supabase.sign({
+  aal: "aal1", amr: [{ method: "password", timestamp: now }], app_metadata: { provider: "email", providers: ["email"] },
+  aud: "authenticated", email: "user@example.com", exp: now + 3600, iat: now, is_anonymous: false,
+  iss: "https://abcdefghijklmnopqrst.supabase.co/auth/v1", phone: "", role: "authenticated",
+  session_id: "4f6c1f0e-2f5e-4a1e-9c1d-1a2b3c4d5e6f", sub: "8d7c6b5a-4e3f-4a2b-9c1d-0e1f2a3b4c5d", user_metadata: {},
+});
+
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   if (url.href === JWKS_URL) {
     return new Response(jwks, { headers: { "content-type": "application/json", "cache-control": "public, max-age=300" } });
+  }
+  if (PROVIDER_JWKS.has(url.href)) {
+    return new Response(PROVIDER_JWKS.get(url.href), { headers: { "content-type": "application/json" } });
   }
   if (url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]") {
     return realFetch(input, init);
@@ -142,7 +198,7 @@ mkdirSync(join(tsDir, "node_modules", "@tanstack"), { recursive: true });
 mkdirSync(join(tsDir, "node_modules", "@types"), { recursive: true });
 symlinkSync(packageDir, join(tsDir, "node_modules", "latticegate"), "dir");
 // The frameworks the recipes use, from packages/latticegate's devDependencies.
-for (const name of ["hono", "express", "fastify", "@tanstack/react-start", "@types/express"]) {
+for (const name of ["hono", "express", "fastify", "@tanstack/react-start", "@types/express", "better-auth"]) {
   const source = join(packageDir, "node_modules", name);
   if (!existsSync(source)) {
     console.error(`${name} is not installed in packages/latticegate; run: pnpm install`);

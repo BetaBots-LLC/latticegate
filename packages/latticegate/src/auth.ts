@@ -34,10 +34,10 @@
 import "#platform";
 import { configurationError, LatticegateError } from "./errors.js";
 import { bearerToken, privateMember, type RequestLike } from "./http.js";
-import type { JwkSet, JwsAlgorithm, PublicJwk } from "./jwk.js";
+import type { JwkSet, JwsAlgorithm } from "./jwk.js";
 import { createRemoteJwkSet } from "./jwks.js";
 import { type JwtClaims, type VerificationKeys, type VerifiedJwt, verify } from "./jwt.js";
-import { keySourceOf, type RemoteJwkSet } from "./keysource.js";
+import { CLASSICAL_KEYS_REFUSED, isClassicalKeySource, keySourceOf, type RemoteJwkSet } from "./keysource.js";
 import { algorithms as mldsaAlgorithms } from "./mldsa.js";
 import { check, describe, type Profile, profiles } from "./policy.js";
 import { knownOptions } from "./util.js";
@@ -248,6 +248,8 @@ export function createAuthenticator(options: AuthenticatorOptions): Authenticato
     // Static keys that no allowed algorithm fits would refuse every token: say so now.
     checkKeysFit(staticAlgorithms, fixedAlgorithms, "options.algorithms");
   }
+  // A custom profile object is read again at each day's evaluation (it is
+  // configuration data, re-evaluated daily); everything else is copied now.
   const profile = options.profile ?? DEFAULT_PROFILE;
   if (typeof profile === "string" && !profiles.includes(profile)) {
     configurationError(
@@ -378,6 +380,7 @@ function keysOption(
       "options.jwksUri (the issuer's JWK Set URL) or options.keys (its public keys) is required; the keys come from your configuration, never from the token",
     );
   }
+  if (isClassicalKeySource(keys)) configurationError(`options.keys ${CLASSICAL_KEYS_REFUSED}`);
   if (keySourceOf(keys) !== undefined) return { keys: keys as RemoteJwkSet, staticAlgorithms: undefined };
   if (typeof (keys as { current?: unknown }).current === "function") {
     configurationError(
@@ -417,7 +420,14 @@ function keysOption(
   const staticAlgorithms = list
     .map((key) => (key as { alg?: unknown }).alg)
     .filter((alg): alg is string => typeof alg === "string");
-  return { keys: keys as PublicJwk | PublicJwk[] | JwkSet | string, staticAlgorithms };
+  // The keys as text, taken now: changing the caller's objects later must not change what is trusted.
+  let text: string;
+  try {
+    text = typeof keys === "string" ? keys : JSON.stringify(keys);
+  } catch {
+    return configurationError("options.keys cannot be written as JSON; pass public JWKs, a JWK Set or its JSON text");
+  }
+  return { keys: text, staticAlgorithms };
 }
 
 /** The ML-DSA algorithms `profile` allows for verification on `day`. */

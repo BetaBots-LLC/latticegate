@@ -49,7 +49,18 @@ const [rootRaw, rootGz] = size(rootFiles);
 console.log(
   `| \`latticegate\` (${rootFiles.length} modules, plus the glue and the module above) | ${fmt(rootRaw)} | ${fmt(rootGz)} |`,
 );
-for (const subpath of ["jwks", "issuer", "session", "auth", "hono", "express", "fastify", "tanstack-start"]) {
+for (const subpath of [
+  "jwks",
+  "issuer",
+  "session",
+  "auth",
+  "hono",
+  "express",
+  "fastify",
+  "tanstack-start",
+  "exchange",
+  "better-auth",
+]) {
   const own = [...closure(`${subpath}.js`)].filter((f) => !root.has(f));
   const [raw, gz] = size(own);
   console.log(`| \`latticegate/${subpath}\`: in addition (${own.join(", ")}) | +${fmt(raw)} | +${fmt(gz)} |`);

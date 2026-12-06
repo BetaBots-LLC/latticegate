@@ -12,7 +12,13 @@
 
 import { invalidArgument, LatticegateError } from "./errors.js";
 import type { JwkSet, JwsAlgorithm, PrivateJwk, PublicJwk } from "./jwk.js";
-import { type KeySnapshot, keySourceOf, type RemoteJwkSet } from "./keysource.js";
+import {
+  CLASSICAL_KEYS_REFUSED,
+  isClassicalKeySource,
+  type KeySnapshot,
+  keySourceOf,
+  type RemoteJwkSet,
+} from "./keysource.js";
 import { epochSeconds, integer, json, jsonText, knownOptions, runWithSecretText, text } from "./util.js";
 import { jwtSign, jwtVerify } from "./wasm/latticegate.js";
 
@@ -235,6 +241,9 @@ export async function verify<C extends JwtClaims = JwtClaims>(
   knownOptions(options, VERIFY_OPTIONS, "options", "ERR_CONFIGURATION", VERIFY_HINTS);
   if (options.algorithms !== undefined && !Array.isArray(options.algorithms)) {
     invalidArgument('options.algorithms must be an array, for example ["ML-DSA-65"]');
+  }
+  if (isClassicalKeySource(publicKeys)) {
+    throw new LatticegateError("ERR_CONFIGURATION", `publicKeys ${CLASSICAL_KEYS_REFUSED}`, "configuration");
   }
   const source = keySourceOf(publicKeys);
   if (

@@ -54,6 +54,13 @@ export type ErrorCode =
   | "ERR_INSUFFICIENT_SCOPE"
   // Sessions (latticegate/session)
   | "ERR_COOKIE_TOO_LARGE"
+  // Token exchange (latticegate/exchange)
+  | "ERR_EXCHANGE_REQUEST"
+  | "ERR_EXCHANGE_GRANT_TYPE"
+  | "ERR_EXCHANGE_TARGET"
+  | "ERR_EXCHANGE_SCOPE"
+  | "ERR_EXCHANGE_TOKEN_KIND"
+  | "ERR_EXCHANGE_DENIED"
   // Runtime
   | "ERR_RANDOM_SOURCE"
   | "ERR_WASM_LOAD"
@@ -72,7 +79,8 @@ export type ErrorCode =
  * - `signature`: the signature does not verify. The only kind that says a
  *   token or message may have been forged or tampered with.
  * - `request`: an HTTP request does not carry exactly one bearer token
- *   (none, or more than one). Nothing was verified.
+ *   (none, or more than one), or a token-exchange request is not a valid
+ *   RFC 8693 request. Nothing was verified.
  * - `unavailable`: the issuer's JWK Set could not be fetched or used.
  *   Nothing about the token was decided; answer 503 and retry later.
  * - `random`: the runtime's random source failed.

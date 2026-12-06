@@ -146,6 +146,13 @@ export async function createIssuer(options: IssuerOptions): Promise<Issuer> {
     configurationError('options.issuer must be the iss of your tokens, such as "https://id.example.com"');
   }
   const issuer = options.issuer;
+  // Read every option now, before the first await: changing the caller's
+  // objects later (or while the key is being checked) changes nothing here.
+  const defaultExpiresIn = options.expiresIn;
+  const nextInput = copyList(options.nextKeys);
+  const previousInput = copyList(options.previousKeys);
+  const audienceInput = options.audience;
+  const typeInput = options.type;
   if (options.key === undefined || options.key === "") {
     configurationError(
       "options.key is missing: pass the private JWK (for example process.env.ISSUER_PRIVATE_JWK). Make one with\n" +
@@ -176,25 +183,25 @@ export async function createIssuer(options: IssuerOptions): Promise<Issuer> {
     throw error;
   }
   const keyId = publicKey.kid ?? (await thumbprint(publicKey));
-  const audience = audienceOption(options.audience);
+  const audience = audienceOption(audienceInput);
   if (audience === undefined) {
     return configurationError(
       'options.audience is required: the aud of the tokens, the API they are for, such as "orders-api". ' +
         "To issue tokens for several APIs, create one issuer per audience (they can share the key)",
     );
   }
-  if (options.expiresIn !== undefined) {
-    const e = options.expiresIn;
+  if (defaultExpiresIn !== undefined) {
+    const e = defaultExpiresIn;
     if (typeof e !== "number" || !Number.isSafeInteger(e) || e < 1 || e > 86_400) {
       configurationError(`options.expiresIn must be whole seconds between 1 and 86400, got ${String(e)}`);
     }
   }
-  if (options.type !== undefined && (typeof options.type !== "string" || options.type === "")) {
+  if (typeInput !== undefined && (typeof typeInput !== "string" || typeInput === "")) {
     configurationError('options.type must be a non-empty string such as "at+jwt"');
   }
-  const type = options.type ?? "at+jwt";
-  const next = await publishedKeys(options.nextKeys, "nextKeys");
-  const previous = await publishedKeys(options.previousKeys, "previousKeys");
+  const type = typeInput ?? "at+jwt";
+  const next = await publishedKeys(nextInput, "nextKeys");
+  const previous = await publishedKeys(previousInput, "previousKeys");
   const seen = new Set([keyId]);
   for (const [name, key] of [
     ...next.map((k) => ["nextKeys", k] as const),
@@ -248,7 +255,7 @@ export async function createIssuer(options: IssuerOptions): Promise<Issuer> {
       }
       const full: JwtClaims = { ...claims, iss: issuer, aud: audience };
       full.jti ??= base64url(randomBytes(16));
-      const expiresIn = signOptions?.expiresIn ?? options.expiresIn;
+      const expiresIn = signOptions?.expiresIn ?? defaultExpiresIn;
       return signJwt(full, keyText, {
         type,
         ...(expiresIn === undefined ? {} : { expiresIn }),
@@ -258,6 +265,13 @@ export async function createIssuer(options: IssuerOptions): Promise<Issuer> {
     jwks: async (): Promise<JwkSet> => JSON.parse(setText) as JwkSet,
     jwksResponse: async (): Promise<Response> => new Response(setText, { headers: jwksHeaders }),
   });
+}
+
+/** A shallow copy of an array option (its entries are JWKs, read once), or the value itself if it is not an array. */
+function copyList(value: unknown): unknown {
+  return Array.isArray(value)
+    ? value.map((entry) => (typeof entry === "object" && entry !== null ? { ...entry } : entry))
+    : value;
 }
 
 function audienceOption(value: unknown): string | string[] | undefined {

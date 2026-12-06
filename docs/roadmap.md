@@ -76,6 +76,14 @@ provider token would still be exchanged. It moves everything behind the
 exchange to post-quantum signatures today, and leaves one well-marked
 place to change when the provider catches up.
 
+On `main` (after 0.1.0, not yet released): the exchange as a library,
+`latticegate/exchange`, with presets for Clerk, Auth0, Supabase Auth and any
+OpenID Connect provider, an RFC 8693 token endpoint for Hono, Express,
+Fastify and TanStack Start, and a Better Auth plugin,
+`latticegate/better-auth`. Still to come: Keycloak and Ory, the same
+exchange in Rust (`latticegate-tower`), and the gateway that runs it without
+application code.
+
 ## 0.3 — The gateway
 
 A reverse proxy in the spirit of nginx and Caddy whose default configuration

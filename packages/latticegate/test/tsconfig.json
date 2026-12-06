@@ -6,5 +6,5 @@
     "rootDirs": [],
     "declaration": false
   },
-  "include": ["*.ts", "../vitest.config.ts"]
+  "include": ["*.ts", "../vitest.config.ts", "../src/bun-sqlite.d.ts"]
 }
