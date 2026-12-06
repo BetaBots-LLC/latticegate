@@ -13,7 +13,7 @@ side and a remote JWK Set cache.
 > [`latticegate-mldsa`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mldsa) (FIPS 204, tested against the NIST ACVP,
 > Wycheproof and CCTV vectors). None of it has been reviewed by a third
 > party, and none of it is FIPS 140-3 validated. See
-> [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
+> [docs/compliance.md](https://latticegate.dev/docs/concepts/compliance).
 
 ## Five-minute start
 
@@ -374,7 +374,7 @@ has its own key.
 ## Key rotation and what happens during it
 
 `RemoteJwks` behaves like `createRemoteJwkSet` of the JavaScript kit
-([`latticegate/jwks`](https://github.com/BetaBots-LLC/latticegate/blob/main/packages/latticegate/README.md#auth-kit-reference)),
+([`latticegate/jwks`](https://latticegate.dev/docs/guides/javascript#auth-kit-reference)),
 with the same rules, defaults and limits. An automated adversarial review
 of this crate was run and its findings fixed; no human has reviewed it.
 
@@ -529,7 +529,7 @@ cargo test -p latticegate-tower
 ## Differences from the JavaScript kit
 
 Every shared behaviour and every remaining difference is listed in
-[Rust and TypeScript: the same behaviour](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/parity.md).
+[Rust and TypeScript: the same behaviour](https://latticegate.dev/docs/concepts/parity).
 For this crate:
 
 - A `Timer` that goes back makes a cached set untrusted here; the kit, on

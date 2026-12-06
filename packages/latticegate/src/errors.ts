@@ -107,7 +107,7 @@ export type ErrorKind =
   | "internal";
 
 /** Where the error reference lives; each code has a section whose anchor is the code in lower case. */
-const ERRORS_PAGE = "https://github.com/BetaBots-LLC/latticegate/blob/main/docs/errors.md";
+const ERRORS_PAGE = "https://latticegate.dev/docs/reference/errors";
 
 /** The URL of the error reference's section for `code`: what it means, its likely cause, what to change. */
 export function errorDocs(code: ErrorCode): string {

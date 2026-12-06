@@ -14,7 +14,7 @@ tells you how much classical traffic is left.
 > against the RFC 9964 examples and against two independent implementations
 > (Node.js `node:crypto`/WebCrypto and panva/jose). None of it has been
 > reviewed by a third party, and none of it is FIPS 140-3 validated. See
-> [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
+> [docs/compliance.md](https://latticegate.dev/docs/concepts/compliance).
 
 ## Five-minute start
 
@@ -165,7 +165,7 @@ is set per issuer, not per token (the TypeScript token exchange needs a
 per-token lifetime); the time comes from a `Clock` set on the builder
 rather than a `currentDate` per call, and a time before 1970 or an expiry
 after 9999-12-31 is refused. Every shared rule and every difference:
-[Rust and TypeScript: the same behaviour](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/parity.md).
+[Rust and TypeScript: the same behaviour](https://latticegate.dev/docs/concepts/parity).
 
 Every token is typed `at+jwt` as RFC 9068 defines and carries `iss`,
 `aud`, `iat`, `exp` and `jti`; you supply `sub`, and `client_id` if the
@@ -330,7 +330,7 @@ and nginx's default buffer for one header line is 8 KiB. Check your own
 limits with `key.jwt_len(&claims)` before issuing, and prefer an opaque
 session cookie with the token kept server-side. The verifier rejects tokens
 over 16 KiB before decoding them (`VerifierBuilder::max_token_len`). The
-project's named profiles ([docs/profiles.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/profiles.md)) also
+project's named profiles ([docs/profiles.md](https://latticegate.dev/docs/reference/profiles)) also
 set a maximum token size of 8000 bytes; `profile::PQ_WEB` and
 `profile::CNSA2` carry only their algorithm lists, so add
 `.max_token_len(8000)` if you follow a profile in full.

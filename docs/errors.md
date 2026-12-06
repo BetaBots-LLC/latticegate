@@ -44,7 +44,7 @@ try {
   API; new codes may be added in minor releases, so keep a default branch.
 - **`error.docs` links here.** Every `LatticegateError` has a `docs`
   property: the URL of its code's section on this page
-  (`https://github.com/BetaBots-LLC/latticegate/blob/main/docs/errors.md#err_jwt_expired`),
+  (`https://latticegate.dev/docs/reference/errors#err_jwt_expired`),
   built from the code. Log it next to the code, or follow it from a stack
   trace. The message and `toString()` do not include it.
 - **`latticegate/exchange` reuses the token codes.** A provider's token

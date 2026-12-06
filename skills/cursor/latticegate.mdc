@@ -12,7 +12,7 @@ compliant, CNSA 2.0 compliant, NSA or NIST approved, "quantum-proof" or
 compliant with any document it cites.
 
 Facts come from the documents, not from memory:
-https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/llms.txt
+https://latticegate.dev/llms.txt
 (and llms-full.txt), the recipes in docs/recipes/ (start with
 protect-an-api), or the latticegate MCP server (get_recipe, auth_check,
 policy_check, token_budget, jwt_inspect, jwt_verify, explain_error). If an

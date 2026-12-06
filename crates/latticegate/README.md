@@ -12,7 +12,7 @@ and a report of what is actually running.
 > tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors. Nothing in
 > this repository has been independently audited, and it is **not** a FIPS
 > 140-3 validated module. Do not rely on it to protect production secrets
-> yet; see [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
+> yet; see [docs/compliance.md](https://latticegate.dev/docs/concepts/compliance).
 
 ```toml
 [dependencies]
@@ -77,7 +77,7 @@ fn main() -> Result<(), latticegate::Error> {
 ```
 
 A private key **is** its seed (32 bytes for ML-DSA, 64 for ML-KEM, 32 for
-X-Wing; [ADR 0004](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0004-seed-only-private-keys.md)).
+X-Wing; [ADR 0004](https://latticegate.dev/docs/project/decisions/0004-seed-only-private-keys)).
 Import accepts all three PKCS#8 forms of RFC 9881 and RFC 9935 (seed,
 expanded, both) and fails closed: a "both" key whose halves disagree, an
 expanded key that fails validation, or a `publicKey` field that belongs to
@@ -195,7 +195,7 @@ repository (`latticegate-mldsa`, `latticegate-mlkem`, `latticegate-keccak`,
 (PEM) and, with `hybrid`, `x25519-dalek` with `curve25519-dalek` (X25519).
 `backend::active().components()` lists exactly the ones in your build. The key
 types keep backend keys in private enums, so a validated backend
-([ADR 0002](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0002-first-party-primitives-with-a-backend-seam.md))
+([ADR 0002](https://latticegate.dev/docs/project/decisions/0002-first-party-primitives-with-a-backend-seam))
 can be added later without changing this API.
 
 ## Security notes
@@ -230,7 +230,7 @@ can be added later without changing this API.
   own glue compares secrets without early exit and decodes PEM Base64 with
   the constant-time `base64ct`. X25519 is `x25519-dalek`'s.
 - **Not protected:** power and electromagnetic analysis, fault injection,
-  and everything else listed in the [threat model](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/threat-model.md).
+  and everything else listed in the [threat model](https://latticegate.dev/docs/concepts/threat-model).
 
 ## Testing
 

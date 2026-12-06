@@ -617,7 +617,7 @@ token it was exchanged for: exchange once per request, or reuse the minted
 token until shortly before `expires_in`. As with every ML-DSA token, keep it
 on the server; never hand it to page JavaScript. Auth0 and Supabase work the
 same way with their presets
-([recipes](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/recipes/README.md)); the options, every check and how
+([recipes](https://latticegate.dev/docs/recipes)); the options, every check and how
 each failure is answered are in the reference,
 [`latticegate/exchange`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens).
 
@@ -868,7 +868,7 @@ policy.profiles // ["cnsa2-strict", "cnsa2-transitional", "nist-default", "eu-hy
 ```
 
 `profile` is a built-in name or `{ toml: "..." }` for your own profile file
-(format in [docs/profiles.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/profiles.md)). `use` is `"sign"`,
+(format in [docs/profiles.md](https://latticegate.dev/docs/reference/profiles)). `use` is `"sign"`,
 `"verify"` or `"key-establishment"`. Decisions are `allowed`, `deprecated`
 (still accepted, with the last day in `until`) or `denied`, with a `reason`,
 whether the algorithm is quantum-vulnerable, and the published sources
@@ -912,10 +912,10 @@ Every rejection is a `LatticegateError` with a stable `code` and a `kind`
 (a `BigInt` claim, a cycle) and for option names a function does not
 implement. Match on `code`; messages may improve. Every error also has
 `docs`, the URL of its code's entry in the
-[error reference](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/errors.md)
+[error reference](https://latticegate.dev/docs/reference/errors)
 (what it means, the likely cause, what to change), built from the code:
 `error.docs` of an expired token is
-`https://github.com/BetaBots-LLC/latticegate/blob/main/docs/errors.md#err_jwt_expired`.
+`https://latticegate.dev/docs/reference/errors#err_jwt_expired`.
 The message and `toString()` do not include it; log it next to the code.
 
 | Codes | When |
@@ -1101,7 +1101,7 @@ result where the framework keeps per-request data, and answer a refusal with
 authenticator once, at module scope, not per request. The calls, checked
 against each framework's documentation as of 2026-12-05 but not run in this
 project's tests; complete code is in the recipe
-[Protect an API in any framework](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/recipes/any-framework.md):
+[Protect an API in any framework](https://latticegate.dev/docs/recipes/any-framework):
 
 | Framework | Where | The request | Keep the result in | Refuse with |
 | --- | --- | --- | --- | --- |
@@ -1839,14 +1839,14 @@ describe("listOrders (TanStack Start)", () => {
 ```
 
 The recipe
-[Test protected routes](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/recipes/test-protected-routes.md)
+[Test protected routes](https://latticegate.dev/docs/recipes/test-protected-routes)
 does the same with Node.js's own test runner.
 
 ### Differences from the Rust layer
 
 Every shared behaviour and every remaining difference, issuer, middleware,
 remote JWK Set and test helpers alike, is listed in
-[Rust and TypeScript: the same behaviour](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/parity.md).
+[Rust and TypeScript: the same behaviour](https://latticegate.dev/docs/concepts/parity).
 In short:
 
 [`latticegate-tower`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/tower) answers every row of the table in
@@ -1999,7 +1999,7 @@ is served from another origin, that origin must also be allowed by
   supports the algorithm, or store the seed encrypted under one.
 - **Assurance.** Unaudited; not FIPS 140-3 validated; maturity
   `experimental — unaudited` in `info()`. If you need validated
-  cryptography, see [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
+  cryptography, see [docs/compliance.md](https://latticegate.dev/docs/concepts/compliance).
 - **Not in this build.** `jwt.verify`, `latticegate/auth` and the
   framework adapters verify post-quantum tokens only; classical algorithms
   (ES256, RS256 and the others a migration must accept) are in the Rust crate
@@ -2072,7 +2072,7 @@ compressed than a speed build, which was 1.4 to 2 times faster.
 
 Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 3.8 KB, ML-DSA-65 about 5.0 KB, ML-DSA-87 about 6.7 KB; ES256 about 0.7 KB
-(exact table in the [`latticegate-jose` README](https://github.com/BetaBots-LLC/latticegate/blob/main/crates/jose/README.md#token-sizes)).
+(exact table in the [`latticegate-jose` README](https://latticegate.dev/docs/guides/rust-tokens#token-sizes)).
 
 ## Testing
 
@@ -2083,7 +2083,7 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/node-crosscheck.test.ts` | Against Node.js's native ML-DSA and ML-KEM (WebCrypto and `node:crypto`, OpenSSL 3.5), both directions, every parameter set: same seed gives the same public key; signatures with and without contexts; encapsulation; JWTs issued here verify there and the reverse. |
 | `test/jwt.test.ts` | Issue and verify for all three parameter sets; every rejection path of the verifier (length, base64url canonicity, JWE, duplicate members, `none`, HMAC, unknown and disallowed algorithms, `crit`, `b64`, `typ`, claim types, missing `iss`/`exp`/`aud`, unknown issuer, `kid` and algorithm binding, ambiguous keys, embedded `jwk`/`jku` ignored, tampering of each part, truncations, `exp`/`nbf`/`iat` with leeway boundaries, audience); every option check. |
 | `test/jwk.test.ts` | RFC 9964 Appendix A.1 keys and thumbprints; import and export; JWK Sets; every rejection path. |
-| `test/policy.test.ts` | Suggestions for unknown algorithm names that never lead to another parameter set or a classical algorithm (`ML-DSA-45`, `-64`, `-84`, `HS256`, `HS384`, `ES256K`, `RS257` get none; `mldsa65`, `ML_DSA_65` get `ML-DSA-65`), none on a tie. Every cell of the decisions table in [docs/profiles.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/profiles.md) (36 algorithms × 6 profiles); dated decisions; budgets equal real token lengths. |
+| `test/policy.test.ts` | Suggestions for unknown algorithm names that never lead to another parameter set or a classical algorithm (`ML-DSA-45`, `-64`, `-84`, `HS256`, `HS384`, `ES256K`, `RS257` get none; `mldsa65`, `ML_DSA_65` get `ML-DSA-65`), none on a tie. Every cell of the decisions table in [docs/profiles.md](https://latticegate.dev/docs/reference/profiles) (36 algorithms × 6 profiles); dated decisions; budgets equal real token lengths. |
 | `test/robustness.test.ts` | 1,500 rounds of random and mutated input through every parsing entry point: every failure is a `LatticegateError`, nothing traps, no mutated token verifies. Then 25 kinds of JavaScript value (numbers, `BigInt`, arrays, objects, symbols, functions, invalid dates) in every argument and every option member of every function: never a trap, a `TypeError` or `ERR_INTERNAL`. |
 | `test/memory-residue.test.ts` | Scans the module's whole linear memory after every call that handled a secret (ML-KEM seeds and shared secrets, ML-DSA seeds, JWK `priv` text, including a private JWK passed where a public one belongs): no copy remains. |
 | `test/info.test.ts` | The honest-labelling fields. |
@@ -2168,7 +2168,7 @@ tells you how much classical traffic is left.
 > against the RFC 9964 examples and against two independent implementations
 > (Node.js `node:crypto`/WebCrypto and panva/jose). None of it has been
 > reviewed by a third party, and none of it is FIPS 140-3 validated. See
-> [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
+> [docs/compliance.md](https://latticegate.dev/docs/concepts/compliance).
 
 ## Five-minute start
 
@@ -2319,7 +2319,7 @@ is set per issuer, not per token (the TypeScript token exchange needs a
 per-token lifetime); the time comes from a `Clock` set on the builder
 rather than a `currentDate` per call, and a time before 1970 or an expiry
 after 9999-12-31 is refused. Every shared rule and every difference:
-[Rust and TypeScript: the same behaviour](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/parity.md).
+[Rust and TypeScript: the same behaviour](https://latticegate.dev/docs/concepts/parity).
 
 Every token is typed `at+jwt` as RFC 9068 defines and carries `iss`,
 `aud`, `iat`, `exp` and `jti`; you supply `sub`, and `client_id` if the
@@ -2484,7 +2484,7 @@ and nginx's default buffer for one header line is 8 KiB. Check your own
 limits with `key.jwt_len(&claims)` before issuing, and prefer an opaque
 session cookie with the token kept server-side. The verifier rejects tokens
 over 16 KiB before decoding them (`VerifierBuilder::max_token_len`). The
-project's named profiles ([docs/profiles.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/profiles.md)) also
+project's named profiles ([docs/profiles.md](https://latticegate.dev/docs/reference/profiles)) also
 set a maximum token size of 8000 bytes; `profile::PQ_WEB` and
 `profile::CNSA2` carry only their algorithm lists, so add
 `.max_token_len(8000)` if you follow a profile in full.
@@ -2633,7 +2633,7 @@ side and a remote JWK Set cache.
 > [`latticegate-mldsa`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mldsa) (FIPS 204, tested against the NIST ACVP,
 > Wycheproof and CCTV vectors). None of it has been reviewed by a third
 > party, and none of it is FIPS 140-3 validated. See
-> [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
+> [docs/compliance.md](https://latticegate.dev/docs/concepts/compliance).
 
 ## Five-minute start
 
@@ -2994,7 +2994,7 @@ has its own key.
 ## Key rotation and what happens during it
 
 `RemoteJwks` behaves like `createRemoteJwkSet` of the JavaScript kit
-([`latticegate/jwks`](https://github.com/BetaBots-LLC/latticegate/blob/main/packages/latticegate/README.md#auth-kit-reference)),
+([`latticegate/jwks`](https://latticegate.dev/docs/guides/javascript#auth-kit-reference)),
 with the same rules, defaults and limits. An automated adversarial review
 of this crate was run and its findings fixed; no human has reviewed it.
 
@@ -3149,7 +3149,7 @@ cargo test -p latticegate-tower
 ## Differences from the JavaScript kit
 
 Every shared behaviour and every remaining difference is listed in
-[Rust and TypeScript: the same behaviour](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/parity.md).
+[Rust and TypeScript: the same behaviour](https://latticegate.dev/docs/concepts/parity).
 For this crate:
 
 - A `Timer` that goes back makes a cached set untrusted here; the kit, on
@@ -3197,7 +3197,7 @@ and a report of what is actually running.
 > tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors. Nothing in
 > this repository has been independently audited, and it is **not** a FIPS
 > 140-3 validated module. Do not rely on it to protect production secrets
-> yet; see [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
+> yet; see [docs/compliance.md](https://latticegate.dev/docs/concepts/compliance).
 
 ```toml
 [dependencies]
@@ -3262,7 +3262,7 @@ fn main() -> Result<(), latticegate::Error> {
 ```
 
 A private key **is** its seed (32 bytes for ML-DSA, 64 for ML-KEM, 32 for
-X-Wing; [ADR 0004](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0004-seed-only-private-keys.md)).
+X-Wing; [ADR 0004](https://latticegate.dev/docs/project/decisions/0004-seed-only-private-keys)).
 Import accepts all three PKCS#8 forms of RFC 9881 and RFC 9935 (seed,
 expanded, both) and fails closed: a "both" key whose halves disagree, an
 expanded key that fails validation, or a `publicKey` field that belongs to
@@ -3380,7 +3380,7 @@ repository (`latticegate-mldsa`, `latticegate-mlkem`, `latticegate-keccak`,
 (PEM) and, with `hybrid`, `x25519-dalek` with `curve25519-dalek` (X25519).
 `backend::active().components()` lists exactly the ones in your build. The key
 types keep backend keys in private enums, so a validated backend
-([ADR 0002](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0002-first-party-primitives-with-a-backend-seam.md))
+([ADR 0002](https://latticegate.dev/docs/project/decisions/0002-first-party-primitives-with-a-backend-seam))
 can be added later without changing this API.
 
 ## Security notes
@@ -3415,7 +3415,7 @@ can be added later without changing this API.
   own glue compares secrets without early exit and decodes PEM Base64 with
   the constant-time `base64ct`. X25519 is `x25519-dalek`'s.
 - **Not protected:** power and electromagnetic analysis, fault injection,
-  and everything else listed in the [threat model](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/threat-model.md).
+  and everything else listed in the [threat model](https://latticegate.dev/docs/concepts/threat-model).
 
 ## Testing
 
@@ -3469,7 +3469,7 @@ tokens still fit through my infrastructure?**
 > tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors. It has not
 > been independently audited and is **not** a FIPS 140-3 validated module. Do
 > not rely on it to protect production secrets yet. `latticegate info` says
-> so every time; [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md) says what would
+> so every time; [docs/compliance.md](https://latticegate.dev/docs/concepts/compliance) says what would
 > change that.
 
 ## Install
@@ -3679,7 +3679,7 @@ examples and exit statuses.
 | Default | One level down |
 | --- | --- |
 | ML-DSA-65 for new keys, ML-KEM-768 for KEM keys | `--alg`, or `--profile` to take the profile's default |
-| Private keys are seeds ([ADR 0004](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0004-seed-only-private-keys.md)), in files created 0600, never overwritten | `--force` to replace a file; `--out -` to a pipe |
+| Private keys are seeds ([ADR 0004](https://latticegate.dev/docs/project/decisions/0004-seed-only-private-keys)), in files created 0600, never overwritten | `--force` to replace a file; `--out -` to a pipe |
 | Private keys and shared secrets never printed to a terminal | `--force-terminal` |
 | `jwt sign` prints the issued token on standard output (it is not refused on a terminal; a token is a credential, so redirect it to a file or pipe it) | `--out FILE` writes it owner-only (0600) |
 | Several output files are written all or none: a refused or failed command removes the files it wrote | — |
@@ -3793,7 +3793,7 @@ stays off until a command asks for it (`--accept-classical`, `--alg X-Wing`).
   appears meanwhile is not replaced). A private key file other users can read
   triggers a warning with the `chmod` to run. Wiping is best effort: copies
   in the page cache, swap, the terminal, `serde_json`'s parser or registers
-  are out of reach (see the [threat model](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/threat-model.md)).
+  are out of reach (see the [threat model](https://latticegate.dev/docs/concepts/threat-model)).
 - **Hex** for seeds and shared secrets is encoded and decoded without
   branches or table lookups on digit values; Base64 uses the constant-time
   `base64ct`. Nothing is described as constant-time beyond that.
@@ -3806,7 +3806,7 @@ stays off until a command asks for it (`--accept-classical`, `--alg X-Wing`).
   every use is stated in a warning.
 - **Not protected:** a compromised machine, the terminal's scrollback when you
   pass `--force-terminal`, shell history if you put secrets in arguments
-  yourself, and everything else the [threat model](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/threat-model.md)
+  yourself, and everything else the [threat model](https://latticegate.dev/docs/concepts/threat-model)
   lists. Windows: output files are created with the directory's default
   permissions; the owner-only mode is Unix-only.
 
@@ -3821,7 +3821,7 @@ stays off until a command asks for it (`--accept-classical`, `--alg X-Wing`).
 - Custom profile files: only the six built-in profiles can be named
   (`latticegate-policy` can load custom profiles; this tool does not yet).
 - A validated (FIPS 140-3) backend: there is none yet
-  ([ADR 0002](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0002-first-party-primitives-with-a-backend-seam.md)).
+  ([ADR 0002](https://latticegate.dev/docs/project/decisions/0002-first-party-primitives-with-a-backend-seam)).
 
 ## Testing
 
@@ -4356,7 +4356,7 @@ try {
   API; new codes may be added in minor releases, so keep a default branch.
 - **`error.docs` links here.** Every `LatticegateError` has a `docs`
   property: the URL of its code's section on this page
-  (`https://github.com/BetaBots-LLC/latticegate/blob/main/docs/errors.md#err_jwt_expired`),
+  (`https://latticegate.dev/docs/reference/errors#err_jwt_expired`),
   built from the code. Log it next to the code, or follow it from a stack
   trace. The message and `toString()` do not include it.
 - **`latticegate/exchange` reuses the token codes.** A provider's token
@@ -9563,13 +9563,13 @@ claim.
 
 ## llms.txt and llms-full.txt
 
-Point the assistant at the raw files:
+Point the assistant at the files on the website:
 
-- <https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/llms.txt>
-- <https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/llms-full.txt>
+- <https://latticegate.dev/llms.txt>
+- <https://latticegate.dev/llms-full.txt>
 
 For example: "Read
-https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/llms.txt,
+https://latticegate.dev/llms.txt,
 then add post-quantum tokens to this API with latticegate." `llms-full.txt`
 is generated by `python3 scripts/build-llms.py` from the files it contains;
 CI checks that it is current, so it never disagrees with them.
@@ -9665,7 +9665,7 @@ This project issues and verifies ML-DSA access tokens (RFC 9964) with latticegat
 latticegate is experimental and unaudited: never call it, or this project,
 audited, FIPS validated or compliant, CNSA 2.0 compliant, or NSA/NIST approved.
 
-- Read https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/llms.txt
+- Read https://latticegate.dev/llms.txt
   before writing latticegate code, and copy from its recipes; do not invent APIs.
 - Issue tokens with `createIssuer` (latticegate/issuer; `audience` required,
   one issuer per API with the same key, lifetimes only through `expiresIn`);

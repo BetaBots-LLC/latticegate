@@ -20,7 +20,7 @@ tokens still fit through my infrastructure?**
 > tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors. It has not
 > been independently audited and is **not** a FIPS 140-3 validated module. Do
 > not rely on it to protect production secrets yet. `latticegate info` says
-> so every time; [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md) says what would
+> so every time; [docs/compliance.md](https://latticegate.dev/docs/concepts/compliance) says what would
 > change that.
 
 ## Install
@@ -230,7 +230,7 @@ examples and exit statuses.
 | Default | One level down |
 | --- | --- |
 | ML-DSA-65 for new keys, ML-KEM-768 for KEM keys | `--alg`, or `--profile` to take the profile's default |
-| Private keys are seeds ([ADR 0004](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0004-seed-only-private-keys.md)), in files created 0600, never overwritten | `--force` to replace a file; `--out -` to a pipe |
+| Private keys are seeds ([ADR 0004](https://latticegate.dev/docs/project/decisions/0004-seed-only-private-keys)), in files created 0600, never overwritten | `--force` to replace a file; `--out -` to a pipe |
 | Private keys and shared secrets never printed to a terminal | `--force-terminal` |
 | `jwt sign` prints the issued token on standard output (it is not refused on a terminal; a token is a credential, so redirect it to a file or pipe it) | `--out FILE` writes it owner-only (0600) |
 | Several output files are written all or none: a refused or failed command removes the files it wrote | — |
@@ -344,7 +344,7 @@ stays off until a command asks for it (`--accept-classical`, `--alg X-Wing`).
   appears meanwhile is not replaced). A private key file other users can read
   triggers a warning with the `chmod` to run. Wiping is best effort: copies
   in the page cache, swap, the terminal, `serde_json`'s parser or registers
-  are out of reach (see the [threat model](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/threat-model.md)).
+  are out of reach (see the [threat model](https://latticegate.dev/docs/concepts/threat-model)).
 - **Hex** for seeds and shared secrets is encoded and decoded without
   branches or table lookups on digit values; Base64 uses the constant-time
   `base64ct`. Nothing is described as constant-time beyond that.
@@ -357,7 +357,7 @@ stays off until a command asks for it (`--accept-classical`, `--alg X-Wing`).
   every use is stated in a warning.
 - **Not protected:** a compromised machine, the terminal's scrollback when you
   pass `--force-terminal`, shell history if you put secrets in arguments
-  yourself, and everything else the [threat model](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/threat-model.md)
+  yourself, and everything else the [threat model](https://latticegate.dev/docs/concepts/threat-model)
   lists. Windows: output files are created with the directory's default
   permissions; the owner-only mode is Unix-only.
 
@@ -372,7 +372,7 @@ stays off until a command asks for it (`--accept-classical`, `--alg X-Wing`).
 - Custom profile files: only the six built-in profiles can be named
   (`latticegate-policy` can load custom profiles; this tool does not yet).
 - A validated (FIPS 140-3) backend: there is none yet
-  ([ADR 0002](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0002-first-party-primitives-with-a-backend-seam.md)).
+  ([ADR 0002](https://latticegate.dev/docs/project/decisions/0002-first-party-primitives-with-a-backend-seam)).
 
 ## Testing
 

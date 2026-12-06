@@ -11,7 +11,7 @@ import { rejects } from "./kit-helpers.js";
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const page = readFileSync(`${repo}docs/errors.md`, "utf8");
 const source = readFileSync(`${repo}packages/latticegate/src/errors.ts`, "utf8");
-const PAGE_URL = "https://github.com/BetaBots-LLC/latticegate/blob/main/docs/errors.md";
+const PAGE_URL = "https://latticegate.dev/docs/reference/errors";
 
 /** The anchor GitHub gives a heading: lower case, punctuation other than "-" and "_" removed, spaces as "-". */
 const githubAnchor = (heading: string) =>

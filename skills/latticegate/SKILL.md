@@ -31,7 +31,7 @@ code from memory: copy it from the recipes.
   `token_budget`, `jwt_inspect` (decodes without verifying), `jwt_verify`,
   `explain_error`, `generate_signing_key`.
 - Otherwise read
-  <https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/llms.txt>
+  <https://latticegate.dev/llms.txt>
   (rules and links) or `llms-full.txt` (everything in one file), and the
   recipes under `docs/recipes/` of
   <https://github.com/BetaBots-LLC/latticegate>.
