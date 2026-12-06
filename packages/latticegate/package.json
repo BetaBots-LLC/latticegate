@@ -9,7 +9,7 @@
     "url": "git+https://github.com/BetaBots-LLC/latticegate.git",
     "directory": "packages/latticegate"
   },
-  "homepage": "https://github.com/BetaBots-LLC/latticegate/tree/main/packages/latticegate#readme",
+  "homepage": "https://latticegate.dev",
   "bugs": "https://github.com/BetaBots-LLC/latticegate/issues",
   "publishConfig": {
     "access": "public"

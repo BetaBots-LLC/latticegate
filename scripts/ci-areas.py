@@ -15,6 +15,9 @@ Areas:
               vendored vectors
   long        the slow known-answer runs (SHA-3 large data, a million ML-KEM cases)
   js          the npm packages, the example, the recipes
+  site        the website (site/) and everything it is built from: every
+              Markdown file, llms.txt, the version, and the examples and
+              profiles the landing page quotes
 """
 
 import re
@@ -51,6 +54,17 @@ RULES = {
         r"^pnpm-(lock|workspace)\.yaml$",
         r"^docs/recipes/",
         r"^scripts/check-recipes\.mjs$",
+    ],
+    "site": [
+        r"^site/",
+        r"\.md$",
+        r"^llms(-full)?\.txt$",
+        r"^Cargo\.toml$",
+        r"^pnpm-(lock|workspace)\.yaml$",
+        r"^crates/policy/profiles/",
+        r"^crates/tower/examples/",
+        r"^packages/latticegate/(package\.json|examples/)",
+        r"^skills/",
     ],
 }
 

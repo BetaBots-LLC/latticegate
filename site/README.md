@@ -1,0 +1,68 @@
+# latticegate.dev
+
+The website of latticegate: the landing page, the documentation, the privacy
+notice, the terms and the contact page. TanStack Start, prerendered to static
+files; no server code runs in production.
+
+> [!note] The documentation is not written here
+> Every page under `/docs` is built from a Markdown file elsewhere in the
+> repository. [docs.manifest.ts](docs.manifest.ts) says which file is
+> published at which path. A new file under `docs/` must be added there, or
+> to its `unpublished` list; the build fails otherwise.
+
+## Commands
+
+Run from the repository root.
+
+```sh
+pnpm install
+pnpm --filter latticegate-site dev         # http://localhost:3050
+pnpm --filter latticegate-site test        # build, then check every page, link and companion file
+pnpm --filter latticegate-site typecheck
+pnpm --filter latticegate-site lint
+```
+
+The build writes the static site to `site/.output/public`.
+
+## What the build produces
+
+- A page for `/`, every document in the manifest, `/privacy`, `/terms`,
+  `/contact` and a 404 page.
+- For search engines: a title, description, canonical address and structured
+  data on every page, `sitemap.xml` and `robots.txt`.
+- For AI assistants: `/llms.txt`, `/llms-full.txt` and a Markdown copy of
+  every page (the page's address with `.md` added).
+- A search index, loaded in the browser on first use. What a visitor types is
+  not sent anywhere.
+
+The site sets no cookies, uses no browser storage, loads nothing from other
+origins and runs no analytics. The privacy notice says so, and
+`scripts/check-build.ts` fails the build if a page loads anything from
+another origin.
+
+## Hosting
+
+The site is hosted on Vercel. [vercel.json](vercel.json) is generated
+(`pnpm --filter latticegate-site vercel-json`) and holds the build commands,
+the redirects and the security headers. The project settings that are not in
+that file:
+
+| Setting | Value |
+| --- | --- |
+| Root Directory | `site`, with "Include files outside the root directory in the Build Step" on |
+| Framework Preset | Other |
+| Node.js Version | 24.x or later (`package.json` asks for 24 or later) |
+| Environment variable `ENABLE_EXPERIMENTAL_COREPACK` | `1` (uses the pnpm version in `package.json`) |
+| Environment variable `VERCEL_DEEP_CLONE` | `true`: asks for the full git history, so that each page shows the date its source last changed. Not in Vercel's documentation; after the first deployment, check the "Updated" date of a page whose source is old. Without the full history a page shows a later date than it should, and nothing else breaks |
+| Environment variable `SITE_URL` | `https://latticegate.dev` (optional; it is the default for production builds) |
+| Domains | `latticegate.dev`, and `www.latticegate.dev` redirecting to it |
+| Web Analytics, Speed Insights | off (the privacy notice says they are not used) |
+
+## Before changing the legal pages
+
+`src/routes/privacy.tsx` and `src/routes/terms.tsx` describe what the site
+does. If the site starts to do something they say it does not (a form, an
+analytics script, another hosting provider), change the page in the same
+pull request and set a new `LEGAL_EFFECTIVE_DATE` in `src/site.ts`.
+
+Design decisions: [DESIGN.md](DESIGN.md).

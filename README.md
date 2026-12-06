@@ -6,6 +6,8 @@ ML-KEM key establishment (FIPS 203), and migration policy as data — from
 Rust, the command line, and JavaScript in the browser, Node.js, Deno, Bun
 and Cloudflare Workers.
 
+Documentation, recipes and the error reference: **[latticegate.dev](https://latticegate.dev)**.
+
 > [!warning] Experimental and unaudited
 > latticegate's ML-KEM and ML-DSA are its own Rust implementations. They are
 > tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors and against
