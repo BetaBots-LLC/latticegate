@@ -7,6 +7,7 @@ name: ci
 #                          rust / ...        the Rust workspace
 #                          assurance / ...   constant-time, interop, vectors: the primitives
 #                          js / ...          npm packages, example, recipes
+#                          site              the website and the files it is built from
 #   Push to main,        everything, including the slow known-answer runs.
 #   weekly, by hand
 #
@@ -52,6 +53,7 @@ jobs:
       primitives: ${{ steps.areas.outputs.primitives }}
       long: ${{ steps.areas.outputs.long }}
       js: ${{ steps.areas.outputs.js }}
+      site: ${{ steps.areas.outputs.site }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -358,6 +360,28 @@ jobs:
           pnpm --filter latticegate-mcp typecheck
           pnpm --filter latticegate-mcp lint
 
+  # ------------------------------------------------------------------ site
+
+  # The website (latticegate.dev) is built from the repository's own
+  # Markdown, so a change to a document can break a page, a link or the
+  # search index. Nothing is deployed from here.
+  site:
+    name: site
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Each page shows the date of the last commit that touched its source.
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-js
+      - name: The site builds, and every page, link and companion file checks out
+        run: pnpm --filter latticegate-site test
+      - run: pnpm --filter latticegate-site typecheck
+      - run: pnpm --filter latticegate-site lint
+
   # ------------------------------------------------------------------ gate
 
   ci:
@@ -381,6 +405,7 @@ jobs:
       - js-planted-bugs
       - js-example
       - js-recipes-mcp
+      - site
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

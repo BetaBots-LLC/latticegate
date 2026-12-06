@@ -54,6 +54,7 @@ task with the same API shape in Rust, the CLI and TypeScript.
 | `crates/cli` | The `latticegate` binary |
 | `bindings/wasm`, `packages/latticegate` | WebAssembly bindings and the npm package |
 | `examples/tanstack-start-auth` | A complete sign-in flow (port 3030) |
+| `site/` | The website, latticegate.dev (TanStack Start, prerendered; port 3050). Its documentation pages are built from the repository's Markdown; `site/docs.manifest.ts` says which file is published where |
 | `interop/` | Differential tests against other implementations; `mutants.sh` |
 | `vectors/` | Pinned NIST ACVP, Wycheproof and CCTV vectors; never edit by hand |
 | `tools/ct-valgrind`, `scripts/` | Constant-time harness and check scripts |
@@ -79,11 +80,14 @@ pnpm install
 pnpm --filter latticegate build           # needs the wasm32-unknown-unknown Rust target
 pnpm --filter latticegate test
 pnpm --filter tanstack-start-auth test
+pnpm --filter latticegate-site test       # builds the website and checks every page, link and companion file
 ```
 
 Run the first four for any Rust change, the `pnpm` lines for any change under
-`bindings/`, `packages/` or `examples/`, and the constant-time scripts for any
-change to a primitive. Use a separate `CARGO_TARGET_DIR` if you run alongside
+`bindings/`, `packages/` or `examples/`, the website line for any change under
+`site/` or to a Markdown file (a new file under `docs/` must be added to
+`site/docs.manifest.ts`, or to its `unpublished` list), and the constant-time
+scripts for any change to a primitive. Use a separate `CARGO_TARGET_DIR` if you run alongside
 another build.
 
 Toolchain: Rust 1.96 for development; the minimum supported version is 1.85

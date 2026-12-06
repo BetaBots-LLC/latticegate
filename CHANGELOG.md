@@ -124,6 +124,9 @@ it to protect production secrets yet.
   sessions, service-to-service calls, exchanging Clerk, Auth0 and Supabase
   tokens, Better Auth, migrations, profiles and token sizes; and the parity
   of the Rust and TypeScript kits (`docs/parity.md`).
+- The website, [latticegate.dev](https://latticegate.dev): this
+  repository's documentation, recipes and error reference as pages, each
+  with a Markdown copy, plus `llms.txt` and `llms-full.txt`.
 - For AI coding assistants: `llms.txt` and `llms-full.txt`, an error
   reference (`docs/errors.md`), the `latticegate-mcp` MCP server
   (`packages/mcp`), and an agent skill and Cursor rule (`skills/`).

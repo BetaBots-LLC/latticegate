@@ -9,7 +9,7 @@
     "url": "git+https://github.com/BetaBots-LLC/latticegate.git",
     "directory": "packages/mcp"
   },
-  "homepage": "https://github.com/BetaBots-LLC/latticegate/tree/main/packages/mcp#readme",
+  "homepage": "https://latticegate.dev/docs/guides/mcp",
   "bugs": "https://github.com/BetaBots-LLC/latticegate/issues",
   "mcpName": "io.github.BetaBots-LLC/latticegate",
   "publishConfig": {

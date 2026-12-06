@@ -1,0 +1,148 @@
+// /index.md: the landing page as Markdown, from the same content as the
+// HTML page (src/content/landing.ts, src/content/faq.ts).
+
+import { SITE_URL } from "~/site";
+import { faq } from "./faq";
+import type { Code } from "./highlight";
+import { adopt, assistants, checks, contributing, hero, pieces, quickstart, roadmap, why } from "./landing";
+
+const absolute = (markdown: string) =>
+  markdown.replace(/\]\((\/[^)\s]*)\)/g, (_m, path: string) => `](${SITE_URL}${path})`);
+
+const fence = (code: Code) => {
+  const lang = code.language === "console" ? "console" : code.language;
+  const source = code.file ? `\n<!-- ${code.file.url} -->` : "";
+  return `${source}\n\`\`\`${lang}\n${code.text}\n\`\`\``;
+};
+
+const cell = (markdown: string) => markdown.replace(/\|/g, "\\|");
+
+export const buildIndexMarkdown = () =>
+  absolute(
+    [
+      `# ${hero.heading}`,
+      "",
+      `<!-- ${SITE_URL}/ · Markdown version of the landing page of latticegate -->`,
+      "",
+      hero.spec,
+      "",
+      hero.lede,
+      "",
+      `> [!warning] Status of this release: experimental and unaudited`,
+      `> Version ${hero.status.version}, released ${hero.status.released}, licensed ${hero.status.license}.`,
+      `> ${hero.status.text}`,
+      `> What would change that: [Compliance and claims](/docs/concepts/compliance).`,
+      "",
+      "## Install",
+      "",
+      "```sh",
+      ...hero.install.map((row) => row.command),
+      "```",
+      "",
+      hero.binaries,
+      "",
+      "## Why now",
+      "",
+      ...why.paragraphs.flatMap((paragraph) => [paragraph, ""]),
+      ...why.timeline.map((event) => `- ${event.when}: ${event.label}`),
+      "",
+      why.timelineNote,
+      "",
+      "## Protect an API in five minutes",
+      "",
+      quickstart.intro,
+      "",
+      ...quickstart.tabs.flatMap((tab) => [
+        `### ${tab.label}`,
+        "",
+        ...tab.steps.flatMap((step, index) => [
+          `${index + 1}. ${step.title}`,
+          ...(step.text ? ["", step.text] : []),
+          fence(step.code),
+          "",
+        ]),
+        tab.more,
+        "",
+      ]),
+      "### Just tokens, without HTTP",
+      fence(quickstart.tour),
+      "",
+      "## What you get",
+      "",
+      pieces.intro,
+      "",
+      "| Package | What it does |",
+      "| --- | --- |",
+      ...pieces.rows.map((row) => `| ${cell(row.name)} | ${cell(row.text)} |`),
+      "",
+      "## How it is checked, and what that does not mean",
+      "",
+      checks.intro,
+      "",
+      "### Checked",
+      "",
+      ...checks.done.map((item) => `- ${item}`),
+      "",
+      "### Not done yet",
+      "",
+      ...checks.notDone.map(
+        (item) =>
+          `- **${item.statement}: ${item.answer}.**${item.detail ? ` ${item.detail}` : ""}${item.next ? ` What would change it: ${item.next}` : ""}`,
+      ),
+      "",
+      checks.closing,
+      "",
+      "## Built for AI coding assistants",
+      "",
+      assistants.intro,
+      "",
+      "| Entry point | What it is | Best for |",
+      "| --- | --- | --- |",
+      ...assistants.rows.map((row) => `| ${cell(row.entry)} | ${cell(row.what)} | ${cell(row.best)} |`),
+      "",
+      "Add the MCP server to Claude Code:",
+      fence(assistants.mcp),
+      "",
+      "## Things to know before you adopt it",
+      "",
+      "### Post-quantum tokens are big",
+      "",
+      adopt.size,
+      fence(adopt.doctor),
+      "",
+      adopt.doctorNote,
+      "",
+      "### What stays classical",
+      "",
+      adopt.classicalIntro,
+      "",
+      ...adopt.classical.map((item) => `- ${item}`),
+      "",
+      "### WebAssembly and timing",
+      "",
+      adopt.timing,
+      "",
+      "## Roadmap",
+      "",
+      roadmap.intro,
+      "",
+      ...roadmap.items.map(
+        (item, index) => `${index + 1}. [${item.title}](${item.href})${item.current ? " (this release)" : ""}`,
+      ),
+      "",
+      "## How to contribute",
+      "",
+      contributing.intro,
+      "",
+      ...contributing.items.map((item) => `- ${item}`),
+      "",
+      "## Questions",
+      "",
+      ...faq.flatMap((item) => [`### ${item.question}`, "", ...item.answer.flatMap((paragraph) => [paragraph, ""])]),
+      "---",
+      "",
+      "latticegate is maintained by Beta Bots LLC and licensed under Apache-2.0 or MIT. It is experimental and unaudited.",
+      `Documentation: ${SITE_URL}/docs · Source: https://github.com/BetaBots-LLC/latticegate · Everything for assistants in one file: ${SITE_URL}/llms-full.txt`,
+      "",
+    ].join("\n"),
+  );

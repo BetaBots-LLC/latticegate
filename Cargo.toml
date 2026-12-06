@@ -9,7 +9,7 @@ rust-version = "1.85"
 license = "Apache-2.0 OR MIT"
 authors = ["The latticegate authors"]
 repository = "https://github.com/BetaBots-LLC/latticegate"
-homepage = "https://github.com/BetaBots-LLC/latticegate"
+homepage = "https://latticegate.dev"
 categories = ["cryptography", "no-std"]
 
 [workspace.dependencies]
