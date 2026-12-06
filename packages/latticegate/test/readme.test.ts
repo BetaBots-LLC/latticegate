@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createRemoteJwkSet } from "../dist/jwks.js";
 import { jwk, jwt, type PrivateJwk } from "../dist/node.js";
+import { CLERK, NOW, providerKey, sign } from "./exchange-helpers.js";
 import { clock, fakeEndpoint, JWKS_URL, rejects } from "./kit-helpers.js";
 
 const packageDir = fileURLToPath(new URL("../", import.meta.url));
@@ -41,7 +42,7 @@ describe("README blocks are the example files", () => {
       const marked = text.match(/<!-- tested: \S+ -->\n```ts\n/g)?.length ?? 0;
       expect(marked).toBe(blocks);
     }
-    expect(annotated.length).toBe(10);
+    expect(annotated.length).toBe(15);
   });
 
   for (const [, path = "", block = ""] of annotated) {
@@ -259,6 +260,124 @@ describe("the README's examples run", () => {
     );
     expect(await session.currentUser(withCookie(elevated))).toBeNull();
     expect((await session.elevate(withCookie(elevated))).status).toBe(401);
+  });
+});
+
+describe("the README's exchange and Better Auth examples run", () => {
+  const realFetch = globalThis.fetch;
+  const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+  let clerkToken: string;
+
+  beforeAll(async () => {
+    process.env.EXCHANGE_PRIVATE_JWK ??= JSON.stringify(await jwk.generate());
+    process.env.ISSUER_PRIVATE_JWK ??= JSON.stringify(await jwk.generate());
+    process.env.BETTER_AUTH_SECRET ??= "a-better-auth-secret-of-enough-length-for-the-readme-0123456789";
+    // A fake Clerk instance at the Frontend API URL of the example, and its session token.
+    const clerkKey = await providerKey("RS256", "ins_readme");
+    clerkToken = await sign(clerkKey, CLERK.claims({ exp: NOW + 600 }));
+    const { edge } = await import("../examples/kit/exchange-clerk.js");
+    const { orders } = await import("../examples/kit/exchange-service.js");
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(String(input), init);
+      const url = new URL(request.url);
+      if (url.href === "https://clerk.example.com/.well-known/jwks.json")
+        return Response.json({ keys: [clerkKey.jwk] });
+      if (url.origin === "https://edge.example.com") return edge.fetch(request);
+      if (url.origin === "https://orders.internal.example.com") return orders.fetch(request);
+      return realFetch(input, init);
+    });
+  });
+
+  it("step 2: the edge exchanges a Clerk session token at its RFC 8693 endpoint and serves its keys", async () => {
+    const { edge } = await import("../examples/kit/exchange-clerk.js");
+    const body = new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+      subject_token: clerkToken,
+      subject_token_type: "urn:ietf:params:oauth:token-type:access_token",
+      audience: "orders-api",
+    });
+    const response = await edge.request("/oauth/token", { method: "POST", body });
+    expect(response.status).toBe(200);
+    const answer = (await response.json()) as { access_token: string; token_type: string };
+    expect(answer.token_type).toBe("Bearer");
+    const keys = await (await edge.request("/.well-known/jwks.json")).json();
+    const { claims } = await jwt.verify(answer.access_token, keys, {
+      algorithms: ["ML-DSA-65"],
+      issuer: "https://edge.example.com",
+      audience: "orders-api",
+      typ: "at+jwt",
+    });
+    expect(claims).toMatchObject({ sub: CLERK.claims().sub, latticegate_upstream: { alg: "RS256" } });
+    const refused = await edge.request("/oauth/token", {
+      method: "POST",
+      body: new URLSearchParams({ grant_type: "password" }),
+    });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({
+      error: "unsupported_grant_type",
+      error_description: "Only token exchange is supported.",
+    });
+  });
+
+  it("steps 3 and 4: the service accepts the minted token and refuses Clerk's own", async () => {
+    const { listOrders } = await import("../examples/kit/exchange-call.js");
+    const ok = await listOrders(clerkToken);
+    expect(await ok.json()).toEqual({ user: CLERK.claims().sub });
+    const { orders } = await import("../examples/kit/exchange-service.js");
+    expect((await orders.request("/api/orders", { headers: bearer(clerkToken) })).status).toBe(401);
+  });
+
+  it("the token endpoint mounted in Hono, Express and Fastify", async () => {
+    const { hono, app, fastify } = await import("../examples/kit/exchange-mount.js");
+    const form = () =>
+      new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+        subject_token: clerkToken,
+        subject_token_type: "urn:ietf:params:oauth:token-type:access_token",
+      }).toString();
+    const headers = { "content-type": "application/x-www-form-urlencoded" };
+    expect((await hono.request("/oauth/token", { method: "POST", body: form(), headers })).status).toBe(200);
+    const injected = await fastify.inject({ method: "POST", url: "/oauth/token", payload: form(), headers });
+    expect(injected.statusCode).toBe(200);
+    expect(injected.json().token_type).toBe("Bearer");
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = httpRequest({ host: "127.0.0.1", port, path: "/oauth/token", method: "POST", headers }, (res) => {
+          res.resume();
+          res.on("end", () => resolve(res.statusCode ?? 0));
+        });
+        req.on("error", reject);
+        req.end(form());
+      });
+      expect(status).toBe(200);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("latticegate/better-auth: a signed-in user's token, which the service verifies", async () => {
+    const { auth, ordersToken } = await import("../examples/kit/better-auth.js");
+    const signedUp = await auth.api.signUpEmail({
+      body: { email: "ada@example.com", password: "correct horse battery staple", name: "Ada" },
+      asResponse: true,
+    });
+    const cookie = signedUp.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    const token = await ordersToken(new Request("https://app.example.com/", { headers: { cookie } }));
+    const keys = await (await auth.handler(new Request("https://app.example.com/api/auth/latticegate/jwks"))).json();
+    const { claims } = await jwt.verify(token, keys, {
+      algorithms: ["ML-DSA-65"],
+      issuer: "https://app.example.com",
+      audience: "orders-api",
+      typ: "at+jwt",
+    });
+    expect(typeof claims.sub).toBe("string");
+    await expect(ordersToken(new Request("https://app.example.com/"))).rejects.toMatchObject({ statusCode: 401 });
   });
 });
 

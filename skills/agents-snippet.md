@@ -28,3 +28,8 @@ audited, FIPS validated or compliant, CNSA 2.0 compliant, or NSA/NIST approved.
   only: never in the repository, client code, logs or chat.
 - ML-DSA tokens are about 4.7 KB: never in a cookie; keep them server-side
   behind `createSessionManager`'s cookie or send them as `Authorization: Bearer`.
+- Keep a hosted identity provider (Clerk, Auth0, Supabase, OIDC) with
+  `createTokenExchange` (latticegate/exchange) at the edge: it verifies the
+  provider's token once and mints a short-lived ML-DSA token for one service.
+  The provider's login stays classical (a forged provider token would still
+  be exchanged); never verify provider tokens in the services.

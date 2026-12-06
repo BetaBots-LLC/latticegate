@@ -54,7 +54,13 @@ Sort what you find:
   Cognito, Google, Clerk, Keycloak ...): you cannot change their algorithm.
   They stay classical until the provider offers ML-DSA. Your options: keep
   verifying them as they are, or exchange them at your edge for your own
-  short-lived ML-DSA token.
+  short-lived ML-DSA token with `createTokenExchange` from
+  `latticegate/exchange` and the provider's preset (`clerk`, `auth0`,
+  `supabase`, `oidc`; recipes `exchange-clerk-token`, `exchange-auth0-token`,
+  `exchange-supabase-token`). Say that the provider's login stays classical:
+  a forged provider token would still be exchanged.
+  Better Auth: the `postQuantumTokens` plugin of `latticegate/better-auth`
+  (recipe `better-auth`).
 - **HMAC tokens and sessions** (HS256 with a random secret of 256 bits):
   not what a quantum computer breaks. NIST IR 8547, Section 4.1.3, says
   approved symmetric primitives with at least 128 bits of classical security

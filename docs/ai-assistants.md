@@ -86,7 +86,10 @@ verified; decide the pattern with the auth kit (`createIssuer`, the
 manager for browsers, tokens between services); choose a profile; implement
 from the recipes; verify (status codes, `latticegate doctor`, a
 tampered-token check); and report honestly what remains classical (TLS
-certificates, the identity provider's tokens).
+certificates, the identity provider's tokens). For a hosted identity
+provider it points to the token exchange (`latticegate/exchange`), which
+moves every hop behind the edge to ML-DSA while the provider's own login,
+and so a forged provider token, stays classical.
 
 Claude Code loads skills from `~/.claude/skills/<name>/SKILL.md` (all your
 projects) or `.claude/skills/<name>/SKILL.md` (one project):
@@ -149,6 +152,11 @@ audited, FIPS validated or compliant, CNSA 2.0 compliant, or NSA/NIST approved.
   only: never in the repository, client code, logs or chat.
 - ML-DSA tokens are about 4.7 KB: never in a cookie; keep them server-side
   behind `createSessionManager`'s cookie or send them as `Authorization: Bearer`.
+- Keep a hosted identity provider (Clerk, Auth0, Supabase, OIDC) with
+  `createTokenExchange` (latticegate/exchange) at the edge: it verifies the
+  provider's token once and mints a short-lived ML-DSA token for one service.
+  The provider's login stays classical (a forged provider token would still
+  be exchanged); never verify provider tokens in the services.
 ```
 <!-- agents-snippet:end -->
 

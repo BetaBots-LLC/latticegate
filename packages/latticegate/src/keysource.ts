@@ -50,3 +50,27 @@ export function registerKeySource(handle: RemoteJwkSet, source: KeySourceProtoco
 export function keySourceOf(value: unknown): KeySourceProtocol | undefined {
   return typeof value === "object" && value !== null ? sources.get(value) : undefined;
 }
+
+/**
+ * Key sets that hold a provider's classical (RS256, ES256, EdDSA) keys, which
+ * `latticegate/exchange` uses to verify the provider's tokens once at the
+ * edge. They are never registered in `sources`, so `jwt.verify` cannot use
+ * them; `jwt.verify` and `latticegate/auth` also refuse them by name.
+ */
+const classicalSources = new WeakSet<object>();
+
+/** Marks `handle` as a classical key set. */
+export function markClassical(handle: object): void {
+  classicalSources.add(handle);
+}
+
+/** Whether `value` is a classical key set of `latticegate/exchange`. */
+export function isClassicalKeySource(value: unknown): boolean {
+  return typeof value === "object" && value !== null && classicalSources.has(value);
+}
+
+/** What `jwt.verify` and `latticegate/auth` say when they are given a classical key set. */
+export const CLASSICAL_KEYS_REFUSED =
+  "is the classical (RS256, ES256 or EdDSA) key set of an identity provider, which latticegate/exchange uses to " +
+  "verify the provider's tokens once, at the edge. Post-quantum verifiers never accept classical keys: verify the " +
+  "ML-DSA token the exchange minted, with the exchange's JWK Set (its jwksResponse() or jwks())";

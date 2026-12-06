@@ -19,6 +19,10 @@ and never sign new tokens with them.
 > design. In TypeScript, keep your existing JWT library for the classical
 > tokens and route to it as shown below; once classical traffic has stopped,
 > replace the router with the middleware ([Protect an API](protect-an-api.md)).
+> If the classical tokens come from an identity provider you keep (Clerk,
+> Auth0, Supabase Auth, any OpenID Connect provider), `latticegate/exchange`
+> verifies them once at your edge and mints ML-DSA tokens for your services
+> instead ([Exchange a Clerk session token](exchange-clerk-token.md)).
 
 ## Rust: the migration verifier
 

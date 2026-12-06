@@ -70,6 +70,11 @@ API is not in them, it does not exist: say so.
   during a migration; never sign with them. The middleware accepts
   post-quantum tokens only; the side-by-side migration verifier is the Rust
   crate `latticegate-jose` with feature `classical`.
+- To keep a hosted identity provider (Clerk, Auth0, Supabase, any OIDC
+  provider), use `createTokenExchange` from `latticegate/exchange` with its
+  preset at the edge: it verifies the provider's token once and mints a
+  short-lived ML-DSA token for one service. Say that the provider's login
+  stays classical: a forged provider token would still be exchanged.
 - The browser rarely needs latticegate: sign and verify on the server.
 
 ## When migrating

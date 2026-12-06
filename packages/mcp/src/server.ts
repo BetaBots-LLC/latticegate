@@ -41,6 +41,7 @@ Rules for code you write:
 - Await every call: signing, verifying, generating, fetching and createIssuer return Promises; jwt.verify and mldsa.verify reject on failure and never resolve to false. The factories createAuthenticator, createRemoteJwkSet, createSessionManager and requireAuth are synchronous; awaiting them is harmless.
 - jwt.verify needs algorithms, issuer and audience from configuration; the default algorithm is "ML-DSA-65"; times are seconds; branch on error.code, not the message; only ERR_JWT_SIGNATURE_INVALID and ERR_SIGNATURE_INVALID mean possible forgery.
 - Browsers get an opaque session cookie (createSessionManager from latticegate/session); the token stays on the server. A production session store must make add, replace and delete atomic (Redis SET NX / SET XX / DEL).
+- To keep a hosted identity provider (Clerk, Auth0, Supabase Auth, any OIDC provider), use createTokenExchange from latticegate/exchange with its preset (clerk, auth0, supabase, oidc) at the edge: it verifies the provider's token once and mints a short-lived ML-DSA token for one service, which the services verify with requireAuth. The provider's login stays classical: a forged provider token would still be exchanged. Better Auth: the postQuantumTokens plugin of latticegate/better-auth (recipe "better-auth").
 - Private keys never go to client-side code, the repository, logs or chat. Do not invent APIs that the recipes and llms.txt do not show.`;
 
 /** A new server with every tool and resource registered. One per connection. */

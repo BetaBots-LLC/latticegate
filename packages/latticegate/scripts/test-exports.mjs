@@ -5,14 +5,18 @@
 //      separate asset, never inlined as base64; no sources, tests or maps);
 //   2. every "exports" condition resolves to the promised file, every auth
 //      kit subpath (latticegate/jwks, /issuer, /session, /auth, /hono,
-//      /express, /fastify, /tanstack-start) resolves, unexported paths are
-//      refused, and the root entry loads none of the kit's modules;
+//      /express, /fastify, /tanstack-start, /exchange, /better-auth)
+//      resolves, unexported paths are refused, and the root entry loads none
+//      of the kit's modules;
 //   3. the package and every kit subpath work when imported by name from
 //      Node.js, Deno and Bun (each runtime that is installed; missing ones
-//      are reported, not faked), with no framework installed;
+//      are reported, not faked), with no framework installed (an exchange of
+//      a fake provider's ES256 token among them); latticegate/better-auth,
+//      which needs Better Auth at run time, works where it is installed;
 //   4. TypeScript consumers type-check with moduleResolution NodeNext and
-//      Bundler: the root and the framework-free subpaths with full library
-//      checking, the adapters against the real framework types;
+//      Bundler: the root and the framework-free subpaths (the exchange
+//      included) with full library checking, the adapters and the Better
+//      Auth plugin against the real framework types;
 //   5. a server bundle that inlines the package (Vite SSR with
 //      ssr.noExternal: true, which copies no .wasm file) still loads the
 //      module from the installed package, and where the package is not
@@ -78,8 +82,11 @@ const expected = [
   "package.json",
   ...[
     "auth",
+    "better-auth",
     "browser",
+    "classical",
     "errors",
+    "exchange",
     "express",
     "fastify",
     "hono",
@@ -90,6 +97,7 @@ const expected = [
     "jwk",
     "jwks",
     "jwt",
+    "keycache",
     "keysource",
     "loader",
     "mldsa",
@@ -159,7 +167,18 @@ check(
   "latticegate/latticegate.wasm -> the .wasm file",
 );
 check(resolveWith("latticegate/package.json", []) === "package.json", "latticegate/package.json is exported");
-const KIT = ["jwks", "issuer", "session", "auth", "hono", "express", "fastify", "tanstack-start"];
+const KIT = [
+  "jwks",
+  "issuer",
+  "session",
+  "auth",
+  "hono",
+  "express",
+  "fastify",
+  "tanstack-start",
+  "exchange",
+  "better-auth",
+];
 for (const subpath of KIT) {
   for (const conditions of [[], ["workerd"], ["browser"], ["deno"], ["bun"]]) {
     check(
@@ -168,10 +187,12 @@ for (const subpath of KIT) {
     );
   }
 }
-check(
-  resolveWith("latticegate/http", []).includes("ERR_PACKAGE_PATH_NOT_EXPORTED"),
-  "internal kit modules are not exported",
-);
+for (const internal of ["http", "keycache", "classical"]) {
+  check(
+    resolveWith(`latticegate/${internal}`, []).includes("ERR_PACKAGE_PATH_NOT_EXPORTED"),
+    `the internal module ${internal} is not exported`,
+  );
+}
 // The kit's modules find the platform entry through the package's own "#platform" import.
 const platform = JSON.parse(readFileSync(join(installed, "package.json"), "utf8")).imports["#platform"];
 check(
@@ -188,7 +209,9 @@ const walk = (file) => {
   for (const [, target] of text.matchAll(/(?:from|import)\s*"\.\/([\w-]+\.js)"/g)) walk(target);
 };
 for (const entry of ["node.js", "browser.js", "workerd.js"]) walk(entry);
-const loadedKit = [...reachable].filter((f) => [...KIT, "http"].includes(f.replace(/\.js$/, "")));
+const loadedKit = [...reachable].filter((f) =>
+  [...KIT, "http", "keycache", "classical"].includes(f.replace(/\.js$/, "")),
+);
 check(
   loadedKit.length === 0,
   `the root entries load none of the kit's modules${loadedKit.length ? `: ${loadedKit}` : ""}`,
@@ -241,6 +264,7 @@ import { createIssuer } from "latticegate/issuer";
 import { createRemoteJwkSet } from "latticegate/jwks";
 import { createMemorySessionStore, createSessionManager } from "latticegate/session";
 import * as start from "latticegate/tanstack-start";
+import { createTokenExchange, oidc } from "latticegate/exchange";
 const issuer = await createIssuer({ issuer: "https://id.example.com", key: await jwk.generate(), audience: "api" });
 const keys = createRemoteJwkSet("https://id.example.com/jwks", { fetch: async () => issuer.jwksResponse() });
 const auth = createAuthenticator({ issuer: "https://id.example.com", audience: "api", keys, scopes: ["read"] });
@@ -253,7 +277,36 @@ for (const authorization of [undefined, "Bearer a b", "Bearer " + (await issuer.
 const sessions = createSessionManager({ secret: crypto.getRandomValues(new Uint8Array(32)), store: createMemorySessionStore() });
 const { setCookie } = await sessions.create({ n: 1 });
 const read = await sessions.read(new Request("https://app.example/", { headers: { cookie: setCookie.split(";")[0] } }));
-console.log(JSON.stringify({ sub: ok.claims.sub, statuses, session: read?.data.n, adapters: [hono, express, fastify, start].map((m) => typeof m.requireAuth).join(","), plugin: typeof fastify.authPlugin }));
+// An exchange of a fake provider's ES256 token (WebCrypto keys, no network) for an ML-DSA token.
+const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+const pub = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid: "k1", alg: "ES256", use: "sig" };
+delete pub.key_ops; delete pub.ext;
+const enc = (v) => btoa(JSON.stringify(v)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+const now = Math.floor(Date.now() / 1000);
+const input = enc({ alg: "ES256", kid: "k1", typ: "at+jwt" }) + "." + enc({ iss: "https://idp.example", sub: "x", aud: "api", iat: now, exp: now + 600 });
+const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, new TextEncoder().encode(input)));
+const upstreamToken = input + "." + btoa(String.fromCharCode(...sig)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+const tokens = createTokenExchange({
+  upstream: oidc({ issuer: "https://idp.example", jwksUri: "https://idp.example/jwks", algorithms: ["ES256"], audience: "api" }),
+  issuer: "https://edge.example", key: await jwk.generate(), audiences: ["api"], fetch: async () => Response.json({ keys: [pub] }),
+});
+const minted = await tokens.exchange(upstreamToken);
+const edgeAuth = createAuthenticator({ issuer: "https://edge.example", audience: "api", keys: await tokens.jwks() });
+const exchanged = (await edgeAuth.authenticate({ authorization: "Bearer " + minted.accessToken })).claims.sub;
+// Ed25519 keys of small order are refused before WebCrypto sees them: on some runtimes a signature
+// with R = identity and S = 0 verifies under them for any message (review finding F7).
+const identity = new Uint8Array(32); identity[0] = 1;
+const b64u = (bytes) => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+const smallOrderSet = { keys: [{ kty: "OKP", crv: "Ed25519", x: b64u(identity), kid: "small", alg: "EdDSA" }] };
+const edTokens = createTokenExchange({
+  upstream: oidc({ issuer: "https://idp.example", jwksUri: "https://idp.example/jwks", algorithms: ["EdDSA"], audience: "api" }),
+  issuer: "https://edge.example", key: await jwk.generate(), audiences: ["api"], fetch: async () => Response.json(smallOrderSet),
+});
+const forgedSignature = new Uint8Array(64); forgedSignature[0] = 1;
+const forgedEd = enc({ alg: "EdDSA", kid: "small", typ: "at+jwt" }) + "." + enc({ iss: "https://idp.example", sub: "anyone", aud: "api", iat: now, exp: now + 600 }) + "." + b64u(forgedSignature);
+let smallOrder = "accepted";
+try { await edTokens.exchange(forgedEd); } catch (error) { smallOrder = error.code; }
+console.log(JSON.stringify({ sub: ok.claims.sub, statuses, session: read?.data.n, adapters: [hono, express, fastify, start].map((m) => typeof m.requireAuth).join(","), plugin: typeof fastify.authPlugin, exchanged, smallOrder }));
 `,
 );
 const runtimes = [
@@ -297,8 +350,10 @@ for (const [runtime, args] of runtimes) {
       JSON.stringify(kit.statuses) === "[401,400,403]" &&
       kit.session === 1 &&
       kit.adapters === "function,function,function,function" &&
-      kit.plugin === "function",
-    `${runtime} imports every kit subpath without the frameworks and runs issuer, remote JWK Set, authenticator and sessions`,
+      kit.plugin === "function" &&
+      kit.exchanged === "x" &&
+      kit.smallOrder === "ERR_JWKS_INVALID",
+    `${runtime} imports every kit subpath without the frameworks and runs issuer, remote JWK Set, authenticator, sessions and a token exchange (a small-order Ed25519 key refused)`,
   );
 }
 
@@ -323,7 +378,19 @@ writeFileSync(
 import { createIssuer, type Issuer } from "latticegate/issuer";
 import { createRemoteJwkSet, type RemoteJwkSet } from "latticegate/jwks";
 import { createMemorySessionStore, createSessionManager, type Session } from "latticegate/session";
+import { type ExchangedToken, auth0, clerk, createTokenExchange, oidc, supabase, type TokenExchange } from "latticegate/exchange";
 declare const env: { readonly [name: string]: string | undefined };
+const exchange: TokenExchange = createTokenExchange({
+  upstream: clerk({ frontendApi: "https://clerk.example.com", authorizedParties: ["https://app.example.com"] }),
+  issuer: "https://edge.example.com",
+  key: env.EXCHANGE_PRIVATE_JWK,
+  audiences: ["api"],
+  scopes: (claims) => (typeof claims.scope === "string" ? claims.scope.split(" ") : []),
+  mapClaims: (claims) => ({ org: String(claims.org_id) }),
+});
+export const presets = [auth0({ domain: "x.auth0.com", audience: "a" }), supabase({ projectUrl: "https://x.supabase.co" }), oidc({ issuer: "i", jwksUri: "https://i.example/j", algorithms: ["RS256", "ES256"], audience: "a" })];
+export const exchanged = (token: string): Promise<ExchangedToken> => exchange.exchange(token, { audience: "api", scope: "read" });
+export const endpoint: (request: Request) => Promise<Response> = exchange.handler;
 const keys: RemoteJwkSet = createRemoteJwkSet("https://id.example.com/jwks", { maxAge: 300 });
 const issuer: Issuer = await createIssuer({ issuer: "https://id.example.com", key: env.KEY, audience: "api" });
 const auth = createAuthenticator({ issuer: issuer.issuer, audience: "api", keys, scopes: ["read"] });
@@ -363,10 +430,31 @@ const auth = createMiddleware().server(startAuth(options));
 export const fn = createServerFn().middleware([auth]).handler(async ({ context }) => context.auth.claims.sub);
 `,
 );
+writeFileSync(
+  join(project, "consumer-better-auth.ts"),
+  `import { betterAuth } from "better-auth";
+import { memoryAdapter } from "better-auth/adapters/memory";
+import { postQuantumTokens } from "latticegate/better-auth";
+declare const key: string;
+export const auth = betterAuth({
+  database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
+  plugins: [postQuantumTokens({ issuer: "https://app.example.com", key, audience: "api" })],
+});
+export const token = async (request: Request): Promise<string> => (await auth.api.postQuantumToken({ headers: request.headers })).token;
+`,
+);
 // The adapters are checked against the real framework types, from this package's devDependencies.
 mkdirSync(join(project, "node_modules/@types"), { recursive: true });
 mkdirSync(join(project, "node_modules/@tanstack"), { recursive: true });
-for (const dependency of ["hono", "express", "fastify", "@types/express", "@types/node", "@tanstack/react-start"]) {
+for (const dependency of [
+  "hono",
+  "express",
+  "fastify",
+  "@types/express",
+  "@types/node",
+  "@tanstack/react-start",
+  "better-auth",
+]) {
   symlinkSync(realpathSync(join(packageDir, "node_modules", dependency)), join(project, "node_modules", dependency));
 }
 const tsc = join(packageDir, "node_modules/.bin/tsc");
@@ -415,14 +503,52 @@ for (const [module, moduleResolution] of [
       "--types",
       "node",
       "consumer-adapters.ts",
+      "consumer-better-auth.ts",
     ],
     { cwd: project },
   );
   check(
     adapters.status === 0,
-    `the adapters type-check against Hono, Express, Fastify and TanStack Start with moduleResolution ${moduleResolution}${adapters.status === 0 ? "" : `: ${adapters.stdout}`}`,
+    `the adapters and the Better Auth plugin type-check against Hono, Express, Fastify, TanStack Start and Better Auth with moduleResolution ${moduleResolution}${adapters.status === 0 ? "" : `: ${adapters.stdout}`}`,
   );
 }
+
+// latticegate/better-auth imports Better Auth at run time: run it where Better Auth is installed.
+console.log("> latticegate/better-auth with Better Auth installed");
+writeFileSync(
+  join(project, "better-auth-smoke.mjs"),
+  `import { jwk } from "latticegate";
+import { createAuthenticator } from "latticegate/auth";
+import { postQuantumTokens } from "latticegate/better-auth";
+import { betterAuth } from "better-auth";
+import { memoryAdapter } from "better-auth/adapters/memory";
+const auth = betterAuth({
+  baseURL: "https://app.example.com",
+  secret: "a-better-auth-secret-of-enough-length-for-the-export-check",
+  database: memoryAdapter({ user: [], session: [], account: [], verification: [] }),
+  emailAndPassword: { enabled: true },
+  logger: { disabled: true },
+  plugins: [postQuantumTokens({ issuer: "https://app.example.com", key: await jwk.generate(), audience: "api" })],
+});
+const signedUp = await auth.api.signUpEmail({ body: { email: "a@example.com", password: "correct horse battery staple", name: "A" }, asResponse: true });
+const cookie = signedUp.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+const { token } = await auth.api.postQuantumToken({ headers: new Headers({ cookie }) });
+const keys = await (await auth.handler(new Request("https://app.example.com/api/auth/latticegate/jwks"))).json();
+const verified = await createAuthenticator({ issuer: "https://app.example.com", audience: "api", keys }).authenticate({ authorization: "Bearer " + token });
+console.log(JSON.stringify({ aud: verified.claims.aud }));
+`,
+);
+const betterAuthRun = run("node", ["better-auth-smoke.mjs"], { cwd: project });
+let betterAuthResult = null;
+try {
+  betterAuthResult = JSON.parse(betterAuthRun.stdout.trim().split("\n").at(-1));
+} catch {
+  console.log(betterAuthRun.stdout, betterAuthRun.stderr);
+}
+check(
+  betterAuthResult?.aud === "api",
+  "latticegate/better-auth issues a token Better Auth's session vouches for, which the authenticator accepts",
+);
 
 // 5. Server bundles that inline the package (review finding WASM-3).
 console.log("> server bundle (Vite SSR, ssr.noExternal: true)");
