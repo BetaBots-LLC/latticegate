@@ -70,18 +70,12 @@ fn jose_algorithm(name: &str) -> Result<Algorithm, BindingError> {
                     truncate(name)
                 )
             } else {
-                let folded: String = name
-                    .chars()
-                    .filter(char::is_ascii_alphanumeric)
-                    .map(|c| c.to_ascii_uppercase())
-                    .collect();
-                let suggestion = Algorithm::POST_QUANTUM.into_iter().find(|alg| {
-                    alg.name()
-                        .chars()
-                        .filter(char::is_ascii_alphanumeric)
-                        .collect::<String>()
-                        == folded
-                });
+                // The registry's rule (the same suggestion as `policy.check`, the Rust API and the
+                // CLI), kept only when it names an algorithm this build signs and verifies.
+                let suggestion = latticegate_policy::registry::suggest(name)
+                    .and_then(Algorithm::from_name)
+                    .filter(|alg| alg.is_post_quantum())
+                    .map(|alg| alg.name());
                 format!(
                     "unknown JWS algorithm \"{}\"{}; expected ML-DSA-44, ML-DSA-65 or ML-DSA-87",
                     truncate(name),
@@ -511,7 +505,7 @@ fn verifier_for(keys_json: &str, options: &VerifyOptions) -> Result<Verifier, Bi
     if audiences.is_empty() && !options.any_audience {
         return Err(BindingError::configuration(
             "the audience option is required: the aud value that names this service, so that \
-             tokens issued for other services are rejected (RFC 8725, Section 3.9). If the \
+             tokens issued for other services are rejected (RFC 8725, Section 3.9). Only if the \
              issuer issues tokens for this service alone, pass anyAudience: true instead",
         ));
     }
@@ -552,7 +546,9 @@ fn verifier_for(keys_json: &str, options: &VerifyOptions) -> Result<Verifier, Bi
         let found: Vec<&str> = keys.iter().map(|key| key.algorithm().name()).collect();
         return Err(BindingError::configuration(format!(
             "none of the keys is for an allowed algorithm: the keys are {}, the algorithms option \
-             allows {}; add the keys' algorithm to algorithms or pass the right keys",
+             allows {}; pass the issuer's keys of an allowed algorithm (the issuer must sign with \
+             one). Add the keys' algorithm to algorithms only if this service's configuration is \
+             the mistake",
             if found.is_empty() {
                 "none".to_owned()
             } else {

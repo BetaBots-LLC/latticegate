@@ -48,9 +48,11 @@
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthEndpoint, sensitiveSessionMiddleware } from "better-auth/api";
 import { configurationError, LatticegateError } from "./errors.js";
+import { missingKeyMessage } from "./http.js";
 import { createIssuer, type Issuer, jwksHeaders } from "./issuer.js";
 import type { PrivateJwk, PublicJwk } from "./jwk.js";
 import type { JwtClaims } from "./jwt.js";
+import { TEST_TOKEN_CLAIM } from "./keysource.js";
 import { json, knownOptions } from "./util.js";
 
 /**
@@ -81,7 +83,8 @@ export interface PostQuantumTokenOptions {
    * Claims to add from the user and the session. Default: none (`sub` is
    * the user's ID, and nothing else of the user record goes into the token).
    * May not return `iss`, `sub`, `aud`, `exp`, `iat`, `nbf`, `jti`, `act`,
-   * `may_act` or `cnf`; the JSON is at most 4096 bytes.
+   * `may_act`, `cnf` or `latticegate_test_token`; the JSON is at most 4096
+   * bytes.
    */
   readonly mapClaims?: (input: SessionClaimsInput) => JwtClaims | Promise<JwtClaims>;
   /**
@@ -111,7 +114,7 @@ const HINTS: Readonly<Record<string, string>> = {
   claims: "did you mean mapClaims?",
   jwks: "the JWK Set is served at <basePath>/latticegate/jwks",
 };
-const OWNED = ["iss", "sub", "aud", "exp", "iat", "nbf", "jti", "act", "may_act", "cnf"];
+const OWNED = ["iss", "sub", "aud", "exp", "iat", "nbf", "jti", "act", "may_act", "cnf", TEST_TOKEN_CLAIM];
 const MAX_CLAIMS_BYTES = 4096;
 
 /**
@@ -128,11 +131,7 @@ export function postQuantumTokens(options: PostQuantumTokenOptions) {
     configurationError("options.mapClaims must be a function of { user, session } that returns an object of claims");
   }
   if (options.key === undefined || options.key === "") {
-    configurationError(
-      "options.key is missing: pass the private ML-DSA JWK (for example process.env.ISSUER_PRIVATE_JWK). Make one with\n" +
-        "  node -e \"import('latticegate').then(async ({ jwk }) => console.log(JSON.stringify(await jwk.generate())))\"\n" +
-        "and store the output in your secret manager.",
-    );
+    configurationError(missingKeyMessage("the private ML-DSA JWK", "ISSUER_PRIVATE_JWK"));
   }
   if (options.audience === undefined) {
     configurationError(

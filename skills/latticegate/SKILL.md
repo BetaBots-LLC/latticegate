@@ -11,11 +11,14 @@ latticegate signs and verifies JSON Web Tokens with ML-DSA (FIPS 204, as
 standardized for JOSE in RFC 9964), offers ML-KEM (FIPS 203), and answers
 policy questions from dated profiles. TypeScript: the npm package
 `latticegate` (WebAssembly), with an auth kit: `latticegate/issuer`,
-`latticegate/jwks`, `latticegate/session`, `latticegate/auth` and
-`requireAuth` for Hono, Express, Fastify and TanStack Start. Rust:
-`latticegate-jose`, `latticegate`, and `latticegate-tower` (axum and Tower
-middleware). CLI: `latticegate`. It is **experimental and unaudited**: say
-so when you introduce it, and follow "What you must not claim" below.
+`latticegate/jwks`, `latticegate/session`, `latticegate/auth`,
+`requireAuth` for Hono, Express, Fastify and TanStack Start,
+`latticegate/exchange`, `latticegate/better-auth`, and, for tests only,
+`latticegate/testing`. Rust: `latticegate-jose` (`AccessTokenIssuer`),
+`latticegate`, and `latticegate-tower` (axum and Tower middleware,
+`ServeJwks`, `TestIssuer`). CLI: `latticegate`. All of it ships in 0.1.0.
+It is **experimental and unaudited**: say so when you introduce it, and
+follow "What you must not claim" below.
 
 Work in five steps. Do not skip the inventory, and do not write latticegate
 code from memory: copy it from the recipes.
@@ -79,14 +82,23 @@ cache, a session cookie or a bearer-header parser.
 
 - **Your auth server issues the tokens**: `createIssuer` from
   `latticegate/issuer` (ML-DSA-65 access tokens with `typ: "at+jwt"`, five
-  minutes), serving `issuer.jwksResponse()` at `/.well-known/jwks.json`.
-  Recipes `issue-and-verify`, `publish-jwks`.
+  minutes), serving `issuer.jwksResponse()` at `/.well-known/jwks.json`;
+  in Rust `AccessTokenIssuer` (`latticegate-jose`) and the route
+  `ServeJwks` (`latticegate-tower`, feature `axum`). Recipes
+  `issue-and-verify`, `publish-jwks`, `protect-an-axum-api`.
 - **An API accepts them**: `requireAuth` from `latticegate/hono`,
   `/express`, `/fastify` or `/tanstack-start`, `createAuthenticator` from
-  `latticegate/auth` for any other framework, `AuthLayer` from
-  `latticegate-tower` in Rust; each with `issuer`, `audience`, `jwksUri` and
-  the scopes the routes need. Never `jwt.verify` in each handler. Recipes
+  `latticegate/auth` for any other framework (it takes a Fetch `Request` or
+  a Node.js request; recipe `any-framework` shows SvelteKit, React Router,
+  Astro, Nitro/Nuxt, Elysia, Koa, NestJS and Next.js, which have no adapter
+  of their own), `AuthLayer` from `latticegate-tower` in Rust; each with
+  `issuer`, `audience`, `jwksUri`, the scopes the routes need and, if the
+  routes read claims beyond `sub`, a `claims` schema (recipe
+  `typed-claims`). Never `jwt.verify` in each handler. Recipes
   `protect-an-api`, `protect-an-axum-api`.
+- **Tests of the protected routes**: `createTestIssuer` from
+  `latticegate/testing`, in tests only; recipe `test-protected-routes`
+  (step 5).
 - **Browser to your backend**: keep the token on the server; the browser
   gets an opaque `__Host-` session cookie from `createSessionManager`
   (`latticegate/session`), and the backend sends the token on in
@@ -124,30 +136,62 @@ configuration (an environment variable), not in code.
 
 ## 4. Implement with the recipes
 
-Copy from `protect-an-api`, `protect-an-axum-api`, `issue-and-verify`,
+Copy from `protect-an-api`, `any-framework`, `typed-claims`,
+`test-protected-routes`, `protect-an-axum-api`, `issue-and-verify`,
 `service-to-service`, `server-side-session`, `publish-jwks`,
 `rotate-signing-key`, `handle-errors` (and `single-token`, `sign-bytes`,
 `shared-secret` for the low-level cases), adapting names only. Rules that
 keep the code correct:
 
 - Issuer: `await createIssuer({ issuer, key: process.env.ISSUER_PRIVATE_JWK,
-  audience })` (`audience` is required: one issuer per API, which may share
-  the key), then `await issuer.sign({ sub, scope })`. `sign` refuses `exp`,
-  `iat`, `nbf` and another `iss` or `aud`: set lifetimes with `expiresIn`.
-  Rotate with `nextKeys` (publish the next key first) and `previousKeys`
-  (keep the old one until its tokens expire).
+  audience })`, then `await issuer.sign({ sub, scope })`. `sub` is required
+  (a non-empty string); `scope` must be scope names separated by single
+  spaces (RFC 6749). The issuer sets `iss`, `aud`, `iat`, `exp` and `jti`
+  itself, and `sign` refuses claims that name `iss`, `aud`, `exp`, `iat`,
+  `nbf`, `jti` or `latticegate_test_token`, even with the value it would
+  set: set lifetimes with `expiresIn`. Tokens are always typed `at+jwt`;
+  there is no `type` option. One issuer serves one audience (`audience` is
+  required): one issuer per API, all with the same key and `issuer`. Rotate
+  with `nextKeys` (publish the next key first) and `previousKeys` (keep the
+  old one until its tokens expire).
+- Rust issuer:
+  `AccessTokenIssuer::builder().issuer(..).audience(..).key(SigningKey::from_jwk(&jwk)?).build()?`,
+  then `issuer.sign(&AccessClaims::new(user_id).scope("orders:read"))?`; serve
+  `issuer.jwk_set()` with `ServeJwks::new(&set)?` (`latticegate-tower`,
+  feature `axum`). Never hand-build access tokens with
+  `sign_jwt_with_header`: it checks nothing.
 - API: `requireAuth({ issuer, audience, jwksUri, scopes })`, all from the
   service's configuration, never from the token; `await auth.ready()` at
   start-up so a broken configuration stops the server. The verified token is
   `c.get("auth")` (Hono), `req.auth` (Express), `request.auth` (Fastify),
-  `context.auth` (TanStack Start).
+  `context.auth` (TanStack Start). Create the middleware or authenticator
+  once, at module scope, not per request.
+- Claims your routes rely on (an organisation, roles, a tenant): pass a
+  Standard Schema (zod 3.24+, valibot 1+, arktype 2+) as `claims` to
+  `requireAuth`, `createAuthenticator` or `jwt.verify`. A token whose claims
+  it refuses gets 401 (`ERR_JWT_CLAIMS_REJECTED`), and the verified claims
+  get its output type. For the claims the token decides (registered
+  claims, `scope`, `client_id`, `act`, `may_act`, `auth_time`, `acr`,
+  `amr`, `roles`, `groups`, `entitlements`, `azp`, `sid`, `cnf`) a schema
+  may require and narrow, never supply or change (a `.default`, `.catch`,
+  coercion or transform of one is `ERR_CONFIGURATION`); put a transformed
+  value under another name. Express and Fastify read the typed claims with
+  `auth.from(req)` (`const auth = requireAuth({ ..., claims })`); Fastify
+  can `await app.register(auth.plugin)` for a scope.
 - The middleware answers 400 for a malformed `Authorization` header, 401
   for a missing or invalid token, 403 for a missing scope, 503 when the
-  issuer's keys cannot be fetched, and never says why. Log `error.code` in
+  issuer's keys cannot be fetched, and never says why. Log `error.code`
+  (and `error.docs`, the URL of its entry in `docs/errors.md`) in
   `onError`; never put codes or messages in response bodies. Only
   `ERR_JWT_SIGNATURE_INVALID` and `ERR_SIGNATURE_INVALID` mean possible
   forgery. `explain_error`, `auth_check` or `docs/errors.md` explain every
   code.
+- A refused token is fixed at the issuer, not by widening the verifier.
+  Never suggest `anyAudience`, `dangerouslyAllowHttp`, `allowRedirects`,
+  `allowUntypedTokens` or another `typ` as the fix for a token for another
+  audience, issuer or type: issue the right token (one issuer per API).
+  Change a verifier option only when this service's own configuration is
+  the mistake.
 - Access tokens carry `typ: "at+jwt"` (RFC 9068): `createIssuer` writes it
   and the middleware requires it. A token made with plain `jwt.sign` needs
   `{ type: "at+jwt" }`.
@@ -162,13 +206,15 @@ keep the code correct:
   issuer, audience })`, all three required, from configuration. The default
   algorithm is `"ML-DSA-65"`; names are exact (`"ML-DSA-44"`,
   `"ML-DSA-65"`, `"ML-DSA-87"`, `"ML-KEM-512"`, `"ML-KEM-768"`,
-  `"ML-KEM-1024"`).
+  `"ML-KEM-1024"`). An unknown name is refused with the same did-you-mean
+  in Rust, the CLI and npm (`"mldsa65"`: did you mean `"ML-DSA-65"`?).
 - Times are seconds since 1970, not milliseconds. `expiresIn` is seconds
   (default 300, at most 86,400); `clockTolerance` is seconds (default 60, at
   most 600).
 - Options of other JWT libraries (`subject`, `maxTokenAge`,
-  `requiredClaims`, `clockTimestamp`) do not exist and are rejected. Check
-  `claims.sub` and per-route scopes in the handler.
+  `requiredClaims`, `clockTimestamp`) do not exist and are rejected.
+  Describe required claims with `claims` (a schema), scopes with `scopes`,
+  and compare `claims.sub` yourself.
 - Private keys are seeds (32 bytes for ML-DSA, 64 for ML-KEM); a private JWK
   has `kty: "AKP"` and a `priv` member. Generate one with
   `generate_signing_key` (writes a 0600 file, returns only the public key)
@@ -178,18 +224,38 @@ keep the code correct:
 - Sessions in production need a shared store whose `add`, `replace` and
   `delete` are atomic (Redis `SET NX`, `SET XX`, `DEL`; SQL `INSERT`,
   `UPDATE`, `DELETE` with row counts), never `createMemorySessionStore`.
-  Recipe `server-side-session` has a Redis store.
+  Recipe `server-side-session` has a Redis store. Rotate the cookie secret
+  without signing anyone out with `secret: [newSecret, oldSecret]` (the
+  first signs; drop the old one after `maxAge`). `update` and `rotate` of a
+  session that has ended reject with `ERR_SESSION_GONE`: answer with
+  `clearCookie` and a new sign-in. `destroy` is idempotent.
+- Tests: `createTestIssuer({ audience })` from `latticegate/testing`, in
+  tests only. It runs only in a test run (`NODE_ENV=test`, or `VITEST`,
+  `JEST_WORKER_ID`, `NODE_TEST_CONTEXT`) and otherwise rejects with
+  `ERR_CONFIGURATION`; `dangerouslyAllowOutsideTests: true` is for an
+  end-to-end test of a production build only. Build the app's middleware
+  from options, and give it `issuer.authenticatorOptions()` in tests
+  (spread `scopes` and `claims` into it); get tokens with
+  `issuer.tokenFor(claims, { expired | wrongAudience | wrongIssuer |
+  tampered | classical })`. Every other verifier refuses its tokens (claim
+  `latticegate_test_token`, `ERR_JWT_TEST_TOKEN`, 401), so never import
+  `latticegate/testing` in application code. Rust: `TestIssuer`
+  (`latticegate-tower`, feature `testing`, in `[dev-dependencies]` only) and
+  `issuer.layer()`; every other `AuthLayer` refuses its tokens.
 - Classical algorithms are for verifying existing tokens during a migration
   only. Never sign new tokens with them.
 - The browser rarely needs latticegate. Sign and verify on the server.
 
 ## 5. Verify
 
-- Tests against the protected API: a valid token gives 200; no token 401; a
-  token with an edited claim 401 (`ERR_JWT_SIGNATURE_INVALID` in
-  `onError`); another audience 401; an expired token 401; a token without
-  the scope 403; a token from `jwt.sign` without `type: "at+jwt"` 401.
-  Response bodies contain no `ERR_` code.
+- Tests against the protected API, with `createTestIssuer` and the
+  middleware built from `issuer.authenticatorOptions()` (recipe
+  `test-protected-routes`; Rust: `TestIssuer`): a valid token gives 200; no
+  token 401; `tokenFor(claims, { tampered: true })` 401
+  (`ERR_JWT_SIGNATURE_INVALID` in `onError`); `{ wrongAudience: true }`,
+  `{ wrongIssuer: true }`, `{ expired: true }` and `{ classical: true }`
+  401; a token without the scope 403; claims the `claims` schema refuses
+  401. Response bodies contain no `ERR_` code.
 - `auth_check` (MCP) runs the middleware on a given header with the API's
   settings, if a status is unexpected.
 - A tampered-token check against the running service: change one character

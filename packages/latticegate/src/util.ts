@@ -103,6 +103,46 @@ export function json(value: unknown, name: string): string {
 }
 
 /**
+ * One plain copy of a caller's object, by a JSON round trip, so that what
+ * is checked is exactly what is used: a `toJSON`, a getter that answers
+ * differently on a second read, or a Proxy cannot slip a value past a
+ * check. Refuses anything but a plain object (an array, a class instance, a
+ * function) with `ERR_INVALID_ARGUMENT`, and an object whose JSON form is
+ * not an object.
+ */
+export function plainCopy(value: unknown, name: string): Record<string, unknown> {
+  const example = "such as { sub: user.id }";
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return invalidArgument(`${name} must be a plain object, ${example}, got ${describe(value)}`);
+  }
+  const prototype = Object.getPrototypeOf(value) as unknown;
+  if (prototype !== Object.prototype && prototype !== null) {
+    return invalidArgument(
+      `${name} must be a plain object (an object literal), not an instance of a class; copy the fields you mean into { ... }`,
+    );
+  }
+  const copy = JSON.parse(json(value, name)) as unknown;
+  if (typeof copy !== "object" || copy === null || Array.isArray(copy)) {
+    return invalidArgument(`${name} must be a plain object, ${example}; its JSON form (toJSON) is not one`);
+  }
+  return copy as Record<string, unknown>;
+}
+
+/**
+ * Options that weaken a check, and what each does: a did-you-mean names one
+ * only with this condition, never as plain advice.
+ */
+const WEAKENING: Readonly<Record<string, string>> = Object.freeze({
+  anyAudience: "accept tokens issued for any audience",
+  dangerouslyAllowHttp: "fetch the issuer's keys over plain http",
+  allowRedirects: "follow redirects for the JWK Set",
+  allowUntypedTokens: "exchange provider tokens without a typ header",
+  allowClientCredentials: "exchange machine-to-machine tokens",
+  allowAnonymous: "exchange anonymous users' tokens",
+  dangerouslyAllowOutsideTests: "run the test issuer outside tests",
+});
+
+/**
  * Checks that an options object has no member outside `known`. An option
  * this package does not implement must not be accepted silently: a caller
  * who passes `subject` or misspells `clockTolerance` would believe a check
@@ -128,7 +168,14 @@ export function knownOptions(
     }
     const hint = Object.hasOwn(hints, key) ? hints[key] : undefined;
     const closest = nearest(key, known);
-    const advice = hint ?? (closest === undefined ? `the options are ${known.join(", ")}` : `did you mean ${closest}?`);
+    const weakens = closest === undefined || !Object.hasOwn(WEAKENING, closest) ? undefined : WEAKENING[closest];
+    const advice =
+      hint ??
+      (closest === undefined
+        ? `the options are ${known.join(", ")}`
+        : weakens === undefined
+          ? `did you mean ${closest}?`
+          : `did you mean ${closest}? Only if you really mean to ${weakens}`);
     throw new LatticegateError(
       code,
       `${name}.${key} is not an option this function supports, so nothing would check it; ${advice}`,
@@ -137,21 +184,30 @@ export function knownOptions(
   }
 }
 
-/** The member of `known` closest to `key` (case-insensitive, at most 2 edits), if any. */
+/**
+ * The member of `known` closest to `key` (case-insensitive, at most 2 edits),
+ * if exactly one is closest: on a tie there is no suggestion, since either
+ * could be wrong.
+ */
 export function nearest(key: string, known: readonly string[]): string | undefined {
   const a = key.toLowerCase();
   let best: string | undefined;
   let bestDistance = 3;
+  let tied = false;
   for (const candidate of known) {
     const distance = editDistance(a, candidate.toLowerCase());
     if (distance < bestDistance) {
       best = candidate;
       bestDistance = distance;
+      tied = false;
+    } else if (distance === bestDistance && best !== undefined) {
+      tied = true;
     }
   }
-  return best;
+  return tied ? undefined : best;
 }
 
+/** Levenshtein distance, cut off at 3 (anything farther is 3). */
 function editDistance(a: string, b: string): number {
   if (Math.abs(a.length - b.length) > 2) return 3;
   let previous = Array.from({ length: b.length + 1 }, (_, j) => j);

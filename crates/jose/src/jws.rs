@@ -48,9 +48,10 @@ enum KeyIdChoice {
 /// ```
 /// use latticegate_jose::jws::Header;
 ///
-/// // An OAuth access token (RFC 9068) is typed "at+jwt".
-/// let header = Header::jwt().with_type("at+jwt");
-/// assert_eq!(header.typ(), Some("at+jwt"));
+/// // A token of an application-specific type (RFC 8725, Section 3.11).
+/// // Access tokens ("at+jwt") come from AccessTokenIssuer, which sets it.
+/// let header = Header::jwt().with_type("example+jwt");
+/// assert_eq!(header.typ(), Some("example+jwt"));
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Header {
@@ -210,6 +211,7 @@ impl Header {
                 JsonError::Duplicate => "the header has a duplicate member name",
                 JsonError::NotObject => "the header is not a JSON object",
                 JsonError::Syntax => "the header is not valid UTF-8 JSON",
+                JsonError::TooDeep => "the header is nested more than 127 levels deep",
             })
         })?;
         let alg = match map.remove("alg") {

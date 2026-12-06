@@ -23,6 +23,7 @@ The complete, tested version of this pattern is the
 
 ```ts
 import { Hono } from "hono";
+import { LatticegateError } from "latticegate";
 import { createIssuer } from "latticegate/issuer";
 import { requireAuth } from "latticegate/hono";
 import { createMemorySessionStore, createSessionManager } from "latticegate/session";
@@ -57,7 +58,15 @@ export async function myOrders(request: Request, ordersApi: (request: Request) =
   let data = session.data;
   if (data.tokenExpiresAt - 30 <= Date.now() / 1000) {
     data = { ...data, ...(await newToken(data.userId)) }; // renew the short token inside the longer session
-    await sessions.update(session, data);
+    try {
+      await sessions.update(session, data);
+    } catch (error) {
+      // Signed out (or rotated, or expired) in another request meanwhile: nothing was written.
+      if (error instanceof LatticegateError && error.code === "ERR_SESSION_GONE") {
+        return new Response(null, { status: 401, headers: { "set-cookie": sessions.clearCookie } });
+      }
+      throw error;
+    }
   }
   return ordersApi(new Request("https://orders.example.com/api/orders", { headers: { authorization: `Bearer ${data.accessToken}` } }));
 }
@@ -92,7 +101,9 @@ reading of the `Cookie` header; an absolute lifetime (`maxAge`, default
 eight hours); the store sees only a SHA-256 of the ID, so a copy of it holds
 no working cookie; `rotate(session)` gives a new ID after a privilege
 change; `update` writes only if the session still exists, so a request
-racing a sign-out cannot revive it; and no option can drop `HttpOnly` or
+racing a sign-out cannot revive it (it rejects with `ERR_SESSION_GONE`, as
+does `rotate` of a session that has ended); `destroy` is idempotent, so a
+double sign-out clears the cookie twice; and no option can drop `HttpOnly` or
 `Secure` or put the token in the cookie. A session object carries its `id`
 (the store key, safe to log), so `update`, `rotate` and `destroy` also work
 from a copy of it.
@@ -171,9 +182,47 @@ const { session: rotated } = await sessions.rotate(session, { userId: "user-123"
 console.log([...data.keys()].length, "session in the store"); // 1: rotate deleted the old ID
 await sessions.destroy(rotated);
 await sessions.update(rotated, { userId: "user-123" }).catch((error: { code: string }) => {
-  console.log("update after sign-out:", error.code); // refused: replace found nothing to replace
+  console.log("update after sign-out:", error.code); // ERR_SESSION_GONE: replace found nothing to replace
 });
 ```
+
+## Rotating the secret
+
+`secret` takes a list: new cookies are signed with the first secret, and a
+cookie verifies under any of them, checked under every one whichever
+matches, so the time taken does not say which secret signed it. Every
+secret must be at least 32 bytes. To replace `SESSION_SECRET` without
+signing anyone out:
+
+1. With several servers, deploy `[old, new]` everywhere first: the new
+   secret verifies but does not sign yet. (One server: skip this step.)
+2. Deploy `[new, old]`: new cookies are signed with the new secret.
+3. When `maxAge` (eight hours by default) has passed since step 2, every
+   session signed with the old secret has ended: deploy `[new]` and delete
+   the old secret.
+
+```ts
+import { createMemorySessionStore, createSessionManager } from "latticegate/session";
+
+const store = createMemorySessionStore(); // shared by every deployment below, as Redis would be
+const oldSecret = process.env.SESSION_SECRET;
+const newSecret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url"); // in your secret manager
+
+const before = createSessionManager<{ userId: string }>({ secret: oldSecret, store });
+const cookie = (await before.create({ userId: "user-123" })).setCookie.split(";")[0] ?? "";
+const request = new Request("https://app.example.com/", { headers: { cookie } });
+
+// Step 2: the new secret signs; cookies signed with the old one still verify.
+const during = createSessionManager<{ userId: string }>({ secret: [newSecret, oldSecret], store });
+console.log("old cookie during the rotation:", (await during.read(request))?.data.userId); // user-123
+
+// Step 3, after maxAge: the old secret is gone, and so are the cookies it signed.
+const after = createSessionManager<{ userId: string }>({ secret: newSecret, store });
+console.log("old cookie after:", await after.read(request)); // null
+```
+
+If a secret leaked, do not wait: remove it at once; the sessions it signed
+end.
 
 ## Rust and command line
 
@@ -191,5 +240,6 @@ why the token cannot go in the cookie
 | Sign-in seems to do nothing in the browser | none | `Secure` cookies need HTTPS (Chrome accepts them on `http://localhost`). |
 | The API answers 401 after five minutes | [`ERR_JWT_EXPIRED`](../errors.md#err_jwt_expired) in its `onError` | Renew the token inside the session before it expires, as `myOrders` does. |
 | A truncated token reaches an API | [`ERR_JWT_MALFORMED`](../errors.md#err_jwt_malformed) | Someone put the token in a cookie or a header that cut it; keep it in the session. |
-| `update` or `rotate` rejects | [`ERR_INVALID_ARGUMENT`](../errors.md#err_invalid_argument) | The session was destroyed, rotated or expired meanwhile: send `sessions.clearCookie` and ask the user to sign in again. |
+| `update` or `rotate` rejects | [`ERR_SESSION_GONE`](../errors.md#err_session_gone) | The session was destroyed, rotated or expired meanwhile: send `sessions.clearCookie` and ask the user to sign in again. |
+| The server does not start after adding a second secret | [`ERR_CONFIGURATION`](../errors.md#err_configuration) | Every secret in the list must be 32 random bytes; an `undefined` entry (an unset environment variable) is refused: remove it once the rotation is over. |
 | A request racing a sign-out brings the session back | none | Your store's `replace` is not atomic: use `SET ... XX` or `UPDATE ... WHERE id = ?`, never a read followed by a write. |

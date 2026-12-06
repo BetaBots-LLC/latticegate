@@ -249,7 +249,11 @@ fn numeric_date(
 /// and RFC 7519, Section 4, reject).
 pub(crate) fn serialize_claims<C: Serialize + ?Sized>(claims: &C) -> Result<Vec<u8>, Error> {
     let bytes = serde_json::to_vec(claims).map_err(|_| {
-        Error::Configuration("the claims could not be serialized as JSON".to_owned())
+        Error::Configuration(
+            "the claims could not be serialized as JSON; use claim values that serde_json can \
+             write (strings, numbers, booleans, arrays, maps with string keys)"
+                .to_owned(),
+        )
     })?;
     match json::parse_object(&bytes) {
         Ok(_) => Ok(bytes),
@@ -258,8 +262,16 @@ pub(crate) fn serialize_claims<C: Serialize + ?Sized>(claims: &C) -> Result<Vec<
              nbf, iat, jti) through their fields, not with Claims::with"
                 .to_owned(),
         )),
-        Err(_) => Err(Error::Configuration(
-            "JWT claims must serialize to a JSON object (RFC 7519, Section 4)".to_owned(),
+        Err(JsonError::TooDeep) => Err(Error::Configuration(format!(
+            "the claims nest arrays or objects more than {} levels deep, more than this crate's \
+             verifier (and most JSON parsers) will read, so the token could never be verified; \
+             flatten the claims, or put the nested data behind an identifier the API can look up",
+            json::MAX_DEPTH
+        ))),
+        Err(JsonError::NotObject | JsonError::Syntax) => Err(Error::Configuration(
+            "JWT claims must serialize to a JSON object (RFC 7519, Section 4); pass Claims, a \
+             struct or a map, not a string, number or array"
+                .to_owned(),
         )),
     }
 }
@@ -286,8 +298,31 @@ impl SigningKey {
         self.sign_jwt_with_header(&Header::jwt(), claims)
     }
 
-    /// As [`sign_jwt`](Self::sign_jwt), with your own header (for example
-    /// `Header::jwt().with_type("at+jwt")`).
+    /// As [`sign_jwt`](Self::sign_jwt), with your own header: the low-level
+    /// escape hatch. **You own every claim.** Nothing here sets or checks
+    /// `iss`, `aud`, `iat`, `exp`, `jti` or `sub`, limits the lifetime or the
+    /// size, or refuses a claim: a token without `exp` is signed (and then
+    /// refused by every verifier), and one valid for a century is signed
+    /// (and accepted).
+    ///
+    /// To issue access tokens, use
+    /// [`AccessTokenIssuer`](crate::AccessTokenIssuer): it types them
+    /// `at+jwt`, sets `iss`, `aud`, `iat`, `exp` (at most a day) and a random
+    /// `jti`, and refuses claims that would override them. Use this method
+    /// only for tokens the issuer cannot express, and then check those
+    /// claims yourself.
+    ///
+    /// ```
+    /// use latticegate_jose::jws::Header;
+    /// use latticegate_jose::{Algorithm, Claims, SigningKey};
+    ///
+    /// let key = SigningKey::generate(Algorithm::MlDsa65)?;
+    /// // A DPoP-style or other special-purpose token whose claims you check yourself.
+    /// let claims = Claims::new("https://id.example.com", "user-123", "orders-api");
+    /// let token = key.sign_jwt_with_header(&Header::jwt().with_type("example+jwt"), &claims)?;
+    /// assert_eq!(token.split('.').count(), 3);
+    /// # Ok::<(), latticegate_jose::Error>(())
+    /// ```
     ///
     /// # Errors
     ///

@@ -71,6 +71,7 @@ fn parse(jwk: &str) -> Result<Map<String, Value>, Error> {
             JsonError::Duplicate => "the JWK has a duplicate member name",
             JsonError::NotObject => "a JWK is a JSON object",
             JsonError::Syntax => "the JWK is not valid JSON",
+            JsonError::TooDeep => "the JWK is nested more than 127 levels deep",
         })
     })
 }

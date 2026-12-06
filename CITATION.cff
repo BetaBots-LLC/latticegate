@@ -18,7 +18,7 @@ license:
   - Apache-2.0
   - MIT
 version: 0.1.0
-date-released: "2026-12-05"
+date-released: "2026-12-06"
 keywords:
   - post-quantum cryptography
   - ML-DSA

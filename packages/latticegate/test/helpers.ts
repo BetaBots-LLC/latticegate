@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect } from "vitest";
 import { LatticegateError } from "../dist/node.js";
+import { expectSafeAdvice } from "./advice.js";
 
 export * from "../dist/node.js";
 
@@ -35,5 +36,6 @@ export async function rejectsWith(promise: Promise<unknown>, code: string, kind?
   expect(error.code, error.message).toBe(code);
   if (kind !== undefined) expect(error.kind).toBe(kind);
   expect(error.message.length).toBeGreaterThan(10);
+  expectSafeAdvice(error.message);
   return error;
 }

@@ -12,6 +12,7 @@ import {
   type SessionStore,
   type StoredSession,
 } from "../dist/session.js";
+import { expectSafeAdvice } from "./advice.js";
 import { FUZZ_SEED, prng, rejects } from "./kit-helpers.js";
 
 afterEach(() => {
@@ -67,6 +68,7 @@ const mapStore = (hooks: Partial<Record<"get" | "add" | "replace" | "delete", (i
 };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const pairOf = (setCookie: string) => setCookie.split(";")[0] ?? "";
+const cookieValueOfPair = (pair: string) => pair.slice(pair.indexOf("=") + 1);
 const trimWsp = (text: string) => text.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "");
 
 const configError = (fn: () => unknown, message: RegExp) => {
@@ -79,6 +81,7 @@ const configError = (fn: () => unknown, message: RegExp) => {
   expect(caught).toBeInstanceOf(LatticegateError);
   expect((caught as LatticegateError).code).toBe("ERR_CONFIGURATION");
   expect((caught as LatticegateError).message).toMatch(message);
+  expectSafeAdvice((caught as LatticegateError).message);
 };
 
 describe("the cookie", () => {
@@ -308,8 +311,8 @@ describe("lifetime and storage", () => {
     const kept = await sessions.rotate(rotated.session);
     expect(kept.session.data).toEqual({ role: "admin" });
     // The old session objects are dead: updating them cannot bring the old ID back.
-    await rejects(sessions.update(read, { role: "admin" }), "ERR_INVALID_ARGUMENT");
-    await rejects(sessions.update(rotated.session, { role: "x" }), "ERR_INVALID_ARGUMENT");
+    await rejects(sessions.update(read, { role: "admin" }), "ERR_SESSION_GONE");
+    await rejects(sessions.update(rotated.session, { role: "x" }), "ERR_SESSION_GONE");
     expect(await sessions.read(oldRequest)).toBeNull();
   });
 
@@ -321,7 +324,7 @@ describe("lifetime and storage", () => {
     expect(updated.expiresAt).toBe(session.expiresAt);
     expect((await sessions.read(request))?.data).toEqual({ n: 2 });
     expect(await sessions.destroy(request)).toBe(sessions.clearCookie);
-    await rejects(sessions.update(updated, { n: 3 }), "ERR_INVALID_ARGUMENT");
+    await rejects(sessions.update(updated, { n: 3 }), "ERR_SESSION_GONE");
     expect(await sessions.read(request)).toBeNull();
   });
 
@@ -457,7 +460,7 @@ describe("store races and failures (finding F3)", () => {
     const update = sessions.update(session, { refreshed: true }).catch((error: unknown) => error);
     await sleep(5); // the update is waiting for its read
     await sessions.destroy(request);
-    expect(((await update) as LatticegateError).code).toBe("ERR_INVALID_ARGUMENT");
+    expect(((await update) as LatticegateError).code).toBe("ERR_SESSION_GONE");
     expect(await sessions.read(request)).toBeNull();
   });
 
@@ -469,7 +472,7 @@ describe("store races and failures (finding F3)", () => {
     const update = sessions.update(session, { refreshed: true }).catch((error: unknown) => error);
     await sleep(5); // the read is done; the write is in flight
     await sessions.destroy(request);
-    expect(((await update) as LatticegateError).code).toBe("ERR_INVALID_ARGUMENT");
+    expect(((await update) as LatticegateError).code).toBe("ERR_SESSION_GONE");
     expect(records.size).toBe(0);
     expect(await sessions.read(request)).toBeNull();
   });
@@ -486,7 +489,7 @@ describe("store races and failures (finding F3)", () => {
     expect(won).toHaveLength(1);
     expect(
       ((results.find((r) => r.status === "rejected") as PromiseRejectedResult).reason as LatticegateError).code,
-    ).toBe("ERR_INVALID_ARGUMENT");
+    ).toBe("ERR_SESSION_GONE");
     expect(await sessions.read(withCookie(pairOf(setCookie)))).toBeNull();
     const issued = (won[0] as PromiseFulfilledResult<{ setCookie: string }>).value;
     expect((await sessions.read(withCookie(pairOf(issued.setCookie))))?.data).toEqual({ role: "admin" });
@@ -596,5 +599,155 @@ describe("the secret after import", () => {
     expect(copy).toBeInstanceOf(Uint8Array);
     expect(copy.length).toBe(32);
     expect(copy.every((b) => b === 0)).toBe(true);
+  });
+});
+
+describe("a session that no longer exists: ERR_SESSION_GONE (issue #7)", () => {
+  const gone = async (promise: Promise<unknown>) => {
+    const error = await rejects(promise, "ERR_SESSION_GONE");
+    expect(error.kind).toBe("policy");
+    expect(error.message).toMatch(/clearCookie/);
+    return error;
+  };
+
+  it("update and rotate of a session after destroy; destroy again only clears the cookie", async () => {
+    const sessions = manager<{ n: number }>();
+    const { session } = await sessions.create({ n: 1 });
+    await sessions.destroy(session);
+    await gone(sessions.update(session, { n: 2 }));
+    await gone(sessions.rotate(session));
+    expect(await sessions.destroy(session)).toBe(sessions.clearCookie);
+  });
+
+  it("update and rotate of a session after rotate; destroy of the old one only clears the cookie", async () => {
+    const sessions = manager<{ n: number }>();
+    const { session } = await sessions.create({ n: 1 });
+    const rotated = await sessions.rotate(session);
+    await gone(sessions.update(session, { n: 2 }));
+    await gone(sessions.rotate(session));
+    expect(await sessions.destroy(session)).toBe(sessions.clearCookie);
+    expect((await sessions.update(rotated.session, { n: 3 })).data).toEqual({ n: 3 });
+  });
+
+  it("update and rotate of a session after expiry; destroy only clears the cookie", async () => {
+    const sessions = manager<{ n: number }>({ maxAge: 60 });
+    const { session } = await sessions.create({ n: 1 });
+    advance(61);
+    await gone(sessions.update(session, { n: 2 }));
+    await gone(sessions.rotate(session));
+    expect(await sessions.destroy(session)).toBe(sessions.clearCookie);
+  });
+
+  it("sign-out is idempotent: two concurrent destroy(session) calls both clear the cookie (review A11)", async () => {
+    const { store } = mapStore({ delete: () => sleep(5) });
+    const sessions = manager<{ n: number }>({ store });
+    const { session, setCookie } = await sessions.create({ n: 1 });
+    const results = await Promise.all([sessions.destroy(session), sessions.destroy({ ...session })]);
+    expect(results).toEqual([sessions.clearCookie, sessions.clearCookie]);
+    expect(await sessions.read(withCookie(pairOf(setCookie)))).toBeNull();
+  });
+
+  it("destroy(request) never rejects for what the client sent: an ended session, no cookie, a forged one", async () => {
+    const sessions = manager();
+    const { session, setCookie } = await sessions.create(1);
+    await sessions.destroy(session);
+    expect(await sessions.destroy(withCookie(pairOf(setCookie)))).toBe(sessions.clearCookie);
+    expect(await sessions.destroy(new Request("https://app.example/"))).toBe(sessions.clearCookie);
+    expect(await sessions.destroy(withCookie("__Host-session=v1.forged.forged"))).toBe(sessions.clearCookie);
+  });
+
+  it("a session that is not one (a wrong argument) is still ERR_INVALID_ARGUMENT", async () => {
+    const sessions = manager();
+    await rejects(sessions.update({ id: "nope" } as never, 1), "ERR_INVALID_ARGUMENT");
+    await rejects(sessions.rotate({} as never), "ERR_INVALID_ARGUMENT");
+  });
+});
+
+describe("rotating the secret without signing anyone out (issue #13)", () => {
+  const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
+
+  it("a cookie made under the old secret verifies while the old secret is listed, and not once it is removed", async () => {
+    const oldSecret = secret();
+    const newSecret = secret();
+    const { store } = mapStore();
+    const before = createSessionManager<string>({ secret: b64(oldSecret), store });
+    const oldCookie = pairOf((await before.create("signed with the old secret")).setCookie);
+
+    // Step 2 of the procedure: the new secret signs, the old one still verifies.
+    const during = createSessionManager<string>({ secret: [b64(newSecret), b64(oldSecret)], store });
+    expect((await during.read(withCookie(oldCookie)))?.data).toBe("signed with the old secret");
+    const newCookie = pairOf((await during.create("signed with the new secret")).setCookie);
+    const [, id = ""] = cookieValueOfPair(newCookie).split(".");
+    const expected = createHmac("sha256", newSecret)
+      .update(`latticegate-session/v1\0__Host-session\0${id}`)
+      .digest("base64url");
+    expect(cookieValueOfPair(newCookie)).toBe(`v1.${id}.${expected}`); // the first secret signs
+
+    // Step 1 (several servers): the new secret listed second verifies before it signs.
+    const announced = createSessionManager<string>({ secret: [b64(oldSecret), b64(newSecret)], store });
+    expect((await announced.read(withCookie(newCookie)))?.data).toBe("signed with the new secret");
+
+    // Step 3: the old secret removed; its cookies no longer verify, the new ones do.
+    const after = createSessionManager<string>({ secret: b64(newSecret), store });
+    expect(await after.read(withCookie(oldCookie))).toBeNull();
+    expect((await after.read(withCookie(newCookie)))?.data).toBe("signed with the new secret");
+  });
+
+  it("verification checks the tag under every secret, whichever matches, so its time does not say which one did", async () => {
+    const secrets = [secret(), secret(), secret()];
+    const { store } = mapStore();
+    const signers = secrets.map((s) => createSessionManager<number>({ secret: new Uint8Array(s), store }));
+    const cookies = await Promise.all(signers.map(async (m, i) => pairOf((await m.create(i)).setCookie)));
+    const sessions = createSessionManager<number>({ secret: secrets.map((s) => new Uint8Array(s)), store });
+    const verify = vi.spyOn(crypto.subtle, "verify");
+    const forged = `__Host-session=v1.${"A".repeat(43)}.${"A".repeat(43)}`;
+    for (const [index, cookie] of [...cookies, forged].entries()) {
+      verify.mockClear();
+      const read = await sessions.read(withCookie(cookie));
+      expect(read?.data ?? null).toBe(index < 3 ? index : null);
+      expect(verify).toHaveBeenCalledTimes(3); // one HMAC check per secret, for the first, the last and none
+    }
+  });
+
+  it("refuses a secret shorter than 32 bytes anywhere in the list, a missing entry, duplicates and more than four", () => {
+    const good = () => b64(secret());
+    configError(() => manager({ secret: [good(), b64(new Uint8Array(31).fill(7))] }), /secret\[1\] is 31 bytes/);
+    configError(() => manager({ secret: [b64(new Uint8Array(16).fill(7)), good()] }), /secret\[0\] is 16 bytes/);
+    configError(() => manager({ secret: [good(), undefined] }), /secret\[1\] is missing.*remove it from the list/);
+    configError(() => manager({ secret: [undefined, good()] }), /secret\[0\] is missing/);
+    configError(() => manager({ secret: [] }), /empty list/);
+    const same = good();
+    configError(() => manager({ secret: [same, same] }), /secret\[1\] is the same secret as options.secret\[0\]/);
+    configError(() => manager({ secret: [good(), good(), good(), good(), good()] }), /at most 4/);
+    configError(() => manager({ secrets: [good()] } as never), /did you mean secret\?/);
+    expect(() => manager({ secret: [good(), good(), good(), good()] })).not.toThrow();
+  });
+
+  it("wipes its copy of a refused secret, and the copies made before a refused entry of a list (review A11)", async () => {
+    const wiped: Uint8Array[] = [];
+    const fill = Uint8Array.prototype.fill;
+    vi.spyOn(Uint8Array.prototype, "fill").mockImplementation(function (this: Uint8Array, ...args) {
+      if (args[0] === 0) wiped.push(new Uint8Array(this));
+      return fill.apply(this, args as Parameters<typeof fill>);
+    });
+    const first = secret();
+    const short = new Uint8Array(31).fill(7);
+    configError(() => manager({ secret: [new Uint8Array(first), short] }), /secret\[1\] is 31 bytes/);
+    const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+    expect(wiped.some((copy) => same(copy, first))).toBe(true); // the copy of the accepted first entry
+    expect(wiped.some((copy) => same(copy, short))).toBe(true); // the copy of the refused one
+    wiped.length = 0;
+    const repeated = new Uint8Array(32).fill(9);
+    configError(() => manager({ secret: new Uint8Array(repeated) }), /same byte repeated/);
+    expect(wiped.some((copy) => same(copy, repeated))).toBe(true);
+  });
+
+  it("wipes the manager's copy of every secret once imported", async () => {
+    const importKey = vi.spyOn(crypto.subtle, "importKey");
+    const sessions = createSessionManager({ secret: [secret(), secret()], store: createMemorySessionStore() });
+    await sessions.create(1);
+    const copies = importKey.mock.calls.slice(-2).map((call) => call[1] as Uint8Array);
+    expect(copies).toHaveLength(2);
+    for (const copy of copies) expect(copy.every((b) => b === 0)).toBe(true);
   });
 });

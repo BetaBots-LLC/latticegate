@@ -1,8 +1,5 @@
 # Exchange a Supabase access token for a post-quantum token
 
-> [!note] Not in 0.1.0
-> This recipe uses a module that is on `main` and ships in the next release.
-
 **Use it when** your users sign in with [Supabase Auth](https://supabase.com/docs/guides/auth)
 and your own backend services should accept post-quantum tokens only.
 Supabase signs user access tokens with ES256 or RS256 once the project uses

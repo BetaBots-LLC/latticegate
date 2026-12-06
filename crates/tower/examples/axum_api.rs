@@ -24,6 +24,8 @@ async fn orders(Auth(token): Auth) -> String {
     format!("orders of {subject}, verified with {}\n", token.algorithm)
 }
 
+// The example's log is its standard error.
+#[allow(clippy::print_stderr)]
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let auth = AuthLayer::builder()
@@ -32,6 +34,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .jwks(RemoteJwks::new(
             "http://localhost:3030/.well-known/jwks.json",
         )?)
+        // Why a request was refused, and what to do: for the log only.
+        .on_reject(|rejection| eprintln!("refused: {rejection}"))
         .build()?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:3040").await?;
     axum::serve(listener, app(auth)).await?;

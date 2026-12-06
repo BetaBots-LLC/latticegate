@@ -155,7 +155,7 @@ jobs:
           cargo "+$MSRV" check --workspace --lib --bins --locked
           cargo "+$MSRV" check -p latticegate -p latticegate-cli --lib --bins --locked --features hybrid
           cargo "+$MSRV" check -p latticegate-mlkem -p latticegate-mldsa --lib --locked --features hazmat
-          cargo "+$MSRV" check -p latticegate-tower --lib --locked --features fetch,axum
+          cargo "+$MSRV" check -p latticegate-tower --lib --locked --features fetch,axum,testing
       - name: All features, `classical` included, build with its own MSRV
         run: cargo "+$MSRV_CLASSICAL" check --workspace --lib --bins --locked --all-features
 

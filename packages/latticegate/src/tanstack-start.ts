@@ -25,43 +25,55 @@
  */
 
 import type { RequestServerOptions, RequestServerResult } from "@tanstack/react-start";
-import { type Authenticator, type AuthenticatorOptions, type AuthResult, createAuthenticator } from "./auth.js";
+import {
+  type Authenticator,
+  type AuthenticatorOptions,
+  type AuthResult,
+  type ClaimsOf,
+  type ClaimsSchema,
+  createAuthenticator,
+} from "./auth.js";
 import { jsonResponse } from "./http.js";
+import type { JwtClaims } from "./jwt.js";
 
 export type { AuthenticatorOptions, AuthResult } from "./auth.js";
 
-/** The middleware context {@link requireAuth} adds: `context.auth`. */
-export interface AuthContext {
+/**
+ * The middleware context {@link requireAuth} adds: `context.auth`. `C` is
+ * the claims type: the output of the `claims` schema, or `JwtClaims`.
+ */
+export interface AuthContext<C = JwtClaims> {
   /** The verified token. */
-  readonly auth: AuthResult;
+  readonly auth: AuthResult<C>;
 }
 
 /**
  * The server function of a request middleware: lets a request through only
  * with a valid bearer token, and passes the verified token on as
- * `context.auth`.
+ * `context.auth` (with a `claims` schema, its claims have the schema's
+ * output type).
  */
-export function requireAuth(
-  options: AuthenticatorOptions,
+export function requireAuth<S extends ClaimsSchema | undefined = undefined>(
+  options: AuthenticatorOptions<S>,
 ): (<TRegister, TMiddlewares>(
   input: RequestServerOptions<TRegister, TMiddlewares>,
-) => Promise<Response | RequestServerResult<TRegister, TMiddlewares, AuthContext>>) &
+) => Promise<Response | RequestServerResult<TRegister, TMiddlewares, AuthContext<ClaimsOf<S>>>>) &
   Pick<Authenticator, "ready"> {
   const authenticator = createAuthenticator(options);
   const server = async <TRegister, TMiddlewares>({
     request,
     next,
   }: RequestServerOptions<TRegister, TMiddlewares>): Promise<
-    Response | RequestServerResult<TRegister, TMiddlewares, AuthContext>
+    Response | RequestServerResult<TRegister, TMiddlewares, AuthContext<ClaimsOf<S>>>
   > => {
-    let auth: AuthResult;
+    let auth: AuthResult<ClaimsOf<S>>;
     try {
       auth = await authenticator.authenticate(request);
     } catch (error) {
       const { status, headers, body } = authenticator.failure(error);
       return jsonResponse(status, headers, body);
     }
-    const context: AuthContext = { auth };
+    const context: AuthContext<ClaimsOf<S>> = { auth };
     return next({ context });
   };
   // `await requireAuth(options).ready()` at start-up fails there on a configuration that refuses every request.
@@ -73,10 +85,22 @@ export interface RequestMiddlewareLike {
   readonly options: { readonly server?: unknown; readonly middleware?: readonly unknown[] };
 }
 
+/**
+ * The context a request middleware hands on, from its type (TanStack
+ * Start's `~types.allServerContext`): `{ auth }` after `requireAuth`, plus
+ * what the middleware it depends on add. For a middleware whose type does
+ * not say, an `auth` that may be missing.
+ */
+export type MiddlewareContext<M> = M extends { readonly "~types": { readonly allServerContext: infer C } }
+  ? C extends object
+    ? C
+    : Partial<AuthContext>
+  : Partial<AuthContext>;
+
 /** What the handler of {@link runRequestMiddleware} receives: the request and the middleware context. */
-export interface HandlerInput {
+export interface HandlerInput<C = Partial<AuthContext>> {
   readonly request: Request;
-  readonly context: Partial<AuthContext> & { readonly [key: string]: unknown };
+  readonly context: C & { readonly [key: string]: unknown };
 }
 
 /**
@@ -89,17 +113,22 @@ export interface HandlerInput {
  *
  * ```ts
  * const response = await runRequestMiddleware(auth, new Request("https://api.example/orders"), ({ context }) =>
- *   Response.json({ user: context.auth?.claims.sub }),
+ *   Response.json({ user: context.auth.claims.sub }),
  * );
  * ```
+ *
+ * The handler's `context` has the middleware's context type: after
+ * `requireAuth`, `context.auth` is present (the handler only runs when the
+ * request was let through). `createTestIssuer` from `latticegate/testing`
+ * makes the tokens and serves their keys, without an identity provider.
  *
  * It covers what the middleware does; Start's own routing, its CSRF
  * middleware and its global middleware are not run.
  */
-export async function runRequestMiddleware(
-  middleware: RequestMiddlewareLike,
+export async function runRequestMiddleware<M extends RequestMiddlewareLike>(
+  middleware: M,
   request: Request,
-  handler: (input: HandlerInput) => Response | Promise<Response>,
+  handler: (input: HandlerInput<MiddlewareContext<M>>) => Response | Promise<Response>,
 ): Promise<Response> {
   const chain: RequestMiddlewareLike[] = [];
   const add = (item: unknown) => {
@@ -110,9 +139,11 @@ export async function runRequestMiddleware(
   };
   add(middleware);
   const pathname = new URL(request.url).pathname;
-  const run = async (index: number, context: HandlerInput["context"]): Promise<Response> => {
+  type Context = HandlerInput<MiddlewareContext<M>>["context"];
+  const run = async (index: number, context: Record<string, unknown>): Promise<Response> => {
     const current = chain[index];
-    if (current === undefined) return handler({ request, context });
+    // The context the chain built: what the middleware types say it is.
+    if (current === undefined) return handler({ request, context: context as Context });
     const server = current.options.server;
     if (typeof server !== "function") return run(index + 1, context);
     const result: unknown = await server({

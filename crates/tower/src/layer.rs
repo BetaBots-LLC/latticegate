@@ -30,8 +30,9 @@ type RejectHook = Arc<dyn Fn(&Rejection) + Send + Sync>;
 /// The `typ` header an [`AuthLayer`] requires unless told otherwise:
 /// `"at+jwt"`, an OAuth 2.0 access token (RFC 9068, Section 2.1), so that
 /// an ID token or any other JWT of the same issuer is not accepted as one
-/// (RFC 8725, Section 3.11).
-pub const DEFAULT_TYPE: &str = "at+jwt";
+/// (RFC 8725, Section 3.11). The type every token of
+/// [`AccessTokenIssuer`](latticegate_jose::AccessTokenIssuer) carries.
+pub const DEFAULT_TYPE: &str = latticegate_jose::ACCESS_TOKEN_TYPE;
 
 /// A Tower [`Layer`] that admits only requests with a valid post-quantum
 /// bearer token.
@@ -91,6 +92,7 @@ impl AuthLayer {
             remote: Vec::new(),
             verifiers: Vec::new(),
             on_reject: None,
+            accept_test_tokens: false,
             claims: PhantomData,
         }
     }
@@ -292,6 +294,9 @@ struct Shared {
     /// Scopes every token must have (RFC 6749, Section 3.3 syntax).
     scopes: Arc<[String]>,
     on_reject: Option<RejectHook>,
+    /// Only for a layer built by `TestIssuer`: tokens that carry
+    /// [`TEST_TOKEN_CLAIM`](crate::TEST_TOKEN_CLAIM) are accepted.
+    accept_test_tokens: bool,
 }
 
 enum Keys {
@@ -542,7 +547,14 @@ impl Shared {
                 algorithm: verified.algorithm.name().to_owned(),
             }));
         }
-        let WithScope { scope, claims } = verified.claims;
+        let WithScope {
+            scope,
+            test_token,
+            claims,
+        } = verified.claims;
+        if test_token && !self.accept_test_tokens {
+            return Err(Rejection::TestToken);
+        }
         let scope = match scope {
             ScopeClaim::Absent => None,
             ScopeClaim::Text(scope) => Some(scope),
@@ -599,6 +611,7 @@ pub struct AuthLayerBuilder<C = Claims> {
     remote: Vec<RemoteJwks>,
     verifiers: Vec<Verifier>,
     on_reject: Option<RejectHook>,
+    accept_test_tokens: bool,
     claims: PhantomData<fn() -> C>,
 }
 
@@ -760,8 +773,18 @@ impl<C> AuthLayerBuilder<C> {
             remote: self.remote,
             verifiers: self.verifiers,
             on_reject: self.on_reject,
+            accept_test_tokens: self.accept_test_tokens,
             claims: PhantomData,
         }
+    }
+
+    /// Accepts tokens marked with [`TEST_TOKEN_CLAIM`](crate::TEST_TOKEN_CLAIM).
+    /// Only `TestIssuer` calls this; it is not public.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub(crate) fn accept_test_tokens(mut self) -> Self {
+        self.accept_test_tokens = true;
+        self
     }
 
     /// Checks the configuration and builds the layer.
@@ -890,6 +913,7 @@ impl<C> AuthLayerBuilder<C> {
                 keys,
                 scopes: self.scopes.into(),
                 on_reject: self.on_reject,
+                accept_test_tokens: self.accept_test_tokens,
             }),
             claims: PhantomData,
         })
@@ -926,8 +950,9 @@ impl<C> AuthLayerBuilder<C> {
         let required_type = match (&self.required_type, self.any_type) {
             (Some(_), true) => {
                 return invalid(
-                    "both .require_type(..) and .any_type() are set; choose one: .require_type(..) \
-                     names the typ header tokens must have, .any_type() switches that check off",
+                    "both .require_type(..) and .any_type() are set; keep .require_type(..) (the \
+                     typ header tokens must have) and remove .any_type(), which switches that \
+                     check off",
                 );
             }
             (Some(typ), false) => Some(typ.clone()),

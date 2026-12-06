@@ -826,20 +826,42 @@ pub static ALGORITHMS: &[Algorithm] = &[
 pub struct UnknownAlgorithm {
     /// The name that was looked up.
     pub name: String,
-    /// A registry name that differs only in letter case, if there is one.
+    /// The registry name it is closest to, if one is close ([`suggest`]).
     pub suggestion: Option<&'static str>,
 }
 
+/// Characters of an unknown name quoted in an error message.
+const QUOTED_NAME_CHARS: usize = 64;
+
 impl fmt::Display for UnknownAlgorithm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "unknown algorithm {:?}", self.name)?;
-        if let Some(suggestion) = self.suggestion {
-            write!(
-                f,
-                " (did you mean {suggestion:?}? names are case-sensitive)"
-            )?;
+        // Only visible ASCII is quoted as is: control, bidirectional and
+        // other characters are written as \u{..} escapes, so that a name
+        // cannot rewrite a terminal line or a log entry.
+        let mut shown = String::new();
+        for c in self.name.chars().take(QUOTED_NAME_CHARS) {
+            if (c.is_ascii_graphic() && c != '"' && c != '\\') || c == ' ' {
+                shown.push(c);
+            } else {
+                shown.extend(c.escape_unicode());
+            }
         }
-        Ok(())
+        if self.name.chars().nth(QUOTED_NAME_CHARS).is_some() {
+            shown.push_str("...");
+        }
+        write!(f, "unknown algorithm \"{shown}\"")?;
+        match self.suggestion {
+            Some(suggestion) => write!(
+                f,
+                "; did you mean {suggestion:?}? Names are exact, as JOSE alg values are: \
+                 letter case, hyphens and digits all count"
+            ),
+            None => f.write_str(
+                "; use the name its standard defines, exactly as written, such as ML-DSA-65, \
+                 ES256, X25519MLKEM768 or ML-KEM-768 (pre-standard names such as Dilithium or \
+                 Kyber are not accepted)",
+            ),
+        }
     }
 }
 
@@ -850,7 +872,9 @@ impl std::error::Error for UnknownAlgorithm {}
 ///
 /// # Errors
 ///
-/// [`UnknownAlgorithm`] if no entry has this name or alias.
+/// [`UnknownAlgorithm`] if no entry has this name or alias, with the
+/// closest registered name as its [`suggestion`](UnknownAlgorithm::suggestion)
+/// when one is close (see [`suggest`]).
 pub fn lookup(name: &str) -> Result<&'static Algorithm, UnknownAlgorithm> {
     if let Some(found) = ALGORITHMS
         .iter()
@@ -858,19 +882,166 @@ pub fn lookup(name: &str) -> Result<&'static Algorithm, UnknownAlgorithm> {
     {
         return Ok(found);
     }
-    let suggestion = ALGORITHMS
+    Err(UnknownAlgorithm {
+        name: name.to_owned(),
+        suggestion: suggest(name),
+    })
+}
+
+/// Real identifiers of algorithms the registry deliberately leaves out
+/// that are within a typo of a registered name (`ES256K` and `secp256k1`
+/// are on another curve than `ES256` and `secp256r1`; the `HS*` names are
+/// HMAC). They are not typos, so they get no suggestion.
+const NOT_TYPOS: [&str; 5] = ["hs256", "hs384", "hs512", "es256k", "secp256k1"];
+
+/// The canonical registry name `name` most likely stands for, or `None`
+/// when no registered name is close or two different ones are equally
+/// close. A name that is in the registry suggests itself (canonical form).
+///
+/// One rule for the Rust API and the command-line tool (and, through the
+/// WebAssembly binding, for the npm package), so that they suggest the same
+/// name for the same typo:
+///
+/// 1. Letter case, `-`, `_` and whitespace are ignored: `mldsa65`,
+///    `ml_dsa_65` and `ML DSA 65` all suggest `ML-DSA-65`.
+/// 2. Otherwise, the registered name (or alias) at the smallest edit
+///    distance (insertions, deletions, substitutions and swaps of two
+///    neighbours, counted on the names without case and separators), if
+///    that distance is at most 2, or at most 1 for names of 4 characters or
+///    fewer: `RS257` suggests `RS256`, `ML-KEM-786` suggests `ML-KEM-768`.
+/// 3. When two different algorithms are equally close (the TLS group
+///    `MLKEM768` and the KEM `ML-KEM-768` differ only in hyphens), the one
+///    whose spelling, separators included, is closer wins; if they are
+///    still tied, there is no suggestion.
+/// 4. No suggestion for names of real algorithms the registry leaves out
+///    on purpose (`HS256`, `ES256K`, `secp256k1` …), for an empty name, or
+///    for a name longer than 128 bytes.
+///
+/// ```
+/// use latticegate_policy::registry::suggest;
+///
+/// assert_eq!(suggest("mldsa65"), Some("ML-DSA-65"));
+/// assert_eq!(suggest("RS257"), Some("RS256"));
+/// assert_eq!(suggest("mlkem768"), Some("MLKEM768")); // the TLS group
+/// assert_eq!(suggest("ml_kem_768"), Some("ML-KEM-768")); // the KEM
+/// assert_eq!(suggest("HS256"), None); // HMAC: not a typo of ES256
+/// assert_eq!(suggest("Dilithium3"), None);
+/// ```
+#[must_use]
+pub fn suggest(name: &str) -> Option<&'static str> {
+    if name.len() > MAX_SUGGESTED_LEN {
+        return None;
+    }
+    let wanted = normalise(name);
+    if wanted.is_empty() || NOT_TYPOS.contains(&wanted.as_str()) {
+        return None;
+    }
+    let limit = if wanted.chars().count() <= 4 { 1 } else { 2 };
+    let close: Vec<(usize, &'static str, &'static str)> = ALGORITHMS
         .iter()
         .flat_map(|a| {
             core::iter::once(a.name)
                 .chain(a.aliases.iter().copied())
-                .map(move |n| (n, a.name))
+                .map(move |spelling| (spelling, a.name))
         })
-        .find(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
-        .map(|(_, canonical)| canonical);
-    Err(UnknownAlgorithm {
-        name: name.to_owned(),
-        suggestion,
-    })
+        .filter_map(|(spelling, canonical)| {
+            edit_distance(&wanted, &normalise(spelling), limit)
+                .map(|distance| (distance, spelling, canonical))
+        })
+        .collect();
+    let nearest = closest(close.into_iter())?;
+    if let Some(found) = only_one(&nearest) {
+        return Some(found);
+    }
+    // Different algorithms, equally close: compare the spellings with
+    // their separators.
+    let written = unify_separators(name);
+    let ranked = nearest.into_iter().filter_map(|(spelling, canonical)| {
+        edit_distance(&written, &unify_separators(spelling), MAX_SUGGESTED_LEN)
+            .map(|distance| (distance, spelling, canonical))
+    });
+    only_one(&closest(ranked)?)
+}
+
+/// Longest name [`suggest`] considers: no registered name is near it.
+const MAX_SUGGESTED_LEN: usize = 128;
+
+/// The `(spelling, canonical)` pairs at the smallest distance.
+fn closest(
+    candidates: impl Iterator<Item = (usize, &'static str, &'static str)>,
+) -> Option<Vec<(&'static str, &'static str)>> {
+    let candidates: Vec<_> = candidates.collect();
+    let best = candidates.iter().map(|(distance, ..)| *distance).min()?;
+    Some(
+        candidates
+            .into_iter()
+            .filter(|(distance, ..)| *distance == best)
+            .map(|(_, spelling, canonical)| (spelling, canonical))
+            .collect(),
+    )
+}
+
+/// The canonical name when every entry of `found` is the same algorithm.
+fn only_one(found: &[(&'static str, &'static str)]) -> Option<&'static str> {
+    let (_, first) = found.first()?;
+    found
+        .iter()
+        .all(|(_, canonical)| canonical == first)
+        .then_some(*first)
+}
+
+/// Lower-case ASCII, without `-`, `_` and whitespace.
+fn normalise(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '-' | '_') && !c.is_whitespace())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// Lower-case ASCII, with `_` and whitespace written as `-`.
+fn unify_separators(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c == '_' || c.is_whitespace() {
+                '-'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect()
+}
+
+/// The optimal-string-alignment distance between `a` and `b` (insertions,
+/// deletions, substitutions and swaps of two neighbours), if it is at most
+/// `limit`. Names that differ in length by more than `limit` are not
+/// compared, so a long input costs nothing beyond its normalisation.
+fn edit_distance(a: &str, b: &str, limit: usize) -> Option<usize> {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    if a.len().abs_diff(b.len()) > limit {
+        return None;
+    }
+    // Rows i-2, i-1 and i of the dynamic-programming table.
+    let mut before: Vec<usize> = vec![0; b.len() + 1];
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    let mut current: Vec<usize> = vec![0; b.len() + 1];
+    for i in 1..=a.len() {
+        current[0] = i;
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut value = (previous[j] + 1)
+                .min(current[j - 1] + 1)
+                .min(previous[j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                value = value.min(before[j - 2] + 1);
+            }
+            current[j] = value;
+        }
+        core::mem::swap(&mut before, &mut previous);
+        core::mem::swap(&mut previous, &mut current);
+    }
+    let distance = previous[b.len()];
+    (distance <= limit).then_some(distance)
 }
 
 /// All registry entries.

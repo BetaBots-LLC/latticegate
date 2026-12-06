@@ -14,12 +14,22 @@
  * Options and answers are those of `createAuthenticator` (`latticegate/auth`).
  * Imports nothing from `express`: the types below describe the parts of
  * Express's request and response it uses, and `req.auth` is added to
- * Express's `Request` type.
+ * Express's `Request` type. With a `claims` schema, `auth.from(req)` gives
+ * the verified token with the schema's claims type (Express's request type
+ * cannot carry it from `app.use` to the route).
  *
  * @module
  */
 
-import { type Authenticator, type AuthenticatorOptions, type AuthResult, createAuthenticator } from "./auth.js";
+import {
+  type Authenticator,
+  type AuthenticatorOptions,
+  type AuthResult,
+  type ClaimsOf,
+  type ClaimsSchema,
+  createAuthenticator,
+} from "./auth.js";
+import { configurationError } from "./errors.js";
 import type { HeaderRecord } from "./http.js";
 
 export type { AuthenticatorOptions, AuthResult } from "./auth.js";
@@ -48,22 +58,41 @@ export interface ExpressResponseLike {
   json(body: unknown): unknown;
 }
 
+/** What {@link requireAuth} returns: the middleware, with `ready()` and `from(req)`. */
+export type ExpressAuthMiddleware<C> = ((
+  req: ExpressRequestLike,
+  res: ExpressResponseLike,
+  next: (error?: unknown) => void,
+) => void) &
+  Pick<Authenticator, "ready"> & {
+    /**
+     * The verified token of a request this middleware let through, typed
+     * with the `claims` schema's output. Throws `ERR_CONFIGURATION` for a
+     * request it did not authenticate (the route is not behind it), so a
+     * route cannot read claims that nobody verified.
+     */
+    from(req: object): AuthResult<C>;
+  };
+
 /**
  * Middleware that lets a request through only with a valid bearer token,
  * and sets `req.auth` to the verified token. Refused requests get the JSON
- * answer of `latticegate/auth` (401, 400, 403 or 503).
+ * answer of `latticegate/auth` (401, 400, 403 or 503). With a `claims`
+ * schema, read the typed token with `auth.from(req)`.
  */
-export function requireAuth(
-  options: AuthenticatorOptions,
-): ((req: ExpressRequestLike, res: ExpressResponseLike, next: (error?: unknown) => void) => void) &
-  Pick<Authenticator, "ready"> {
+export function requireAuth<S extends ClaimsSchema | undefined = undefined>(
+  options: AuthenticatorOptions<S>,
+): ExpressAuthMiddleware<ClaimsOf<S>> {
   const authenticator = createAuthenticator(options);
+  // The requests this middleware let through, and their tokens: only these answer from().
+  const verified = new WeakMap<object, AuthResult<ClaimsOf<S>>>();
   const handler = (req: ExpressRequestLike, res: ExpressResponseLike, next: (error?: unknown) => void): void => {
     authenticator
       .authenticate(req)
       .then(
         (auth) => {
-          req.auth = auth;
+          req.auth = auth as AuthResult;
+          verified.set(req, auth);
           next();
         },
         (error: unknown) => {
@@ -78,6 +107,12 @@ export function requireAuth(
       )
       .catch(next);
   };
+  const from = (req: object): AuthResult<ClaimsOf<S>> =>
+    verified.get(req) ??
+    configurationError(
+      "auth.from(req) was called for a request this middleware did not authenticate: put the route behind it " +
+        '(app.use("/api", auth) before the route, or app.get(path, auth, handler))',
+    );
   // `await middleware.ready()` at start-up fails there on a configuration that refuses every request.
-  return Object.assign(handler, { ready: authenticator.ready });
+  return Object.assign(handler, { ready: authenticator.ready, from });
 }

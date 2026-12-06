@@ -23,11 +23,11 @@ claim.
 
 | Entry point | What it is | Best for |
 | --- | --- | --- |
-| [`llms.txt`](../llms.txt) | The rules that keep generated code correct, quick starts in TypeScript, Rust and the CLI, how to install, and links to every guide. About 14 KB. | Any assistant that can fetch a URL. |
+| [`llms.txt`](../llms.txt) | The rules that keep generated code correct, quick starts in TypeScript, Rust and the CLI, how to install, and links to every guide. About 19 KB. | Any assistant that can fetch a URL. |
 | [`llms-full.txt`](../llms-full.txt) | The same rules followed by every guide in full: the npm package, the Rust crates, the CLI, profiles, the error reference, all recipes, the example and the compliance page. | Assistants with a large context window, or offline use. |
 | Context7 | The documentation index `context7.json` configures, with the same rules. | Assistants with the Context7 MCP server. |
 | [MCP server](../packages/mcp/README.md) (`latticegate-mcp`) | Tools that compute answers (policy decisions, token size budgets, token inspection and verification, error explanations, key generation) and serve the recipes. | Claude Code, Claude Desktop, Cursor, VS Code. |
-| [Agent skill](../skills/latticegate/SKILL.md) | A step-by-step procedure for moving an app's token auth to ML-DSA with the auth kit (issuer, middleware, remote key set, session manager, the Rust layer). | Claude Code (and other tools that read `SKILL.md`). |
+| [Agent skill](../skills/latticegate/SKILL.md) | A step-by-step procedure for moving an app's token auth to ML-DSA with the auth kit (issuer, middleware, typed claims, remote key set, session manager, token exchange, test issuer, the Rust layer). | Claude Code (and other tools that read `SKILL.md`). |
 | [Cursor rule](../skills/cursor/latticegate.mdc) | The rules as a Cursor project rule. | Cursor. |
 | [AGENTS.md / CLAUDE.md block](../skills/agents-snippet.md) | A short block to paste into your own project's instructions file. | Any assistant that reads `AGENTS.md` or `CLAUDE.md`. |
 
@@ -81,15 +81,20 @@ claude mcp add --transport stdio latticegate -- npx -y latticegate-mcp
 
 [`skills/latticegate/SKILL.md`](../skills/latticegate/SKILL.md) walks an
 assistant through a migration: inventory where tokens are signed and
-verified; decide the pattern with the auth kit (`createIssuer`, the
-`requireAuth` middleware or `AuthLayer` in Rust, `jwksUri`, the session
-manager for browsers, tokens between services); choose a profile; implement
-from the recipes; verify (status codes, `latticegate doctor`, a
-tampered-token check); and report honestly what remains classical (TLS
-certificates, the identity provider's tokens). For a hosted identity
-provider it points to the token exchange (`latticegate/exchange`), which
-moves every hop behind the edge to ML-DSA while the provider's own login,
-and so a forged provider token, stays classical.
+verified; decide the pattern with the auth kit (`createIssuer` or
+`AccessTokenIssuer` in Rust, the `requireAuth` middleware or `AuthLayer` in
+Rust, `createAuthenticator` for any other framework, `jwksUri`, a `claims`
+schema for the claims routes rely on, the session manager for browsers,
+tokens between services); choose a profile; implement from the recipes;
+verify (status codes with tokens from `createTestIssuer` in tests,
+`latticegate doctor`, a tampered-token check); and report honestly what
+remains classical (TLS certificates, the identity provider's tokens). For a
+hosted identity provider it points to the token exchange
+(`latticegate/exchange`, or `latticegate/better-auth` for Better Auth),
+which moves every hop behind the edge to ML-DSA while the provider's own
+login, and so a forged provider token, stays classical. Like every entry
+point here, it tells the assistant to fix a refused token at the issuer,
+never by widening the verifier.
 
 Claude Code loads skills from `~/.claude/skills/<name>/SKILL.md` (all your
 projects) or `.claude/skills/<name>/SKILL.md` (one project):
@@ -133,10 +138,13 @@ audited, FIPS validated or compliant, CNSA 2.0 compliant, or NSA/NIST approved.
 - Read https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/llms.txt
   before writing latticegate code, and copy from its recipes; do not invent APIs.
 - Issue tokens with `createIssuer` (latticegate/issuer; `audience` required,
-  lifetimes only through `expiresIn`); protect APIs with `requireAuth`
-  (latticegate/hono, /express, /fastify, /tanstack-start) or `AuthLayer`
-  (latticegate-tower), never `jwt.verify` in each handler; `await
-  auth.ready()` at start-up.
+  one issuer per API with the same key, lifetimes only through `expiresIn`);
+  in Rust `AccessTokenIssuer`, never `sign_jwt_with_header`. The issuer
+  needs `sub`, sets `iss`, `aud`, `iat`, `exp` and `jti` itself, and refuses
+  claims that name them or `nbf`. Protect APIs with `requireAuth`
+  (latticegate/hono, /express, /fastify, /tanstack-start), `createAuthenticator`
+  (any other framework) or `AuthLayer` (latticegate-tower), never `jwt.verify`
+  in each handler; `await auth.ready()` at start-up.
 - Middleware options `issuer`, `audience`, `jwksUri` come from configuration,
   never from the token. Low level: `jwt.verify(token, keys, { algorithms,
   issuer, audience })`. Default algorithm "ML-DSA-65".
@@ -144,10 +152,17 @@ audited, FIPS validated or compliant, CNSA 2.0 compliant, or NSA/NIST approved.
 - The middleware answers 400 (malformed header), 401 (missing or invalid
   token), 403 (missing scope), 503 (keys unavailable) and never says why:
   log `error.code` in `onError`, never in responses.
+- A refused token for another audience, issuer or type is fixed at the
+  issuer; never widen the verifier (`anyAudience`, `allowUntypedTokens`, ...).
 - Always `await` (signing, verifying, fetching, createIssuer); `jwt.verify`
   rejects on failure and never returns false.
 - Only ERR_JWT_SIGNATURE_INVALID and ERR_SIGNATURE_INVALID mean possible forgery.
-- Times are seconds. `subject`, `maxTokenAge`, `requiredClaims` do not exist.
+- Times are seconds. `subject`, `maxTokenAge`, `requiredClaims` do not exist:
+  describe required claims with `claims`, a Standard Schema (zod, valibot,
+  arktype); a token it refuses gets 401 (ERR_JWT_CLAIMS_REJECTED).
+- Tests: `createTestIssuer` (latticegate/testing) in tests only; build the
+  middleware from `issuer.authenticatorOptions()`. Every other verifier
+  refuses its tokens (ERR_JWT_TEST_TOKEN); never import it in application code.
 - Private keys (JWK with "priv") and SESSION_SECRET live in the secret manager
   only: never in the repository, client code, logs or chat.
 - ML-DSA tokens are about 4.7 KB: never in a cookie; keep them server-side

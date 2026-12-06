@@ -1,8 +1,5 @@
 # Issue post-quantum tokens from Better Auth
 
-> [!note] Not in 0.1.0
-> This recipe uses a module that is on `main` and ships in the next release.
-
 **Use it when** your app signs users in with [Better Auth](https://www.better-auth.com)
 and your services should accept post-quantum tokens for those users. The
 `postQuantumTokens` plugin (`latticegate/better-auth`) signs ML-DSA access

@@ -12,18 +12,26 @@
 //! # Issue and verify a token
 //!
 //! ```
-//! use latticegate_jose::{Algorithm, Claims, Issuer, SigningKey, Verifier, profile};
+//! use latticegate_jose::{
+//!     AccessClaims, AccessTokenIssuer, Algorithm, Issuer, SigningKey, Verifier, profile,
+//! };
 //!
 //! // Issuer side: one key, kept in your secret store as a private JWK.
-//! let key = SigningKey::generate(Algorithm::MlDsa65)?;
-//! let token = key.sign_jwt(&Claims::new("https://id.example.com", "user-123", "orders-api"))?;
+//! let issuer = AccessTokenIssuer::builder()
+//!     .issuer("https://id.example.com")
+//!     .audience("orders-api")
+//!     .key(SigningKey::generate(Algorithm::MlDsa65)?)
+//!     .build()?;
+//! let token = issuer.sign(&AccessClaims::new("user-123"))?;
+//! let published = issuer.jwk_set(); // serve it at /.well-known/jwks.json
 //!
-//! // Verifier side: the issuer's public key (or its JWK Set), the allowed
-//! // algorithms, and who you are.
+//! // Verifier side: the issuer's JWK Set, the allowed algorithms, the
+//! // token type, and who you are.
 //! let verifier = Verifier::builder()
 //!     .allow(profile::PQ_WEB)
-//!     .issuer(Issuer::new("https://id.example.com").key(key.verifying_key()))
+//!     .issuer(Issuer::new("https://id.example.com").key_set(published))
 //!     .audience("orders-api")
+//!     .require_type("at+jwt")
 //!     .build()?;
 //!
 //! let verified = verifier.verify(&token)?;
@@ -31,6 +39,11 @@
 //! assert!(verified.post_quantum);
 //! # Ok::<(), latticegate_jose::Error>(())
 //! ```
+//!
+//! [`AccessTokenIssuer`] owns `iss`, `aud`, `iat`, `exp` and `jti`, and
+//! types every token `at+jwt`. [`SigningKey::sign_jwt`] and the low-level
+//! [`SigningKey::sign_jwt_with_header`] sign claims you build yourself, and
+//! check none of them.
 //!
 //! # What the verifier enforces
 //!
@@ -78,6 +91,7 @@ mod alg;
 mod b64;
 pub mod classical;
 mod error;
+mod issuer;
 mod json;
 mod jwk;
 pub mod jws;
@@ -89,6 +103,10 @@ mod verifier;
 
 pub use alg::Algorithm;
 pub use error::{Error, ErrorKind};
+pub use issuer::{
+    ACCESS_TOKEN_TYPE, AccessClaims, AccessTokenIssuer, AccessTokenIssuerBuilder, ISSUER_CLAIMS,
+    MAX_LIFETIME_SECS, TEST_TOKEN_CLAIM,
+};
 pub use jwk::{JwkSet, SigningKey, SkippedKey, VerifyingKey};
 pub use jwt::{Audience, Claims, Clock, DEFAULT_LIFETIME_SECS, FixedClock, SystemClock};
 pub use latticegate_rng::{RandomError, SecureRandom, SystemRandom};

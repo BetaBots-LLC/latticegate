@@ -17,30 +17,43 @@
  */
 
 import type { MiddlewareHandler } from "hono";
-import { type Authenticator, type AuthenticatorOptions, type AuthResult, createAuthenticator } from "./auth.js";
+import {
+  type Authenticator,
+  type AuthenticatorOptions,
+  type AuthResult,
+  type ClaimsOf,
+  type ClaimsSchema,
+  createAuthenticator,
+} from "./auth.js";
 import { jsonResponse } from "./http.js";
+import type { JwtClaims } from "./jwt.js";
 
 export type { AuthenticatorOptions, AuthResult } from "./auth.js";
 
-/** The context variables {@link requireAuth} sets: `c.get("auth")`. */
-export interface AuthVariables {
+/**
+ * The context variables {@link requireAuth} sets: `c.get("auth")`. `C` is
+ * the claims type: the output of the `claims` schema, or `JwtClaims`.
+ */
+export interface AuthVariables<C = JwtClaims> {
   /** The verified token. */
-  readonly auth: AuthResult;
+  readonly auth: AuthResult<C>;
 }
 
 /**
  * Middleware that lets a request through only with a valid bearer token,
- * and puts the verified token in `c.get("auth")` (typed). Refused requests
- * get the JSON answer of `latticegate/auth` (401, 400, 403 or 503).
+ * and puts the verified token in `c.get("auth")` (typed; with a `claims`
+ * schema, its claims have the schema's output type). Refused requests get
+ * the JSON answer of `latticegate/auth` (401, 400, 403 or 503).
  */
-export function requireAuth(
-  options: AuthenticatorOptions,
-): MiddlewareHandler<{ Variables: AuthVariables }> & Pick<Authenticator, "ready"> {
+export function requireAuth<S extends ClaimsSchema | undefined = undefined>(
+  options: AuthenticatorOptions<S>,
+): MiddlewareHandler<{ Variables: AuthVariables<ClaimsOf<S>> }> & Pick<Authenticator, "ready"> {
+  type Result = AuthResult<ClaimsOf<S>>;
   const authenticator = createAuthenticator(options);
-  const handler: MiddlewareHandler<{ Variables: AuthVariables }> = async (c, next) => {
+  const handler: MiddlewareHandler<{ Variables: AuthVariables<ClaimsOf<S>> }> = async (c, next) => {
     // A value planted by an earlier middleware never survives: cleared now, set only on success.
-    c.set("auth", undefined as unknown as AuthResult);
-    let auth: AuthResult;
+    c.set("auth", undefined as unknown as Result);
+    let auth: Result;
     try {
       auth = await authenticator.authenticate(c.req.raw);
     } catch (error) {

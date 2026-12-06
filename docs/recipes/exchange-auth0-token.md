@@ -1,8 +1,5 @@
 # Exchange an Auth0 access token for a post-quantum token
 
-> [!note] Not in 0.1.0
-> This recipe uses a module that is on `main` and ships in the next release.
-
 **Use it when** your clients get access tokens from [Auth0](https://auth0.com)
 and the services behind your API gateway should accept post-quantum tokens
 only. Auth0 signs access tokens for your API with RS256 (or HS256 or PS256,

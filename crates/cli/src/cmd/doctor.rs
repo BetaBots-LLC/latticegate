@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::cli::{DoctorArgs, TransportArg};
 use crate::cmd::{jwt, profile};
-use crate::error::{CliError, Exit};
+use crate::error::{CliError, Exit, unknown_algorithm};
 use crate::files::Location;
 use crate::output::Report;
 use crate::time::{now, parse_date};
@@ -101,7 +101,11 @@ fn measure(scope: Scope, size: &Size, spec: &TokenSpec) -> Option<usize> {
 
 fn single_algorithm(name: &str, spec: &TokenSpec) -> Result<(Vec<Size>, Vec<Checked>), CliError> {
     let algorithm = latticegate_policy::lookup(name).map_err(|e| {
-        CliError::usage(e.to_string()).hint("doctor measures JOSE signature algorithms: ML-DSA-44, ML-DSA-65, ML-DSA-87, ES256, RS256 ...")
+        unknown_algorithm(
+            &e,
+            "doctor measures JOSE signature algorithms: ML-DSA-44, ML-DSA-65, ML-DSA-87, ES256, \
+             RS256 ...",
+        )
     })?;
     if algorithm.kind != Kind::Signature {
         return Err(CliError::usage(format!(

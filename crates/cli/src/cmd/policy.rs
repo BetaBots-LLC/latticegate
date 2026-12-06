@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::cli::{PolicyCheckArgs, PolicyShowArgs, RoleArg};
 use crate::cmd::profile;
-use crate::error::{CliError, Exit};
+use crate::error::{CliError, Exit, unknown_algorithm};
 use crate::output::Report;
 use crate::time::parse_date;
 
@@ -309,9 +309,10 @@ pub(crate) fn check(args: &PolicyCheckArgs) -> Result<Report, CliError> {
     let p = profile(&args.profile)?;
     let date = parse_date(args.date.as_deref())?;
     let algorithm = latticegate_policy::lookup(&args.alg).map_err(|e| {
-        CliError::usage(e.to_string()).hint(
-            "names are case-sensitive: JOSE (ML-DSA-65, ES256), TLS groups (X25519MLKEM768) and \
-             KEMs (ML-KEM-768); run `latticegate policy show <profile>` for a profile's names",
+        unknown_algorithm(
+            &e,
+            "names are exact: JOSE (ML-DSA-65, ES256), TLS groups (X25519MLKEM768) and KEMs \
+             (ML-KEM-768); run `latticegate policy show <profile>` for a profile's names",
         )
     })?;
     let roles = decisions_roles(args.role, algorithm.kind);

@@ -100,6 +100,24 @@ if [ "$mode" = "--dry-run" ]; then
   [ "${2:-}" = "--allow-dirty" ] && dirty=(--allow-dirty)
   # The expansion is written this way for bash 3.2 (macOS), where an empty
   # array counts as unset under `set -u`.
+  # A dry run must not reuse anything from an earlier one. cargo treats the
+  # packaged crates as registry crates, which never change for one version:
+  # it keeps the unpacked sources in $CARGO_HOME/registry/src/-<hash>/ and
+  # the compiled crates in the target directory, so a later dry run would
+  # check each crate against its dependencies as they were at the first one
+  # (and pass or fail wrongly). Build in a directory of its own and remove
+  # this workspace's crates from both places first; other dependencies stay
+  # compiled.
+  target="$(cargo metadata --format-version 1 --no-deps --quiet \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+  export CARGO_TARGET_DIR="$target/publish-dry-run"
+  if [ -d "$CARGO_TARGET_DIR" ]; then
+    find "$CARGO_TARGET_DIR" -depth -name '*latticegate*' -exec rm -rf {} +
+  fi
+  cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+  for crate in "${CRATES[@]}"; do
+    rm -rf "$cargo_home"/registry/src/-*/"$crate-$version"
+  done
   cargo publish --workspace --locked --dry-run ${dirty[@]+"${dirty[@]}"}
   echo "publish-crates: dry run of ${#CRATES[@]} crates at version $version succeeded; nothing was uploaded"
   exit 0

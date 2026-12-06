@@ -38,6 +38,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .issuer("https://id.example.com") // the exact `iss` of the tokens
         .audience("orders-api") // this service; tokens for others are refused
         .jwks(RemoteJwks::new("https://id.example.com/.well-known/jwks.json")?)
+        // Why a request was refused: for your log, never sent to the client.
+        .on_reject(|rejection| eprintln!("refused: {rejection}"))
         .build()?;
 
     // 2. Put the layer in front of your routes.
@@ -54,20 +56,44 @@ async fn orders(Auth(token): Auth) -> String {
 }
 ```
 
-That is the whole configuration. The tokens must be OAuth access tokens
-(`typ` header `at+jwt`, RFC 9068) signed by the issuer with ML-DSA. An
-issuer built on `latticegate-jose` signs one with:
+That is the whole configuration. Every refused request is answered by the
+layer (401, 403, 503 …) with an empty body; the line `on_reject` prints says
+why and what to do. To see the API answer 200 without an identity provider,
+test it with a `TestIssuer` ([Test your routes](#test-your-routes-feature-testing)).
+
+The tokens must be OAuth access tokens (`typ` header `at+jwt`, RFC 9068)
+signed by the issuer with ML-DSA. An issuer written in Rust (your
+authorization server: another program, such as `src/bin/issuer.rs`) issues
+them with `AccessTokenIssuer` and publishes its keys with `ServeJwks`
+(feature `axum`; [Issue tokens](#issue-tokens) has the details);
+`createIssuer` of the npm package issues the same tokens.
 
 ```rust
-use latticegate_tower::jose::jws::Header;
-use latticegate_tower::jose::{Algorithm, Claims, SigningKey};
+use axum::Router;
+use latticegate_tower::ServeJwks;
+use latticegate_tower::jose::{AccessClaims, AccessTokenIssuer, Algorithm, SigningKey};
 
-fn access_token(key: &SigningKey) -> Result<String, latticegate_tower::jose::Error> {
-    let claims = Claims::new("https://id.example.com", "user-123", "orders-api");
-    key.sign_jwt_with_header(&Header::jwt().with_type("at+jwt"), &claims)
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // In production the private JWK comes from your secret store.
+    let private_jwk = SigningKey::generate(Algorithm::MlDsa65)?.to_jwk();
+    let issuer = AccessTokenIssuer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .key(SigningKey::from_jwk(&private_jwk)?)
+        .build()?;
+
+    // The issuer's routes include its public keys, where the API above fetches them.
+    // ServeJwks::new refuses a set its verifiers would refuse (duplicate key IDs …).
+    let routes: Router = Router::new()
+        .route_service("/.well-known/jwks.json", ServeJwks::new(&issuer.jwk_set())?);
+
+    // After sign-in: an access token for orders-api, valid for five minutes.
+    let token = issuer.sign(&AccessClaims::new("user-123").scope("orders:read"))?;
+
+    // Serve `routes` with axum::serve, and give `token` to the client.
+    let _ = (routes, token);
+    Ok(())
 }
-# let key = SigningKey::generate(Algorithm::MlDsa65).expect("key");
-# assert!(access_token(&key).is_ok());
 ```
 
 What you did not have to set:
@@ -174,15 +200,18 @@ verified token is in the request extensions:
 use std::convert::Infallible;
 
 use http::{Request, Response};
-use latticegate_tower::jose::jws::Header;
-use latticegate_tower::jose::{Algorithm, Claims, SigningKey};
+use latticegate_tower::jose::{AccessClaims, AccessTokenIssuer, Algorithm, SigningKey};
 use latticegate_tower::{AuthLayer, VerifiedToken};
 use tower::{ServiceBuilder, ServiceExt};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // The issuer's key; usually .jwks(RemoteJwks::new(url)?) instead of .key(..).
-    let issuer = SigningKey::generate(Algorithm::MlDsa65)?;
+    // The issuer; the layer usually has .jwks(RemoteJwks::new(url)?) instead of .key(..).
+    let issuer = AccessTokenIssuer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .key(SigningKey::generate(Algorithm::MlDsa65)?)
+        .build()?;
     let auth = AuthLayer::builder()
         .issuer("https://id.example.com")
         .audience("orders-api")
@@ -197,8 +226,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok::<_, Infallible>(Response::new(format!("hello {subject}")))
         });
 
-    let claims = Claims::new("https://id.example.com", "user-123", "orders-api");
-    let token = issuer.sign_jwt_with_header(&Header::jwt().with_type("at+jwt"), &claims)?;
+    let token = issuer.sign(&AccessClaims::new("user-123"))?; // typ "at+jwt"
     let request = Request::builder()
         .header("authorization", format!("Bearer {token}"))
         .body(String::new())?;
@@ -231,6 +259,117 @@ async fn check(auth: &AuthLayer, headers: &HeaderMap) -> Response<String> {
     }
 }
 ```
+
+## Issue tokens
+
+`AccessTokenIssuer` (from `latticegate-jose`, re-exported as
+`latticegate_tower::jose`) signs the tokens this layer accepts with its
+default settings: `typ: "at+jwt"`, its own `iss` and `aud`, `iat`, `exp`
+(300 s by default, at most one day) and a random `jti`. The caller chooses
+`sub`, and `client_id` if the token is for an OAuth client (RFC 9068 asks
+for both), `scope` and claims of its own (`AccessClaims`); a claims set that
+names `iss`, `aud`, `iat`, `exp`, `nbf` or `jti` is refused, never merged.
+A token longer than a verifier accepts by default (16 KiB) is not signed:
+the error names its largest claim. One issuer serves one audience; for
+another API, build another issuer with the same private JWK.
+
+`ServeJwks::new(&issuer.jwk_set())?` is the route for its public keys, with
+the headers of the npm package's `jwksResponse()`: `Content-Type:
+application/json; charset=utf-8`, `Cache-Control: public, max-age=300`
+(`JWKS_CACHE_CONTROL`) and `X-Content-Type-Options: nosniff`. It answers
+`GET` and `HEAD`, and 405 to other methods. A `JwkSet` holds public keys
+only, so private key material cannot end up in it, and `new` refuses a set
+that `RemoteJwks` would refuse (no ML-DSA key, two keys with one key ID,
+more than 32 keys), so a publisher cannot take its own verifiers down.
+
+To rotate the signing key, publish the next key with `.next_key(..)` before
+signing with it, switch with `.previous_key(..)` for the old one, and drop
+the old one once its last token has expired; each step is a new issuer and
+a new `ServeJwks`. The
+[`latticegate-jose` README](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose#issue-access-tokens)
+has the three steps as code, and [the next section](#key-rotation-and-what-happens-during-it)
+what this layer does meanwhile.
+
+## Test your routes (feature `testing`)
+
+`TestIssuer` tests protected routes without an identity provider or a
+network: a fresh ML-DSA key held in memory, valid tokens, the failure cases
+worth testing, and an `AuthLayer` that trusts that key and nothing else.
+Every token it signs carries the claim `latticegate_test_token: true`
+(`TEST_TOKEN_CLAIM`), and every `AuthLayer` not built by a `TestIssuer`
+refuses a token with that claim (401, `Rejection::TestToken`), even one that
+trusts the test key, so a test issuer wired into a real service fails
+loudly. It is for tests only: enable the feature in `[dev-dependencies]`,
+never in `[dependencies]`.
+
+```toml
+[dev-dependencies]
+latticegate-tower = { version = "0.1", features = ["axum", "testing"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+tower = { version = "0.5", features = ["util"] }
+```
+
+A test file, `tests/orders.rs` (it runs as `tests/example_testing.rs` in
+this crate):
+
+<!-- tested: tests/example_testing.rs -->
+```rust,ignore
+//! The protected routes, tested with tokens from a TestIssuer.
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::{Router, routing::get};
+use latticegate_tower::jose::AccessClaims;
+use latticegate_tower::{Auth, AuthLayer, TestIssuer};
+use tower::ServiceExt as _;
+
+// The application: its routes behind the layer it is given. In production,
+// the layer has `.jwks(RemoteJwks::new(..)?)`; in tests, the TestIssuer's key.
+fn app(auth: AuthLayer) -> Router {
+    Router::new().route("/orders", get(orders)).layer(auth)
+}
+
+async fn orders(Auth(token): Auth) -> String {
+    format!("orders of {}", token.claims.sub.unwrap_or_default())
+}
+
+async fn status(app: &Router, token: &str) -> StatusCode {
+    let request = Request::builder()
+        .uri("/orders")
+        .header("authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .expect("a valid request");
+    let response = app.clone().oneshot(request).await.expect("infallible");
+    response.status()
+}
+
+#[tokio::test]
+async fn orders_need_a_valid_token_with_the_scope() {
+    let issuer = TestIssuer::new("https://id.example.com", "orders-api");
+    let layer = issuer.layer_builder().require_scopes(["orders:read"]);
+    let app = app(layer.build().expect("a valid layer"));
+    let claims = AccessClaims::new("user-123").scope("orders:read");
+
+    assert_eq!(status(&app, &issuer.token(&claims)).await, StatusCode::OK);
+    let refused = [
+        issuer.expired_token(&claims),
+        issuer.wrong_audience_token(&claims),
+        issuer.wrong_issuer_token(&claims),
+        issuer.tampered_token(&claims),
+    ];
+    for token in refused {
+        assert_eq!(status(&app, &token).await, StatusCode::UNAUTHORIZED);
+    }
+    let without_scope = issuer.token_without_scope(&claims, "orders:read");
+    assert_eq!(status(&app, &without_scope).await, StatusCode::FORBIDDEN);
+}
+```
+
+`issuer.layer()` is the layer with the default settings;
+`issuer.layer_builder()` starts from the issuer, audience and key so that you
+can add what your production layer adds (`require_scopes`, `claims::<T>()`,
+`on_reject`). A layer from another `TestIssuer` refuses these tokens: each
+has its own key.
 
 ## Key rotation and what happens during it
 
@@ -348,7 +487,8 @@ fn jwks() -> Result<RemoteJwks, ConfigError> {
 | Feature | Default | Adds |
 | --- | --- | --- |
 | `fetch` | off | `HttpsFetcher` and `RemoteJwks::new`: hyper 1 (HTTP/1.1 client), rustls 0.23.48 with aws-lc-rs, tokio-rustls, rustls-native-certs. Without it the crate pulls in no HTTP client and no TLS library; give `RemoteJwks` a `JwksFetcher`, or use static keys. |
-| `axum` | off | The `Auth` extractor, through axum-core 0.5 (axum 0.8). |
+| `axum` | off | The `Auth` extractor and the `ServeJwks` route, through axum-core 0.5 (axum 0.8). |
+| `testing` | off | `TestIssuer`, for testing protected routes. No dependency; for `[dev-dependencies]` only. |
 
 Always present: `latticegate-jose`, `http`, `tower-layer`/`tower-service`,
 `serde_json`, `futures-util` (one shared fetch), `arc-swap` (the current
@@ -361,7 +501,7 @@ request waiting for it is dropped; on another executor, with your own
 ## Minimum Rust version
 
 1.85, with every feature (`cargo +1.85.0 check -p latticegate-tower --lib`
-with no feature, `fetch`, `axum`, and all of them). The default `Timer`
+with no feature, `fetch`, `axum`, `testing`, and all of them). The default `Timer`
 needs a Tokio runtime with its timer enabled, as `#[tokio::main]` sets up;
 without one, see [Key rotation](#key-rotation-and-what-happens-during-it).
 
@@ -374,9 +514,12 @@ without one, see [Key rotation](#key-rotation-and-what-happens-during-it).
 | `tests/remote.rs` | With a fake client and clock: 20 concurrent cold requests make 1 fetch; forged key-ID floods right after a routine fetch, inside and after the cool-down; a rotation right after a routine fetch picked up at once, a second one within the cool-down picked up after it; early refresh (one request waits, the others do not; a failed one keeps the set and is retried after the cool-down); the cache lifetime to the nanosecond; failing fetches rate-limited with `Retry-After` and no detail in the body; a hanging fetch timed out and cancelled; a panicking fetcher or timer; a fetch that outlives the request that started it; valid tokens not waiting for a refetch, and holding no capacity of a `ConcurrencyLimit(1)` service; a set the verifier refuses (duplicate key ID) neither installed nor blocking recovery; an expired cache that cannot be refreshed fails closed; a timer that goes back; no Tokio runtime, and another executor; oversized, malformed, duplicate-member, private-key, symmetric-key, too-many-keys and classical-only documents; non-200 answers; same-origin redirects; URL, limit and cap checks; URLs redacted in `Debug` and errors |
 | `tests/random.rs` | 6000 seeded random `Authorization` values and token mutations: no panic, no success, the service never called |
 | `tests/fetch.rs` (feature `fetch`) | The built-in client against in-process HTTP and TLS servers: caching; the body limit enforced while the body streams (an endless body stops near the limit, long before the timeout); an oversized response head; redirects; a server that never answers; the negotiated key exchange (table above); TLS 1.2 refused; certificates checked against the trust roots and against the host name (a certificate for `localhost` refused at `127.0.0.1`). An ignored test repeats the OpenSSL handshake |
+| `tests/issuer.rs` | Tokens of `AccessTokenIssuer` through a layer with the default settings, and plain JWTs refused; a rotation end to end with `RemoteJwks` (the next key published before use needs no refetch, old tokens verify until they expire, the retired key is refused after one refetch); `ServeJwks` (feature `axum`): headers, body, `HEAD`, 405, sets it refuses to serve (no ML-DSA key, duplicate key IDs, 33 keys), every set it serves accepted by `RemoteJwks`, and a real connection with a query string |
+| `tests/messages.rs` | Every rejection, key-set error and configuration error names the safe fix first; a setting that weakens a check appears only in a sentence that says "only"; an answer to a request never mentions switching a check off |
+| `tests/testing.rs`, `tests/example_testing.rs` (features `testing`, `axum`) | Every `TestIssuer` helper gets the status and rejection it documents; every token is marked; expired tokens stay expired at the largest leeway; tokens of another `TestIssuer` are refused; the README example runs, and its copy above matches the file |
 | `tests/axum.rs` (features `axum`, `fetch`) | `examples/axum_api.rs` through its router; the extractor without the layer (500, empty body, the explanation in the response extensions); typed claims |
 | Unit tests | Header syntax, URL rules and redaction, same-origin redirects, the locked cache decision against a fetch that completes in between, scope challenges that cannot be injected |
-| README | Every Rust block above is compiled as a doctest |
+| README | Every Rust block above is compiled as a doctest (with every feature), except the `TestIssuer` example, which runs as `tests/example_testing.rs` |
 
 ```sh
 cargo test -p latticegate-tower --all-features
@@ -385,6 +528,10 @@ cargo test -p latticegate-tower
 
 ## Differences from the JavaScript kit
 
+Every shared behaviour and every remaining difference is listed in
+[Rust and TypeScript: the same behaviour](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/parity.md).
+For this crate:
+
 - A `Timer` that goes back makes a cached set untrusted here; the kit, on
   the wall clock, keeps using it.
 - A refetch that fails while the cached set is still current is not
@@ -392,6 +539,10 @@ cargo test -p latticegate-tower
   `on_reject` as usual.
 - Bodies: refusals here have an empty body; the kit's carry a short JSON
   problem.
+- `ServeJwks` answers 405 to methods other than `GET` and `HEAD`; the kit's
+  `jwksResponse()` is a `Response` you return from the route you choose.
+  The issuer's own differences from `createIssuer` are listed in the
+  [`latticegate-jose` README](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose#issue-access-tokens).
 
 ## Not implemented
 

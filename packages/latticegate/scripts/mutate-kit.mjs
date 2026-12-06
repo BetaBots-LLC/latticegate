@@ -13,6 +13,9 @@
 // same code, ERR_JWT_EXPIRED: the two are defence in depth), and the
 // signature-length check before crypto.subtle.verify (WebCrypto refuses a
 // signature of the wrong length itself).
+// In src/util.ts, suggestAlgorithm's refusal to suggest anything for HS*,
+// ES256K and secp256k1 is defence in depth: no post-quantum name has their
+// digits, so the parameter-set rule already leaves them without a suggestion.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -306,17 +309,46 @@ const MUTANTS = [
     "test/issuer.test.ts",
   ],
   [
-    "F4: a configured audience cannot be overridden",
+    "F4/P4: aud in the claims is refused, even the configured one",
     "issuer.js",
-    "if (claims.aud !== undefined && JSON.stringify(claims.aud) !== JSON.stringify(audience)) {",
+    "if (claims.aud !== undefined) {",
     "if (false) {",
     "test/issuer.test.ts",
   ],
   [
-    "M19: every token gets a jti",
+    "M19: every token gets a fresh jti",
     "issuer.js",
-    "full.jti ??= base64url(randomBytes(16));",
-    "void 0;",
+    "const full = { ...claims, iss: issuer, aud: audience, jti: base64url(randomBytes(16)) };",
+    "const full = { ...claims, iss: issuer, aud: audience };",
+    "test/issuer.test.ts",
+  ],
+  [
+    "P4: iss in the claims is refused, even the issuer's own",
+    "issuer.js",
+    "if (claims.iss !== undefined) {",
+    "if (false) {",
+    "test/issuer.test.ts",
+  ],
+  ["P1: the issuer owns jti", "issuer.js", "if (claims.jti !== undefined) {", "if (false) {", "test/issuer.test.ts"],
+  [
+    "P2: sub is required, a non-empty string",
+    "issuer.js",
+    'if (typeof claims.sub !== "string" || claims.sub === "") {',
+    "if (false) {",
+    "test/issuer.test.ts",
+  ],
+  [
+    "P3: scope is an RFC 6749 scope string",
+    "issuer.js",
+    "if (claims.scope !== undefined && !isScope(claims.scope)) {",
+    "if (false) {",
+    "test/issuer.test.ts",
+  ],
+  [
+    "P3: no leading or double space in scope",
+    "issuer.js",
+    "            if (afterSpace)\n                return false; // a leading or a double space",
+    "            if (false)\n                return false; // a leading or a double space",
     "test/issuer.test.ts",
   ],
   ["Hono: a planted auth value is cleared", "hono.js", 'c.set("auth", undefined);', "void 0;", "test/adapters.test.ts"],
@@ -694,10 +726,14 @@ const MUTANTS = [
     "test/exchange.test.ts",
   ],
   [
+    // Two sites: the copy at creation and the local each protect this alone.
     "F6: createIssuer reads expiresIn once",
     "issuer.js",
-    "const expiresIn = signOptions?.expiresIn ?? defaultExpiresIn;",
-    "const expiresIn = signOptions?.expiresIn ?? options.expiresIn;",
+    [
+      "options = { ...options }; // one read of each option",
+      "const expiresIn = signOptions?.expiresIn ?? defaultExpiresIn;",
+    ],
+    ["void 0; // one read of each option", "const expiresIn = signOptions?.expiresIn ?? options.expiresIn;"],
     "test/exchange-hardening.test.ts",
   ],
   [
@@ -756,6 +792,275 @@ const MUTANTS = [
     "if (false) {",
     "test/better-auth.test.ts",
   ],
+  // Claims schemas, the test issuer, rotated session secrets, error links
+  [
+    "claims: a schema's output may not change a protected claim",
+    "claims.js",
+    "if (fromSchema !== undefined && !sameJson(fromSchema, fromToken)) {",
+    "if (false) {",
+    "test/claims.test.ts",
+  ],
+  [
+    "claims: protected claims a schema left out come back from the token",
+    "claims.js",
+    "            typed[name] = fromToken;",
+    "            void 0;",
+    "test/claims.test.ts",
+  ],
+  [
+    "claims: a schema's issues refuse the token",
+    "claims.js",
+    "        if (issues)\n            paths = describePaths(issues);",
+    "        if (false)\n            paths = describePaths(issues);",
+    "test/claims.test.ts",
+  ],
+  [
+    "claims: the schema validates a copy of the claims",
+    "claims.js",
+    "schema.validate(structuredClone(claims))",
+    "schema.validate(claims)",
+    "test/claims.test.ts",
+  ],
+  [
+    "claims: issue paths only, never a message (which may quote a value)",
+    "claims.js",
+    "            paths.push(text);",
+    '            paths.push(text + " " + String(issue?.message));',
+    "test/claims.test.ts",
+  ],
+  [
+    "claims: jwt.verify applies the schema",
+    "jwt.js",
+    "return { ...verified, claims: await applyClaimsSchema(schema, verified.claims) };",
+    "return verified;",
+    "test/claims.test.ts",
+  ],
+  [
+    "claims: the authenticator applies the schema",
+    "auth.js",
+    "const claims = schema === undefined ? verified.claims : await applyClaimsSchema(schema, verified.claims);",
+    "const claims = verified.claims;",
+    "test/claims.test.ts",
+  ],
+  [
+    "Express: from(req) answers only for requests this middleware verified",
+    "express.js",
+    "const from = (req) => verified.get(req) ??",
+    "const from = (req) => verified.get(req) ?? req.auth ??",
+    "test/claims.test.ts",
+  ],
+  [
+    "Fastify: from(request) answers only for requests this hook verified",
+    "fastify.js",
+    "const from = (request) => verified.get(request) ??",
+    "const from = (request) => verified.get(request) ?? request.auth ??",
+    "test/claims.test.ts",
+  ],
+  [
+    "#13: a cookie verifies under any listed secret",
+    "session.js",
+    "await Promise.all(keys.map(async (key) =>",
+    "await Promise.all(keys.slice(0, 1).map(async (key) =>",
+    "test/session.test.ts",
+  ],
+  [
+    "#13: the tag is checked under every secret, whichever matches (no early exit)",
+    "session.js",
+    'const results = await Promise.all(keys.map(async (key) => crypto.subtle.verify("HMAC", await key, given, input)));\n        const ok = results.includes(true);',
+    'let ok = false;\n        for (const key of keys) { if (await crypto.subtle.verify("HMAC", await key, given, input)) { ok = true; break; } }',
+    "test/session.test.ts",
+  ],
+  [
+    "#13: every secret in the list has at least 32 bytes",
+    "session.js",
+    "    if (bytes.length < 32)\n        refuse(",
+    '    if (bytes.length < 32 && !name.endsWith("]"))\n        refuse(',
+    "test/session.test.ts",
+  ],
+  [
+    "A1: the test issuer runs only in a test run",
+    "testing.js",
+    "if (allow !== true && testRun() === undefined) {",
+    "if (false) {",
+    "test/testing.test.ts",
+  ],
+  [
+    "testing: every token is marked latticegate_test_token",
+    "testing.js",
+    "const marked = { ...claims, [MARKER]: true };",
+    "const marked = { ...claims };",
+    "test/testing.test.ts",
+  ],
+  [
+    "testing: its fetch serves the JWK Set only, at jwksUri",
+    "testing.js",
+    'if (target?.href === jwksUri && (method === "GET" || method === "HEAD")) {',
+    "if (true) {",
+    "test/testing.test.ts",
+  ],
+  [
+    "testing: an expired token is past any clock tolerance",
+    "testing.js",
+    "(lifetime + 3600) * 1000",
+    "(lifetime + 60) * 1000",
+    "test/testing.test.ts",
+  ],
+  [
+    "errors: docs links to the code's anchor",
+    "errors.js",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the literal source text to find in dist/errors.js
+    "return `${ERRORS_PAGE}#${code.toLowerCase()}`;",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the replacement source text
+    "return `${ERRORS_PAGE}#${code}`;",
+    "test/errors.test.ts",
+  ],
+  [
+    "P7: a real verifier refuses a test token",
+    "jwt.js",
+    "if (Object.hasOwn(verified.claims, TEST_TOKEN_CLAIM) && !acceptsTestTokens(publicKeys)) {",
+    "if (false) {",
+    "test/testing.test.ts",
+  ],
+  [
+    "P7: only the test issuer's authenticatorOptions() accept its tokens",
+    "testing.js",
+    "            markTestKeys(keys); // the one key set whose verifiers accept test tokens",
+    "            void 0;",
+    "test/testing.test.ts",
+  ],
+  [
+    "option names: no did-you-mean on a tie",
+    "util.js",
+    "        else if (distance === bestDistance && best !== undefined) {",
+    "        else if (false) {",
+    "test/policy.test.ts",
+  ],
+  [
+    "P8: the Auth0 machine-token refusal advises a user's token before the weakening option",
+    "exchange.js",
+    "send a signed-in user's access token. Only if this service's configuration is the mistake and your services are built for machine subjects, set allowClientCredentials",
+    "set allowClientCredentials",
+    "test/advice.test.ts",
+  ],
+  // The independent review of the developer-experience pack (A1-A12) and its surviving mutants
+  [
+    "A2: issuer.sign signs one plain copy of the claims",
+    "issuer.js",
+    'const claims = plainCopy(given, "claims");',
+    "const claims = given;",
+    "test/issuer.test.ts",
+  ],
+  [
+    "A3: a real issuer refuses the test marker",
+    "issuer.js",
+    "if (Object.hasOwn(claims, TEST_TOKEN_CLAIM) && !signsTestTokens(self)) {",
+    "if (false) {",
+    "test/issuer.test.ts",
+  ],
+  [
+    "A2: tokenFor marks one plain copy",
+    "testing.js",
+    'const claims = plainCopy(given, "claims");',
+    "const claims = given;",
+    "test/testing.test.ts",
+  ],
+  [
+    "A6: the test issuer's http only for loopback",
+    "testing.js",
+    '(parsed.protocol === "http:" && isLoopback(parsed.hostname))',
+    'parsed.protocol === "http:"',
+    "test/testing.test.ts",
+  ],
+  [
+    "A6: the test issuer's jwksUri is normalised",
+    "testing.js",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the literal source text to find in dist/testing.js
+    "const jwksUri = new URL(`${withoutTrailingSlash(issuer)}/.well-known/jwks.json`).href;",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the replacement source text
+    "const jwksUri = `${withoutTrailingSlash(issuer)}/.well-known/jwks.json`;",
+    "test/testing.test.ts",
+  ],
+  [
+    "A5: issue paths escape all but visible ASCII",
+    "claims.js",
+    "const piece = code >= 0x20 && code <= 0x7e && code !== 0x5c ? char :",
+    "const piece = code >= 0x20 ? char :",
+    "test/claims.test.ts",
+  ],
+  ["A8: roles is protected", "claims.js", '    "roles",\n', "", "test/claims.test.ts"],
+  ["A8: acr is protected", "claims.js", '    "acr",\n', "", "test/claims.test.ts"],
+  ["review: client_id is protected", "claims.js", '    "client_id",\n', "", "test/claims.test.ts"],
+  ["review: cnf is protected", "claims.js", '    "cnf",\n', "", "test/claims.test.ts"],
+  [
+    "A9: an asynchronous schema is time-limited",
+    "claims.js",
+    "return await Promise.race([value, limit]);",
+    "return await value;",
+    "test/claims.test.ts",
+  ],
+  [
+    "A10: validate is read once, at creation",
+    "claims.js",
+    "validate: (input) => bound.call(props, input),",
+    "validate: (input) => props.validate(input),",
+    "test/claims.test.ts",
+  ],
+  [
+    "review: sameJson compares array lengths",
+    "claims.js",
+    "return a.length === b.length && a.every(",
+    "return a.every(",
+    "test/claims.test.ts",
+  ],
+  [
+    "review: sameJson compares key counts",
+    "claims.js",
+    "return (keysA.length === keysB.length &&",
+    "return (true &&",
+    "test/claims.test.ts",
+  ],
+  [
+    "review: sameJson tells an array from an object",
+    "claims.js",
+    "if (Array.isArray(a) !== Array.isArray(b))\n        return false;",
+    "if (false)\n        return false;",
+    "test/claims.test.ts",
+  ],
+  [
+    "review: at most five paths in a message",
+    "claims.js",
+    'const shown = paths.slice(0, MAX_PATHS).join(", ");',
+    'const shown = paths.join(", ");',
+    "test/claims.test.ts",
+  ],
+  [
+    "review: the vendor name is capped",
+    "claims.js",
+    'vendor: typeof vendor === "string" ? printable(vendor, MAX_VENDOR) : "unknown",',
+    'vendor: typeof vendor === "string" ? vendor : "unknown",',
+    "test/claims.test.ts",
+  ],
+  [
+    "review: issues that are not an array still refuse",
+    "claims.js",
+    "    if (!Array.isArray(issues))\n",
+    "    if (false)\n",
+    "test/claims.test.ts",
+  ],
+  [
+    "review: copies made before a refused secret are wiped",
+    "session.js",
+    "bytes.fill(0); // the copies made so far",
+    "void 0; // the copies made so far",
+    "test/session.test.ts",
+  ],
+  [
+    "A11: the copy of a refused secret is wiped",
+    "session.js",
+    "bytes?.fill(0); // the copy of a refused secret is wiped too",
+    "void 0; // the copy of a refused secret is wiped too",
+    "test/session.test.ts",
+  ],
 ];
 
 const vitest = join(packageDir, "node_modules/.bin/vitest");
@@ -764,16 +1069,23 @@ let survivors = 0;
 for (const [what, file, find, replace, test] of MUTANTS) {
   const path = join(packageDir, "dist", file);
   const original = readFileSync(path, "utf8");
-  const count = original.split(find).length - 1;
-  if (count !== 1) {
-    console.error(
-      `dist/${file}: expected the text of "${what}" exactly once, found it ${count} times; rebuild or update this script`,
-    );
-    process.exit(2);
+  // A mutant is one replacement, or a list of them when one line alone is not enough.
+  const finds = Array.isArray(find) ? find : [find];
+  const replaces = Array.isArray(replace) ? replace : [replace];
+  let mutated = original;
+  for (const [index, text] of finds.entries()) {
+    const count = original.split(text).length - 1;
+    if (count !== 1) {
+      console.error(
+        `dist/${file}: expected the text of "${what}" exactly once, found it ${count} times; rebuild or update this script`,
+      );
+      process.exit(2);
+    }
+    mutated = mutated.replace(text, replaces[index]);
   }
   let status;
   try {
-    writeFileSync(path, original.replace(find, replace));
+    writeFileSync(path, mutated);
     status = spawnSync(vitest, ["run", test, "--testTimeout=20000", "--hookTimeout=20000"], {
       cwd: packageDir,
       encoding: "utf8",

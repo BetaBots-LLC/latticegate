@@ -21,7 +21,8 @@
  *
  * The cookie is `__Host-session=v1.<id>.<tag>; Max-Age=…; Path=/; HttpOnly;
  * Secure; SameSite=Lax`: `<id>` is 32 bytes from `crypto.getRandomValues`,
- * `<tag>` the HMAC-SHA-256 under your secret of
+ * `<tag>` the HMAC-SHA-256 under your secret (the first, if you list
+ * several to rotate it) of
  * `"latticegate-session/v1" NUL <cookie name> NUL <id>`, checked with
  * `crypto.subtle.verify`, so a cookie of another manager (another name)
  * never verifies even with the same secret. The `__Host-` prefix makes
@@ -99,14 +100,22 @@ export interface IssuedSession<T = unknown> {
   readonly setCookie: string;
 }
 
+/** A session secret: at least 32 random bytes, as base64url text or a `Uint8Array`. */
+export type SessionSecret = string | Uint8Array;
+
 /** Options for {@link createSessionManager}. */
 export interface SessionManagerOptions {
   /**
    * The HMAC key: at least 32 random bytes, as a `Uint8Array` or as
    * base64url text (so `process.env.SESSION_SECRET` works as is). Make one
    * with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`.
+   *
+   * To rotate it without signing anyone out, list several (at most
+   * {@link MAX_SECRETS}): new cookies are signed with the first, and a
+   * cookie verifies under any of them, in time that does not depend on
+   * which one matched. Every entry must be at least 32 bytes.
    */
-  readonly secret: string | Uint8Array | undefined;
+  readonly secret: SessionSecret | readonly (SessionSecret | undefined)[] | undefined;
   /** Where sessions are kept. {@link createMemorySessionStore} for development; Redis or a database in production. */
   readonly store: SessionStore;
   /** Cookie name after the `__Host-` prefix. Default `"session"` (cookie `__Host-session`). */
@@ -139,15 +148,17 @@ export interface SessionManager<T = unknown> {
    * Replaces the data of a session; the ID and the expiry stay. A conditional
    * write (`store.replace`): if the session has ended meanwhile (destroyed,
    * rotated, expired), nothing is written and it rejects with
-   * `ERR_INVALID_ARGUMENT`, so an update racing a sign-out cannot bring the
-   * session back.
+   * `ERR_SESSION_GONE`, so an update racing a sign-out cannot bring the
+   * session back. Answer that with {@link clearCookie} and a new sign-in.
    */
   update(session: Session<T>, data: T): Promise<Session<T>>;
   /**
    * Gives the session a new ID (and new data, if given); the expiry stays.
    * Call it whenever privileges change (sign-in, elevation, role change) and
    * send the new `setCookie`. The old ID is deleted first: of two concurrent
-   * rotations of one session, exactly one succeeds. If deleting fails,
+   * rotations of one session, exactly one succeeds; the other, and a
+   * rotation of a session that has ended, rejects with `ERR_SESSION_GONE`.
+   * If deleting fails,
    * nothing new is issued and the old ID may still be valid; if storing the
    * new session fails, neither ID is valid. Either way it rejects: answer
    * with {@link clearCookie} and ask the user to sign in again.
@@ -155,8 +166,11 @@ export interface SessionManager<T = unknown> {
   rotate(session: Session<T>, data?: T): Promise<IssuedSession<T>>;
   /**
    * Ends a session (or the session a request's cookie refers to) and returns
-   * {@link clearCookie} for the response. Rejects if the store cannot delete
-   * it; never returns the clearing cookie for a session it did not end.
+   * {@link clearCookie} for the response. Rejects only if the store cannot
+   * delete it. Sign-out is idempotent: a session (object or cookie) that has
+   * already ended, two concurrent sign-outs, no cookie or a forged one all
+   * resolve with the clearing cookie, since the session is gone, which is
+   * what was asked.
    */
   destroy(target: Session<T> | RequestLike): Promise<string>;
 }
@@ -170,6 +184,8 @@ const STORE_KEY = /^[A-Za-z0-9_-]{43}$/;
 export const COOKIE_LIMIT_BYTES = 4096;
 
 const OPTIONS = ["secret", "store", "name", "maxAge", "sameSite"] as const;
+/** The most secrets a manager verifies with: the current one and three earlier ones. */
+export const MAX_SECRETS = 4;
 const PATTERN_HINT =
   "the cookie holds only an opaque reference; put the token and anything else in the session data, which stays in the store on the server";
 const HINTS: Readonly<Record<string, string>> = {
@@ -182,7 +198,7 @@ const HINTS: Readonly<Record<string, string>> = {
   ttl: "did you mean maxAge (seconds)?",
   expiresIn: "did you mean maxAge (seconds)?",
   lifetime: "did you mean maxAge (seconds)?",
-  secrets: "pass one secret; to rotate it, sessions signed with the old one end",
+  secrets: "did you mean secret? It takes one secret, or a list to rotate it: [newSecret, oldSecret]",
   key: "did you mean secret?",
   value: PATTERN_HINT,
   token: PATTERN_HINT,
@@ -203,7 +219,8 @@ export function createSessionManager<T = unknown>(options: SessionManagerOptions
     configurationError("createSessionManager needs { secret, store }");
   }
   knownOptions(options, OPTIONS, "options", "ERR_CONFIGURATION", HINTS);
-  const secret = secretBytes(options.secret);
+  options = { ...options }; // one read of each option
+  const secrets = secretList(options.secret);
   const store = options.store;
   if (
     typeof store !== "object" ||
@@ -253,10 +270,15 @@ export function createSessionManager<T = unknown>(options: SessionManagerOptions
   const clearCookie = `${cookieName}=; Max-Age=0; ${cookieAttributes}`;
 
   const crypto = webCrypto();
-  const key = crypto.subtle
-    .importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"])
-    .finally(() => secret.fill(0));
-  key.catch(() => undefined); // reported where it is awaited
+  // One HMAC key per secret; the first signs. Each copy of a secret is wiped once imported.
+  const keys = secrets.map((secret) => {
+    const key = crypto.subtle
+      .importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"])
+      .finally(() => secret.fill(0));
+    key.catch(() => undefined); // reported where it is awaited
+    return key;
+  });
+  const signingKey = keys[0] as Promise<CryptoKey>;
 
   const nowSeconds = () => Math.floor(Date.now() / 1000);
 
@@ -265,7 +287,7 @@ export function createSessionManager<T = unknown>(options: SessionManagerOptions
   // verifies here, even with the same secret.
   const macInput = (idText: string) => encoder.encode(`${MAC_LABEL}\0${cookieName}\0${idText}`);
   const tag = async (idText: string): Promise<Uint8Array> =>
-    new Uint8Array(await crypto.subtle.sign("HMAC", await key, macInput(idText)));
+    new Uint8Array(await crypto.subtle.sign("HMAC", await signingKey, macInput(idText)));
   const storeKey = async (idText: string): Promise<string> =>
     base64url(
       new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(`${STORE_LABEL}\0${cookieName}\0${idText}`))),
@@ -294,8 +316,14 @@ export function createSessionManager<T = unknown>(options: SessionManagerOptions
       "internal",
     );
   };
-  const ended = (what: string): never =>
-    invalidArgument(`${what}: this session has ended (expired, destroyed or rotated); start a new one with create()`);
+  const ended = (what: string): never => {
+    throw new LatticegateError(
+      "ERR_SESSION_GONE",
+      `${what}: this session has ended (expired, destroyed, or rotated to a new ID) and nothing was changed; ` +
+        "answer with clearCookie and ask the user to sign in again (or start a new session with create())",
+      "policy",
+    );
+  };
   /** The store key of a session object (or a copy of one) this manager handed out. */
   const keyOf = (session: unknown, what: string): string => {
     const id = typeof session === "object" && session !== null ? (session as { id?: unknown }).id : undefined;
@@ -312,8 +340,8 @@ export function createSessionManager<T = unknown>(options: SessionManagerOptions
     return usable(stored) ? stored : ended(what);
   };
   const record = (data: unknown, createdAt: number, expiresAt: number): StoredSession => {
-    json(data, "data"); // refuse what JSON cannot carry, here rather than in the store
-    return { data, createdAt, expiresAt };
+    // One JSON copy: refuses what JSON cannot carry here rather than in the store, and the store gets what was checked.
+    return { data: JSON.parse(json(data, "data")) as unknown, createdAt, expiresAt };
   };
 
   /** The store key of the session in the request's cookie, if the cookie is well formed and its tag verifies. */
@@ -331,8 +359,12 @@ export function createSessionManager<T = unknown>(options: SessionManagerOptions
     // last character would accept several spellings of one value.
     const given = fromBase64url(tagText);
     if (fromBase64url(idText) === undefined || given === undefined) return null;
-    // crypto.subtle.verify compares the tags without an early exit.
-    const ok = await crypto.subtle.verify("HMAC", await key, given, macInput(idText));
+    // crypto.subtle.verify compares a tag without an early exit, and the tag
+    // is checked under every secret, whichever matches: the time taken does
+    // not say which secret signed the cookie (or whether an old one did).
+    const input = macInput(idText);
+    const results = await Promise.all(keys.map(async (key) => crypto.subtle.verify("HMAC", await key, given, input)));
+    const ok = results.includes(true);
     return ok ? storeKey(idText) : null;
   };
 
@@ -377,10 +409,13 @@ export function createSessionManager<T = unknown>(options: SessionManagerOptions
     },
 
     async destroy(target) {
-      const id =
-        typeof target === "object" && target !== null && typeof (target as { id?: unknown }).id === "string"
-          ? keyOf(target, "destroy()")
-          : await authenticatedKey(target as RequestLike);
+      if (typeof target === "object" && target !== null && typeof (target as { id?: unknown }).id === "string") {
+        // Sign-out is idempotent: a session that has already ended is what was asked for.
+        await store.delete(keyOf(target, "destroy()"));
+        return clearCookie;
+      }
+      // A request: whatever the client sent, signing out clears the cookie.
+      const id = await authenticatedKey(target as RequestLike);
       if (id !== null) await store.delete(id);
       return clearCookie;
     },
@@ -388,29 +423,71 @@ export function createSessionManager<T = unknown>(options: SessionManagerOptions
   return Object.freeze(manager);
 }
 
-function secretBytes(secret: unknown): Uint8Array<ArrayBuffer> {
-  const how =
-    "Make one with: node -e \"console.log(require('node:crypto').randomBytes(32).toString('base64url'))\" " +
-    "and keep it in your secret manager (SESSION_SECRET)";
+const HOW =
+  "Make one with: node -e \"console.log(require('node:crypto').randomBytes(32).toString('base64url'))\" " +
+  "and keep it in your secret manager (SESSION_SECRET)";
+
+/** The secrets as bytes (copies), the signing one first; every one checked. */
+function secretList(secret: unknown): Uint8Array<ArrayBuffer>[] {
+  if (!Array.isArray(secret)) return [secretBytes(secret, "options.secret")];
+  if (secret.length === 0) {
+    configurationError(`options.secret is an empty list: give at least one secret of 32 random bytes. ${HOW}`);
+  }
+  if (secret.length > MAX_SECRETS) {
+    configurationError(
+      `options.secret lists ${secret.length} secrets; at most ${MAX_SECRETS} (the current one and earlier ones still verifying). ` +
+        "Remove a secret once the session lifetime (maxAge) has passed since the one after it started signing",
+    );
+  }
+  const list: Uint8Array<ArrayBuffer>[] = [];
+  try {
+    for (const [index, entry] of secret.entries()) {
+      if (entry === undefined && index > 0) {
+        configurationError(
+          `options.secret[${index}] is missing (undefined): if the rotation is over, remove it from the list; ` +
+            "otherwise set it (an environment variable that is not set?)",
+        );
+      }
+      const bytes = secretBytes(entry, `options.secret[${index}]`);
+      list.push(bytes);
+      const same = list.findIndex((other) => other !== bytes && sameBytes(other, bytes));
+      if (same !== -1) {
+        configurationError(
+          `options.secret[${index}] is the same secret as options.secret[${same}]; list each secret once`,
+        );
+      }
+    }
+  } catch (error) {
+    for (const bytes of list) bytes.fill(0); // the copies made so far
+    throw error;
+  }
+  return list;
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+}
+
+function secretBytes(secret: unknown, name: string): Uint8Array<ArrayBuffer> {
   let bytes: Uint8Array<ArrayBuffer> | undefined;
   if (secret === undefined || secret === "") {
-    configurationError(`options.secret is missing: it must be at least 32 random bytes. ${how}`);
+    configurationError(`${name} is missing: it must be at least 32 random bytes. ${HOW}`);
   } else if (secret instanceof Uint8Array) {
     bytes = new Uint8Array(secret);
   } else if (typeof secret === "string") {
     bytes = fromBase64url(secret);
     if (bytes === undefined) {
-      configurationError(`options.secret must be base64url text (A-Z a-z 0-9 - _, no padding) or a Uint8Array. ${how}`);
+      configurationError(`${name} must be base64url text (A-Z a-z 0-9 - _, no padding) or a Uint8Array. ${HOW}`);
     }
   } else {
-    configurationError(`options.secret must be base64url text or a Uint8Array. ${how}`);
+    configurationError(`${name} must be base64url text or a Uint8Array (or a list of them, to rotate it). ${HOW}`);
   }
-  if (bytes.length < 32) {
-    configurationError(`options.secret is ${bytes.length} bytes; it must be at least 32 random bytes. ${how}`);
-  }
-  if (bytes.every((b) => b === bytes[0])) {
-    configurationError(`options.secret is the same byte repeated, which is not a secret. ${how}`);
-  }
+  const refuse = (why: string): never => {
+    bytes?.fill(0); // the copy of a refused secret is wiped too
+    return configurationError(`${name} ${why}. ${HOW}`);
+  };
+  if (bytes.length < 32) refuse(`is ${bytes.length} bytes; it must be at least 32 random bytes`);
+  if (bytes.every((b) => b === bytes[0])) refuse("is the same byte repeated, which is not a secret");
   return bytes;
 }
 

@@ -44,10 +44,11 @@ import {
   verifyClassical,
 } from "./classical.js";
 import { configurationError, invalidArgument, LatticegateError } from "./errors.js";
-import { base64url, type HeaderRecord, type RequestLike, webCrypto } from "./http.js";
+import { base64url, type HeaderRecord, missingKeyMessage, type RequestLike, webCrypto } from "./http.js";
 import { createIssuer, type Issuer } from "./issuer.js";
 import type { JwkSet, PrivateJwk, PublicJwk } from "./jwk.js";
 import { checkUrl, type KeyCache } from "./keycache.js";
+import { TEST_TOKEN_CLAIM } from "./keysource.js";
 import { json, knownOptions } from "./util.js";
 
 export type { ClaimRule, ClassicalAlgorithm } from "./classical.js";
@@ -93,7 +94,10 @@ export const MAX_MAPPED_CLAIMS_BYTES = 4096;
  * registered claims that decide who a token is for and how long it lives, the
  * RFC 8693 delegation and confirmation claims (`act`, `may_act`, `cnf`: the
  * exchange sets `act` itself from a validated actor), the granted `scope`,
- * names of header parameters, and {@link UPSTREAM_CLAIM}.
+ * names of header parameters, {@link UPSTREAM_CLAIM}, and the test-token
+ * marker of `latticegate/testing` (`latticegate_test_token`), which every real
+ * verifier refuses: copying user-editable data into it would get a user's
+ * tokens refused everywhere.
  */
 export const OWNED_CLAIMS: readonly string[] = Object.freeze([
   "iss",
@@ -111,6 +115,7 @@ export const OWNED_CLAIMS: readonly string[] = Object.freeze([
   "alg",
   "kid",
   UPSTREAM_CLAIM,
+  TEST_TOKEN_CLAIM,
 ]);
 
 // ------------------------------------------------------------------ presets
@@ -378,7 +383,7 @@ export function auth0(options: Auth0Options): Upstream {
           claims.gty === "client-credentials" || (typeof claims.sub === "string" && claims.sub.endsWith("@clients"));
         if (machine && !allowClientCredentials) {
           kind(
-            "the Auth0 token is a machine-to-machine token (client credentials), not a signed-in user's; set allowClientCredentials: true in auth0() if services may receive machine subjects",
+            "the Auth0 token is a machine-to-machine token (client credentials), not a signed-in user's, and machine subjects are not exchanged (a service could take a machine for a user); send a signed-in user's access token. Only if this service's configuration is the mistake and your services are built for machine subjects, set allowClientCredentials: true in auth0()",
           );
         }
       },
@@ -475,7 +480,7 @@ export function supabase(options: SupabaseOptions): Upstream {
         // https://supabase.com/docs/guides/auth/jwt-fields: is_anonymous, "Whether the user is anonymous".
         if (claims.is_anonymous !== undefined && claims.is_anonymous !== false && !allowAnonymous) {
           kind(
-            "the Supabase token belongs to an anonymous user (is_anonymous); set allowAnonymous: true in supabase() if services may receive anonymous subjects",
+            "the Supabase token belongs to an anonymous user (is_anonymous), and anonymous subjects are not exchanged (anyone can start an anonymous session); send the token of a signed-in user. Only if this service's configuration is the mistake and your services are built for anonymous subjects, set allowAnonymous: true in supabase()",
           );
         }
       },
@@ -907,11 +912,7 @@ export function createTokenExchange(options: TokenExchangeOptions): TokenExchang
     );
   }
   if (options.key === undefined || options.key === "") {
-    configurationError(
-      "options.key is missing: pass the exchange's private ML-DSA JWK (for example process.env.EXCHANGE_PRIVATE_JWK). Make one with\n" +
-        "  node -e \"import('latticegate').then(async ({ jwk }) => console.log(JSON.stringify(await jwk.generate())))\"\n" +
-        "and store the output in your secret manager.",
-    );
+    configurationError(missingKeyMessage("the exchange's private ML-DSA JWK", "EXCHANGE_PRIVATE_JWK"));
   }
   if (typeof options.key !== "string" && (typeof options.key !== "object" || options.key === null)) {
     configurationError("options.key must be a private JWK object or its JSON text");

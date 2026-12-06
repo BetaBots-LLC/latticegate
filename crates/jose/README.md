@@ -26,21 +26,30 @@ latticegate-jose = "0.1"
 Or run `cargo add latticegate-jose`. The API documentation is on
 [docs.rs](https://docs.rs/latticegate-jose).
 
-Issue a token on one side, verify it on the other:
+Issue an access token on one side, verify it on the other:
 
 ```rust
-use latticegate_jose::{Algorithm, Claims, Issuer, SigningKey, Verifier, profile};
+use latticegate_jose::{
+    AccessClaims, AccessTokenIssuer, Algorithm, Issuer, JwkSet, SigningKey, Verifier, profile,
+};
 
 fn main() -> Result<(), latticegate_jose::Error> {
     // Issuer: make a key once and keep its private JWK in your secret store.
-    let key = SigningKey::generate(Algorithm::MlDsa65)?;
-    let token = key.sign_jwt(&Claims::new("https://id.example.com", "user-123", "orders-api"))?;
+    let private_jwk = SigningKey::generate(Algorithm::MlDsa65)?.to_jwk();
+    let issuer = AccessTokenIssuer::builder()
+        .issuer("https://id.example.com") // the iss of every token
+        .audience("orders-api") // the API the tokens are for
+        .key(SigningKey::from_jwk(&private_jwk)?)
+        .build()?;
+    let token = issuer.sign(&AccessClaims::new("user-123").scope("orders:read"))?;
+    let jwks = issuer.jwk_set().to_json(); // serve it at /.well-known/jwks.json
 
-    // API: trust the issuer's public key, name the allowed algorithms, say who you are.
+    // API: trust the issuer's published keys, name the allowed algorithms, say who you are.
     let verifier = Verifier::builder()
         .allow(profile::PQ_WEB)
-        .issuer(Issuer::new("https://id.example.com").key(key.verifying_key()))
+        .issuer(Issuer::new("https://id.example.com").key_set(JwkSet::from_json(&jwks)?))
         .audience("orders-api")
+        .require_type("at+jwt") // access tokens only, not ID tokens
         .build()?;
 
     let verified = verifier.verify(&token)?;
@@ -51,26 +60,31 @@ fn main() -> Result<(), latticegate_jose::Error> {
 ```
 
 Everything above is a safe default: hedged signing with fresh randomness
-from the operating system, a 32-byte seed as the private key, tokens that
-expire after five minutes, an allow-list taken from a named profile, and an
-audience check. There is no setting to turn any of it off by accident: a
-builder that both names an audience and calls `any_audience()` does not
-build, and the clock-skew leeway is in seconds and capped at 600
-(`MAX_LEEWAY_SECS`), so a value entered in milliseconds is refused instead
-of quietly disabling expiry.
+from the operating system, a 32-byte seed as the private key, tokens typed
+`at+jwt` that expire after five minutes and carry a random `jti`, an issuer
+that owns `iss`, `aud`, `iat`, `exp` and `jti` (a claims set that names one
+is refused, never merged), an allow-list taken from a named profile, and an
+audience check. There is no setting to turn any of it off by accident: an
+issuer without an audience, or with two, does not build, nor does a token
+lifetime outside 1 to 86 400 seconds; a verifier builder that both names an
+audience and calls `any_audience()` does not build, and the clock-skew
+leeway is in seconds and capped at 600 (`MAX_LEEWAY_SECS`), so a value
+entered in milliseconds is refused instead of quietly disabling expiry.
 
-If an issuer signs several kinds of token (ID tokens and access tokens, for
-example), also require the type you expect with
-`.require_type("at+jwt")` (RFC 8725, Section 3.11). It is not on by default
+`.require_type("at+jwt")` (RFC 8725, Section 3.11) keeps an ID token or any
+other JWT of the same issuer from being accepted as an access token. The
+`latticegate-tower` layer requires it by default; a bare `Verifier` does not,
 because many issuers do not set `typ`.
 
 | You want | Call |
 | --- | --- |
 | A new key | `SigningKey::generate(Algorithm::MlDsa65)` |
 | Store / load the private key | `key.to_jwk()` (zeroized string) / `SigningKey::from_jwk(&text)` |
-| Publish public keys | `JwkSet::new().with_key(key.verifying_key()).to_json()` |
+| Issue access tokens | `AccessTokenIssuer::builder()…build()?`, then `issuer.sign(&AccessClaims::new(subject))` |
+| Publish public keys | `issuer.jwk_set().to_json()`; with `latticegate-tower` (feature `axum`), the route `ServeJwks` |
+| Rotate the signing key | `.next_key(..)` before switching, `.previous_key(..)` after ([Issue access tokens](#issue-access-tokens)) |
 | Trust a published JWK Set | `Issuer::new(iss).key_set(JwkSet::from_json(&text)?)` |
-| Sign a JWT | `key.sign_jwt(&claims)`; a typed header: `key.sign_jwt_with_header(&Header::jwt().with_type("at+jwt"), &claims)` |
+| Sign claims you build yourself (no checks) | `key.sign_jwt(&claims)` (`typ: "JWT"`); low level: `key.sign_jwt_with_header(&header, &claims)` |
 | Verify a JWT | `verifier.verify(&token)` or `verifier.verify_as::<MyClaims>(&token)` |
 | Sign or verify a non-JWT payload | `jws::sign(&key, &Header::new(), payload)`, `jws::verify(&token, &public_key)` |
 | Know a token's size before issuing | `key.jwt_len(&claims)`, `size::jwt_len(alg, &header, &claims)` |
@@ -79,6 +93,90 @@ Which parameter set? `profile::PQ_WEB` allows ML-DSA-65 (the default for new
 keys) and ML-DSA-44; `profile::CNSA2` allows ML-DSA-87 only, the CNSA 2.0
 parameter set. ML-DSA-44 is the only one whose JWTs fit a 4096-byte cookie
 (see the table below); keep larger tokens out of cookies.
+
+## Issue access tokens
+
+`AccessTokenIssuer` is the Rust counterpart of `createIssuer` in the npm
+module `latticegate/issuer`. It is built from an issuer name, exactly one
+audience and one signing key, and every token it signs has:
+
+- the header `typ: "at+jwt"` (RFC 9068, Section 2.1), `alg` and `kid` from
+  the key;
+- `iss` and `aud` from the configuration, `iat` now, `exp` `iat` plus the
+  lifetime (`expires_in`, default 300 s, 1 to 86 400 s), a random 128-bit
+  `jti`, and no `nbf`;
+- `sub`, and optionally `client_id`, `scope` and your own claims, from
+  `AccessClaims`.
+
+`AccessClaims` has no field for the claims the issuer owns. Naming one of
+them with `with(..)` (or in `extra`) makes `sign` return
+`Error::Configuration` with what to do instead, so no call can mint a token
+for another audience or one that outlives the issuer's limit. For another
+API, build another issuer: each can load the same private JWK.
+
+`jwk_set()` is the public JWK Set: the signing key's public key, then the
+next keys, then the previous ones. A `JwkSet` holds public keys only.
+Rotate without refusing a single token:
+
+```rust
+use latticegate_jose::{AccessTokenIssuer, AccessTokenIssuerBuilder, Algorithm, Error, SigningKey};
+
+fn issuer(key: SigningKey) -> AccessTokenIssuerBuilder {
+    AccessTokenIssuer::builder().issuer("https://id.example.com").audience("orders-api").key(key)
+}
+
+// 1. Publish the next key next to the current one. Nothing signs with it yet.
+fn publish_next(current: SigningKey, next: &SigningKey) -> Result<AccessTokenIssuer, Error> {
+    issuer(current).next_key(next.verifying_key()).build()
+}
+
+// 2. Once every verifier has the new set (10 minutes with the default caches):
+//    sign with the next key; keep the old public key so its tokens still verify.
+fn switch_keys(next: SigningKey, old: &SigningKey) -> Result<AccessTokenIssuer, Error> {
+    issuer(next).previous_key(old.verifying_key()).build()
+}
+
+// 3. Once the old key's last token has expired (6 minutes with the defaults):
+//    stop publishing it, and delete the old private key.
+fn retire_old(next: SigningKey) -> Result<AccessTokenIssuer, Error> {
+    issuer(next).build()
+}
+
+fn main() -> Result<(), Error> {
+    // Both private JWKs live in your secret store.
+    let old_jwk = SigningKey::generate(Algorithm::MlDsa65)?.to_jwk();
+    let next_jwk = SigningKey::generate(Algorithm::MlDsa65)?.to_jwk();
+    let load = |jwk: &str| SigningKey::from_jwk(jwk);
+    assert_eq!(publish_next(load(&old_jwk)?, &load(&next_jwk)?)?.jwk_set().len(), 2);
+    assert_eq!(switch_keys(load(&next_jwk)?, &load(&old_jwk)?)?.jwk_set().len(), 2);
+    assert_eq!(retire_old(load(&next_jwk)?)?.jwk_set().len(), 1);
+    Ok(())
+}
+```
+
+A key published twice (as the signing key and a next or previous key, or
+under two key IDs) does not build.
+
+It follows the same rules as the TypeScript `createIssuer` (claims it sets
+itself and refuses from the caller, a required `sub`, RFC 6749 scopes, the
+`at+jwt` type, the lifetime limits, the 16 KiB size limit). What still
+differs: exactly one audience (TypeScript also takes a list); the lifetime
+is set per issuer, not per token (the TypeScript token exchange needs a
+per-token lifetime); the time comes from a `Clock` set on the builder
+rather than a `currentDate` per call, and a time before 1970 or an expiry
+after 9999-12-31 is refused. Every shared rule and every difference:
+[Rust and TypeScript: the same behaviour](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/parity.md).
+
+Every token is typed `at+jwt` as RFC 9068 defines and carries `iss`,
+`aud`, `iat`, `exp` and `jti`; you supply `sub`, and `client_id` if the
+token is for an OAuth client (RFC 9068, Section 2.2 requires it; the issuer
+does not invent one).
+
+`AccessTokenIssuer` is the one way to issue access tokens. The low-level
+`SigningKey::sign_jwt_with_header` signs whatever claims and header you
+give it and checks nothing: no `exp` or a century-long one, no `jti`, any
+size. It is not a way around the issuer's rules; use it only for tokens the
+issuer cannot express, and check their claims yourself.
 
 ## Migration walkthrough
 
@@ -345,6 +443,7 @@ above the workspace minimum of 1.85, so the `classical` feature does too
 | `tests/classical.rs` | RFC 7515 Appendix A.2 (RS256) and A.3 (ES256), RFC 8037 Appendix A.4 (EdDSA), and Node-generated Ed25519 and PS256 vectors; RSA signatures of the wrong length; an Ed25519 signature with a small-order `R` that only strict verification rejects; the ES256 high-S twin (documented, accepted); key-import rejections; a real migration with the RFC 7515 ES256 token |
 | `tests/node_interop.rs` | Tokens from this crate verified by Node.js `node:crypto` and WebCrypto and by panva/jose, and keys and tokens from both verified here, for all three parameter sets; skipped with a message if Node lacks ML-DSA or panva/jose is not installed (`npm ci --prefix tests/interop`) |
 | `tests/robustness.rs` | 10 000 rounds each of random bytes, random base64url shapes, random JSON and mutated tokens, keys and sets through every parser; none may panic or accept |
+| `tests/issuer.rs` | `AccessTokenIssuer`: the header and every claim of its tokens, a fresh `jti` each time, every claim the issuer owns refused (even with the value it would set), lifetime bounds, the published set (public members only, in order), every configuration that must not build, a failing random source (also on the `jti` draw alone), clock values outside 1970 to 9999, tokens over 16 KiB, claims nested too deep, rotation; the escape hatch; and that every error message names what to do next, the safe way first |
 | `tests/readme.rs` | The size table above, and that computed sizes equal real token lengths |
 
 ```sh

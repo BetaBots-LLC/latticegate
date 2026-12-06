@@ -1,7 +1,7 @@
 ---
 title: Roadmap
 status: living document
-date: 2026-12-05
+date: 2026-12-06
 ---
 
 # Roadmap
@@ -22,9 +22,11 @@ from each section.
   migration.
 - A command-line tool and an npm package built on WebAssembly.
 - The auth kit, so that adopting it is a few lines: an issuer with key
-  rotation, a cached remote JWK Set, an opaque session cookie, and
-  middleware for Hono, Express, Fastify and TanStack Start (npm) and for
-  Tower and axum (`latticegate-tower`).
+  rotation (`createIssuer`, `AccessTokenIssuer`), a cached remote JWK Set,
+  an opaque session cookie, middleware for Hono, Express, Fastify and
+  TanStack Start (npm) and for Tower and axum (`latticegate-tower`), typed
+  claims, test helpers, and the token exchange for hosted identity
+  providers with a Better Auth plugin.
 - Built to be used correctly by AI coding assistants: `llms.txt`, recipes
   whose code runs in CI, an error reference, an MCP server and an agent
   skill ([ai-assistants.md](ai-assistants.md)).
@@ -61,7 +63,7 @@ Everything in 0.1 is labelled experimental and unaudited.
 - **Continuous fuzzing and bounded proofs** of the arithmetic kernels (value
   ranges, absence of overflow and panics).
 
-## Next after 0.1 — make existing identity providers post-quantum
+## Make existing identity providers post-quantum (begun in 0.1)
 
 Hosted identity providers (Google, Microsoft Entra, Okta, Auth0, Clerk) issue
 RS256 or ES256 tokens only. Rather than replace them, the first gateway
@@ -76,11 +78,10 @@ provider token would still be exchanged. It moves everything behind the
 exchange to post-quantum signatures today, and leaves one well-marked
 place to change when the provider catches up.
 
-On `main` (after 0.1.0, not yet released): the exchange as a library,
-`latticegate/exchange`, with presets for Clerk, Auth0, Supabase Auth and any
-OpenID Connect provider, an RFC 8693 token endpoint for Hono, Express,
-Fastify and TanStack Start, and a Better Auth plugin,
-`latticegate/better-auth`. Still to come: Keycloak and Ory, the same
+In 0.1.0: the exchange as a library, `latticegate/exchange`, with presets
+for Clerk, Auth0, Supabase Auth and any OpenID Connect provider, an
+RFC 8693 token endpoint for Hono, Express, Fastify and TanStack Start, and a
+Better Auth plugin, `latticegate/better-auth`. Still to come: Keycloak and Ory, the same
 exchange in Rust (`latticegate-tower`), and the gateway that runs it without
 application code.
 

@@ -5,5 +5,5 @@ import { auth } from "./tanstack-start.js";
 
 // In a test: the middleware against a Request, without a running Start server.
 export const ordersAnswer = (request: Request) =>
-  runRequestMiddleware(auth, request, ({ context }) => Response.json({ user: context.auth?.claims.sub }));
+  runRequestMiddleware(auth, request, ({ context }) => Response.json({ user: context.auth.claims.sub }));
 // readme:end

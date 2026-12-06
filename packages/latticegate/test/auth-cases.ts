@@ -5,6 +5,7 @@
 
 import { expect } from "vitest";
 import { jwk, jwt, type LatticegateError } from "../dist/node.js";
+import { expectSafeAdvice } from "./advice.js";
 import { AUDIENCE, classicalToken, type fixture, ISSUER, tamper, unknownKidToken } from "./kit-helpers.js";
 
 export interface Case {
@@ -313,6 +314,7 @@ export async function runCases(
         expect(everything, `${c.name} leaks ${leak}`).not.toContain(leak);
       }
       expect(errors[0]?.message.length ?? 0).toBeGreaterThan(20);
+      expectSafeAdvice(errors[0]?.message ?? "");
       // Nothing the client sent comes back: no 16-character piece of any header value.
       for (const [, value] of c.headers) {
         for (let i = 0; i + 16 <= value.length; i += 16) {

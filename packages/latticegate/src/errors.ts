@@ -40,6 +40,10 @@ export type ErrorCode =
   | "ERR_JWT_NOT_YET_VALID"
   | "ERR_JWT_ISSUED_IN_FUTURE"
   | "ERR_JWT_AUDIENCE_MISMATCH"
+  // A claims schema (the `claims` option of jwt.verify and latticegate/auth)
+  | "ERR_JWT_CLAIMS_REJECTED"
+  // A token of latticegate/testing at a real verifier
+  | "ERR_JWT_TEST_TOKEN"
   // Policy
   | "ERR_UNKNOWN_PROFILE"
   | "ERR_PROFILE_INVALID"
@@ -54,6 +58,7 @@ export type ErrorCode =
   | "ERR_INSUFFICIENT_SCOPE"
   // Sessions (latticegate/session)
   | "ERR_COOKIE_TOO_LARGE"
+  | "ERR_SESSION_GONE"
   // Token exchange (latticegate/exchange)
   | "ERR_EXCHANGE_REQUEST"
   | "ERR_EXCHANGE_GRANT_TYPE"
@@ -75,7 +80,8 @@ export type ErrorCode =
  * - `key`: a key could not be imported.
  * - `malformed`: a token is not well formed. Nothing was verified.
  * - `policy`: a well-formed token was rejected by your options (algorithm,
- *   issuer, audience, time).
+ *   issuer, audience, time, claims schema), or a session ended before an
+ *   operation on it.
  * - `signature`: the signature does not verify. The only kind that says a
  *   token or message may have been forged or tampered with.
  * - `request`: an HTTP request does not carry exactly one bearer token
@@ -100,18 +106,33 @@ export type ErrorKind =
   | "runtime"
   | "internal";
 
+/** Where the error reference lives; each code has a section whose anchor is the code in lower case. */
+const ERRORS_PAGE = "https://github.com/BetaBots-LLC/latticegate/blob/main/docs/errors.md";
+
+/** The URL of the error reference's section for `code`: what it means, its likely cause, what to change. */
+export function errorDocs(code: ErrorCode): string {
+  return `${ERRORS_PAGE}#${code.toLowerCase()}`;
+}
+
 /** The error class of this package. */
 export class LatticegateError extends Error {
   /** Stable machine-readable code. */
   readonly code: ErrorCode;
   /** Coarse group of the code. */
   readonly kind: ErrorKind;
+  /**
+   * The URL of this code's entry in the error reference (docs/errors.md):
+   * what it means, the most likely cause and what to change. Built from
+   * `code`.
+   */
+  readonly docs: string;
 
   constructor(code: ErrorCode, message: string, kind: ErrorKind, options?: { cause?: unknown }) {
     super(message, options);
     this.name = "LatticegateError";
     this.code = code;
     this.kind = kind;
+    this.docs = errorDocs(code);
   }
 }
 

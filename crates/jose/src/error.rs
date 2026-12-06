@@ -157,69 +157,115 @@ impl fmt::Display for Error {
         match self {
             Self::TokenTooLarge { len, max } => write!(
                 f,
-                "token is {len} bytes, more than the {max}-byte limit; raise it with \
-                 VerifierBuilder::max_token_len if your tokens are legitimately this large"
+                "token is {len} bytes, more than the {max}-byte limit; the issuer must issue \
+                 smaller tokens (fewer or shorter claims). Raise VerifierBuilder::max_token_len \
+                 only if this service's configuration is the mistake (its issuer's tokens are \
+                 meant to be this large)"
             ),
-            Self::Malformed(what) => write!(f, "malformed token: {what}"),
-            Self::InvalidClaim(what) => write!(f, "invalid claim: {what}"),
-            Self::InvalidKey(what) => write!(f, "invalid key: {what}"),
-            Self::AlgorithmNotAllowed { algorithm } if algorithm == "none" => {
-                f.write_str("token is unsigned (alg \"none\"); unsigned tokens are never accepted")
-            }
+            Self::Malformed(what) => write!(
+                f,
+                "malformed token: {what}; pass the token exactly as the issuer produced it (three \
+                 base64url parts separated by '.', nothing added, cut or re-encoded)"
+            ),
+            Self::InvalidClaim(what) => write!(
+                f,
+                "invalid claim: {what}; the issuer must write the claim as RFC 7519 defines it \
+                 (and, for your own claims type, as that type expects)"
+            ),
+            Self::InvalidKey(what) => write!(
+                f,
+                "invalid key: {what}; pass an AKP JWK as SigningKey::to_jwk (private) or \
+                 VerifyingKey::to_jwk (public) writes it"
+            ),
+            Self::AlgorithmNotAllowed { algorithm } if algorithm == "none" => f.write_str(
+                "token is unsigned (alg \"none\"); unsigned tokens are never accepted: the issuer \
+                 must sign its tokens with ML-DSA",
+            ),
             Self::AlgorithmNotAllowed { algorithm } => write!(
                 f,
-                "algorithm \"{algorithm}\" is not allowed; allow it with VerifierBuilder::allow \
-                 if you expect it (classical algorithms also need MigrationPhase::AcceptClassicalAndPostQuantum)"
+                "algorithm \"{algorithm}\" is not allowed here; the issuer must sign with an \
+                 algorithm this service allows (ML-DSA) and with the key's own algorithm. Allow it \
+                 (VerifierBuilder::allow) only if this service's configuration is the mistake; a \
+                 classical algorithm also needs MigrationPhase::AcceptClassicalAndPostQuantum, \
+                 and only for the duration of a migration"
             ),
             Self::CriticalHeaderNotSupported { name } => write!(
                 f,
-                "header marks \"{name}\" as critical (crit) and this verifier does not process it"
+                "header marks \"{name}\" as critical (crit) and this verifier does not process it; \
+                 the issuer must not mark that extension critical, or the token is not meant for \
+                 this verifier"
             ),
-            Self::UnencodedPayloadNotSupported => {
-                f.write_str("unencoded payloads (\"b64\": false, RFC 7797) are not supported")
-            }
+            Self::UnencodedPayloadNotSupported => f.write_str(
+                "unencoded payloads (\"b64\": false, RFC 7797) are not supported; the issuer must \
+                 sign the base64url-encoded payload (leave b64 out of the header)",
+            ),
             Self::TypeMismatch => f.write_str(
-                "token type (typ header) is not the one this verifier requires; issue the token \
-                 with that type (Header::jwt().with_type(..), for example \"at+jwt\" for an \
-                 access token) or change VerifierBuilder::require_type",
+                "token type (typ header) is not the one this service requires, so it is another \
+                 kind of token (an ID token, for example); the issuer must issue the kind this \
+                 service requires (an access token is typed \"at+jwt\", as AccessTokenIssuer \
+                 issues it). Change the required type (VerifierBuilder::require_type, or \
+                 AuthLayerBuilder::require_type in latticegate-tower) only if this service's \
+                 configuration is the mistake",
             ),
             Self::UnknownIssuer { issuer } => write!(
                 f,
-                "issuer \"{issuer}\" is not trusted; add it with VerifierBuilder::issuer"
+                "issuer \"{issuer}\" is not one this service trusts; refuse the token, and have \
+                 the client get one from this service's issuer. Trust another issuer \
+                 (VerifierBuilder::issuer) only if this service's configuration is the mistake"
             ),
             Self::KeyNotFound { kid: Some(kid) } => write!(
                 f,
-                "no trusted key with kid \"{kid}\" for this issuer and algorithm; refresh the \
-                 issuer's JWK Set if it rotated keys"
+                "no trusted key with kid \"{kid}\" for this issuer and algorithm; refuse the \
+                 token, and if the issuer rotated its keys, reload its published JWK Set \
+                 (latticegate-tower's RemoteJwks does this by itself)"
             ),
-            Self::KeyNotFound { kid: None } => {
-                f.write_str("no trusted key of this issuer matches the token's algorithm")
-            }
+            Self::KeyNotFound { kid: None } => f.write_str(
+                "no trusted key of this issuer matches the token's algorithm; the issuer must sign \
+                 with a key it publishes, for an algorithm this service allows. Allow another \
+                 algorithm (VerifierBuilder::allow) only if this service's configuration is the \
+                 mistake",
+            ),
             Self::AmbiguousKey { candidates } => write!(
                 f,
                 "token has no kid and the issuer has {candidates} keys for its algorithm; \
                  issue tokens with a kid header"
             ),
-            Self::MissingClaim(claim) => write!(f, "required claim \"{claim}\" is missing"),
-            Self::AudienceMismatch => {
-                f.write_str("token is not intended for this audience (aud claim)")
-            }
-            Self::Expired { exp, now } => {
-                write!(f, "token expired (exp {exp}, now {now}, leeway applied)")
-            }
-            Self::NotYetValid { nbf, now } => {
-                write!(
-                    f,
-                    "token is not valid yet (nbf {nbf}, now {now}, leeway applied)"
-                )
-            }
+            Self::MissingClaim(claim) => write!(
+                f,
+                "required claim \"{claim}\" is missing; the issuer must include it \
+                 (AccessTokenIssuer sets iss, aud and exp on every token)"
+            ),
+            Self::AudienceMismatch => f.write_str(
+                "token was issued for another audience (aud claim), not for this service; the \
+                 client must get a token issued for this service's audience. Change the accepted \
+                 audience (VerifierBuilder::audience, or AuthLayerBuilder::audience in \
+                 latticegate-tower) only if this service's configuration is the mistake",
+            ),
+            Self::Expired { exp, now } => write!(
+                f,
+                "token expired (exp {exp}, now {now}, leeway applied); the client must get a new \
+                 token"
+            ),
+            Self::NotYetValid { nbf, now } => write!(
+                f,
+                "token is not valid yet (nbf {nbf}, now {now}, leeway applied); retry once nbf \
+                 has passed, or synchronise the issuer's and this server's clocks"
+            ),
             Self::IssuedInFuture { iat, now } => write!(
                 f,
-                "token was issued in the future (iat {iat}, now {now}); check the clocks"
+                "token was issued in the future (iat {iat}, now {now}); synchronise the issuer's \
+                 and this server's clocks (NTP)"
             ),
-            Self::InvalidSignature => f.write_str("signature verification failed"),
+            Self::InvalidSignature => f.write_str(
+                "signature verification failed: the token was altered after signing, or was not \
+                 signed by the key it names; refuse it, and if every token fails, check that you \
+                 trust the issuer's current public key",
+            ),
             Self::Configuration(what) => write!(f, "configuration error: {what}"),
-            Self::Random => f.write_str("the operating system's random source failed"),
+            Self::Random => f.write_str(
+                "the operating system's random source failed, so nothing was generated or signed; \
+                 retry, and check the system's random source (getrandom) if it keeps failing",
+            ),
         }
     }
 }

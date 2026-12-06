@@ -709,7 +709,7 @@ export async function verifyClassical(
   if (iss !== policy.issuer) {
     fail(
       "ERR_JWT_UNKNOWN_ISSUER",
-      `the token's iss is ${quote(iss)}, not ${JSON.stringify(policy.issuer)}: it is not from the configured ${policy.provider} instance. If it should be, fix the preset's options (the comparison is exact, trailing slash included)`,
+      `the token's iss is ${quote(iss)}, not ${JSON.stringify(policy.issuer)}: it was issued by another issuer, not the configured ${policy.provider} instance, and is not exchanged. Change the preset's options only if this service's configuration is the mistake (the comparison is exact, trailing slash included)`,
     );
   }
   const snapshot = await keys.current();
@@ -948,7 +948,7 @@ function checkAudience(claims: Record<string, unknown>, policy: ClassicalPolicy)
       "ERR_JWT_AUDIENCE_MISMATCH",
       rule.claim === "azp"
         ? `the ${policy.provider} token's azp ${quote(values[0])} is not in authorizedParties: it was requested by another origin`
-        : `the ${policy.provider} token is for ${values.slice(0, 3).map(quote).join(", ")}, not ${rule.values.map((v) => JSON.stringify(v)).join(" or ")}: it is a token for another API (or an ID token, whose aud is a client ID)`,
+        : `the ${policy.provider} token is for ${values.slice(0, 3).map(quote).join(", ")}, not ${rule.values.map((v) => JSON.stringify(v)).join(" or ")}: it was issued for another API (or it is an ID token, whose aud is a client ID); the client must send a token for your API. Change the preset's audience only if this service's configuration is the mistake`,
     );
   }
 }

@@ -26,12 +26,14 @@
  * (RFC 6750, Section 2.1: header only, never a query parameter; scheme
  * case-insensitive; one `b64token`, no whitespace inside); then
  * `jwt.verify` with your issuer, audience, algorithms and `typ`; then the
- * required scopes. How each failure is answered is in {@link AuthFailure}.
+ * `claims` schema, if you gave one; then the required scopes. How each
+ * failure is answered is in {@link AuthFailure}.
  *
  * @module
  */
 
 import "#platform";
+import { applyClaimsSchema, type ClaimsOf, type ClaimsSchema, claimsSchemaOption } from "./claims.js";
 import { configurationError, LatticegateError } from "./errors.js";
 import { bearerToken, privateMember, type RequestLike } from "./http.js";
 import type { JwkSet, JwsAlgorithm } from "./jwk.js";
@@ -42,10 +44,11 @@ import { algorithms as mldsaAlgorithms } from "./mldsa.js";
 import { check, describe, type Profile, profiles } from "./policy.js";
 import { knownOptions } from "./util.js";
 
+export type { ClaimsOf, ClaimsSchema, StandardSchemaV1, TypedClaims, VerifiedClaims } from "./claims.js";
 export type { RequestLike } from "./http.js";
 export type { RemoteJwkSet } from "./keysource.js";
 
-interface AuthenticatorOptionsBase {
+interface AuthenticatorOptionsBase<S> {
   /** The `iss` your tokens carry. Required. */
   readonly issuer: string;
   /**
@@ -87,6 +90,20 @@ interface AuthenticatorOptionsBase {
    * Exceptions it throws are ignored.
    */
   readonly onError?: (error: LatticegateError, request: RequestLike | undefined) => void;
+  /**
+   * A Standard Schema of the claims (zod, valibot, arktype, ...), such as
+   * `z.object({ orgId: z.string() })`. It runs after every check of the
+   * token has passed and before the scopes are checked; a token whose claims
+   * it refuses is answered 401 `invalid_token` (`ERR_JWT_CLAIMS_REJECTED`,
+   * with the paths of the issues, to `onError`). The verified token's
+   * `claims` then have the schema's output type. For the claims the token
+   * decides (the registered claims, `scope`, `client_id`, `act`, `may_act`,
+   * `auth_time`, `acr`, `amr`, `roles`, `groups`, `entitlements`, `azp`,
+   * `sid`, `cnf`, `latticegate_upstream`, `latticegate_test_token`) it may
+   * require and narrow, never supply or change. Asynchronous schemas are
+   * awaited, for at most 5 seconds (then ERR_CONFIGURATION, 500).
+   */
+  readonly claims?: S;
 }
 
 /**
@@ -94,14 +111,14 @@ interface AuthenticatorOptionsBase {
  * `jwksUri`), and `audience` (this API's name), or `anyAudience: true`
  * only if the issuer issues tokens for this API alone.
  */
-export type AuthenticatorOptions = AuthenticatorOptionsBase &
+export type AuthenticatorOptions<S extends ClaimsSchema | undefined = undefined> = AuthenticatorOptionsBase<S> &
   (
     | { readonly audience: string | readonly string[]; readonly anyAudience?: false }
     | { readonly anyAudience: true; readonly audience?: undefined }
   );
 
 /** A verified request: the token's claims and header, and its scopes. */
-export interface AuthResult<C extends JwtClaims = JwtClaims> extends VerifiedJwt<C> {
+export interface AuthResult<C = JwtClaims> extends VerifiedJwt<C> {
   /** The token's scopes, from its `scope` claim. */
   readonly scopes: readonly string[];
 }
@@ -128,14 +145,14 @@ export interface AuthFailure {
   readonly body: { readonly error: string; readonly message: string };
 }
 
-/** What {@link createAuthenticator} returns. */
-export interface Authenticator {
+/** What {@link createAuthenticator} returns. `C` is the claims type: the `claims` schema's output, or `JwtClaims`. */
+export interface Authenticator<C = JwtClaims> {
   /**
    * Authenticates a request (a Fetch `Request` or `Headers`, a Node.js
    * request, or a header object). Resolves to the verified token or rejects
    * with a `LatticegateError`; pass that to {@link failure}.
    */
-  authenticate(request: RequestLike): Promise<AuthResult>;
+  authenticate(request: RequestLike): Promise<AuthResult<C>>;
   /** The HTTP answer for an error `authenticate` rejected with. */
   failure(error: unknown): AuthFailure;
   /**
@@ -161,6 +178,7 @@ const OPTIONS = [
   "clockTolerance",
   "scopes",
   "onError",
+  "claims",
 ] as const;
 const HINTS: Readonly<Record<string, string>> = {
   iss: "did you mean issuer?",
@@ -177,7 +195,12 @@ const HINTS: Readonly<Record<string, string>> = {
   credentialsRequired: "every request must carry a valid token; leave public routes out of the middleware instead",
   optional: "every request must carry a valid token; leave public routes out of the middleware instead",
   getToken: "tokens are read from the Authorization header only (RFC 6750); never from the URL, cookies or the body",
-  subject: "check claims.sub yourself after authentication",
+  subject:
+    "check claims.sub yourself after authentication, or describe it in the claims schema (claims: z.object({ ... }))",
+  requiredClaims: "describe the claims you require with a schema: claims: z.object({ ... }) (any Standard Schema)",
+  schema: "did you mean claims (a Standard Schema of the claims, such as z.object({ ... }))?",
+  claimsSchema: "did you mean claims (a Standard Schema of the claims, such as z.object({ ... }))?",
+  validate: "did you mean claims (a Standard Schema of the claims, such as z.object({ ... }))?",
 };
 
 const DEFAULT_PROFILE = "pq-web";
@@ -187,11 +210,15 @@ const SCOPE_TOKEN = /^[\x21\x23-\x5b\x5d-\x7e]+$/; // RFC 6749, Section 3.3
  * Creates an authenticator. Checks the options at once and throws
  * `ERR_CONFIGURATION` naming what to change.
  */
-export function createAuthenticator(options: AuthenticatorOptions): Authenticator {
+export function createAuthenticator<S extends ClaimsSchema | undefined = undefined>(
+  options: AuthenticatorOptions<S>,
+): Authenticator<ClaimsOf<S>> {
   if (typeof options !== "object" || options === null) {
     configurationError("createAuthenticator needs { issuer, audience, jwksUri or keys }");
   }
   knownOptions(options, OPTIONS, "options", "ERR_CONFIGURATION", HINTS);
+  // One read of each option: a getter or a Proxy cannot answer differently later.
+  options = { ...options };
   if (typeof options.issuer !== "string" || options.issuer === "") {
     configurationError('options.issuer is required: the iss of your tokens, such as "https://id.example.com"');
   }
@@ -276,6 +303,8 @@ export function createAuthenticator(options: AuthenticatorOptions): Authenticato
   if (!Array.isArray(options.scopes ?? []) || scopes.some((s) => typeof s !== "string" || !SCOPE_TOKEN.test(s))) {
     configurationError('options.scopes must be an array of scope names without spaces, such as ["orders:read"]');
   }
+  // Read now: a change to the schema object later changes nothing here.
+  const schema = claimsSchemaOption(options.claims, "options.claims");
   // The policy decision depends on the date: evaluate it once per UTC day.
   // A failed evaluation is never kept: the next request evaluates again, so a
   // transient failure (the WebAssembly module failing to load once) does not
@@ -307,7 +336,7 @@ export function createAuthenticator(options: AuthenticatorOptions): Authenticato
   acceptedAlgorithms().catch((error: unknown) => report(normalize(error), undefined));
 
   return Object.freeze({
-    async authenticate(request: RequestLike): Promise<AuthResult> {
+    async authenticate(request: RequestLike): Promise<AuthResult<ClaimsOf<S>>> {
       try {
         const token = bearerToken(request);
         const verified = await verify(token, keys, {
@@ -317,7 +346,9 @@ export function createAuthenticator(options: AuthenticatorOptions): Authenticato
           typ,
           ...(clockTolerance === undefined ? {} : { clockTolerance }),
         });
-        const granted = grantedScopes(verified.claims.scope, scopes.length > 0);
+        // A valid token whose claims the schema refuses is not valid for this API (401), checked before scopes (403).
+        const claims = schema === undefined ? verified.claims : await applyClaimsSchema(schema, verified.claims);
+        const granted = grantedScopes(claims.scope, scopes.length > 0);
         const missing = scopes.filter((scope) => !granted.includes(scope));
         if (missing.length > 0) {
           throw new LatticegateError(
@@ -326,7 +357,7 @@ export function createAuthenticator(options: AuthenticatorOptions): Authenticato
             "policy",
           );
         }
-        return Object.freeze({ ...verified, scopes: Object.freeze(granted) });
+        return Object.freeze({ ...verified, claims, scopes: Object.freeze(granted) }) as AuthResult<ClaimsOf<S>>;
       } catch (error) {
         const failure = normalize(error);
         report(failure, request);
@@ -358,8 +389,8 @@ function checkKeysFit(keyAlgorithms: readonly string[] | undefined, algorithms: 
   if (keyAlgorithms.some((algorithm) => algorithms.includes(algorithm))) return;
   configurationError(
     `options.keys are for ${[...new Set(keyAlgorithms)].join(", ")}, but ${source} accepts only ${algorithms.join(", ")}, ` +
-      "so every token would be refused. Use keys of an accepted algorithm (make the issuer sign with one), " +
-      "or choose algorithms or a profile that accept the keys' algorithm",
+      "so every token would be refused. Use the issuer's keys of an accepted algorithm (make the issuer sign with one). " +
+      "Change algorithms or the profile only if this service's configuration is the mistake",
   );
 }
 
@@ -441,7 +472,7 @@ async function profileAlgorithms(profile: Profile, day: string): Promise<JwsAlgo
   if (accepted.length === 0) {
     throw new LatticegateError(
       "ERR_CONFIGURATION",
-      `profile ${summary.name} allows no ML-DSA algorithm for verification on ${day}; this package verifies ML-DSA tokens only. Choose another profile or set algorithms`,
+      `profile ${summary.name} allows no ML-DSA algorithm for verification on ${day}; this package verifies ML-DSA tokens only. This service's configuration is the mistake: choose a profile that allows ML-DSA, or set algorithms`,
       "configuration",
     );
   }

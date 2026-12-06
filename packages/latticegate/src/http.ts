@@ -348,6 +348,22 @@ export function privateMember(key: unknown): string | undefined {
   return PRIVATE_MEMBERS.find((member) => Object.hasOwn(key, member));
 }
 
+/**
+ * The message for a signing key that is not configured: where it goes, and
+ * how to make one without printing the private key (the command of the
+ * README's first step, which writes a new owner-only file).
+ */
+export function missingKeyMessage(what: string, variable: string): string {
+  return (
+    `options.key is missing: pass ${what} (for example process.env.${variable}, holding the JSON of a private JWK ` +
+    "from your secret manager). To make one in a new file only you can read (the private key is not printed):\n" +
+    "  node -e \"import('latticegate').then(async ({ jwk }) => require('node:fs').writeFileSync('issuer.jwk', " +
+    "JSON.stringify(await jwk.generate()) + '\\n', { flag: 'wx', mode: 0o600 }))\"\n" +
+    `or latticegate keygen --out issuer.jwk; then move the file's content into your secret manager as ${variable} ` +
+    "and delete the file."
+  );
+}
+
 /** A JSON response for a failure description (the adapters for Fetch-based frameworks use it). */
 export function jsonResponse(status: number, headers: Readonly<Record<string, string>>, body: unknown): Response {
   return new Response(JSON.stringify(body), {

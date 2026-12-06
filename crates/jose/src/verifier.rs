@@ -316,6 +316,7 @@ impl Verifier {
                 JsonError::Duplicate => "the claims have a duplicate member name",
                 JsonError::NotObject => "the payload is not a JSON object, so it is not a JWT",
                 JsonError::Syntax => "the payload is not valid UTF-8 JSON",
+                JsonError::TooDeep => "the claims are nested more than 127 levels deep",
             })
         })?;
         let issuer = match claims.get("iss") {
@@ -597,8 +598,9 @@ impl VerifierBuilder {
                 if let Some(alg) = classical.first() {
                     return config(format!(
                         "{alg} is quantum-vulnerable and the phase is PostQuantumOnly; remove it \
-                         from the allowed algorithms, or accept it during the migration with \
-                         .phase(MigrationPhase::AcceptClassicalAndPostQuantum)"
+                         from the allowed algorithms. Accept it with \
+                         .phase(MigrationPhase::AcceptClassicalAndPostQuantum) only during a \
+                         migration, while your issuers still sign with it"
                     ));
                 }
             }
@@ -606,8 +608,9 @@ impl VerifierBuilder {
                 if classical.is_empty() {
                     return config(
                         "the phase accepts classical tokens but no classical algorithm is \
-                         allowed; allow the ones your issuers use today (for example \
-                         .allow(&[Algorithm::Es256])) or drop the phase"
+                         allowed; drop the phase (the default is post-quantum only). Only if \
+                         your issuers still sign classical tokens, allow the ones they use today \
+                         (for example .allow(&[Algorithm::Es256]))"
                             .to_owned(),
                     );
                 }
@@ -681,32 +684,41 @@ impl VerifierBuilder {
         }
         if self.audiences.is_empty() && !self.any_audience {
             return config(
-                "no audience is configured: add .audience(\"your-api\") so that tokens issued \
-                 for other services are rejected (RFC 8725, Section 3.9), or call \
-                 .any_audience() if this issuer issues tokens for this service alone"
+                "no audience is configured; add .audience(\"your-api\") so that tokens issued \
+                 for other services are rejected (RFC 8725, Section 3.9). Only if this issuer \
+                 issues tokens for this service alone may .any_audience() switch that check off"
                     .to_owned(),
             );
         }
         if !self.audiences.is_empty() && self.any_audience {
             return config(
-                "both .audience(..) and .any_audience() are set; choose one: .audience(..) \
-                 rejects tokens issued for other services (RFC 8725, Section 3.9), \
-                 .any_audience() switches that check off"
+                "both .audience(..) and .any_audience() are set; keep .audience(..), which \
+                 rejects tokens issued for other services (RFC 8725, Section 3.9), and remove \
+                 .any_audience(), which switches that check off"
                     .to_owned(),
             );
         }
         if self.leeway < 0 {
-            return config("the leeway must not be negative".to_owned());
+            return config(format!(
+                "the leeway is {} seconds and must not be negative; use 0 to {MAX_LEEWAY_SECS} \
+                 seconds (default {DEFAULT_LEEWAY_SECS})",
+                self.leeway
+            ));
         }
         if self.leeway > MAX_LEEWAY_SECS {
             return config(format!(
-                "the leeway is {} seconds, above the maximum of {MAX_LEEWAY_SECS}; the leeway \
-                 is in seconds (not milliseconds) and only covers clock skew between servers",
+                "the leeway is {} seconds, above the maximum of {MAX_LEEWAY_SECS}; use \
+                 {DEFAULT_LEEWAY_SECS} (the default) or less: it is in seconds, not milliseconds, \
+                 and only covers clock skew between servers",
                 self.leeway
             ));
         }
         if self.max_token_len == 0 {
-            return config("the token length limit must be positive".to_owned());
+            return config(
+                "the token length limit is zero, so no token would be accepted; keep the default \
+                 (16 KiB) or set the length of the largest token your issuers send"
+                    .to_owned(),
+            );
         }
         Ok(Verifier {
             issuers,

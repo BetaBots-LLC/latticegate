@@ -5,18 +5,20 @@
 //      separate asset, never inlined as base64; no sources, tests or maps);
 //   2. every "exports" condition resolves to the promised file, every auth
 //      kit subpath (latticegate/jwks, /issuer, /session, /auth, /hono,
-//      /express, /fastify, /tanstack-start, /exchange, /better-auth)
-//      resolves, unexported paths are refused, and the root entry loads none
-//      of the kit's modules;
+//      /express, /fastify, /tanstack-start, /exchange, /better-auth,
+//      /testing) resolves, unexported paths are refused, and the root entry
+//      loads none of the kit's modules;
 //   3. the package and every kit subpath work when imported by name from
 //      Node.js, Deno and Bun (each runtime that is installed; missing ones
 //      are reported, not faked), with no framework installed (an exchange of
-//      a fake provider's ES256 token among them); latticegate/better-auth,
+//      a fake provider's ES256 token, the test issuer and a hand-written
+//      claims schema among them); latticegate/better-auth,
 //      which needs Better Auth at run time, works where it is installed;
 //   4. TypeScript consumers type-check with moduleResolution NodeNext and
 //      Bundler: the root and the framework-free subpaths (the exchange
-//      included) with full library checking, the adapters and the Better
-//      Auth plugin against the real framework types;
+//      included) with full library checking, the adapters (typed claims of
+//      a claims schema in each) and the Better Auth plugin against the real
+//      framework types;
 //   5. a server bundle that inlines the package (Vite SSR with
 //      ssr.noExternal: true, which copies no .wasm file) still loads the
 //      module from the installed package, and where the package is not
@@ -84,6 +86,7 @@ const expected = [
     "auth",
     "better-auth",
     "browser",
+    "claims",
     "classical",
     "errors",
     "exchange",
@@ -106,6 +109,7 @@ const expected = [
     "policy",
     "session",
     "tanstack-start",
+    "testing",
     "util",
     "workerd",
   ].flatMap((m) => [`dist/${m}.d.ts`, `dist/${m}.js`]),
@@ -178,6 +182,7 @@ const KIT = [
   "tanstack-start",
   "exchange",
   "better-auth",
+  "testing",
 ];
 for (const subpath of KIT) {
   for (const conditions of [[], ["workerd"], ["browser"], ["deno"], ["bun"]]) {
@@ -265,6 +270,7 @@ import { createRemoteJwkSet } from "latticegate/jwks";
 import { createMemorySessionStore, createSessionManager } from "latticegate/session";
 import * as start from "latticegate/tanstack-start";
 import { createTokenExchange, oidc } from "latticegate/exchange";
+import { createTestIssuer } from "latticegate/testing";
 const issuer = await createIssuer({ issuer: "https://id.example.com", key: await jwk.generate(), audience: "api" });
 const keys = createRemoteJwkSet("https://id.example.com/jwks", { fetch: async () => issuer.jwksResponse() });
 const auth = createAuthenticator({ issuer: "https://id.example.com", audience: "api", keys, scopes: ["read"] });
@@ -306,7 +312,17 @@ const forgedSignature = new Uint8Array(64); forgedSignature[0] = 1;
 const forgedEd = enc({ alg: "EdDSA", kid: "small", typ: "at+jwt" }) + "." + enc({ iss: "https://idp.example", sub: "anyone", aud: "api", iat: now, exp: now + 600 }) + "." + b64u(forgedSignature);
 let smallOrder = "accepted";
 try { await edTokens.exchange(forgedEd); } catch (error) { smallOrder = error.code; }
-console.log(JSON.stringify({ sub: ok.claims.sub, statuses, session: read?.data.n, adapters: [hono, express, fastify, start].map((m) => typeof m.requireAuth).join(","), plugin: typeof fastify.authPlugin, exchanged, smallOrder }));
+// latticegate/testing, and a claims schema written by hand (any Standard Schema; no library installed).
+// Not a test run here (no NODE_ENV=test, no test runner): refused unless the option says so.
+let guard = "accepted";
+try { await createTestIssuer({ audience: "api" }); } catch (error) { guard = error.code; }
+const testIssuer = await createTestIssuer({ audience: "api", dangerouslyAllowOutsideTests: true });
+const orgSchema = { "~standard": { version: 1, vendor: "smoke", validate: (c) => (typeof c.org === "string" ? { value: { org: c.org } } : { issues: [{ message: "org", path: ["org"] }] }) } };
+const typed = createAuthenticator({ ...testIssuer.authenticatorOptions(), claims: orgSchema });
+const org = (await typed.authenticate({ authorization: "Bearer " + (await testIssuer.tokenFor({ sub: "u", org: "acme" })) })).claims.org;
+let refusedClaims = "accepted";
+try { await typed.authenticate({ authorization: "Bearer " + (await testIssuer.tokenFor({ sub: "u", org: 1 })) }); } catch (error) { refusedClaims = error.code; }
+console.log(JSON.stringify({ sub: ok.claims.sub, statuses, session: read?.data.n, adapters: [hono, express, fastify, start].map((m) => typeof m.requireAuth).join(","), plugin: typeof fastify.authPlugin, exchanged, smallOrder, org, refusedClaims, guard }));
 `,
 );
 const runtimes = [
@@ -352,8 +368,11 @@ for (const [runtime, args] of runtimes) {
       kit.adapters === "function,function,function,function" &&
       kit.plugin === "function" &&
       kit.exchanged === "x" &&
-      kit.smallOrder === "ERR_JWKS_INVALID",
-    `${runtime} imports every kit subpath without the frameworks and runs issuer, remote JWK Set, authenticator, sessions and a token exchange (a small-order Ed25519 key refused)`,
+      kit.smallOrder === "ERR_JWKS_INVALID" &&
+      kit.org === "acme" &&
+      kit.refusedClaims === "ERR_JWT_CLAIMS_REJECTED" &&
+      kit.guard === "ERR_CONFIGURATION",
+    `${runtime} imports every kit subpath without the frameworks and runs issuer, remote JWK Set, authenticator, sessions, a token exchange (a small-order Ed25519 key refused), the test issuer (refused outside a test run) and a claims schema`,
   );
 }
 
@@ -415,7 +434,9 @@ import { Hono } from "hono";
 import { requireAuth as expressAuth } from "latticegate/express";
 import { authPlugin, requireAuth as fastifyAuth } from "latticegate/fastify";
 import { requireAuth as honoAuth } from "latticegate/hono";
-import { requireAuth as startAuth } from "latticegate/tanstack-start";
+import { runRequestMiddleware, requireAuth as startAuth } from "latticegate/tanstack-start";
+import { createTestIssuer } from "latticegate/testing";
+import type { StandardSchemaV1 } from "latticegate";
 const options = { issuer: "https://id.example.com", audience: "api", jwksUri: "https://id.example.com/jwks" };
 export const h = new Hono().use("/api/*", honoAuth(options)).get("/api/x", (c) => c.text(c.get("auth").claims.sub ?? ""));
 const e = express();
@@ -428,6 +449,27 @@ await f.register(authPlugin, options);
 f.get("/", { preHandler: fastifyAuth(options) }, async (request) => request.auth?.claims.sub);
 const auth = createMiddleware().server(startAuth(options));
 export const fn = createServerFn().middleware([auth]).handler(async ({ context }) => context.auth.claims.sub);
+// A claims schema types the claims in every adapter.
+const schema: StandardSchemaV1<unknown, { org: string }> = {
+  "~standard": { version: 1, vendor: "consumer", validate: (value) => ({ value: value as { org: string } }) },
+};
+const typed = { ...options, claims: schema };
+export const th = new Hono().use("/api/*", honoAuth(typed)).get("/api/x", (c) => c.text(c.get("auth").claims.org));
+const expressTyped = expressAuth(typed);
+e.get("/org", expressTyped, (req, res) => {
+  res.json(expressTyped.from(req).claims.org);
+});
+const fastifyTyped = fastifyAuth(typed);
+f.get("/org", { preHandler: fastifyTyped }, async (request) => fastifyTyped.from(request).claims.org);
+const typedAuth = createMiddleware().server(startAuth(typed));
+export const typedFn = createServerFn().middleware([typedAuth]).handler(async ({ context }) => context.auth.claims.org);
+export const tested = async () => {
+  const issuer = await createTestIssuer({ issuer: "https://id.example.com", audience: "api" });
+  const response = await runRequestMiddleware(typedAuth, new Request("https://app.example/"), ({ context }) =>
+    Response.json(context.auth.claims.org),
+  );
+  return [response.status, await issuer.tokenFor({ sub: "u", org: "acme" }, { expired: true })];
+};
 `,
 );
 writeFileSync(

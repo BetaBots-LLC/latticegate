@@ -43,27 +43,81 @@ describe("createIssuer", () => {
     expect(one.claims.jti).not.toBe(two.claims.jti);
   });
 
-  it("lets claims choose jti, and options the lifetime and the time of issue", async () => {
+  it("lets options choose the lifetime and the time of issue; an audience list is every token's aud", async () => {
     const issuer = await createIssuer({
       issuer: ISSUER,
       audience: ["billing", "a"],
       key: await jwk.generate(),
       expiresIn: 120,
     });
-    expect(decode(await issuer.sign({ jti: "fixed" })).claims).toMatchObject({ aud: ["billing", "a"], jti: "fixed" });
-    const short = decode(await issuer.sign({})).claims;
+    expect(decode(await issuer.sign({ sub: "u" })).claims).toMatchObject({ aud: ["billing", "a"] });
+    const short = decode(await issuer.sign({ sub: "u" })).claims;
     expect(short.exp - short.iat).toBe(120);
-    const custom = decode(await issuer.sign({}, { expiresIn: 30 })).claims;
+    const custom = decode(await issuer.sign({ sub: "u" }, { expiresIn: 30 })).claims;
     expect(custom.exp - custom.iat).toBe(30);
-    const dated = decode(await issuer.sign({}, { currentDate: new Date(1_000_000_000_000) })).claims;
+    const dated = decode(await issuer.sign({ sub: "u" }, { currentDate: new Date(1_000_000_000_000) })).claims;
     expect(dated.iat).toBe(1_000_000_000);
-    const typed = await createIssuer({
-      issuer: ISSUER,
-      key: await jwk.generate(),
-      type: "JWT",
-      audience: "a",
-    });
-    expect(decode(await typed.sign({})).header.typ).toBe("JWT");
+    // Access tokens only: the typ header is always at+jwt, as verifiers require (and as Rust's AccessTokenIssuer does).
+    const error = await rejects(
+      createIssuer({ issuer: ISSUER, key: await jwk.generate(), type: "JWT", audience: "a" } as never),
+      "ERR_CONFIGURATION",
+    );
+    expect(error.message).toContain('typed "at+jwt"');
+  });
+
+  it("owns jti: a caller's jti is refused, even a plausible one; every token gets a fresh one (P1)", async () => {
+    const issuer = await createIssuer({ issuer: ISSUER, audience: AUDIENCE, key: await jwk.generate() });
+    for (const jti of ["fixed", "", 7]) {
+      const error = await rejects(issuer.sign({ sub: "u", jti } as never), "ERR_INVALID_ARGUMENT");
+      expect(error.message).toContain("claims.jti is set by the issuer");
+    }
+    const ids = new Set<string>();
+    for (let i = 0; i < 20; i++) ids.add(decode(await issuer.sign({ sub: "u" })).claims.jti);
+    expect(ids.size).toBe(20);
+  });
+
+  it("requires sub, a non-empty string (RFC 9068, Section 2.2) (P2)", async () => {
+    const issuer = await createIssuer({ issuer: ISSUER, audience: AUDIENCE, key: await jwk.generate() });
+    for (const [claims, said] of [
+      [{}, "missing"],
+      [{ sub: "" }, "empty"],
+      [{ sub: 42 }, "a number"],
+      [{ sub: ["alice"] }, "an array"],
+      [{ sub: null }, "null"],
+      [{ sub: { id: "alice" } }, "an object"],
+    ] as const) {
+      const error = await rejects(issuer.sign(claims as never), "ERR_INVALID_ARGUMENT");
+      expect(error.message).toContain(`claims.sub is ${said}`);
+      expect(error.message).toContain("{ sub: user.id }");
+    }
+    expect(decode(await issuer.sign({ sub: "service:billing" })).claims.sub).toBe("service:billing");
+  });
+
+  it("accepts only an RFC 6749 scope string: names separated by single spaces (P3)", async () => {
+    const issuer = await createIssuer({ issuer: ISSUER, audience: AUDIENCE, key: await jwk.generate() });
+    for (const scope of ["orders:read", "orders:read orders:write", "a!#$%&'()*+,-./:;<=>?@[]^_`{|}~"]) {
+      expect(decode(await issuer.sign({ sub: "u", scope })).claims.scope).toBe(scope);
+    }
+    for (const scope of [
+      "",
+      " orders:read",
+      "orders:read ",
+      "orders:read  orders:write",
+      "orders:read\torders:write",
+      'orders:"read"',
+      "orders\\read",
+      "commandes:lecture-é",
+      "orders:read\n",
+      ["orders:read"],
+      42,
+    ]) {
+      const error = await rejects(issuer.sign({ sub: "u", scope } as never), "ERR_INVALID_ARGUMENT");
+      expect(error.message).toContain("RFC 6749, Section 3.3");
+    }
+    // Linear in the length: a long run of spaces is refused at once.
+    const started = performance.now();
+    await rejects(issuer.sign({ sub: "u", scope: `a${" ".repeat(100_000)}b` }), "ERR_INVALID_ARGUMENT");
+    expect(performance.now() - started).toBeLessThan(50);
   });
 
   it("owns the time claims: exp, iat and nbf from the caller are refused; iat is always set (finding F4)", async () => {
@@ -88,18 +142,23 @@ describe("createIssuer", () => {
     await rejects(issuer.sign({ sub: "u" }, { expiresIn: 86_401 }), "ERR_INVALID_ARGUMENT");
   });
 
-  it("with an audience option, refuses another aud in the claims and accepts the same one (finding F4)", async () => {
+  it("sets iss and aud itself: both are refused in the claims, even with its own values (finding F4, P4)", async () => {
     const issuer = await createIssuer({
       issuer: ISSUER,
       key: await jwk.generate(),
       audience: AUDIENCE,
     });
-    expect((await rejects(issuer.sign({ aud: "billing-api" }), "ERR_INVALID_ARGUMENT")).message).toContain(
-      "create another issuer for that audience",
+    expect((await rejects(issuer.sign({ sub: "u", aud: "billing-api" }), "ERR_INVALID_ARGUMENT")).message).toContain(
+      "create another issuer with the same key",
     );
-    await rejects(issuer.sign({ aud: [AUDIENCE, "billing-api"] }), "ERR_INVALID_ARGUMENT");
-    expect(decode(await issuer.sign({ aud: AUDIENCE })).claims.aud).toBe(AUDIENCE);
-    expect(decode(await issuer.sign({})).claims.aud).toBe(AUDIENCE);
+    await rejects(issuer.sign({ sub: "u", aud: [AUDIENCE, "billing-api"] }), "ERR_INVALID_ARGUMENT");
+    expect((await rejects(issuer.sign({ sub: "u", aud: AUDIENCE }), "ERR_INVALID_ARGUMENT")).message).toContain(
+      "claims.aud is set by the issuer",
+    );
+    expect((await rejects(issuer.sign({ sub: "u", iss: ISSUER }), "ERR_INVALID_ARGUMENT")).message).toContain(
+      "claims.iss is set by the issuer",
+    );
+    expect(decode(await issuer.sign({ sub: "u" })).claims).toMatchObject({ iss: ISSUER, aud: AUDIENCE });
   });
 
   it("requires an audience at creation, so that sign({ sub }) cannot fail later (U9)", async () => {
@@ -113,11 +172,11 @@ describe("createIssuer", () => {
 
   it("refuses tokens it must not issue", async () => {
     const issuer = await createIssuer({ issuer: ISSUER, audience: AUDIENCE, key: await jwk.generate() });
-    expect((await rejects(issuer.sign({ iss: "https://evil.example" }), "ERR_INVALID_ARGUMENT")).message).toContain(
-      "create another issuer",
-    );
-    await rejects(issuer.sign({}, { audience: "b" } as never), "ERR_INVALID_ARGUMENT");
-    await rejects(issuer.sign({}, { expiresIn: 86_401 }), "ERR_INVALID_ARGUMENT");
+    expect(
+      (await rejects(issuer.sign({ sub: "u", iss: "https://evil.example" }), "ERR_INVALID_ARGUMENT")).message,
+    ).toContain("create another issuer");
+    await rejects(issuer.sign({ sub: "u" }, { audience: "b" } as never), "ERR_INVALID_ARGUMENT");
+    await rejects(issuer.sign({ sub: "u" }, { expiresIn: 86_401 }), "ERR_INVALID_ARGUMENT");
     await rejects(issuer.sign(null as never), "ERR_INVALID_ARGUMENT");
   });
 
@@ -273,5 +332,86 @@ describe("rotation, end to end through a remote JWK Set", () => {
   it("an issuer error is a LatticegateError with a stable code", async () => {
     const error = await rejects(createIssuer(null as never), "ERR_CONFIGURATION");
     expect(error).toBeInstanceOf(LatticegateError);
+  });
+});
+
+describe("issuer.sign signs one plain copy of the claims (review A2)", () => {
+  const verifyFor = async (issuer: Awaited<ReturnType<typeof createIssuer>>, token: string, audience: string) =>
+    jwt.verify(token, await issuer.jwks(), { algorithms: ["ML-DSA-65"], issuer: ISSUER, audience, typ: "at+jwt" });
+
+  it("a toJSON cannot choose aud, exp, iss or jti", async () => {
+    const issuer = await createIssuer({ issuer: ISSUER, key: await jwk.generate(), audience: AUDIENCE });
+    const claims = {
+      sub: "u",
+      toJSON() {
+        return { sub: "u", iss: ISSUER, aud: "billing-api", exp: 4_102_444_800, jti: "chosen" };
+      },
+    };
+    const error = await rejects(issuer.sign(claims as never), "ERR_INVALID_ARGUMENT");
+    expect(error.message).toMatch(/claims\.(iss|aud|exp|jti) is set by the issuer/);
+    // What toJSON returns is what is checked and signed: a harmless one is signed as it says.
+    const harmless = { sub: "x", toJSON: () => ({ sub: "from-toJSON" }) };
+    expect(decode(await issuer.sign(harmless as never)).claims.sub).toBe("from-toJSON");
+  });
+
+  it("a getter that answers differently on a second read, and a Proxy, are read once", async () => {
+    const issuer = await createIssuer({ issuer: ISSUER, key: await jwk.generate(), audience: AUDIENCE });
+    let reads = 0;
+    const claims = { sub: "u" };
+    Object.defineProperty(claims, "exp", { enumerable: true, get: () => (reads++ === 0 ? undefined : 4_102_444_800) });
+    const token = await issuer.sign(claims);
+    const { exp, iat } = decode(token).claims;
+    expect(exp - iat).toBe(300);
+    expect(reads).toBe(1);
+    let proxyReads = 0;
+    const proxy = new Proxy(
+      { sub: "u", aud: undefined as unknown },
+      {
+        get(target, key, receiver) {
+          if (key === "aud") return proxyReads++ === 0 ? undefined : "billing-api";
+          return Reflect.get(target, key, receiver);
+        },
+      },
+    );
+    const proxied = await issuer.sign(proxy as never);
+    expect(decode(proxied).claims.aud).toBe(AUDIENCE);
+    await rejects(verifyFor(issuer, proxied, "billing-api"), "ERR_JWT_AUDIENCE_MISMATCH");
+  });
+
+  it("refuses a class instance, an array and a function", async () => {
+    const issuer = await createIssuer({ issuer: ISSUER, key: await jwk.generate(), audience: AUDIENCE });
+    class Claims {
+      sub = "u";
+    }
+    expect((await rejects(issuer.sign(new Claims() as never), "ERR_INVALID_ARGUMENT")).message).toContain(
+      "plain object",
+    );
+    await rejects(issuer.sign([] as never), "ERR_INVALID_ARGUMENT");
+    await rejects(issuer.sign((() => ({ sub: "u" })) as never), "ERR_INVALID_ARGUMENT");
+    const nullPrototype = Object.assign(Object.create(null) as Record<string, unknown>, { sub: "u" });
+    expect(decode(await issuer.sign(nullPrototype as never)).claims.sub).toBe("u");
+  });
+});
+
+describe("a real issuer never mints the test marker (review A3)", () => {
+  it("refuses latticegate_test_token in the claims, whatever its value", async () => {
+    const issuer = await createIssuer({ issuer: ISSUER, key: await jwk.generate(), audience: AUDIENCE });
+    for (const value of [true, false, "yes", null]) {
+      const error = await rejects(issuer.sign({ sub: "u", latticegate_test_token: value }), "ERR_INVALID_ARGUMENT");
+      expect(error.message).toContain("marks the tokens of a test issuer");
+    }
+  });
+});
+
+describe("the same rules as Rust's AccessTokenIssuer (docs/parity.md)", () => {
+  it("refuses an empty or non-string client_id, and a token no default verifier would accept, naming its largest claim", async () => {
+    const issuer = await createIssuer({ issuer: ISSUER, key: await jwk.generate(), audience: AUDIENCE });
+    for (const client_id of ["", 7]) {
+      const error = await rejects(issuer.sign({ sub: "u", client_id } as never), "ERR_INVALID_ARGUMENT");
+      expect(error.message).toContain("client_id");
+    }
+    expect(decode(await issuer.sign({ sub: "u", client_id: "orders-web" })).claims.client_id).toBe("orders-web");
+    const error = await rejects(issuer.sign({ sub: "u", profile: "x".repeat(12_000) }), "ERR_INVALID_ARGUMENT");
+    expect(error.message).toMatch(/more than the 16384 a verifier accepts by default.*largest claim is "profile"/);
   });
 });

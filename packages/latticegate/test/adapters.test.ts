@@ -19,8 +19,9 @@ import { authPlugin, requireAuth as fastifyAuth } from "../dist/fastify.js";
 import { requireAuth as honoAuth } from "../dist/hono.js";
 import { jwk, type LatticegateError } from "../dist/node.js";
 import { type AuthContext, runRequestMiddleware, requireAuth as startAuth } from "../dist/tanstack-start.js";
+import { createTestIssuer } from "../dist/testing.js";
 import { type Answer, runCases, SCOPES } from "./auth-cases.js";
-import { AUDIENCE, fixture, ISSUER } from "./kit-helpers.js";
+import { AUDIENCE, fixture, ISSUER, throws } from "./kit-helpers.js";
 
 type Pairs = readonly (readonly [string, string])[];
 type Server_ = import("node:http").Server;
@@ -110,13 +111,13 @@ describe("latticegate/hono", () => {
   });
 
   it("types c.get('auth') for the routes behind it", async () => {
-    const { f, options } = await setup();
-    const hono = new Hono().use("/api/*", honoAuth(options));
+    const issuer = await createTestIssuer({ audience: AUDIENCE });
+    const hono = new Hono().use("/api/*", honoAuth(issuer.authenticatorOptions()));
     hono.get("/api/me", (c) => {
       const { claims, scopes, algorithm, postQuantum } = c.get("auth");
       return c.json({ sub: claims.sub ?? null, scopes, algorithm, postQuantum });
     });
-    const token = await f.issuer.sign({ sub: "alice", scope: "orders:read" });
+    const token = await issuer.tokenFor({ sub: "alice", scope: "orders:read" });
     const response = await hono.request("/api/me", { headers: { authorization: `Bearer ${token}` } });
     expect(await response.json()).toEqual({
       sub: "alice",
@@ -495,16 +496,20 @@ describe("start-up failures in the adapters (U1)", () => {
 
 describe("runRequestMiddleware runs a TanStack Start middleware chain against a Request (U8)", () => {
   it("passes the verified token to the handler, refuses without calling it, and runs dependencies first", async () => {
-    const { f, options } = await setup();
-    const auth = createMiddleware().server(startAuth(options));
+    const issuer = await createTestIssuer({ audience: AUDIENCE });
+    const auth = createMiddleware().server(startAuth(issuer.authenticatorOptions()));
     const audit = createMiddleware()
       .middleware([auth])
       .server(async ({ context, next }) => next({ context: { subject: context.auth.claims.sub } }));
-    const token = await f.issuer.sign({ sub: "alice", scope: "orders:read" });
+    const token = await issuer.tokenFor({ sub: "alice", scope: "orders:read" });
     const ok = await runRequestMiddleware(
       audit,
       new Request("https://app.example/api/orders", { headers: { authorization: `Bearer ${token}` } }),
-      ({ context }) => Response.json({ subject: context.subject, sub: context.auth?.claims.sub }),
+      ({ context }) => {
+        // Typed from the middleware (issue #8): auth is present, and so is what audit added.
+        const subject: string | undefined = context.subject;
+        return Response.json({ subject, sub: context.auth.claims.sub });
+      },
     );
     expect(await ok.json()).toEqual({ subject: "alice", sub: "alice" });
     let called = false;
@@ -545,8 +550,8 @@ describe("the adapters build an authenticator from the same options", () => {
   it("and refuse bad options when they are created, not on the first request", async () => {
     const bad = { issuer: ISSUER, jwksUri: "http://id.example.com/jwks", audience: AUDIENCE };
     for (const make of [honoAuth, expressAuth, fastifyAuth, startAuth]) {
-      expect(() => make(bad)).toThrow(/uses http/);
-      expect(() => make({ issuer: ISSUER } as never)).toThrow(/audience is required/);
+      throws(() => make(bad), /uses http/);
+      throws(() => make({ issuer: ISSUER } as never), /audience is required/);
     }
   });
 

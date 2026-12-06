@@ -6,6 +6,7 @@
 // (the "Five-minute tour") is run with Node.js.
 
 import { spawnSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -42,7 +43,7 @@ describe("README blocks are the example files", () => {
       const marked = text.match(/<!-- tested: \S+ -->\n```ts\n/g)?.length ?? 0;
       expect(marked).toBe(blocks);
     }
-    expect(annotated.length).toBe(15);
+    expect(annotated.length).toBe(22);
   });
 
   for (const [, path = "", block = ""] of annotated) {
@@ -207,6 +208,64 @@ describe("the README's examples run", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it("typed claims: the schema's claims reach the route; a token without them is refused", async () => {
+    const { app } = await import("../examples/kit/typed-claims.js");
+    const token = await kit.issuer.sign({ sub: "user-123", orgId: "acme", roles: ["admin"] });
+    const ok = await app.request("/api/orders", { headers: bearer(token) });
+    expect(await ok.json()).toEqual({ orgId: "acme", admin: true, user: "user-123" });
+    const refused = await app.request("/api/orders", { headers: bearer(await kit.tokenFor("user-123")) });
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get("www-authenticate")).toBe('Bearer error="invalid_token"');
+  });
+
+  it("typed claims with Express: auth.from(req)", async () => {
+    const { app } = await import("../examples/kit/typed-claims-express.js");
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/orders`;
+      const token = await kit.issuer.sign({ sub: "user-123", orgId: "acme" });
+      const ok = await realFetch(url, { headers: bearer(token) });
+      expect(await ok.json()).toEqual({ orgId: "acme" });
+      expect((await realFetch(url, { headers: bearer(await kit.tokenFor("user-123")) })).status).toBe(401);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("latticegate/issuer: one issuer per audience, one key, one JWK Set", async () => {
+    const { orders, billing, tokensFor } = await import("../examples/kit/two-audiences.js");
+    const tokens = await tokensFor("user-123");
+    const keys = await orders.jwks();
+    expect(await billing.jwks()).toEqual(keys);
+    const options = { algorithms: ["ML-DSA-65" as const], issuer: "https://id.example.com", typ: "at+jwt" };
+    expect((await jwt.verify(tokens.orders, keys, { ...options, audience: "orders-api" })).claims.aud).toBe(
+      "orders-api",
+    );
+    expect((await jwt.verify(tokens.billing, keys, { ...options, audience: "billing-api" })).claims.aud).toBe(
+      "billing-api",
+    );
+    await rejects(
+      jwt.verify(tokens.billing, keys, { ...options, audience: "orders-api" }),
+      "ERR_JWT_AUDIENCE_MISMATCH",
+    );
+    await rejects(orders.sign({ sub: "user-123", aud: "billing-api" }), "ERR_INVALID_ARGUMENT");
+  });
+
+  it("latticegate/session: during a secret rotation the first secret signs", async () => {
+    process.env.SESSION_SECRET_PREVIOUS = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+    const { sessions } = await import("../examples/kit/session-secrets.js");
+    const { setCookie } = await sessions.create({ userId: "user-123" });
+    const value = setCookie.split(";")[0]?.split("=")[1] ?? "";
+    const [, id = ""] = value.split(".");
+    const tag = createHmac("sha256", Buffer.from(process.env.SESSION_SECRET ?? "", "base64url"))
+      .update(`latticegate-session/v1\0__Host-session\0${id}`)
+      .digest("base64url");
+    expect(value).toBe(`v1.${id}.${tag}`);
+    const request = new Request("https://app.example/", { headers: { cookie: `__Host-session=${value}` } });
+    expect((await sessions.read(request))?.data.userId).toBe("user-123");
   });
 
   it("latticegate/jwks: jwt.verify with a remote set", async () => {

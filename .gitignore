@@ -8,3 +8,6 @@ pkg/
 
 # Local tool caches
 .impeccable/
+
+# Python bytecode from the check scripts
+__pycache__/

@@ -201,3 +201,175 @@ fn unknown_and_near_miss_names() {
         assert!(lookup(name).is_err(), "{name}");
     }
 }
+
+/// Issue #10: one did-you-mean rule for every name the registry knows.
+#[test]
+fn every_registered_spelling_suggests_its_own_entry() {
+    for a in registry::all() {
+        for spelling in core::iter::once(a.name).chain(a.aliases.iter().copied()) {
+            assert_eq!(registry::suggest(spelling), Some(a.name), "{spelling}");
+            let variants = [
+                spelling.to_ascii_lowercase(),
+                spelling.to_ascii_uppercase(),
+                spelling.replace('-', "_"),
+                spelling.replace('-', " "),
+            ];
+            for variant in variants {
+                if lookup(&variant).is_ok() {
+                    continue;
+                }
+                let error = lookup(&variant).unwrap_err();
+                assert_eq!(error.suggestion, Some(a.name), "{variant} for {spelling}");
+            }
+        }
+    }
+}
+
+#[test]
+fn near_misses_get_the_closest_registered_name() {
+    for (typo, expected) in [
+        // Case and separators.
+        ("mldsa65", "ML-DSA-65"),
+        ("ml_dsa_65", "ML-DSA-65"),
+        ("ML DSA 65", "ML-DSA-65"),
+        ("Ml-Dsa-87", "ML-DSA-87"),
+        ("es-256", "ES256"),
+        ("mlkem512", "MLKEM512"),
+        ("ml-kem-512", "ML-KEM-512"),
+        ("ML-DSA-44-ed25519", "ML-DSA-44-Ed25519"),
+        ("x25519-mlkem768", "X25519MLKEM768"),
+        ("XWING", "X-Wing"),
+        ("hashml-dsa-87", "id-hash-ml-dsa-87-with-sha512"),
+        // A small edit distance.
+        ("RS257", "RS256"),
+        ("ML-KEM-786", "ML-KEM-768"),
+        ("mlkem786", "MLKEM768"),
+        ("secp256r", "secp256r1"),
+        ("Ed2519", "Ed25519"),
+        ("id-hash-ml-dsa-44", "id-hash-ml-dsa-44-with-sha512"),
+        // MLKEM768 (TLS) and ML-KEM-768 (KEM) differ only in hyphens: the
+        // spelling decides.
+        ("mlkem768", "MLKEM768"),
+        ("ml_kem_768", "ML-KEM-768"),
+        ("ml kem 1024", "ML-KEM-1024"),
+    ] {
+        let error = lookup(typo).unwrap_err();
+        assert_eq!(error.suggestion, Some(expected), "{typo}");
+        let message = error.to_string();
+        assert!(
+            message.contains(&format!("did you mean \"{expected}\"?")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn names_that_are_not_typos_get_no_suggestion() {
+    for name in [
+        // Real algorithms the registry leaves out on purpose, a typo away
+        // from registered ones.
+        "HS256",
+        "HS384",
+        "HS512",
+        "hs-256",
+        "ES256K",
+        "secp256k1",
+        // Pre-standard, polymorphic or unrelated names.
+        "none",
+        "EdDSA",
+        "Dilithium3",
+        "Kyber768",
+        "X25519Kyber768Draft00",
+        "RSA-OAEP",
+        "A128KW",
+        // Equally close to two different algorithms.
+        "ML-DSA-45",
+        "Ml-Kem768",
+        // Too short or too far.
+        "",
+        " ",
+        "-_-",
+        "ES2",
+        "ML-DSA-128",
+        "id-hash-ml-dsa-87-with-sha256",
+    ] {
+        let error = lookup(name).unwrap_err();
+        assert_eq!(error.suggestion, None, "{name:?}");
+        let message = error.to_string();
+        assert!(!message.contains("did you mean"), "{message}");
+        assert!(message.contains("exactly as written"), "{message}");
+    }
+    // Long input: no suggestion, and the message quotes only the start.
+    let long = "ML-DSA-65".repeat(1000);
+    let error = lookup(&long).unwrap_err();
+    assert_eq!(error.suggestion, None);
+    assert_eq!(error.name, long);
+    let message = error.to_string();
+    assert!(message.len() < 400, "{message}");
+    assert!(message.contains("...\";"), "{message}");
+}
+
+/// Names of four characters or fewer get a suggestion only one edit away:
+/// two edits are most of such a name.
+#[test]
+fn short_names_get_a_suggestion_only_one_edit_away() {
+    assert_eq!(registry::suggest("Ed44"), Some("Ed448")); // one edit
+    for name in ["x255", "P2", "Ed4", "ES2"] {
+        // Two edits from x25519, P-256, Ed448, ES256: no suggestion.
+        assert_eq!(registry::suggest(name), None, "{name}");
+    }
+    // Five characters may be two edits away.
+    assert_eq!(registry::suggest("x2551"), Some("x25519"));
+    assert_eq!(registry::suggest("ML-DSA-6"), Some("ML-DSA-65"));
+}
+
+/// Above 128 bytes no name is close to a registered one: nothing is
+/// compared, so even a huge input costs only its length.
+#[test]
+fn names_over_128_bytes_get_no_suggestion_and_return_at_once() {
+    let at_limit = format!("ML-DSA-65{}", "-".repeat(128 - "ML-DSA-65".len()));
+    assert_eq!(at_limit.len(), 128);
+    assert_eq!(registry::suggest(&at_limit), Some("ML-DSA-65"));
+    let over = format!("{at_limit}-");
+    assert_eq!(over.len(), 129);
+    assert_eq!(registry::suggest(&over), None);
+    let huge = format!("ML-DSA-65{}", "-".repeat(10 * 1024 * 1024));
+    let started = std::time::Instant::now();
+    assert_eq!(registry::suggest(&huge), None);
+    let error = lookup(&huge).unwrap_err();
+    assert_eq!(error.suggestion, None);
+    assert!(error.to_string().len() < 400);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// An unknown name is quoted with every character that is not visible
+/// ASCII escaped: no terminal escape, line break or bidirectional override
+/// reaches a log through the message.
+#[test]
+fn unknown_names_are_quoted_without_control_or_bidi_characters() {
+    for (name, escaped) in [
+        ("ML\u{1b}[2J-DSA", "ML\\u{1b}[2J-DSA"),
+        (
+            "ES256\nERROR forged log line",
+            "ES256\\u{a}ERROR forged log line",
+        ),
+        ("ES\u{202e}652", "ES\\u{202e}652"),
+        ("ES\u{2066}256\u{2069}", "ES\\u{2066}256\\u{2069}"),
+        ("a\"b\\c", "a\\u{22}b\\u{5c}c"),
+        ("caf\u{e9}", "caf\\u{e9}"),
+    ] {
+        let message = lookup(name).unwrap_err().to_string();
+        assert!(
+            message.starts_with(&format!("unknown algorithm \"{escaped}\"")),
+            "{message}"
+        );
+        assert!(
+            message.chars().all(|c| c.is_ascii_graphic() || c == ' '),
+            "{message:?}"
+        );
+    }
+}

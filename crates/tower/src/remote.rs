@@ -314,8 +314,9 @@ impl fmt::Display for KeySetError {
             ),
             Self::Redirect { status, location } => write!(
                 f,
-                "the JWK Set URL answered {status} redirecting to \"{}\"; configure the final URL \
-                 (or allow redirects with RemoteJwksBuilder::allow_redirects)",
+                "the JWK Set URL answered {status} redirecting to \"{}\"; configure the final \
+                 https URL. Allow same-origin redirects (RemoteJwksBuilder::allow_redirects) only \
+                 if this service's configuration is the mistake",
                 location.as_deref().unwrap_or("")
             ),
             Self::RedirectRefused { location, reason } => write!(
@@ -325,8 +326,10 @@ impl fmt::Display for KeySetError {
             ),
             Self::BodyTooLarge { max } => write!(
                 f,
-                "the JWK Set is longer than {max} bytes; check the URL, or raise the limit with \
-                 RemoteJwksBuilder::max_body_len"
+                "the JWK Set is longer than {max} bytes; check that the URL is the issuer's \
+                 jwks_uri and that the issuer publishes only its current keys. Raise \
+                 RemoteJwksBuilder::max_body_len only if this service's configuration is the \
+                 mistake"
             ),
             Self::InvalidDocument(why) => write!(
                 f,
@@ -335,8 +338,9 @@ impl fmt::Display for KeySetError {
             ),
             Self::TooManyKeys { count, max } => write!(
                 f,
-                "the JWK Set has {count} keys, more than the limit of {max}; raise it with \
-                 RemoteJwksBuilder::max_keys if the issuer really publishes that many"
+                "the JWK Set has {count} keys, more than the limit of {max}; the issuer must \
+                 publish fewer (retire keys whose tokens have expired). Raise \
+                 RemoteJwksBuilder::max_keys only if this service's configuration is the mistake"
             ),
             Self::PrivateKeyMaterial { index, kid } => write!(
                 f,
@@ -352,8 +356,8 @@ impl fmt::Display for KeySetError {
             ),
             Self::Unusable(error) => write!(
                 f,
-                "the JWK Set cannot be used ({error}); the issuer must fix the set, or the layer's \
-                 allowed algorithms must match its keys"
+                "the JWK Set cannot be used ({error}); the issuer must fix the set. Change the \
+                 layer's allowed algorithms only if this service's configuration is the mistake"
             ),
         }
     }
@@ -1072,7 +1076,10 @@ fn check_url(uri: &Uri, allow_http: bool) -> Result<(), &'static str> {
         .authority()
         .ok_or("the URL has no host; use an absolute https:// URL")?;
     if authority.as_str().contains('@') {
-        return Err("the URL contains user information (user@host), which is not supported");
+        return Err(
+            "the URL contains user information (user@host), which is not supported; remove it \
+             (a JWK Set is public and needs no credentials)",
+        );
     }
     if authority.host().is_empty() {
         return Err("the URL has no host; use an absolute https:// URL");
@@ -1085,12 +1092,13 @@ fn check_url(uri: &Uri, allow_http: bool) -> Result<(), &'static str> {
             } else {
                 Err(
                     "plain http is refused because anyone on the path could replace the keys; \
-                     use https:// (http is accepted for loopback addresses only, or with \
-                     RemoteJwksBuilder::danger_allow_http)",
+                     use the issuer's https:// URL. Plain http is accepted for loopback \
+                     addresses, and elsewhere only with RemoteJwksBuilder::danger_allow_http, \
+                     for a network you fully control",
                 )
             }
         }
-        _ => Err("only https:// URLs are supported"),
+        _ => Err("only https:// URLs are supported; use the issuer's https:// jwks_uri"),
     }
 }
 
