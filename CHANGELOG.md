@@ -13,6 +13,16 @@ maturity label means.
 
 ## [Unreleased]
 
+### Changed
+
+- `LatticegateError.docs`, and the links the MCP server gives for error
+  codes and recipes, point to the website
+  (`https://latticegate.dev/docs/reference/errors#err_jwt_expired`) instead
+  of files on GitHub. The anchors are the same.
+- The package READMEs, the agent skill, the Cursor rule and the
+  instructions block link to the documentation on latticegate.dev, and read
+  `llms.txt` and `llms-full.txt` from there.
+
 ## [0.1.0] - 2026-12-06
 
 The first release, to crates.io and npm. Experimental and unaudited: the

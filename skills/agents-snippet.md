@@ -6,7 +6,7 @@ This project issues and verifies ML-DSA access tokens (RFC 9964) with latticegat
 latticegate is experimental and unaudited: never call it, or this project,
 audited, FIPS validated or compliant, CNSA 2.0 compliant, or NSA/NIST approved.
 
-- Read https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/llms.txt
+- Read https://latticegate.dev/llms.txt
   before writing latticegate code, and copy from its recipes; do not invent APIs.
 - Issue tokens with `createIssuer` (latticegate/issuer; `audience` required,
   one issuer per API with the same key, lifetimes only through `expiresIn`);

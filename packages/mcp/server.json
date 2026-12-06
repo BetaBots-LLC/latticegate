@@ -3,6 +3,7 @@
   "name": "io.github.BetaBots-LLC/latticegate",
   "title": "latticegate",
   "description": "Post-quantum (ML-DSA) token, policy and token-size answers for coding assistants. Unaudited.",
+  "websiteUrl": "https://latticegate.dev/docs/guides/mcp",
   "repository": {
     "url": "https://github.com/BetaBots-LLC/latticegate",
     "source": "github",

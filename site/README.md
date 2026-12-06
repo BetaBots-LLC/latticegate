@@ -54,7 +54,7 @@ project settings that are not in that file:
 | Root Directory | `site`, with "Include files outside the root directory in the Build Step" on |
 | Framework Preset | Other |
 | Node.js Version | 24.x or later (`package.json` asks for 24 or later) |
-| Environment variable `VERCEL_DEEP_CLONE` | `true`: asks for the full git history, so that each page shows the date its source last changed. Not in Vercel's documentation; after the first deployment, check the "Updated" date of a page whose source is old. Without the full history a page shows a later date than it should, and nothing else breaks |
+| Environment variable `VERCEL_DEEP_CLONE` | `true`: asks for the full git history, so that each page shows the date its source last changed. Not in Vercel's documentation; it was checked on the first deployment, where pages showed their own dates. Without the full history a page shows a later date than it should, and nothing else breaks |
 | Environment variable `SITE_URL` | `https://latticegate.dev` (optional; it is the default for production builds) |
 | Domains | `latticegate.dev`, and `www.latticegate.dev` redirecting to it |
 | Web Analytics, Speed Insights | off (the privacy notice says they are not used) |

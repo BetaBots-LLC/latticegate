@@ -419,7 +419,7 @@ token it was exchanged for: exchange once per request, or reuse the minted
 token until shortly before `expires_in`. As with every ML-DSA token, keep it
 on the server; never hand it to page JavaScript. Auth0 and Supabase work the
 same way with their presets
-([recipes](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/recipes/README.md)); the options, every check and how
+([recipes](https://latticegate.dev/docs/recipes)); the options, every check and how
 each failure is answered are in the reference,
 [`latticegate/exchange`](#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens).
 
@@ -670,7 +670,7 @@ policy.profiles // ["cnsa2-strict", "cnsa2-transitional", "nist-default", "eu-hy
 ```
 
 `profile` is a built-in name or `{ toml: "..." }` for your own profile file
-(format in [docs/profiles.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/profiles.md)). `use` is `"sign"`,
+(format in [docs/profiles.md](https://latticegate.dev/docs/reference/profiles)). `use` is `"sign"`,
 `"verify"` or `"key-establishment"`. Decisions are `allowed`, `deprecated`
 (still accepted, with the last day in `until`) or `denied`, with a `reason`,
 whether the algorithm is quantum-vulnerable, and the published sources
@@ -714,10 +714,10 @@ Every rejection is a `LatticegateError` with a stable `code` and a `kind`
 (a `BigInt` claim, a cycle) and for option names a function does not
 implement. Match on `code`; messages may improve. Every error also has
 `docs`, the URL of its code's entry in the
-[error reference](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/errors.md)
+[error reference](https://latticegate.dev/docs/reference/errors)
 (what it means, the likely cause, what to change), built from the code:
 `error.docs` of an expired token is
-`https://github.com/BetaBots-LLC/latticegate/blob/main/docs/errors.md#err_jwt_expired`.
+`https://latticegate.dev/docs/reference/errors#err_jwt_expired`.
 The message and `toString()` do not include it; log it next to the code.
 
 | Codes | When |
@@ -903,7 +903,7 @@ result where the framework keeps per-request data, and answer a refusal with
 authenticator once, at module scope, not per request. The calls, checked
 against each framework's documentation as of 2026-12-05 but not run in this
 project's tests; complete code is in the recipe
-[Protect an API in any framework](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/recipes/any-framework.md):
+[Protect an API in any framework](https://latticegate.dev/docs/recipes/any-framework):
 
 | Framework | Where | The request | Keep the result in | Refuse with |
 | --- | --- | --- | --- | --- |
@@ -1641,14 +1641,14 @@ describe("listOrders (TanStack Start)", () => {
 ```
 
 The recipe
-[Test protected routes](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/recipes/test-protected-routes.md)
+[Test protected routes](https://latticegate.dev/docs/recipes/test-protected-routes)
 does the same with Node.js's own test runner.
 
 ### Differences from the Rust layer
 
 Every shared behaviour and every remaining difference, issuer, middleware,
 remote JWK Set and test helpers alike, is listed in
-[Rust and TypeScript: the same behaviour](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/parity.md).
+[Rust and TypeScript: the same behaviour](https://latticegate.dev/docs/concepts/parity).
 In short:
 
 [`latticegate-tower`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/tower) answers every row of the table in
@@ -1801,7 +1801,7 @@ is served from another origin, that origin must also be allowed by
   supports the algorithm, or store the seed encrypted under one.
 - **Assurance.** Unaudited; not FIPS 140-3 validated; maturity
   `experimental — unaudited` in `info()`. If you need validated
-  cryptography, see [docs/compliance.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/compliance.md).
+  cryptography, see [docs/compliance.md](https://latticegate.dev/docs/concepts/compliance).
 - **Not in this build.** `jwt.verify`, `latticegate/auth` and the
   framework adapters verify post-quantum tokens only; classical algorithms
   (ES256, RS256 and the others a migration must accept) are in the Rust crate
@@ -1874,7 +1874,7 @@ compressed than a speed build, which was 1.4 to 2 times faster.
 
 Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 3.8 KB, ML-DSA-65 about 5.0 KB, ML-DSA-87 about 6.7 KB; ES256 about 0.7 KB
-(exact table in the [`latticegate-jose` README](https://github.com/BetaBots-LLC/latticegate/blob/main/crates/jose/README.md#token-sizes)).
+(exact table in the [`latticegate-jose` README](https://latticegate.dev/docs/guides/rust-tokens#token-sizes)).
 
 ## Testing
 
@@ -1885,7 +1885,7 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/node-crosscheck.test.ts` | Against Node.js's native ML-DSA and ML-KEM (WebCrypto and `node:crypto`, OpenSSL 3.5), both directions, every parameter set: same seed gives the same public key; signatures with and without contexts; encapsulation; JWTs issued here verify there and the reverse. |
 | `test/jwt.test.ts` | Issue and verify for all three parameter sets; every rejection path of the verifier (length, base64url canonicity, JWE, duplicate members, `none`, HMAC, unknown and disallowed algorithms, `crit`, `b64`, `typ`, claim types, missing `iss`/`exp`/`aud`, unknown issuer, `kid` and algorithm binding, ambiguous keys, embedded `jwk`/`jku` ignored, tampering of each part, truncations, `exp`/`nbf`/`iat` with leeway boundaries, audience); every option check. |
 | `test/jwk.test.ts` | RFC 9964 Appendix A.1 keys and thumbprints; import and export; JWK Sets; every rejection path. |
-| `test/policy.test.ts` | Suggestions for unknown algorithm names that never lead to another parameter set or a classical algorithm (`ML-DSA-45`, `-64`, `-84`, `HS256`, `HS384`, `ES256K`, `RS257` get none; `mldsa65`, `ML_DSA_65` get `ML-DSA-65`), none on a tie. Every cell of the decisions table in [docs/profiles.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/profiles.md) (36 algorithms × 6 profiles); dated decisions; budgets equal real token lengths. |
+| `test/policy.test.ts` | Suggestions for unknown algorithm names that never lead to another parameter set or a classical algorithm (`ML-DSA-45`, `-64`, `-84`, `HS256`, `HS384`, `ES256K`, `RS257` get none; `mldsa65`, `ML_DSA_65` get `ML-DSA-65`), none on a tie. Every cell of the decisions table in [docs/profiles.md](https://latticegate.dev/docs/reference/profiles) (36 algorithms × 6 profiles); dated decisions; budgets equal real token lengths. |
 | `test/robustness.test.ts` | 1,500 rounds of random and mutated input through every parsing entry point: every failure is a `LatticegateError`, nothing traps, no mutated token verifies. Then 25 kinds of JavaScript value (numbers, `BigInt`, arrays, objects, symbols, functions, invalid dates) in every argument and every option member of every function: never a trap, a `TypeError` or `ERR_INTERNAL`. |
 | `test/memory-residue.test.ts` | Scans the module's whole linear memory after every call that handled a secret (ML-KEM seeds and shared secrets, ML-DSA seeds, JWK `priv` text, including a private JWK passed where a public one belongs): no copy remains. |
 | `test/info.test.ts` | The honest-labelling fields. |

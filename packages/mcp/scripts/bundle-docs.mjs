@@ -21,7 +21,8 @@ import { fileURLToPath } from "node:url";
 const packageDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const root = dirname(dirname(packageDir));
 const RAW = "https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/";
-const BLOB = "https://github.com/BetaBots-LLC/latticegate/blob/main/";
+// The pages a person opens: the website's error reference and recipes.
+const SITE = "https://latticegate.dev/docs/";
 
 const read = (path) => readFileSync(join(root, path), "utf8").replace(/\r\n/g, "\n");
 
@@ -121,7 +122,7 @@ function parseErrors(markdown) {
       possibleForgery: row.possibleForgery,
       rust: { jose: strip(row.jose), core: strip(row.core) },
       cli: strip(row.cli),
-      url: `${BLOB}docs/errors.md#${code.toLowerCase()}`,
+      url: `${SITE}reference/errors#${code.toLowerCase()}`,
       markdown: absoluteLinks(`### ${code}\n\n${section}`, "docs/errors.md"),
     };
   });
@@ -160,7 +161,7 @@ function recipes() {
       id: name === "README.md" ? "index" : name.replace(/\.md$/, ""),
       title,
       summary,
-      url: `${BLOB}${file}`,
+      url: `${SITE}recipes${name === "README.md" ? "" : `/${name.replace(/\.md$/, "")}`}`,
       markdown: absoluteLinks(markdown, file),
     };
   });

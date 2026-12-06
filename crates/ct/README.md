@@ -1,7 +1,7 @@
 # latticegate-ct
 
 Constant-time comparison and selection helpers in safe, dependency-free,
-`no_std` Rust: the one place where the [latticegate](https://github.com/BetaBots-LLC/latticegate/blob/main/README.md)
+`no_std` Rust: the one place where the [latticegate](https://latticegate.dev/docs)
 primitives decide anything from secret data.
 
 - `Choice` is a boolean that may depend on a secret. It can drive a masked
@@ -16,7 +16,7 @@ primitives decide anything from secret data.
 > The optimisation barrier used here (`core::hint::black_box`, once per
 > select) makes a compiler-introduced branch much less likely, not
 > impossible. The assurance that matters comes from checking compiled
-> binaries: see [ADR 0003](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0003-constant-time-strategy.md)
+> binaries: see [ADR 0003](https://latticegate.dev/docs/project/decisions/0003-constant-time-strategy)
 > and `scripts/ct-valgrind.sh`.
 
 The test-only `valgrind` feature turns declassification into Valgrind

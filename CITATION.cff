@@ -13,7 +13,7 @@ abstract: >-
 authors:
   - name: "The latticegate authors"
 repository-code: "https://github.com/BetaBots-LLC/latticegate"
-url: "https://github.com/BetaBots-LLC/latticegate"
+url: "https://latticegate.dev"
 license:
   - Apache-2.0
   - MIT
