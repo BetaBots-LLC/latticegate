@@ -20,8 +20,9 @@ post-quantum tokens fit through cookies, proxies and API gateways.
 
 Every default is the safe one: post-quantum algorithms only, hedged signing
 with fresh randomness from the operating system, private keys stored as seeds
-in files only their owner can read, and allow-lists taken from a named policy
-profile (pq-web unless you name another).",
+in files only their owner can read (on Unix; on Windows a file keeps its
+folder's permissions), and allow-lists taken from a named policy profile
+(pq-web unless you name another).",
     after_long_help = concat!("\
 GETTING STARTED
     latticegate keygen --out issuer.jwk
@@ -131,8 +132,8 @@ pub(crate) struct WriteFlags {
     /// Replace output files that already exist.
     ///
     /// Without it, an existing file is never overwritten. With it, the file
-    /// is replaced atomically, and a private key file gets owner-only
-    /// permissions again whatever the old file had.
+    /// is replaced atomically, and on Unix a private key file gets
+    /// owner-only permissions again whatever the old file had.
     #[arg(long)]
     pub(crate) force: bool,
 
@@ -214,7 +215,7 @@ pub(crate) struct KeygenArgs {
     #[arg(long, value_enum, value_name = "FORMAT")]
     pub(crate) format: Option<KeyFormat>,
 
-    /// Where to write the private key: a file (created 0600), or - for standard output.
+    /// Where to write the private key: a file (created 0600 on Unix), or - for standard output.
     #[arg(long, value_name = "PATH")]
     pub(crate) out: OsString,
 
@@ -349,8 +350,9 @@ receiver and the 32-byte shared secret it will recover (FIPS 203,
 Algorithm 20). The public key is validated first (FIPS 203, Section 7.2).
 
 This is for testing integrations. The shared secret is written to a file
-created with owner-only permissions; `--secret-out -` writes it to standard
-output as hex, which is refused on a terminal without --force-terminal.",
+created with owner-only permissions (on Unix); `--secret-out -` writes it to
+standard output as hex, which is refused on a terminal without
+--force-terminal.",
         after_long_help = concat!("\
 EXAMPLES
     latticegate keygen --alg ML-KEM-768 --out receiver.pem
@@ -404,7 +406,7 @@ pub(crate) struct EncapsulateArgs {
     #[arg(long, value_name = "PATH")]
     pub(crate) ciphertext_out: OsString,
 
-    /// Where to write the shared secret (raw bytes, file created 0600), or - for hex on standard output.
+    /// Where to write the shared secret (raw bytes, file created 0600 on Unix), or - for hex on standard output.
     #[arg(long, value_name = "PATH")]
     pub(crate) secret_out: OsString,
 
@@ -426,7 +428,7 @@ pub(crate) struct DecapsulateArgs {
     #[arg(long, value_name = "PATH")]
     pub(crate) ciphertext: OsString,
 
-    /// Where to write the shared secret (raw bytes, file created 0600), or - for hex on standard output.
+    /// Where to write the shared secret (raw bytes, file created 0600 on Unix), or - for hex on standard output.
     #[arg(long, value_name = "PATH")]
     pub(crate) secret_out: OsString,
 
@@ -452,7 +454,8 @@ by accident. --expires-in also replaces an \"exp\" the file has. The key ID is
 the JWK's \"kid\", or else the key's RFC 7638 thumbprint, so `jwt verify` finds
 the key in a JWK Set.
 
-The token is printed on standard output (or written to --out, created 0600).
+The token is printed on standard output (or written to --out, created 0600
+on Unix).
 A token is a credential: treat it like a password until it expires.",
         after_long_help = concat!("\
 EXAMPLES
@@ -575,7 +578,7 @@ pub(crate) struct JwtSignArgs {
     #[arg(long, value_name = "ALG")]
     pub(crate) alg: Option<String>,
 
-    /// Write the token to this file (created 0600) instead of standard output; - is standard output.
+    /// Write the token to this file (created 0600 on Unix) instead of standard output; - is standard output.
     #[arg(long, value_name = "PATH")]
     pub(crate) out: Option<OsString>,
 

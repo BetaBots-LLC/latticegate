@@ -1,0 +1,18 @@
+# Every text file is checked out with LF line endings on every platform,
+# whatever `core.autocrlf` says (Git for Windows and the Windows CI runners
+# default to CRLF). Tests compare files byte for byte: vendored test vectors
+# and their pinned hashes, PEM and JSON fixtures, README examples and the
+# generated tables in docs/. Files already in the repository are LF, so this
+# changes no byte of them.
+* text=auto eol=lf
+
+# Binary files are never converted.
+*.gz binary
+*.pdf binary
+*.der binary
+*.bin binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary
+*.wasm binary

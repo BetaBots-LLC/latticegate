@@ -7,7 +7,8 @@
 Prints `area=true` or `area=false` lines (the format of $GITHUB_OUTPUT). A
 path that matches no rule turns on nothing, so a change to documentation
 alone runs only the documentation checks. A change to the CI definition
-itself turns on everything.
+itself, or to .gitattributes (which decides the bytes of every file a
+checkout writes, on Windows above all), turns on everything.
 
 Areas:
   rust        the Rust workspace: lint, tests, MSRV, dependency policy
@@ -23,7 +24,7 @@ Areas:
 import re
 import sys
 
-EVERYTHING = r"^\.github/(workflows/ci\.yml|actions/)|^scripts/ci-areas\.py$"
+EVERYTHING = r"^\.github/(workflows/ci\.yml|actions/)|^scripts/ci-areas\.py$|^\.gitattributes$"
 
 RULES = {
     "rust": [

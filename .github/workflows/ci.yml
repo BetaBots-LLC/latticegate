@@ -120,6 +120,9 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  # Windows: the checkout keeps LF line endings (.gitattributes), and the
+  # steps run in bash, as in the release workflow. What differs on Windows
+  # for users of the command-line tool is in crates/cli/README.md.
   rust-test:
     name: rust / test (${{ matrix.os }})
     needs: changes
@@ -127,17 +130,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Windows compiles and links more slowly.
+    timeout-minutes: ${{ matrix.os == 'windows-2025' && 60 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - shell: bash
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      # AWS-LC (aws-lc-sys, under rustls in latticegate-tower's `fetch`
+      # feature and its tests) is assembled with NASM on Windows x86-64, and
+      # the runner image has none. This uses the objects aws-lc-sys ships
+      # prebuilt, inside the crates.io package whose checksum Cargo.lock
+      # pins; a NASM on the PATH would be used instead.
+      - name: AWS-LC on Windows uses its prebuilt NASM objects
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "AWS_LC_SYS_PREBUILT_NASM=1" >>"$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --workspace --all-features --locked
+      - shell: bash
+        run: cargo test --workspace --all-features --locked
 
   rust-msrv:
     name: rust / msrv

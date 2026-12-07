@@ -9,6 +9,10 @@
 //! one file are refused. Secret output to standard output is refused while
 //! standard output is a terminal, unless the caller passed
 //! `--force-terminal`.
+//!
+//! On Windows a new file inherits the permissions (the access control list)
+//! of its folder: the tool sets no owner-only permissions there, and says
+//! so ([`SECRET_FILE_NOTE`]). Everything else above holds on Windows too.
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -205,10 +209,19 @@ pub(crate) fn shared_permissions_warning(location: &Location) -> Option<String> 
     None
 }
 
+/// How a file written in [`Mode::Secret`] is protected, as the summaries
+/// of `keygen` and `jwt sign` state it.
+pub(crate) const SECRET_FILE_NOTE: &str = if cfg!(unix) {
+    "owner-only, mode 0600"
+} else {
+    "not owner-only: it inherits its folder's permissions"
+};
+
 /// How an output file is created.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
-    /// Owner-only (0600 on Unix); refused on a terminal.
+    /// Owner-only (0600 on Unix; on Windows the folder's permissions);
+    /// refused on a terminal.
     Secret,
     /// Normal permissions (0644 before the umask).
     Public,
@@ -252,15 +265,29 @@ pub(crate) struct Target<'a> {
     pub(crate) mode: Mode,
 }
 
-/// The device and inode of a directory entry, without following a
-/// symbolic link (Unix); `None` if it does not exist or elsewhere.
+/// What identifies the file a directory entry names, so that two
+/// spellings of one file can be recognised after it exists and only files
+/// this invocation wrote are removed again: the device and inode, without
+/// following a symbolic link (Unix); the volume serial number and file
+/// index (Windows, where a symbolic link is followed); `None` if it does
+/// not exist, or on other systems. A file keeps its identity when it is
+/// renamed or hard-linked.
 fn entry_id(path: &Path) -> Option<(u64, u64)> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         fs::symlink_metadata(path).ok().map(|m| (m.dev(), m.ino()))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        // The standard library keeps these two numbers unstable
+        // (`windows_by_handle`); winapi-util reads them with
+        // GetFileInformationByHandle. Opening also works on a directory.
+        let handle = winapi_util::Handle::from_path_any(path).ok()?;
+        let info = winapi_util::file::information(&handle).ok()?;
+        Some((info.volume_serial_number(), info.file_index()))
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
         None

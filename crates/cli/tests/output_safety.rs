@@ -150,10 +150,22 @@ fn keygen_refuses_two_spellings_of_one_file() {
         ("c.jwk", "sub/../c.jwk"),
         ("./sub/c.jwk", "sub/c.jwk"),
     ];
+    // A symbolic link to the directory. Unix only: creating a symbolic link
+    // on Windows needs administrator rights or Developer Mode, which a test
+    // cannot count on; the check that resolves it is the same code there.
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink("sub", dir.path("link")).unwrap();
         aliases.push(("sub/l.jwk", "link/l.jwk"));
+    }
+    // Windows accepts `\` as well as `/` between the parts of a path.
+    #[cfg(windows)]
+    {
+        aliases.extend([
+            ("c.jwk", ".\\c.jwk"),
+            ("c.jwk", "sub\\..\\c.jwk"),
+            ("sub\\c.jwk", "sub/c.jwk"),
+        ]);
     }
     for (private, public) in aliases {
         for force in [false, true] {

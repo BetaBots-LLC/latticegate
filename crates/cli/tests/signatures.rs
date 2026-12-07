@@ -72,6 +72,99 @@ fn hex_keys_need_an_algorithm() {
         .expect(3);
 }
 
+/// The tool writes text files with LF line endings on every platform, and
+/// reads key, token and claims files saved with CRLF (Windows editors, or
+/// Git with `core.autocrlf`) like the files it writes.
+#[test]
+fn text_inputs_with_crlf_line_endings_are_accepted() {
+    let dir = Dir::new();
+    let to_crlf = |name: &str| {
+        let text = dir.read_string(name);
+        assert!(text.ends_with('\n') && !text.contains('\r'), "{name}");
+        dir.write(name, text.replace('\n', "\r\n"));
+    };
+    dir.write("m", b"release 1.0\r\n");
+    for format in ["jwk", "pem", "hex"] {
+        let key = format!("k.{format}");
+        let public = format!("k.pub.{format}");
+        let sig = format!("{format}.sig");
+        dir.run(&["keygen", "--format", format, "--out", &key])
+            .expect(0);
+        to_crlf(&key);
+        to_crlf(&public);
+        let alg_flag: &[&str] = if format == "hex" {
+            &["--alg", "ML-DSA-65"]
+        } else {
+            &[]
+        };
+        dir.run(&[&["sign", "--key", &key, "--out", &sig, "m"][..], alg_flag].concat())
+            .expect(0);
+        dir.run(
+            &[
+                &["verify", "--key", &public, "--signature", &sig, "m"][..],
+                alg_flag,
+            ]
+            .concat(),
+        )
+        .expect(0);
+    }
+    dir.run(&["keygen", "--alg", "ML-KEM-768", "--out", "r.pem"])
+        .expect(0);
+    to_crlf("r.pem");
+    to_crlf("r.pub.pem");
+    dir.run(&[
+        "kem",
+        "encapsulate",
+        "--key",
+        "r.pub.pem",
+        "--ciphertext-out",
+        "ct",
+        "--secret-out",
+        "sent",
+    ])
+    .expect(0);
+    dir.run(&[
+        "kem",
+        "decapsulate",
+        "--key",
+        "r.pem",
+        "--ciphertext",
+        "ct",
+        "--secret-out",
+        "received",
+    ])
+    .expect(0);
+    assert_eq!(dir.read("sent"), dir.read("received"));
+    dir.write(
+        "claims.json",
+        "{\r\n  \"iss\": \"https://id.example.com\",\r\n  \"sub\": \"u\",\r\n  \"aud\": \"api\"\r\n}\r\n",
+    );
+    dir.run(&[
+        "jwt",
+        "sign",
+        "--key",
+        "k.jwk",
+        "--claims",
+        "claims.json",
+        "--out",
+        "t.jwt",
+    ])
+    .expect(0);
+    to_crlf("t.jwt");
+    dir.run(&[
+        "jwt",
+        "verify",
+        "--key",
+        "k.pub.jwk",
+        "--issuer",
+        "https://id.example.com",
+        "--audience",
+        "api",
+        "t.jwt",
+    ])
+    .expect(0);
+}
+
 #[test]
 fn signatures_interoperate_with_the_library() {
     // The CLI streams the message through FIPS 204's external-mu interface;
@@ -377,9 +470,61 @@ fn kem_encapsulate_decapsulate() {
     .expect(3);
 }
 
+/// Every platform: an existing file is kept byte for byte without --force,
+/// --force replaces it, and no temporary file is left behind.
+#[test]
+fn private_keys_are_never_overwritten_silently() {
+    let dir = Dir::new();
+    dir.run(&["keygen", "--out", "k.jwk"]).expect(0);
+    let before = dir.read("k.jwk");
+    let run = dir.run(&["keygen", "--out", "k.jwk"]);
+    run.expect(4);
+    assert!(run.stderr.contains("--force"));
+    assert_eq!(dir.read("k.jwk"), before);
+    dir.run(&["keygen", "--out", "k.jwk", "--force"]).expect(0);
+    assert_ne!(dir.read("k.jwk"), before);
+    assert!(dir.read_string("k.jwk").contains("\"priv\""));
+    // The same for a shared secret.
+    dir.run(&["keygen", "--alg", "ML-KEM-768", "--out", "r.pem"])
+        .expect(0);
+    let encapsulate = |force: bool| {
+        let mut args = vec![
+            "kem",
+            "encapsulate",
+            "--key",
+            "r.pub.pem",
+            "--ciphertext-out",
+            "ct",
+            "--secret-out",
+            "ss",
+        ];
+        if force {
+            args.push("--force");
+        }
+        dir.run(&args)
+    };
+    encapsulate(false).expect(0);
+    let secret = dir.read("ss");
+    encapsulate(false).expect(4);
+    assert_eq!(dir.read("ss"), secret);
+    encapsulate(true).expect(0);
+    assert_ne!(dir.read("ss"), secret);
+    // No temporary files are left behind.
+    let leftovers: Vec<_> = std::fs::read_dir(dir.temp.path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+/// Unix only: file modes are Unix permissions. On Windows a new file
+/// inherits the access control list of its folder and the tool sets none,
+/// so there is no mode to check; `windows_files_are_not_called_owner_only`
+/// checks that the tool says so instead.
 #[cfg(unix)]
 #[test]
-fn private_keys_are_owner_only_and_never_overwritten_silently() {
+fn private_keys_shared_secrets_and_tokens_are_created_owner_only() {
     use std::os::unix::fs::PermissionsExt;
 
     let dir = Dir::new();
@@ -392,8 +537,13 @@ fn private_keys_are_owner_only_and_never_overwritten_silently() {
     };
     for format in ["jwk", "pem", "hex"] {
         let key = format!("k.{format}");
-        dir.run(&["keygen", "--format", format, "--out", &key])
-            .expect(0);
+        let run = dir.run(&["keygen", "--format", format, "--out", &key]);
+        run.expect(0);
+        assert!(
+            run.out().contains("(owner-only, mode 0600)"),
+            "{}",
+            run.out()
+        );
         assert_eq!(mode(&key), 0o600, "{key}");
         assert_eq!(mode(&format!("k.pub.{format}")) & 0o600, 0o600);
     }
@@ -401,13 +551,8 @@ fn private_keys_are_owner_only_and_never_overwritten_silently() {
         .expect(0);
     assert_eq!(mode("kem.pem"), 0o600);
 
-    // An existing file is kept, byte for byte.
-    let before = dir.read("k.jwk");
-    let run = dir.run(&["keygen", "--out", "k.jwk"]);
-    run.expect(4);
-    assert!(run.stderr.contains("--force"));
-    assert_eq!(dir.read("k.jwk"), before);
-    // --force replaces it, and a world-readable file becomes owner-only.
+    // A key file others can read is reported, and --force replaces it with
+    // an owner-only file.
     std::fs::set_permissions(dir.path("k.jwk"), std::fs::Permissions::from_mode(0o644)).unwrap();
     dir.write("m", b"m");
     let run = dir.run(&["sign", "--key", "k.jwk", "m"]);
@@ -419,15 +564,12 @@ fn private_keys_are_owner_only_and_never_overwritten_silently() {
     );
     dir.run(&["keygen", "--out", "k.jwk", "--force"]).expect(0);
     assert_eq!(mode("k.jwk"), 0o600);
-    assert_ne!(dir.read("k.jwk"), before);
     // Shared secrets and issued tokens are owner-only too.
-    dir.run(&["keygen", "--alg", "ML-KEM-768", "--out", "r.pem"])
-        .expect(0);
     dir.run(&[
         "kem",
         "encapsulate",
         "--key",
-        "r.pub.pem",
+        "kem.pub.pem",
         "--ciphertext-out",
         "ct",
         "--secret-out",
@@ -435,13 +577,69 @@ fn private_keys_are_owner_only_and_never_overwritten_silently() {
     ])
     .expect(0);
     assert_eq!(mode("ss"), 0o600);
-    // No temporary files are left behind.
-    let leftovers: Vec<_> = std::fs::read_dir(dir.temp.path())
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
-        .collect();
-    assert!(leftovers.is_empty());
+    dir.write(
+        "claims.json",
+        r#"{"iss":"https://id.example.com","sub":"u","aud":"api"}"#,
+    );
+    let run = dir.run(&[
+        "jwt",
+        "sign",
+        "--key",
+        "k.jwk",
+        "--claims",
+        "claims.json",
+        "--out",
+        "t.jwt",
+    ]);
+    run.expect(0);
+    assert!(
+        run.out().contains("(owner-only, mode 0600)"),
+        "{}",
+        run.out()
+    );
+    assert_eq!(mode("t.jwt"), 0o600);
+}
+
+/// Windows only: the tool cannot make a file owner-only there (see
+/// `private_keys_shared_secrets_and_tokens_are_created_owner_only`), so its
+/// summaries must not claim it, and it gives no `chmod` advice.
+#[cfg(windows)]
+#[test]
+fn windows_files_are_not_called_owner_only() {
+    let dir = Dir::new();
+    let run = dir.run(&["keygen", "--out", "k.jwk"]);
+    run.expect(0);
+    assert!(!run.out().contains("0600"), "{}", run.out());
+    assert!(
+        run.out().contains("inherits its folder's permissions"),
+        "{}",
+        run.out()
+    );
+    dir.write("m", b"m");
+    let run = dir.run(&["sign", "--key", "k.jwk", "m"]);
+    run.expect(0);
+    assert!(!run.stderr.contains("chmod"), "{}", run.stderr);
+    dir.write(
+        "claims.json",
+        r#"{"iss":"https://id.example.com","sub":"u","aud":"api"}"#,
+    );
+    let run = dir.run(&[
+        "jwt",
+        "sign",
+        "--key",
+        "k.jwk",
+        "--claims",
+        "claims.json",
+        "--out",
+        "t.jwt",
+    ]);
+    run.expect(0);
+    assert!(!run.out().contains("0600"), "{}", run.out());
+    assert!(
+        run.out().contains("inherits its folder's permissions"),
+        "{}",
+        run.out()
+    );
 }
 
 #[test]

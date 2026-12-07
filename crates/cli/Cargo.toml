@@ -40,6 +40,13 @@ zeroize = { workspace = true, features = ["alloc"] }
 # signatures and ciphertexts on the command line.
 base64ct = { version = "1.8", features = ["alloc"] }
 
+# Windows only: a file's volume serial number and file index (what a device
+# and inode number are on Unix), so that writing outputs recognises two
+# spellings of one file (another case, a short 8.3 name) and removes only
+# the files it wrote. The standard library keeps them unstable.
+[target.'cfg(windows)'.dependencies]
+winapi-util = "0.1.11"
+
 [dev-dependencies]
 tempfile = "3"
 hex = { workspace = true }
