@@ -298,6 +298,7 @@ exact number of cases it ran, per file and per category.
 | --- | --- |
 | NIST ACVP keyGen (`tests/acvp.rs`) | 75: public and expanded private key |
 | NIST ACVP sigGen | 360 in 24 groups: deterministic and hedged; external pure, external pre-hash with all 12 hash functions, internal with message, internal with external μ |
+| NIST ACVP sigGen, test revision `FIPS204-tr1` | 720 in 48 groups: the same 24 kinds of group, each once with the private key given as the 32-byte seed and once in the expanded encoding; every seed also expanded and compared with the case's keys |
 | NIST ACVP sigVer | 180 in 12 groups, honouring `testPassed` |
 | Wycheproof (`tests/wycheproof.rs`) | 9 files, 1 138 cases: every group and flag, including invalid private keys, wrong lengths, invalid contexts, invalid hint encodings and infinity-norm violations |
 | C2SP CCTV accumulated (`tests/cctv_accumulated.rs`) | 100 and 10 000 iterations per parameter set; 60 000 000 per set with `--ignored` (last run: see CONFORMANCE.md) |

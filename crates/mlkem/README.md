@@ -267,7 +267,7 @@ CARGO_TARGET_DIR=target/mlkem-probe cargo run --release --manifest-path crates/m
 
 | Suite | Source | Cases |
 |---|---|---|
-| `tests/acvp.rs` | NIST ACVP-Server sample vectors (`internalProjection.json`) | 75 keyGen; 75 encapsulation (each also decapsulated with its `dk`), 30 decapsulation, 30 + 30 key checks; the `ek` inside every `dk` compared |
+| `tests/acvp.rs` | NIST ACVP-Server sample vectors (`internalProjection.json`) | 75 keyGen; 75 encapsulation (each also decapsulated with its `dk`), 30 decapsulation, 30 + 30 key checks; the `ek` inside every `dk` compared. Test revision `FIPS203-tr1`: 75 encapsulation, 45 decapsulations from the seed `d‖z` and 81 from the expanded key (66 of the 126 implicitly rejected), 30 + 30 key checks |
 | `tests/wycheproof.rs` | C2SP Wycheproof `mlkem_*` | 1 725 cases in 12 files |
 | `tests/cctv.rs` | C2SP CCTV `modulus`, `strcmp`, `unluckysample`, `intermediate` | 2 595 invalid keys; 3 + 3 + 3 files |
 | `src/tests_cctv.rs` | CCTV intermediate values, step by step | 34 values per parameter set |

@@ -31,8 +31,8 @@ fetch() { # url destination
 acvp_sets=(
   SHA3-224-2.0 SHA3-256-2.0 SHA3-384-2.0 SHA3-512-2.0
   SHAKE-128-1.0 SHAKE-256-1.0 SHAKE-128-FIPS202 SHAKE-256-FIPS202
-  ML-KEM-keyGen-FIPS203 ML-KEM-encapDecap-FIPS203
-  ML-DSA-keyGen-FIPS204 ML-DSA-sigGen-FIPS204 ML-DSA-sigVer-FIPS204
+  ML-KEM-keyGen-FIPS203 ML-KEM-encapDecap-FIPS203 ML-KEM-encapDecap-FIPS203-tr1
+  ML-DSA-keyGen-FIPS204 ML-DSA-sigGen-FIPS204 ML-DSA-sigGen-FIPS204-tr1 ML-DSA-sigVer-FIPS204
 )
 for set in "${acvp_sets[@]}"; do
   fetch "https://raw.githubusercontent.com/usnistgov/ACVP-Server/$acvp_sha/gen-val/json-files/$set/internalProjection.json" \
