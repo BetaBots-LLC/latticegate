@@ -33,6 +33,9 @@ axum = ["dep:axum-core", "dep:bytes"]
 # `TestIssuer`: tokens and a layer for testing protected routes without an
 # identity provider. For `[dev-dependencies]` only; adds no dependency.
 testing = []
+# Data-independent timing on AArch64 (the `DIT` bit) around the signing done
+# by `AccessTokenIssuer`; see the same feature of latticegate-jose.
+dit = ["latticegate-jose/dit"]
 
 [dependencies]
 latticegate-jose = { path = "../jose", version = "0.1.0" }

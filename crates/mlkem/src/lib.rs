@@ -94,6 +94,7 @@
 extern crate std;
 
 mod ct_util;
+mod dit;
 mod encode;
 mod field;
 mod hash;
@@ -162,6 +163,7 @@ impl SharedSecret {
     /// read regardless of where they differ. The result is a [`Choice`];
     /// call [`Choice::declassify`] where it is safe to branch on it.
     pub fn ct_eq(&self, other: &Self) -> Choice {
+        let _dit = dit::Guard::enable();
         latticegate_ct::eq_bytes(&self.0, &other.0)
     }
 }
@@ -356,6 +358,7 @@ macro_rules! parameter_set {
                 /// [`Error::PairwiseConsistency`] if the self-test fails.
                 /// The partly built key is zeroized in either case.
                 pub fn generate<R: SecureRandom + ?Sized>(rng: &mut R) -> Result<Self, Error> {
+                    let _dit = crate::dit::Guard::enable();
                     build_in_place(Self::empty, |key| {
                         key.inner.generate::<ETA1, DU, DV, R>(rng)
                     })
@@ -392,6 +395,7 @@ macro_rules! parameter_set {
                 /// key under another parameter set.
                 #[must_use]
                 pub fn from_seed(seed: &[u8; SEED_LEN]) -> Self {
+                    let _dit = crate::dit::Guard::enable();
                     let mut key = Self::EMPTY;
                     key.inner.expand_seed::<ETA1>(seed);
                     hand_over(&mut key, Self::EMPTY)
@@ -405,6 +409,7 @@ macro_rules! parameter_set {
                 /// [`Error::InvalidLength`] unless `seed` is exactly
                 /// [`SEED_LEN`] bytes long.
                 pub fn from_seed_slice(seed: &[u8]) -> Result<Self, Error> {
+                    let _dit = crate::dit::Guard::enable();
                     let seed: &[u8; SEED_LEN] = seed.try_into().map_err(|_| Error::InvalidLength)?;
                     build_in_place(Self::empty, |key| {
                         key.inner.expand_seed::<ETA1>(seed);
@@ -421,6 +426,7 @@ macro_rules! parameter_set {
                 /// it, and compare seeds with `latticegate_ct::eq_bytes`.
                 #[must_use]
                 pub fn to_seed(&self) -> Option<Zeroizing<[u8; SEED_LEN]>> {
+                    let _dit = crate::dit::Guard::enable();
                     if !self.inner.has_seed() {
                         return None;
                     }
@@ -459,6 +465,7 @@ macro_rules! parameter_set {
                 /// [`Error::InvalidLength`] for a wrong length and
                 /// [`Error::InvalidDecapsulationKey`] for a failed check.
                 pub fn from_expanded_bytes(bytes: &[u8]) -> Result<Self, Error> {
+                    let _dit = crate::dit::Guard::enable();
                     build_in_place(Self::empty, |key| key.inner.decode_checked(bytes))
                 }
 
@@ -470,6 +477,7 @@ macro_rules! parameter_set {
                 /// it, and compare keys with `latticegate_ct::eq_bytes`.
                 #[must_use]
                 pub fn to_expanded_bytes(&self) -> Zeroizing<[u8; DECAPSULATION_KEY_LEN]> {
+                    let _dit = crate::dit::Guard::enable();
                     let mut out = Zeroizing::new([0u8; DECAPSULATION_KEY_LEN]);
                     self.inner.encode(&mut *out);
                     hand_over(&mut out, Zeroizing::new([0u8; DECAPSULATION_KEY_LEN]))
@@ -507,6 +515,7 @@ macro_rules! parameter_set {
                 /// [`Error::PairwiseConsistency`] if the key's secret part
                 /// does not match its public part.
                 pub fn check_key_pair<R: SecureRandom + ?Sized>(&self, rng: &mut R) -> Result<(), Error> {
+                    let _dit = crate::dit::Guard::enable();
                     let mut m = Zeroizing::new([0u8; 32]);
                     rng.fill(&mut *m)?;
                     kem::pairwise_consistency_test::<K, ETA1, DU, DV>(&self.inner, &m)
@@ -526,6 +535,7 @@ macro_rules! parameter_set {
                 /// secret rather than an error.
                 #[must_use]
                 pub fn decapsulate(&self, ciphertext: &[u8; CIPHERTEXT_LEN]) -> SharedSecret {
+                    let _dit = crate::dit::Guard::enable();
                     let mut shared_secret = SharedSecret::EMPTY;
                     kem::decaps_internal::<K, ETA1, DU, DV>(
                         &self.inner,
@@ -546,6 +556,7 @@ macro_rules! parameter_set {
                 /// [`CIPHERTEXT_LEN`] bytes long. The length is public; no
                 /// other error is possible.
                 pub fn decapsulate_slice(&self, ciphertext: &[u8]) -> Result<SharedSecret, Error> {
+                    let _dit = crate::dit::Guard::enable();
                     let ciphertext: &[u8; CIPHERTEXT_LEN] =
                         ciphertext.try_into().map_err(|_| Error::InvalidLength)?;
                     build_in_place(SharedSecret::empty, |shared_secret| {
@@ -621,6 +632,7 @@ macro_rules! parameter_set {
                     &self,
                     rng: &mut R,
                 ) -> Result<([u8; CIPHERTEXT_LEN], SharedSecret), Error> {
+                    let _dit = crate::dit::Guard::enable();
                     build_in_place(
                         || ([0u8; CIPHERTEXT_LEN], SharedSecret::EMPTY),
                         |(ciphertext, shared_secret)| {
@@ -655,6 +667,7 @@ macro_rules! parameter_set {
                     &self,
                     m: &[u8; 32],
                 ) -> ([u8; CIPHERTEXT_LEN], SharedSecret) {
+                    let _dit = crate::dit::Guard::enable();
                     let mut out = ([0u8; CIPHERTEXT_LEN], SharedSecret::EMPTY);
                     let (ciphertext, shared_secret) = &mut out;
                     kem::encaps_internal::<K, ETA1, DU, DV>(

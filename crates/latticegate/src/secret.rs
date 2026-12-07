@@ -62,6 +62,8 @@ impl SecretBytes {
     /// lengths are compared first, and are treated as public.
     #[must_use]
     pub fn ct_eq(&self, other: &Self) -> bool {
+        #[cfg(feature = "dit")]
+        let _dit = latticegate_dit::Guard::enable();
         ct_eq(&self.0, &other.0)
     }
 }

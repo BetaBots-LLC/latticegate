@@ -167,6 +167,7 @@ macro_rules! parameter_set {
                 /// there is no fallback); [`Error::PairwiseConsistency`] if
                 /// the consistency test fails, which indicates a fault.
                 pub fn generate<R: SecureRandom + ?Sized>(rng: &mut R) -> Result<Self, Error> {
+                    let _dit = crate::dit::Guard::enable();
                     let _scrub = crate::scrub::OnDrop::<GENERATE_SCRUB_WORDS>;
                     Self::generate_in_own_frame(rng)
                 }
@@ -218,6 +219,7 @@ macro_rules! parameter_set {
                 /// that ACVP key generation checks.
                 #[must_use]
                 pub fn from_seed(seed: &[u8; SEED_LEN]) -> Self {
+                    let _dit = crate::dit::Guard::enable();
                     let _scrub = crate::scrub::OnDrop::<KEY_SCRUB_WORDS>;
                     Self::from_seed_in_own_frame(seed)
                 }
@@ -235,6 +237,7 @@ macro_rules! parameter_set {
                 /// in expanded form (the seed cannot be recovered from it).
                 #[must_use]
                 pub fn to_seed(&self) -> Option<Zeroizing<[u8; SEED_LEN]>> {
+                    let _dit = crate::dit::Guard::enable();
                     let _scrub = crate::scrub::OnDrop::<64>;
                     self.seed_copy()
                 }
@@ -275,6 +278,7 @@ macro_rules! parameter_set {
                 /// [`Error::InvalidKey`] for a key that fails validation
                 /// (DSA-R26).
                 pub fn from_expanded_bytes(bytes: &[u8]) -> Result<Self, Error> {
+                    let _dit = crate::dit::Guard::enable();
                     if bytes.len() != SIGNING_KEY_LEN {
                         return Err(Error::InvalidLength);
                     }
@@ -312,6 +316,7 @@ macro_rules! parameter_set {
                 /// 204, Algorithm 24 (skEncode).
                 #[must_use]
                 pub fn to_expanded_bytes(&self) -> Zeroizing<[u8; SIGNING_KEY_LEN]> {
+                    let _dit = crate::dit::Guard::enable();
                     let _scrub = crate::scrub::OnDrop::<EXPANDED_SCRUB_WORDS>;
                     self.expanded_copy()
                 }
@@ -363,6 +368,7 @@ macro_rules! parameter_set {
                     message: &[u8],
                     context: &[u8],
                 ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                    let _dit = crate::dit::Guard::enable();
                     let mut hasher = MuHasher::pure(&self.public.tr, context)?;
                     hasher.update(message);
                     let mu = Zeroizing::new(hasher.finalize());
@@ -393,6 +399,7 @@ macro_rules! parameter_set {
                     digest: &[u8],
                     context: &[u8],
                 ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                    let _dit = crate::dit::Guard::enable();
                     let mu = Zeroizing::new(crate::hash::mu_prehashed(
                         &self.public.tr,
                         context,
@@ -430,6 +437,7 @@ macro_rules! parameter_set {
                     rng: &mut R,
                     mu: &[u8; 64],
                 ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                    let _dit = crate::dit::Guard::enable();
                     let mut rnd = Zeroizing::new([0u8; 32]);
                     rng.fill(&mut rnd[..])?;
                     Ok(self.sign_with_rnd(mu, &rnd))
@@ -499,6 +507,7 @@ macro_rules! parameter_set {
                     message: &[u8],
                     context: &[u8],
                 ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                    let _dit = crate::dit::Guard::enable();
                     let mut hasher = MuHasher::pure(&self.public.tr, context)?;
                     hasher.update(message);
                     let mu = Zeroizing::new(hasher.finalize());
@@ -518,6 +527,7 @@ macro_rules! parameter_set {
                 #[cfg(feature = "hazmat")]
                 #[must_use]
                 pub fn sign_internal(&self, m_prime: &[u8], rnd: &[u8; 32]) -> [u8; SIGNATURE_LEN] {
+                    let _dit = crate::dit::Guard::enable();
                     let mut hasher = MuHasher::internal(&self.public.tr);
                     hasher.update(m_prime);
                     let mu = Zeroizing::new(hasher.finalize());
@@ -532,6 +542,7 @@ macro_rules! parameter_set {
                 #[cfg(feature = "hazmat")]
                 #[must_use]
                 pub fn sign_mu_internal(&self, mu: &[u8; 64], rnd: &[u8; 32]) -> [u8; SIGNATURE_LEN] {
+                    let _dit = crate::dit::Guard::enable();
                     self.sign_with_rnd(mu, rnd)
                 }
             }

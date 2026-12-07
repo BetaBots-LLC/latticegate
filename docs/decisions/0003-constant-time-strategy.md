@@ -70,6 +70,12 @@ The primitives stay free of `unsafe`. Platform hardening that needs it, such
 as enabling data-independent timing on AArch64 (the `DIT` bit), belongs in
 the higher-level crate behind a feature, not in the primitives.
 
+> [!note] Revised by ADR 0007
+> [ADR 0007](0007-data-independent-timing-on-aarch64.md) keeps the `unsafe`
+> out of the primitives, in a crate of its own, but puts the *call* at their
+> entry points behind the `dit` feature, because a higher-level crate cannot
+> cover callers that use a primitive directly.
+
 ### 3. Checks on compiled binaries
 
 This is the layer the claims rest on.

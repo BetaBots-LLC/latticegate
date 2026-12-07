@@ -19,14 +19,25 @@ getrandom = ["latticegate-rng/getrandom"]
 # (Section 6: "should not be made available to applications" other than for
 # testing). Never enable this in production builds.
 hazmat = []
+# Sets the AArch64 `DIT` bit (data-independent timing) around every operation
+# on secret data, through latticegate-dit, which holds the inline assembly
+# this needs (decision record 0007). Off by default. It acts when the build
+# targets a processor with `dit` (every Apple silicon Mac target does); for
+# detection at run time on other AArch64 systems, also enable the `std`
+# feature of latticegate-dit. On other architectures it does nothing.
+dit = ["dep:latticegate-dit"]
 
 [dependencies]
 latticegate-ct = { workspace = true }
+latticegate-dit = { workspace = true, optional = true }
 latticegate-keccak = { workspace = true }
 latticegate-rng = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+# Reads the processor state in tests/dit.rs (the test runs only with the
+# `dit` feature).
+latticegate-dit = { workspace = true }
 # Integration tests need the `hazmat` entry points (ACVP and Wycheproof drive
 # the internal interfaces with fixed randomness); a self dev-dependency turns
 # the feature on for test builds without extra command-line flags.

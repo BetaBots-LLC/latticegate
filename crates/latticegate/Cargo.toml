@@ -18,12 +18,22 @@ default = []
 # X-Wing (draft-connolly-cfrg-xwing-kem-11, DRAFT-PINNED: the wire format may
 # change with a later revision). Off by default. Pulls in x25519-dalek.
 hybrid = ["dep:x25519-dalek"]
+# Data-independent timing on AArch64: sets the `DIT` bit of the processor
+# state around every operation on secret data (key generation, signing,
+# encapsulation, decapsulation, key import and export) and restores it
+# afterwards, where the processor has it; found at run time. Off by default.
+# Does nothing on other architectures. Decision record 0007.
+dit = ["latticegate-mlkem/dit", "latticegate-mldsa/dit", "dep:latticegate-dit"]
 
 [dependencies]
 latticegate-mlkem = { path = "../mlkem", version = "0.1.0", default-features = false }
 latticegate-mldsa = { path = "../mldsa", version = "0.1.0", default-features = false }
 latticegate-rng = { workspace = true, features = ["getrandom"] }
 latticegate-keccak = { workspace = true }
+# The guard itself, for the operations this crate adds on top of the
+# primitives (the X25519 half of the hybrids, comparisons of secrets), and
+# `std` so that the processor feature is detected at run time.
+latticegate-dit = { workspace = true, optional = true, features = ["std"] }
 zeroize = { workspace = true, features = ["alloc"] }
 # Constant-time Base64 for PEM: private-key PEM decoding must not branch or
 # index tables on the key bytes.

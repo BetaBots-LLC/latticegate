@@ -73,6 +73,19 @@ default, and ML-DSA-65 is a common general-purpose choice.
   Cargo unifies features across a dependency graph, so any crate that enables
   `hazmat` enables it for the whole application; check `cargo tree -e
   features` if that matters to you.
+- `dit`: on AArch64, sets the `DIT` bit (data-independent timing) around every
+  operation on secret data (key generation, key import and export, signing)
+  and restores it afterwards, through
+  [`latticegate-dit`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/dit),
+  which holds the inline assembly; this crate stays free of `unsafe`. It acts
+  when the build targets a processor with `dit` (every Apple silicon Mac
+  target); for detection at run time elsewhere, also enable
+  `latticegate-dit`'s `std` feature, which the `dit` feature of
+  `latticegate-jose` does for you. It does nothing on other architectures,
+  and verification never takes the guard. One hardening measure, not a claim
+  of constant-time behaviour
+  ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)).
+  Not in 0.1.0: it is on `main` and ships in the next release.
 
 The crate builds with `--no-default-features` for `thumbv7em-none-eabihf` and
 `wasm32-unknown-unknown`. It never allocates; note the stack and object sizes

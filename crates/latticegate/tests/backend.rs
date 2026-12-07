@@ -41,7 +41,7 @@ fn reports_the_native_experimental_backend() {
 #[test]
 fn hybrid_build_reports_the_feature_and_the_draft_pin() {
     let backend = backend::active();
-    assert_eq!(backend.enabled_features(), ["hybrid"]);
+    assert!(backend.enabled_features().contains(&"hybrid"));
     let report = backend.to_string();
     assert!(report.contains("X25519MLKEM768"));
     assert!(report.contains("X-Wing [draft-pinned: draft-connolly-cfrg-xwing-kem-11]"));
@@ -52,7 +52,7 @@ fn hybrid_build_reports_the_feature_and_the_draft_pin() {
 #[test]
 fn default_build_has_no_hybrids() {
     let backend = backend::active();
-    assert!(backend.enabled_features().is_empty());
+    assert!(!backend.enabled_features().contains(&"hybrid"));
     let report = backend.to_string();
     assert!(!report.contains("X-Wing ["));
     assert!(!report.contains("x25519-dalek"));
@@ -77,9 +77,15 @@ fn manifest_dependencies() -> Vec<String> {
         let Some((name, spec)) = line.split_once('=') else {
             continue;
         };
-        let optional = spec.contains("optional = true");
-        if !optional || cfg!(feature = "hybrid") {
-            names.push(name.trim().to_owned());
+        let name = name.trim();
+        let enabled = match name {
+            _ if !spec.contains("optional = true") => true,
+            "x25519-dalek" => cfg!(feature = "hybrid"),
+            "latticegate-dit" => cfg!(feature = "dit"),
+            other => panic!("{other} is optional: say here which feature enables it"),
+        };
+        if enabled {
+            names.push(name.to_owned());
         }
     }
     names
@@ -128,4 +134,51 @@ fn every_runtime_dependency_is_a_listed_component() {
     assert!(report.contains("getrandom (third-party)"));
     assert!(report.contains("base64ct (third-party)"));
     assert!(report.contains("latticegate-rng (first-party)"));
+}
+
+/// The features reported are exactly the ones this build has.
+#[test]
+fn reports_exactly_the_enabled_features() {
+    let mut expected: Vec<&str> = Vec::new();
+    if cfg!(feature = "dit") {
+        expected.push("dit");
+    }
+    if cfg!(feature = "hybrid") {
+        expected.push("hybrid");
+    }
+    assert_eq!(backend::active().enabled_features(), expected);
+}
+
+/// With the `dit` feature the report names the guard crate and says whether
+/// the processor has the bit; without it, that nothing is set. Either way it
+/// never calls the code constant-time.
+#[test]
+fn reports_data_independent_timing_as_it_is() {
+    use latticegate::backend::DataIndependentTiming;
+
+    let backend = backend::active();
+    let status = backend.data_independent_timing();
+    let names: Vec<&str> = backend.components().iter().map(|c| c.name).collect();
+    let report = backend.to_string();
+    assert!(report.contains(&format!("timing: {}", status.description())));
+    for word in ["constant-time guaranteed", "side-channel resistant"] {
+        assert!(!report.contains(word), "report must not claim {word:?}");
+    }
+
+    #[cfg(feature = "dit")]
+    {
+        assert!(names.contains(&"latticegate-dit"));
+        assert_ne!(status, DataIndependentTiming::NotBuilt);
+        // Every Apple silicon Mac has the bit.
+        #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+        assert_eq!(status, DataIndependentTiming::Enabled);
+        #[cfg(not(target_arch = "aarch64"))]
+        assert_eq!(status, DataIndependentTiming::Unavailable);
+    }
+    #[cfg(not(feature = "dit"))]
+    {
+        assert!(!names.contains(&"latticegate-dit"));
+        assert_eq!(status, DataIndependentTiming::NotBuilt);
+        assert_eq!(status.label(), "not-built");
+    }
 }

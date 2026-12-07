@@ -33,7 +33,7 @@ RULES = {
         r"^deny\.toml$",
     ],
     "primitives": [
-        r"^crates/(keccak|ct|ct-grind|rng|mlkem|mldsa)/",
+        r"^crates/(keccak|ct|ct-grind|dit|rng|mlkem|mldsa)/",
         r"^vectors/",
         r"^interop/",
         r"^tools/ct-valgrind/",

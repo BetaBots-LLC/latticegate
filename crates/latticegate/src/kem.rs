@@ -332,6 +332,8 @@ impl SharedSecret {
     /// Compares two secrets without stopping at the first difference.
     #[must_use]
     pub fn ct_eq(&self, other: &Self) -> bool {
+        #[cfg(feature = "dit")]
+        let _dit = latticegate_dit::Guard::enable();
         self.bytes.ct_eq(&other.bytes)
     }
 }
@@ -407,6 +409,8 @@ impl DecapsulationKey {
         algorithm: KemAlgorithm,
         rng: &mut R,
     ) -> Result<Self, Error> {
+        #[cfg(feature = "dit")]
+        let _dit = latticegate_dit::Guard::enable();
         let inner = match algorithm {
             KemAlgorithm::MlKem512 => DecapsulationInner::MlKem512(boxed::<
                 _,
@@ -448,6 +452,8 @@ impl DecapsulationKey {
     /// [`Error::InvalidLength`] for a seed of the wrong length,
     /// [`Error::SeedNotDefined`] for X25519MLKEM768.
     pub fn from_seed(algorithm: KemAlgorithm, seed: &[u8]) -> Result<Self, Error> {
+        #[cfg(feature = "dit")]
+        let _dit = latticegate_dit::Guard::enable();
         let length_error = || Error::InvalidLength {
             what: "ML-KEM seed (d‖z)",
             expected: latticegate_mlkem::SEED_LEN,
@@ -511,6 +517,8 @@ impl DecapsulationKey {
         bytes: &[u8],
         rng: &mut R,
     ) -> Result<Self, Error> {
+        #[cfg(feature = "dit")]
+        let _dit = latticegate_dit::Guard::enable();
         require_mlkem(algorithm, "expanded private key")?;
         let expected = algorithm.expanded_decapsulation_key_len().unwrap_or(0);
         if bytes.len() != expected {
@@ -577,6 +585,8 @@ impl DecapsulationKey {
     /// [`Error::SeedUnavailable`] for an ML-KEM key imported in expanded
     /// form, [`Error::SeedNotDefined`] for X25519MLKEM768.
     pub fn to_seed(&self) -> Result<SecretBytes, Error> {
+        #[cfg(feature = "dit")]
+        let _dit = latticegate_dit::Guard::enable();
         let seed = match &self.inner {
             DecapsulationInner::MlKem512(key) => key.to_seed(),
             DecapsulationInner::MlKem768(key) => key.to_seed(),
@@ -642,6 +652,8 @@ impl DecapsulationKey {
     /// check it); [`Error::NonContributoryX25519`] if the X25519 part of an
     /// X25519MLKEM768 server share yields the all-zero secret.
     pub fn decapsulate(&self, ciphertext: &[u8]) -> Result<SharedSecret, Error> {
+        #[cfg(feature = "dit")]
+        let _dit = latticegate_dit::Guard::enable();
         let algorithm = self.algorithm();
         if ciphertext.len() != algorithm.ciphertext_len() {
             return Err(Error::InvalidLength {
@@ -797,6 +809,8 @@ impl EncapsulationKey {
         &self,
         rng: &mut R,
     ) -> Result<(Vec<u8>, SharedSecret), Error> {
+        #[cfg(feature = "dit")]
+        let _dit = latticegate_dit::Guard::enable();
         let algorithm = self.algorithm();
         let (ciphertext, bytes) = match &self.inner {
             EncapsulationInner::MlKem512(key) => {

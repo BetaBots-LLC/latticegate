@@ -729,6 +729,7 @@ name = "latticegate"
 version = "0.1.0"
 dependencies = [
  "base64ct",
+ "latticegate-dit",
  "latticegate-keccak",
  "latticegate-mldsa",
  "latticegate-mlkem",
@@ -767,6 +768,10 @@ name = "latticegate-ct-grind"
 version = "0.1.0"
 
 [[package]]
+name = "latticegate-dit"
+version = "0.1.0"
+
+[[package]]
 name = "latticegate-jose"
 version = "0.1.0"
 dependencies = [
@@ -774,6 +779,7 @@ dependencies = [
  "curve25519-dalek",
  "ed25519-dalek",
  "hex",
+ "latticegate-dit",
  "latticegate-mldsa",
  "latticegate-rng",
  "p256",
@@ -800,6 +806,7 @@ version = "0.1.0"
 dependencies = [
  "hex",
  "latticegate-ct",
+ "latticegate-dit",
  "latticegate-keccak",
  "latticegate-mldsa",
  "latticegate-rng",
@@ -816,6 +823,7 @@ dependencies = [
  "hex",
  "latticegate-ct",
  "latticegate-ct-grind",
+ "latticegate-dit",
  "latticegate-keccak",
  "latticegate-mlkem",
  "latticegate-rng",

@@ -19,7 +19,7 @@ number.
 
 | What | Where | Name |
 | --- | --- | --- |
-| Rust crates (11) | [crates.io](https://crates.io) | `latticegate`, `latticegate-jose`, `latticegate-tower`, `latticegate-policy`, `latticegate-cli`, `latticegate-mlkem`, `latticegate-mldsa`, `latticegate-keccak`, `latticegate-ct`, `latticegate-ct-grind`, `latticegate-rng` |
+| Rust crates (12) | [crates.io](https://crates.io) | `latticegate`, `latticegate-jose`, `latticegate-tower`, `latticegate-policy`, `latticegate-cli`, `latticegate-mlkem`, `latticegate-mldsa`, `latticegate-keccak`, `latticegate-ct`, `latticegate-ct-grind`, `latticegate-dit`, `latticegate-rng` |
 | API documentation for the crates | [docs.rs](https://docs.rs) | built automatically after each crates.io release |
 | JavaScript package | [npm](https://www.npmjs.com) | `latticegate` |
 | MCP server | npm, then the [MCP Registry](https://registry.modelcontextprotocol.io) | `latticegate-mcp` / `io.github.BetaBots-LLC/latticegate` |
@@ -54,7 +54,7 @@ maintainer's machine:
 git switch main && git pull            # the commit to release, with CI green
 python3 scripts/check-release-version.py v0.1.0
 
-scripts/publish-crates.sh --dry-run    # packages and builds all 11 crates, uploads nothing
+scripts/publish-crates.sh --dry-run    # packages and builds all 12 crates, uploads nothing
 scripts/publish-npm.sh --dry-run       # builds, packs and lists both tarballs, uploads nothing
 
 scripts/publish-crates.sh --execute    # about ten minutes: each crate waits for the previous one
@@ -76,7 +76,7 @@ After the first release, tell each registry to accept releases from this
 repository's `release.yml` workflow. Nothing secret is stored in GitHub: the
 registries check the workflow's signed identity.
 
-- **crates.io**, for each of the 11 crates: the crate's page → Settings →
+- **crates.io**, for each of the 12 crates: the crate's page → Settings →
   Trusted Publishing → Add. Repository owner `BetaBots-LLC`, repository
   `latticegate`, workflow `release.yml`, environment `release`.
 - **npm**, for `latticegate` and `latticegate-mcp`: the package's page →

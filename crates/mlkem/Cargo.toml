@@ -29,9 +29,17 @@ hazmat = []
 # for secret-dependent branches and memory accesses. Never enable it in a
 # production build.
 valgrind = ["latticegate-ct/valgrind"]
+# Sets the AArch64 `DIT` bit (data-independent timing) around every operation
+# on secret data, through latticegate-dit, which holds the inline assembly
+# this needs (decision record 0007). Off by default. It acts when the build
+# targets a processor with `dit` (every Apple silicon Mac target does); for
+# detection at run time on other AArch64 systems, also enable the `std`
+# feature of latticegate-dit. On other architectures it does nothing.
+dit = ["dep:latticegate-dit"]
 
 [dependencies]
 latticegate-ct = { workspace = true }
+latticegate-dit = { workspace = true, optional = true }
 latticegate-keccak = { workspace = true }
 latticegate-rng = { workspace = true }
 zeroize = { workspace = true }
@@ -44,6 +52,9 @@ latticegate-mlkem = { path = ".", features = ["hazmat"] }
 # Marks secret inputs for the Valgrind taint test (tests/ct_valgrind.rs) and
 # the latticegate-ct reproduction (tests/ct_declassify_upstream.rs).
 latticegate-ct-grind = { workspace = true }
+# Reads the processor state in tests/dit.rs (the test runs only with the
+# `dit` feature).
+latticegate-dit = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 hex = { workspace = true }

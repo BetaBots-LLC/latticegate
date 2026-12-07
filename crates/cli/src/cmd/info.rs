@@ -22,6 +22,9 @@ fn features() -> Vec<&'static str> {
     if cfg!(feature = "classical") {
         features.push("classical");
     }
+    if cfg!(feature = "dit") {
+        features.push("dit");
+    }
     features
 }
 
@@ -82,13 +85,15 @@ pub(crate) fn run() -> Result<Report, CliError> {
     let _ = writeln!(human, "\n{STATEMENT}\n");
     let _ = writeln!(
         human,
-        "features:   {}   (available: hybrid, classical)",
+        "features:   {}   (available: hybrid, classical, dit)",
         if features.is_empty() {
             "none".to_owned()
         } else {
             features.join(", ")
         }
     );
+    let timing = backend.data_independent_timing();
+    let _ = writeln!(human, "timing:     {}", timing.description());
     let default_sig = SignatureAlgorithm::default();
     let _ = writeln!(
         human,
@@ -162,6 +167,7 @@ pub(crate) fn run() -> Result<Report, CliError> {
             "fips_140_3_validated": maturity.is_validated(),
             "core_version": backend.crate_version(),
             "core_features": backend.enabled_features(),
+            "data_independent_timing": timing.label(),
             "components": components,
         },
         "features": features,

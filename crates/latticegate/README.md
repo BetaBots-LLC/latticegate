@@ -193,6 +193,13 @@ repository (`latticegate-mldsa`, `latticegate-mlkem`, `latticegate-keccak`,
 `latticegate-ct`, `latticegate-rng`) and the third-party crates they run on:
 `getrandom` (the operating-system random source), `zeroize`, `base64ct`
 (PEM) and, with `hybrid`, `x25519-dalek` with `curve25519-dalek` (X25519).
+With the `dit` feature (off by default), the first-party `latticegate-dit`
+sets the AArch64 `DIT` bit (data-independent timing) around every operation
+on secret data, where the processor has it;
+`backend::active().data_independent_timing()` says whether it does
+([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)).
+The feature and that method are not in 0.1.0: they are on `main` and ship in
+the next release.
 `backend::active().components()` lists exactly the ones in your build. The key
 types keep backend keys in private enums, so a validated backend
 ([ADR 0002](https://latticegate.dev/docs/project/decisions/0002-first-party-primitives-with-a-backend-seam))

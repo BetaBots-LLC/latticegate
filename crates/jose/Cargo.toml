@@ -21,9 +21,16 @@ default = []
 # which applies to the default build only.
 classical = ["dep:p256", "dep:ed25519-dalek", "dep:curve25519-dalek", "dep:rsa"]
 
+# Data-independent timing on AArch64 around signing and key handling (the
+# `DIT` bit; decision record 0007). Off by default; does nothing on other
+# architectures.
+dit = ["latticegate-mldsa/dit", "dep:latticegate-dit"]
+
 [dependencies]
 latticegate-mldsa = { path = "../mldsa", version = "0.1.0" }
 latticegate-rng = { workspace = true, features = ["getrandom"] }
+# Only to switch on run-time detection of the processor feature for `dit`.
+latticegate-dit = { workspace = true, optional = true, features = ["std"] }
 zeroize = { workspace = true, features = ["alloc"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

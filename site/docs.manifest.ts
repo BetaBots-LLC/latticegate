@@ -105,6 +105,7 @@ export const docsManifest: DocsGroup[] = [
       decision("0004-seed-only-private-keys"),
       decision("0005-http-middleware-and-its-dependencies"),
       decision("0006-token-exchange-accepts-classical-signatures"),
+      decision("0007-data-independent-timing-on-aarch64"),
     ],
   },
 ];

@@ -27,6 +27,9 @@ hybrid = ["latticegate/hybrid"]
 # default: every algorithm it adds is quantum-vulnerable and is reported as
 # such. Needs Rust 1.87 (see latticegate-jose).
 classical = ["latticegate-jose/classical"]
+# Data-independent timing on AArch64 (the `DIT` bit) around every operation
+# on a private key; decision record 0007.
+dit = ["latticegate/dit", "latticegate-jose/dit"]
 
 [dependencies]
 latticegate = { path = "../latticegate", version = "0.1.0" }
