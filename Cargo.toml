@@ -24,7 +24,10 @@ getrandom = { version = "0.4", default-features = false }
 # above the primitives (latticegate-jose, -policy, -tower, the CLI) use them
 # for JWKs, tokens and profiles. The primitive crates never link them.
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# 1.0.157 fixes RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (both in code that
+# exists only with serde_json's `raw_value` feature, which nothing here
+# enables; an application that enables it gets the fix through this bound).
+serde_json = "1.0.157"
 hex = "0.4"
 
 [workspace.lints.rust]

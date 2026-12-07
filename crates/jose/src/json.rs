@@ -150,6 +150,43 @@ mod tests {
         assert_eq!(parse_object(deep.as_bytes()), Err(JsonError::TooDeep));
     }
 
+    /// RUSTSEC-2026-0649 and RUSTSEC-2026-0650: with `serde_json`'s
+    /// `raw_value` feature, `serde_json::Value` treats an object whose only
+    /// member is named `$serde_json::private::RawValue` as JSON text to parse
+    /// again, which before 1.0.157 got round the nesting limit (a stack
+    /// overflow from one small input) and round validation. This parser
+    /// reads member names as plain strings, so that name has no meaning
+    /// here whatever features the build has: the advisory's input is an
+    /// object with one member whose value is a string. Run with
+    /// `--features serde_json/raw_value` to see it hold with the feature on.
+    #[test]
+    fn the_raw_value_member_name_is_an_ordinary_name() {
+        const MAGIC: &str = "$serde_json::private::RawValue";
+        // The stack-overflow input of RUSTSEC-2026-0650, 400 layers deep.
+        let mut nested = "1".to_owned();
+        for _ in 0..400 {
+            let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+                .replace('\\', "\\u005c")
+                .replace('"', "\\u0022");
+            nested = format!(r#"{{"{MAGIC}":"{text}"}}"#);
+        }
+        let parsed = parse_object(nested.as_bytes()).expect("one member with a string value");
+        assert_eq!(parsed.len(), 1);
+        let inner = parsed[MAGIC].as_str().expect("the value stays a string");
+        assert!(inner.starts_with(&"[".repeat(120)));
+
+        // The validation bypass of RUSTSEC-2026-0649: the text is never
+        // spliced in as JSON, so no `role` member appears.
+        let smuggled = format!(r#"{{"{MAGIC}":"1,\"role\":\"admin\""}}"#);
+        let parsed = parse_object(smuggled.as_bytes()).expect("one member with a string value");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(
+            parsed[MAGIC],
+            Value::String(r#"1,"role":"admin""#.to_owned())
+        );
+        assert!(!parsed.contains_key("role"));
+    }
+
     #[test]
     fn the_depth_limit_is_max_depth() {
         let nested = |depth: usize| format!("{}1{}", "{\"a\":".repeat(depth), "}".repeat(depth));

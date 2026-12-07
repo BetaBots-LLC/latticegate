@@ -23,6 +23,16 @@ maturity label means.
   instructions block link to the documentation on latticegate.dev, and read
   `llms.txt` and `llms-full.txt` from there.
 
+### Security
+
+- `serde_json` 1.0.157 or later is now required, for RUSTSEC-2026-0649 and
+  RUSTSEC-2026-0650. Both are in code that exists only with `serde_json`'s
+  `raw_value` feature, which no latticegate crate, binary or package enables,
+  and `latticegate-jose` parses tokens and keys with its own parser, which
+  gives the special member name no meaning (a test now holds that). So 0.1.0
+  as published is not affected. If your application enables `raw_value` for
+  its own JSON, run `cargo update -p serde_json`.
+
 ## [0.1.0] - 2026-12-06
 
 The first release, to crates.io and npm. Experimental and unaudited: the
