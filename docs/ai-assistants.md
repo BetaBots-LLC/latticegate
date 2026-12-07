@@ -142,9 +142,10 @@ audited, FIPS validated or compliant, CNSA 2.0 compliant, or NSA/NIST approved.
   in Rust `AccessTokenIssuer`, never `sign_jwt_with_header`. The issuer
   needs `sub`, sets `iss`, `aud`, `iat`, `exp` and `jti` itself, and refuses
   claims that name them or `nbf`. Protect APIs with `requireAuth`
-  (latticegate/hono, /express, /fastify, /tanstack-start), `createAuthenticator`
-  (any other framework) or `AuthLayer` (latticegate-tower), never `jwt.verify`
-  in each handler; `await auth.ready()` at start-up.
+  (latticegate/hono, /express, /fastify, /tanstack-start, /koa, /elysia,
+  /nestjs), `createAuthenticator` (any other framework) or `AuthLayer`
+  (latticegate-tower), never `jwt.verify` in each handler; `await auth.ready()`
+  at start-up.
 - Middleware options `issuer`, `audience`, `jwksUri` come from configuration,
   never from the token. Low level: `jwt.verify(token, keys, { algorithms,
   issuer, audience })`. Default algorithm "ML-DSA-65".

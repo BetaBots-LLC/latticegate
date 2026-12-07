@@ -5,9 +5,9 @@
 //      separate asset, never inlined as base64; no sources, tests or maps);
 //   2. every "exports" condition resolves to the promised file, every auth
 //      kit subpath (latticegate/jwks, /issuer, /session, /auth, /hono,
-//      /express, /fastify, /tanstack-start, /exchange, /better-auth,
-//      /testing) resolves, unexported paths are refused, and the root entry
-//      loads none of the kit's modules;
+//      /express, /fastify, /tanstack-start, /koa, /elysia, /nestjs,
+//      /exchange, /better-auth, /testing) resolves, unexported paths are
+//      refused, and the root entry loads none of the kit's modules;
 //   3. the package and every kit subpath work when imported by name from
 //      Node.js, Deno and Bun (each runtime that is installed; missing ones
 //      are reported, not faked), with no framework installed (an exchange of
@@ -88,6 +88,7 @@ const expected = [
     "browser",
     "claims",
     "classical",
+    "elysia",
     "errors",
     "exchange",
     "express",
@@ -102,9 +103,11 @@ const expected = [
     "jwt",
     "keycache",
     "keysource",
+    "koa",
     "loader",
     "mldsa",
     "mlkem",
+    "nestjs",
     "node",
     "policy",
     "session",
@@ -180,6 +183,9 @@ const KIT = [
   "express",
   "fastify",
   "tanstack-start",
+  "koa",
+  "elysia",
+  "nestjs",
   "exchange",
   "better-auth",
   "testing",
@@ -262,10 +268,13 @@ writeFileSync(
   join(project, "kit-smoke.mjs"),
   `import { jwk } from "latticegate";
 import { createAuthenticator } from "latticegate/auth";
+import * as elysia from "latticegate/elysia";
 import * as express from "latticegate/express";
 import * as fastify from "latticegate/fastify";
 import * as hono from "latticegate/hono";
 import { createIssuer } from "latticegate/issuer";
+import * as koa from "latticegate/koa";
+import * as nestjs from "latticegate/nestjs";
 import { createRemoteJwkSet } from "latticegate/jwks";
 import { createMemorySessionStore, createSessionManager } from "latticegate/session";
 import * as start from "latticegate/tanstack-start";
@@ -322,7 +331,7 @@ const typed = createAuthenticator({ ...testIssuer.authenticatorOptions(), claims
 const org = (await typed.authenticate({ authorization: "Bearer " + (await testIssuer.tokenFor({ sub: "u", org: "acme" })) })).claims.org;
 let refusedClaims = "accepted";
 try { await typed.authenticate({ authorization: "Bearer " + (await testIssuer.tokenFor({ sub: "u", org: 1 })) }); } catch (error) { refusedClaims = error.code; }
-console.log(JSON.stringify({ sub: ok.claims.sub, statuses, session: read?.data.n, adapters: [hono, express, fastify, start].map((m) => typeof m.requireAuth).join(","), plugin: typeof fastify.authPlugin, exchanged, smallOrder, org, refusedClaims, guard }));
+console.log(JSON.stringify({ sub: ok.claims.sub, statuses, session: read?.data.n, adapters: [hono, express, fastify, start, koa, elysia, nestjs].map((m) => typeof m.requireAuth).join(","), plugin: typeof fastify.authPlugin, exchanged, smallOrder, org, refusedClaims, guard }));
 `,
 );
 const runtimes = [
@@ -365,7 +374,7 @@ for (const [runtime, args] of runtimes) {
     kit?.sub === "u" &&
       JSON.stringify(kit.statuses) === "[401,400,403]" &&
       kit.session === 1 &&
-      kit.adapters === "function,function,function,function" &&
+      kit.adapters === "function,function,function,function,function,function,function" &&
       kit.plugin === "function" &&
       kit.exchanged === "x" &&
       kit.smallOrder === "ERR_JWKS_INVALID" &&
@@ -427,13 +436,19 @@ export const user = async (request: Request) => ((await sessions.read(request)) 
 );
 writeFileSync(
   join(project, "consumer-adapters.ts"),
-  `import { createMiddleware, createServerFn } from "@tanstack/react-start";
+  `import { type INestApplication, UseGuards } from "@nestjs/common";
+import { createMiddleware, createServerFn } from "@tanstack/react-start";
+import { Elysia } from "elysia";
 import express from "express";
 import Fastify from "fastify";
 import { Hono } from "hono";
+import Koa from "koa";
+import { requireAuth as elysiaAuth } from "latticegate/elysia";
 import { requireAuth as expressAuth } from "latticegate/express";
 import { authPlugin, requireAuth as fastifyAuth } from "latticegate/fastify";
 import { requireAuth as honoAuth } from "latticegate/hono";
+import { requireAuth as koaAuth } from "latticegate/koa";
+import { requireAuth as nestAuth } from "latticegate/nestjs";
 import { runRequestMiddleware, requireAuth as startAuth } from "latticegate/tanstack-start";
 import { createTestIssuer } from "latticegate/testing";
 import type { StandardSchemaV1 } from "latticegate";
@@ -449,6 +464,13 @@ await f.register(authPlugin, options);
 f.get("/", { preHandler: fastifyAuth(options) }, async (request) => request.auth?.claims.sub);
 const auth = createMiddleware().server(startAuth(options));
 export const fn = createServerFn().middleware([auth]).handler(async ({ context }) => context.auth.claims.sub);
+export const k = new Koa().use(koaAuth(options)).use((ctx) => {
+  ctx.body = ctx.state.auth.claims.sub;
+});
+export const el = new Elysia().derive(elysiaAuth(options)).get("/api/x", ({ auth }) => auth.claims.sub ?? "");
+declare const nest: INestApplication;
+nest.useGlobalGuards(nestAuth(options));
+export const guarded = UseGuards(nestAuth(options));
 // A claims schema types the claims in every adapter.
 const schema: StandardSchemaV1<unknown, { org: string }> = {
   "~standard": { version: 1, vendor: "consumer", validate: (value) => ({ value: value as { org: string } }) },
@@ -463,6 +485,14 @@ const fastifyTyped = fastifyAuth(typed);
 f.get("/org", { preHandler: fastifyTyped }, async (request) => fastifyTyped.from(request).claims.org);
 const typedAuth = createMiddleware().server(startAuth(typed));
 export const typedFn = createServerFn().middleware([typedAuth]).handler(async ({ context }) => context.auth.claims.org);
+const koaTyped = koaAuth(typed);
+export const kt = new Koa().use(koaTyped).use((ctx) => {
+  const org: string = ctx.state.auth.claims.org;
+  ctx.body = org + koaTyped.from(ctx).claims.org;
+});
+export const et = new Elysia().derive(elysiaAuth(typed)).get("/api/x", ({ auth }) => auth.claims.org);
+const nestTyped = nestAuth(typed);
+export const nestOrg = (req: object): string => nestTyped.from(req).claims.org;
 export const tested = async () => {
   const issuer = await createTestIssuer({ issuer: "https://id.example.com", audience: "api" });
   const response = await runRequestMiddleware(typedAuth, new Request("https://app.example/"), ({ context }) =>
@@ -488,11 +518,16 @@ export const token = async (request: Request): Promise<string> => (await auth.ap
 // The adapters are checked against the real framework types, from this package's devDependencies.
 mkdirSync(join(project, "node_modules/@types"), { recursive: true });
 mkdirSync(join(project, "node_modules/@tanstack"), { recursive: true });
+mkdirSync(join(project, "node_modules/@nestjs"), { recursive: true });
 for (const dependency of [
   "hono",
   "express",
   "fastify",
+  "koa",
+  "elysia",
+  "@nestjs/common",
   "@types/express",
+  "@types/koa",
   "@types/node",
   "@tanstack/react-start",
   "better-auth",
@@ -551,7 +586,7 @@ for (const [module, moduleResolution] of [
   );
   check(
     adapters.status === 0,
-    `the adapters and the Better Auth plugin type-check against Hono, Express, Fastify, TanStack Start and Better Auth with moduleResolution ${moduleResolution}${adapters.status === 0 ? "" : `: ${adapters.stdout}`}`,
+    `the adapters and the Better Auth plugin type-check against Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS and Better Auth with moduleResolution ${moduleResolution}${adapters.status === 0 ? "" : `: ${adapters.stdout}`}`,
   );
 }
 

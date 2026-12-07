@@ -20,8 +20,8 @@ production secrets yet ([compliance.md](../compliance.md)). Install it with
 
 | Recipe | Use it to |
 | --- | --- |
-| [Protect an API](protect-an-api.md) | Accept only post-quantum access tokens in Hono, Express, Fastify, TanStack Start or any `Request` handler, with `requireAuth` / `createAuthenticator`. Start here. |
-| [Protect an API in any framework](any-framework.md) | The same two calls in SvelteKit, React Router, Astro, Nitro and Nuxt, Elysia, Koa, NestJS, Next.js, or any `Request` handler (`createAuthenticator`). |
+| [Protect an API](protect-an-api.md) | Accept only post-quantum access tokens in Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS or any `Request` handler, with `requireAuth` / `createAuthenticator`. Start here. |
+| [Protect an API in any framework](any-framework.md) | The same two calls in SvelteKit, React Router, Astro, Nitro and Nuxt, Next.js, or any `Request` handler (`createAuthenticator`). |
 | [Require and type the claims your API relies on](typed-claims.md) | Refuse tokens without the claims your routes read, and type them, with a zod, valibot or any Standard Schema (`claims`). |
 | [Test protected routes](test-protected-routes.md) | Test routes behind `requireAuth` with real tokens and no identity provider (`createTestIssuer`, `latticegate/testing`). |
 | [Protect an axum API](protect-an-axum-api.md) | The same in Rust: `AuthLayer` from `latticegate-tower` for axum and any Tower stack, and `AccessTokenIssuer` with `ServeJwks` on the issuer's side. |
@@ -51,7 +51,7 @@ key's public JWK Set; fake Clerk, Auth0 and Supabase instances (keys made
 with WebCrypto) serve their JWK Sets at the URLs those providers document and
 put one fresh token each in `CLERK_SESSION_TOKEN`, `AUTH0_ACCESS_TOKEN` and
 `SUPABASE_ACCESS_TOKEN`; no other network is reachable. The frameworks
-(Hono, Express, Fastify, TanStack Start, Better Auth) and zod are the
+(Hono, Express, Fastify, TanStack Start, Koa, Elysia, Better Auth) and zod are the
 versions the package is tested with. `node
 scripts/check-recipes.mjs --rust` compiles and runs the Rust blocks.
 Command-line output is copied from real runs of the `latticegate` binary;

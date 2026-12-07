@@ -7,8 +7,8 @@ with policy profiles that tell you which algorithms to accept and whether
 your tokens fit through your cookies, headers and proxies, and the pieces
 every application otherwise writes itself: an issuer with key rotation, a
 cached JWK Set client, opaque session cookies, and middleware for Hono,
-Express, Fastify and TanStack Start. One package for browsers, bundlers,
-Node.js, Deno, Bun and Cloudflare Workers.
+Express, Fastify, TanStack Start, Koa, Elysia and NestJS. One package for
+browsers, bundlers, Node.js, Deno, Bun and Cloudflare Workers.
 
 > [!warning] Experimental and unaudited
 > This package runs latticegate's own Rust implementations of ML-DSA and
@@ -205,6 +205,79 @@ export const ordersAnswer = (request: Request) =>
   runRequestMiddleware(auth, request, ({ context }) => Response.json({ user: context.auth.claims.sub }));
 ```
 
+> [!note] Not in 0.1.0
+> `latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are on
+> `main` and ship in the next release. Until then, build the package from
+> source to use them, or use `createAuthenticator` as
+> [Any other framework](#any-other-framework) shows.
+
+With Koa (3 or 2):
+
+<!-- tested: examples/kit/koa.ts -->
+```ts
+import Koa from "koa";
+import { requireAuth } from "latticegate/koa";
+
+export const app = new Koa()
+  .use(
+    requireAuth({
+      issuer: "https://id.example.com",
+      audience: "orders-api",
+      jwksUri: "https://id.example.com/.well-known/jwks.json",
+      scopes: ["orders:read"],
+    }),
+  )
+  .use((ctx) => {
+    ctx.body = { user: ctx.state.auth.claims.sub };
+  });
+```
+
+With Elysia, as a `derive` step (the handlers after it get `auth`):
+
+<!-- tested: examples/kit/elysia.ts -->
+```ts
+import { Elysia } from "elysia";
+import { requireAuth } from "latticegate/elysia";
+
+export const app = new Elysia()
+  .derive(
+    requireAuth({
+      issuer: "https://id.example.com",
+      audience: "orders-api",
+      jwksUri: "https://id.example.com/.well-known/jwks.json",
+      scopes: ["orders:read"],
+    }),
+  )
+  .get("/api/orders", ({ auth }) => ({ user: auth.claims.sub }));
+```
+
+With NestJS (on the Express or the Fastify platform), as a guard:
+
+<!-- tested: examples/kit/nestjs.ts -->
+```ts
+import { Controller, Get, Module, Req, UseGuards } from "@nestjs/common";
+import { requireAuth } from "latticegate/nestjs";
+
+const auth = requireAuth({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+  scopes: ["orders:read"],
+});
+
+@Controller("api")
+@UseGuards(auth) // or, for every route: app.useGlobalGuards(auth) after NestFactory.create
+export class OrdersController {
+  @Get("orders")
+  list(@Req() req: object) {
+    return { user: auth.from(req).claims.sub };
+  }
+}
+
+@Module({ controllers: [OrdersController] })
+export class AppModule {}
+```
+
 With anything that takes a `Request` (Cloudflare Workers, Bun, Deno):
 
 <!-- tested: examples/kit/fetch-handler.ts -->
@@ -233,9 +306,8 @@ export default {
 };
 ```
 
-SvelteKit, React Router, Astro, Nuxt, Elysia, Koa, NestJS and Next.js take
-the same two calls, placed as [Any other framework](#any-other-framework)
-shows.
+SvelteKit, React Router, Astro, Nuxt and Next.js take the same two calls,
+placed as [Any other framework](#any-other-framework) shows.
 
 A request reaches your handler only with a token from your issuer, for your
 API, unexpired, with the required scopes. Every other request is answered
@@ -754,10 +826,10 @@ with the right name when you used another library's.
 
 `createAuthenticator(options)` returns `{ authenticate(request), failure(error), ready() }`.
 `authenticate` takes a Fetch `Request` or `Headers`, a Node.js request
-(Express's `req`, Fastify's `request.raw`) or a header object, and resolves
-to the verified token (`claims`, `header`, `algorithm`, `keyId`, `issuer`,
-`postQuantum`, and the granted `scopes`) or rejects with a
-`LatticegateError`. `failure(error)` is the HTTP answer for that error,
+(Express's `req`, Fastify's `request.raw`, Koa's `ctx.req`) or a header
+object, and resolves to the verified token (`claims`, `header`, `algorithm`,
+`keyId`, `issuer`, `postQuantum`, and the granted `scopes`) or rejects with
+a `LatticegateError`. `failure(error)` is the HTTP answer for that error,
 `{ status, headers, body }`, as in the table above. `ready()` resolves once
 the configuration is known to work (the policy profile loaded, static keys
 of an accepted algorithm) and rejects with `ERR_CONFIGURATION` otherwise;
@@ -773,6 +845,9 @@ calls, and each returned middleware has the same `ready()`:
 | `latticegate/express` | `app.use(path, requireAuth(options))`, Express 5 or 4 | `req.auth` (added to Express's `Request` type); typed claims with `auth.from(req)` |
 | `latticegate/fastify` | `{ preHandler: requireAuth(options) }` on a route, or `await app.register(authPlugin, options)` (or `await app.register(auth.plugin)` with `const auth = requireAuth(options)`) for every route of a scope (registration fails on a configuration that would refuse every request) | `request.auth`; typed claims with `auth.from(request)` |
 | `latticegate/tanstack-start` | `createMiddleware().server(requireAuth(options))` on server routes (`server.middleware`) and server functions (`.middleware([auth])`); `runRequestMiddleware(middleware, request, handler)` runs it in tests | `context.auth`, typed |
+| `latticegate/koa` | `app.use(requireAuth(options))`, Koa 3 or 2: the middleware after it runs only for a verified request | `ctx.state.auth`, typed in middleware chained after it (`app.use(auth).use(...)`); typed claims anywhere with `auth.from(ctx)` |
+| `latticegate/elysia` | `.derive(requireAuth(options))`: the routes registered after it on that instance (Elysia's scopes apply: `.derive({ as: "scoped" }, auth)` in a plugin); refusals are answered before validation and the handler | `auth` in the handler's context, typed |
+| `latticegate/nestjs` | `app.useGlobalGuards(requireAuth(options))`, or `@UseGuards(auth)` on a controller or a handler, on the Express or the Fastify platform; the guard answers a refusal itself and returns `false`, so a catch-all exception filter of your own must leave a response that was already sent alone, as Nest's own does | `request.auth` (added to Express's `Request` type); typed claims with `auth.from(req)` |
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -793,8 +868,8 @@ only; the scheme is matched case-insensitively; then one or more spaces (not
 a tab); then exactly one token of `b64token` characters with `=` only at the
 end. A Fetch `Headers` joins two header fields with `", "`, so a second
 Bearer credential is recognized there too; Node.js keeps only the first
-`Authorization` header in `req.headers`, so the Express and Fastify adapters
-read `headersDistinct`.
+`Authorization` header in `req.headers`, so the Express, Fastify, Koa and
+NestJS adapters read `headersDistinct`.
 
 #### Typed claims
 
@@ -863,11 +938,14 @@ export const app = new Hono()
   result, is `ERR_CONFIGURATION`.
 - `jwt.verify(token, keys, { ..., claims })` takes the same option.
 
-Express and Fastify cannot carry a type from `app.use` (or a hook) to the
-route, so `req.auth` keeps the general claims type there. The middleware's
-`from(req)` returns the verified token with the schema's type, and throws
-for a request the middleware did not let through, so a route that is not
-behind it cannot read claims nobody verified:
+Hono, TanStack Start and Elysia carry the schema's type to the handler
+(`c.get("auth")`, `context.auth`, `auth`), and Koa to the middleware
+chained after it. Express, Fastify and NestJS cannot carry a type from
+`app.use` (or a hook, or a guard) to the route, so `req.auth` keeps the
+general claims type there. The middleware's `from(req)` returns the verified
+token with the schema's type, and throws for a request the middleware did
+not let through, so a route that is not behind it cannot read claims nobody
+verified:
 
 <!-- tested: examples/kit/typed-claims-express.ts -->
 ```ts
@@ -892,7 +970,9 @@ app.get("/api/orders", auth, (req, res) => {
 
 Fastify: `requireAuth(options).from(request)` in a route with
 `{ preHandler: auth }`, or, for every route of a scope,
-`await app.register(auth.plugin)` with the same `auth`.
+`await app.register(auth.plugin)` with the same `auth`. Koa:
+`auth.from(ctx)`. NestJS: `auth.from(req)`, with the request of `@Req()`,
+on either platform.
 
 #### Any other framework
 
@@ -912,14 +992,13 @@ project's tests; complete code is in the recipe
 | React Router, Remix | each `loader` and `action` | `request` | a local | `throw Response.json(...)` |
 | Astro | `onRequest` in `src/middleware.ts` | `context.request` | `context.locals.auth` | `return Response.json(...)` instead of `next()` |
 | Nitro, H3 v2 (Nuxt server middleware) | a middleware | `event.req` (H3 v1: `toWebRequest(event)`) | `event.context.auth` | `return Response.json(...)` |
-| Elysia | `.derive(async ({ request, set, status }) => ...)` | `request` | the returned `{ auth }` | `Object.assign(set.headers, headers); return status(code, body)` |
-| Koa | `app.use(async (ctx, next) => ...)` | `ctx.req` | `ctx.state.auth` | `ctx.status = status; ctx.set(headers); ctx.body = body` |
-| NestJS (Express platform) | a guard's `canActivate` | `context.switchToHttp().getRequest()` | `request.auth` | `response.set(headers); throw new HttpException(body, status)` |
 | Next.js (App Router) | each route handler, `app/**/route.ts` | `request` | a local | `return Response.json(...)` |
 
 These are not subpath exports: two or three lines over `createAuthenticator`
 in your own code, with nothing to keep in step with the framework's
 releases. With a `claims` schema, the result has its type in each of them.
+Hono, Express, Fastify, TanStack Start, Koa, Elysia and NestJS have the
+adapters above.
 
 ### `latticegate/jwks`: remote JWK Sets
 
@@ -1891,13 +1970,14 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/info.test.ts` | The honest-labelling fields. |
 | `test/jwks.test.ts` | The remote JWK Set: 20 concurrent cold requests make one fetch; 20 tokens with made-up key IDs share one refetch, then none inside the cool-down, one after it; 20 concurrent tokens of a just-rotated key wait for one refetch and all verify; tokens of cached keys never wait for someone else's refetch and get no 503 while it cools down; an early refresh that fails after `maxAge` has passed fails closed, and only the request that started it waits; failed, throwing (synchronously too) and hanging fetches (fake timers, no sleeping) are aborted, rate-limited, never leave a request hanging and never answered with stale keys; a refused refetch (two keys with one `kid`) keeps the cached set, is reported, and a fix is picked up after the cool-down; early refresh; oversized bodies (by `Content-Length`, an endless stream stopped at the limit with no time passing and the fetch aborted, a gzip bomb over real HTTP), 33 keys, wrong content, non-200 answers; private or symmetric key material refusing the whole set; skipped and unusable keys; redirects in every form, same-origin hops followed, https to http, cross-origin and a sixth hop refused; query strings and user information never in an error; http, credentials and other URL rules (exactly `localhost`, `127.0.0.0/8` and `[::1]`: `*.localhost`, `localhost.` and `127.0.0.1.evil.example` refused); a real HTTP server; every option check. |
 | `test/issuer.test.ts` | Token shape (`typ`, `iss`, `aud`, `jti`, lifetimes), refused claims and options (`iss`, `aud`, `exp`, `iat`, `nbf` and `jti` from the caller, even with the issuer's own values; a missing, empty or non-string `sub`; a `scope` that is not an RFC 6749 scope string, refused in linear time), missing or wrong keys, `previousKeys` and `nextKeys` (private material and duplicates refused), JWK Set headers, and both rotation procedures end to end through a remote JWK Set. |
-| `test/claims.test.ts` | The `claims` option with real zod and valibot schemas and hand-written Standard Schema objects (synchronous and asynchronous): the output type in `jwt.verify` and in each adapter (`c.get("auth")`, `auth.from(req)` in Express and Fastify, `context.auth` in TanStack Start and `runRequestMiddleware`); refused tokens answered 401 before the scope check (403), with the issue paths and never a value or a schema message in the error; the schema never called for an expired, forged, tampered, classical or misaddressed token; an output that changes `sub` or `exp`, adds a `sub` default or a `scope`, or is not an object refused (`ERR_CONFIGURATION`, 500), one that drops protected claims given them back, the schema's input a copy; a throwing schema; non-schemas refused at creation; the schema read once; `from()` refusing a request the middleware did not verify, a planted `auth` included. |
+| `test/claims.test.ts` | The `claims` option with real zod and valibot schemas and hand-written Standard Schema objects (synchronous and asynchronous): the output type in `jwt.verify` and in each adapter (`c.get("auth")`, `auth.from(req)` in Express, Fastify and NestJS, `ctx.state.auth` and `auth.from(ctx)` in Koa, `context.auth` in TanStack Start and `runRequestMiddleware`; Elysia's in `test/elysia.test.ts`); refused tokens answered 401 before the scope check (403), with the issue paths and never a value or a schema message in the error; the schema never called for an expired, forged, tampered, classical or misaddressed token; an output that changes `sub` or `exp`, adds a `sub` default or a `scope`, or is not an object refused (`ERR_CONFIGURATION`, 500), one that drops protected claims given them back, the schema's input a copy; a throwing schema; non-schemas refused at creation; the schema read once; `from()` refusing a request the middleware did not verify, a planted `auth` included. |
 | `test/testing.test.ts` | `latticegate/testing`: tokens a `requireAuth` built from `authenticatorOptions()` accepts, marked `latticegate_test_token`; each failure option refused with its code (the expired one beyond a 600-second tolerance); one failure per token, unknown options with a suggestion; its `fetch` serving the set at `jwksUri` only (string, `URL`, `Request`; other URLs, methods and query strings refused, a secret in a query never echoed); `createTestIssuer` only in a test run (`NODE_ENV` exactly `test`, `VITEST`, `JEST_WORKER_ID`, `NODE_TEST_CONTEXT`), refused for every other `NODE_ENV` (`Production`, `prod`, `production `, none), an environment that throws (Deno without `--allow-env`) or is missing (Workers, browsers), and `dangerouslyAllowOutsideTests`; issuer URLs normalised (`https://Issuer.Test:443`) and http only for loopback; claims copied once (a `toJSON` can neither drop the marker nor add `aud`); two test issuers never sharing a key. A test token at every other verifier (`jwt.verify` with the issuer's JWK Set, its JSON, one key, a remote set over its `fetch`; an app with `jwksUri` whose global `fetch` is the test issuer's): `ERR_JWT_TEST_TOKEN`, 401 `invalid_token`, nothing in the body; the marker refused whatever its value and from a real issuer, and only after the signature and times were checked. |
 | `test/advice.test.ts`, `test/advice.ts` | No error message recommends an option that weakens a check (`anyAudience`, `allowUntypedTokens`, `dangerouslyAllowHttp`, `allowRedirects`, `allowClientCredentials`, `allowAnonymous`, `dangerouslyAllowOutsideTests`, and "add it to the algorithms option", "change the typ, audience or issuer option", "raise maxTokenLength") as its first advice or without a condition; a did-you-mean of such an option says "only if": the helpers that assert a refusal (`rejects`, `rejectsWith`, `throws`, the session tests' `configError`) and the `onError` collector of the 35 request cases scan every message the suite produces, and this file triggers each message that names such an option, the verifier's own messages from the WebAssembly binding included. |
 | `test/errors.test.ts` | `error.docs` of every code of `ErrorCode` is an anchor `docs/errors.md` really has (as GitHub makes anchors of its headings), on errors from TypeScript and from the WebAssembly module; `message` and `toString()` unchanged. |
 | `test/session.test.ts` | Exact cookie attributes; no way to drop `HttpOnly`, `Secure` or `__Host-`; the 4096-byte refusal; secrets (length, repeated bytes, encoding); four request shapes; duplicate cookies; `crypto.subtle.verify`; seeded fuzzing of 1,500+ random, mutated and well-formed forged cookies (`FUZZ_SEED` to replay); absolute expiry; store eviction; hashed IDs; rotation, update and destroy; `ERR_SESSION_GONE` for `update` and `rotate` of a session after a destroy, a rotation and its expiry; `destroy` idempotent (after a destroy, a rotation, an expiry, and twice at once); a rotated secret (a cookie of the old secret verifying while it is listed and not once it is removed; the tag checked under every secret whatever matches, counted through `crypto.subtle.verify`; short, missing, repeated and a fifth secret refused; every copy wiped, a refused one's and those made before a refused entry included). Strict Cookie parsing: the reviewer's comma injection (`pref=x,__Host-session=…`), exact names, no unquoting, duplicates refused, seeded fuzzing with attacker-chosen sibling cookies around the genuine one, 64 KiB headers parsed in linear time. Races with a store that has injected latency and failures: an update racing a sign-out, two concurrent rotations, a failing `delete` or `add` during a rotation, a failing `destroy`. Copies of session objects; the tag bound to the cookie name (two managers sharing a secret refuse each other's cookies; the earlier tag input refused); the manager's copy of the secret wiped after import. |
 | `test/auth.test.ts`, `test/auth-cases.ts` | 35 requests (scheme spellings, no header, other schemes, a token in the URL, two headers, two credentials, empty, whitespace, tab, non-ASCII, comma and padding in tokens, tampered, wrong audience, issuer, key and `typ`, expired, RS256, ES256, `none`, HS256, ML-DSA-87 outside the default allow-list, missing scopes, a JWK Set outage) through four request shapes, each checked for status, `WWW-Authenticate`, `Retry-After`, a body that names no reason and echoes nothing the client sent, and the code `onError` receives; the `pq-web` default and other profiles; `Retry-After` timing; scopes that could inject into `WWW-Authenticate` refused; `onError` for refetches nobody sees; no error message carrying a token, a cookie value or the session secret; 64 KiB hostile `Authorization` values (space and tab runs, commas, padding) answered in under 50 ms, and an over-long one refused before parsing; a transient policy failure not kept; a key source from another copy of the package refused at creation; every configuration error. |
-| `test/adapters.test.ts` | The same 35 requests through Hono (`app.request`), Express 5 and Express 4 and Fastify (route `preHandler` and `authPlugin`) over real sockets, and TanStack Start (`createMiddleware().server(requireAuth(...))` as for routes and server functions); typed `c.get("auth")`, `req.auth`, `request.auth`, `context.auth`; an `auth` value planted before the middleware replaced on success and cleared (or never passed on) on every refusal; GET, HEAD, OPTIONS, POST and DELETE, and two `Authorization` headers, through Hono on `@hono/node-server`, Express and Fastify (both forms) over real sockets. TanStack Start's real request handler is exercised by the example's end-to-end tests. |
+| `test/adapters.test.ts` | The same 35 requests through Hono (`app.request`), Express 5 and Express 4, Fastify (route `preHandler` and `authPlugin`), Koa 3 and Koa 2, and NestJS 12 on its Express and its Fastify platform (`@UseGuards` and `app.useGlobalGuards`) over real sockets, and TanStack Start (`createMiddleware().server(requireAuth(...))` as for routes and server functions); typed `c.get("auth")`, `req.auth`, `request.auth`, `ctx.state.auth`, `context.auth`; an `auth` value planted before the middleware replaced on success and cleared (or never passed on) on every refusal; GET, HEAD, OPTIONS, POST and DELETE, and two `Authorization` headers, through Hono on `@hono/node-server`, Express, Fastify (both forms), Koa and NestJS (both platforms) over real sockets; an exception after authentication left to Koa's error handling; a NestJS refusal answered once, with its own status and headers, without the handler running and without Nest logging anything, also behind an asynchronous Fastify `onSend` hook; the guard refusing a context other than HTTP (`ws`) and a platform whose response it cannot write. TanStack Start's real request handler is exercised by the example's end-to-end tests. |
+| `test/elysia.test.ts` | The same 35 requests through Elysia 1.4 (`.derive(requireAuth(...))`, `app.handle`); `auth` typed in the handler, with a claims schema too, and through a plugin's `{ as: "scoped" }` derive; a request without a token refused (401) before body validation (422) and the handler; every method of an `.all()` route; a planted `auth` replaced on success and removed on every refusal (seen from `onAfterResponse`); `.use(requireAuth(...))` by mistake refused at start-up with the line to write instead. Type-checked with `test/tsconfig.elysia.json`, which skips the library check: Elysia 1.4's own declarations do not pass TypeScript 7's. Not run: Elysia over a real socket (Bun, or `@elysia/node`). |
 | `test/exchange.test.ts` | `latticegate/exchange` against fake providers whose keys WebCrypto makes (RSA, P-256, Ed25519), no network. Every preset's accepted token minted into an ML-DSA token that `createAuthenticator` accepts with its defaults. Algorithm confusion: HS256/384/512 tokens keyed with the provider's public key in nine encodings (PEM and DER, SPKI and PKCS#1, JWK, JWK Set, modulus bytes and text), `alg: none` with and without a signature in any spelling, RS256 where only ES256 is allowed and the reverse, ten other algorithm names, an attacker's key in `jwk`, `jku`, `x5u` or `x5c` (never fetched), another provider's `kid` (one refetch), a 1024-bit RSA key, a P-384 key, JWKs whose `alg`, `crv`, `use`, `key_ops` or exponent disagree, private or symmetric material, duplicate members and `kid`s in the set; 22 envelope defects. Token kinds per preset: Auth0 ID tokens and other APIs, Clerk without `azp` or with another, JWT-template tokens and pending sessions, Supabase API keys, `service_role`, OAuth-client tokens and HS256 projects. Claims: `exp` past, within the tolerance, now, missing, a string, `null`, infinite, far future; `nbf`, `iat`, `sub`; the minted `exp` never past the provider's or `expiresIn`; every owned claim refused from `mapClaims`; scope escalation; audiences. Isolation: the classical key set refused by name by `jwt.verify` and `createAuthenticator`, the provider's JWK Set (static or remote) verifying nothing, the provider's token refused by `requireAuth` and the minted one accepted. Configuration errors, outages (503, cool-down). 1,200 seeded random mutations of three providers' tokens (`FUZZ_SEED` to replay): none accepted, every failure a `LatticegateError`, none `ERR_INTERNAL`. |
 | `test/exchange-http.test.ts` | The RFC 8693 endpoint: the success shape, 41 malformed requests (content types, client authentication, every missing, repeated or unsupported parameter, token types, `resource`, actor and client credentials, scopes, forged tokens, form syntax, non-ASCII bytes), each checked for status, `error`, a generic description, `no-store`, `Pragma` and the `onError` code, and for leaking neither the token nor a client secret; other methods (405, `Allow`); a declared and a streamed body over 32 KiB (read no further than the limit); a body that never ends (fake timers); 503 and 500. Mounted in Hono, Express 5 and 4 (and the body-parser mistake reported) and Fastify over real sockets, two `Content-Type` fields included. Parameters only from the body (never the URL query), `+` and `%20` as spaces, no CORS header ever. `nodeHandler` under Express 4 and 5 and Fastify when something else answered first, with a destroyed socket, a client that leaves mid-body and a response whose writes throw: it never rejects (under Express 4 a rejection would end the process) and never writes twice. |
 | `test/exchange-restrictions.test.ts` | For every preset: sender-constrained tokens (DPoP `cnf.jkt`, mutual-TLS `cnf["x5t#S256"]`, any `cnf`) and `authorization_details` refused; ID-token claims (`nonce`, `at_hash`, `c_hash`, `s_hash`) refused, also from `oidc` with `allowUntypedTokens` and an `audience` that is a client ID. A Clerk impersonation token minted with `act.sub` the impersonator (and nothing else of `act`), `actors: "refuse"`, malformed `act`, `may_act` not copied. Auth0 client-credentials tokens and Supabase anonymous users refused by default, exchanged on request. `onExchange`: one `id` per provider token, the same for both spellings of an ES256 signature, refusing reuse. The README's claims table equals the code's. |
@@ -1905,9 +1985,9 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/exchange-differential.test.ts` | The classical verifier against panva's `jose`, configured alike (issuer, audience, algorithms, `typ` `at+jwt`, tolerance, time): 201 valid and mutated RS256, ES256 and EdDSA tokens over four key-set shapes (several keys per algorithm, keys without `kid`, two keys with one `kid`), including both spellings of an ES256 signature, over-long, all-zero and DER signatures, non-canonical base64url tails, numeric edges (`1e400`, `-0`, 2^53 + 1, a fractional `exp`), `__proto__`, byte order marks, escaped duplicate members, `aud` array edges, a non-string `iss` and the tolerance edges of `exp`, `nbf` and `iat`; then 900 seeded mutations over the whole base64url alphabet. Wherever `jose` rejects, the exchange rejects; the 22 kinds of token the exchange alone rejects are listed with the rule that makes it stricter. |
 | `test/better-auth.test.ts` | `latticegate/better-auth` against the real `better-auth` package with its in-memory adapter: the token verifies with `createAuthenticator` and carries nothing of the user but `sub`; signed out, with a forged cookie, or over HTTP at any path, nothing; parameters (`audience`, `expiresIn`) refused, so the cookie never yields a token for another audience; a revoked session refused while Better Auth's cookie cache still vouches for it; `mapClaims` and every claim it may not set; options; a broken key stopping Better Auth. After review: an administrator impersonating a user (with Better Auth's admin plugin) yields `act.sub`, or nothing with `actors: "refuse"`; `mapClaims` never sees the session's token and is checked after serialisation and capped at 4096 bytes; the token endpoint is defined server-only, without a path; stateless Better Auth does not start. |
 | `test/readme.test.ts`, `test/readme-testing.test.ts` | Every TypeScript block of "Protect an API in five minutes", "Keep your identity provider, make everything behind it post-quantum" and "Auth kit reference" equals its file in `examples/kit/`, and each is run (the exchange against a fake Clerk instance, Better Auth in memory; the `latticegate/testing` examples as the Vitest tests they are); the key command of step 1 is run as written; `examples/quickstart.ts` is run with Node.js. |
-| `scripts/mutate-kit.mjs` | Breaks 157 security-relevant lines of the kit one at a time, in `dist/` (the remote set's sharing, cool-down, cache age, early refresh, size, redirect, URL and key-material rules; the session tag, its label and cookie name, cookie parsing, the conditional store writes, copies, `HttpOnly` and the wiped secret; bearer parsing, its length limit and linear trim; the audience, scope, policy and start-up checks; the issuer's time, audience, `iss`, `jti`, `sub` and `scope` rules; clearing a planted `auth` in each adapter; the exchange's algorithm allow-list, audience and `azp` rule, issuer comparison, signature check, RSA size and encoding checks, `kid` selection and ambiguity, set and `aud` size limits, keys of other algorithms, duplicate members, byte order marks, private material in a provider's set, Ed25519 small-order and non-canonical keys, P-256 points off the curve, the refusal of `cnf`, `authorization_details` and ID-token claims, `act` carried or refused, Auth0 machine and Supabase anonymous subjects, `onExchange`, the isolation of classical keys from `jwt.verify` and `requireAuth`, the `exp` cap, claim ownership in `mapClaims` and its serialisation, the scopes policy and its serialisation, `oidc`'s `typ`, Clerk's and Supabase's session rules, repeated parameters, `+` in forms, the body limit and timeout, client authentication, `POST`, `nodeHandler` after another answer, option copies in four factories; the Better Auth plugin's store-only session, refusal of stateless Better Auth, missing HTTP route, refused parameters, claim ownership, size cap, impersonation and the session token kept from `mapClaims`; claims schemas: protected claims neither changed nor dropped, issues refusing the token, the schema given a copy, paths without messages, the schema applied by `jwt.verify` and the authenticator, `from()` answering only for verified requests in Express and Fastify; session secrets: any listed secret verifying, every secret checked without an early exit, 32 bytes for each, copies of refused secrets wiped; the test issuer's test-run guard, its marker claim, its single copy of the claims, its http and URL rules, its `fetch` serving one URL, its expired tokens past any tolerance, and real verifiers refusing its tokens; option-name suggestions none on a tie; the issuer's single copy of the claims and refusal of the test marker; claims schemas: every protected claim (`client_id`, `cnf`, `roles`, `acr` ...), JSON comparison (lengths, members, arrays against objects), escaped and capped paths, the vendor cap, non-array issues, the time limit and `validate` read once; error advice that never starts with a weakening option; error links built from the code) and checks that a test fails for each. Three more candidates are equivalent: dropping `return` before `reply.send()` in the Fastify hook (Fastify stops the hook chain either way), and, in the exchange, the classical verifier's own expiry check and the signature-length check (the `exp` cap and WebCrypto refuse the same tokens with the same codes). |
+| `scripts/mutate-kit.mjs` | Breaks 170 security-relevant lines of the kit one at a time, in `dist/` (the remote set's sharing, cool-down, cache age, early refresh, size, redirect, URL and key-material rules; the session tag, its label and cookie name, cookie parsing, the conditional store writes, copies, `HttpOnly` and the wiped secret; bearer parsing, its length limit and linear trim; the audience, scope, policy and start-up checks; the issuer's time, audience, `iss`, `jti`, `sub` and `scope` rules; clearing a planted `auth` in each adapter; a refusal ending the request in Koa, Elysia and NestJS, Elysia's refusal headers, Koa and NestJS reading the Node.js request (repeated headers kept apart), the NestJS guard waiting until its answer has gone out and refusing contexts other than HTTP; the exchange's algorithm allow-list, audience and `azp` rule, issuer comparison, signature check, RSA size and encoding checks, `kid` selection and ambiguity, set and `aud` size limits, keys of other algorithms, duplicate members, byte order marks, private material in a provider's set, Ed25519 small-order and non-canonical keys, P-256 points off the curve, the refusal of `cnf`, `authorization_details` and ID-token claims, `act` carried or refused, Auth0 machine and Supabase anonymous subjects, `onExchange`, the isolation of classical keys from `jwt.verify` and `requireAuth`, the `exp` cap, claim ownership in `mapClaims` and its serialisation, the scopes policy and its serialisation, `oidc`'s `typ`, Clerk's and Supabase's session rules, repeated parameters, `+` in forms, the body limit and timeout, client authentication, `POST`, `nodeHandler` after another answer, option copies in four factories; the Better Auth plugin's store-only session, refusal of stateless Better Auth, missing HTTP route, refused parameters, claim ownership, size cap, impersonation and the session token kept from `mapClaims`; claims schemas: protected claims neither changed nor dropped, issues refusing the token, the schema given a copy, paths without messages, the schema applied by `jwt.verify` and the authenticator, `from()` answering only for verified requests in Express, Fastify, Koa and NestJS; session secrets: any listed secret verifying, every secret checked without an early exit, 32 bytes for each, copies of refused secrets wiped; the test issuer's test-run guard, its marker claim, its single copy of the claims, its http and URL rules, its `fetch` serving one URL, its expired tokens past any tolerance, and real verifiers refusing its tokens; option-name suggestions none on a tie; the issuer's single copy of the claims and refusal of the test marker; claims schemas: every protected claim (`client_id`, `cnf`, `roles`, `acr` ...), JSON comparison (lengths, members, arrays against objects), escaped and capped paths, the vendor cap, non-array issues, the time limit and `validate` read once; error advice that never starts with a weakening option; error links built from the code) and checks that a test fails for each. Three more candidates are equivalent: dropping `return` before `reply.send()` in the Fastify hook (Fastify stops the hook chain either way), and, in the exchange, the classical verifier's own expiry check and the signature-length check (the `exp` cap and WebCrypto refuse the same tokens with the same codes). |
 | `examples/type-errors.ts` | Mistakes the type definitions reject at compile time under `strict` (forgotten `await` on `verify`, missing `algorithms` or `audience`, `audience` with `anyAudience`, options that do not exist such as `subject` or a misspelt `clockTolerance`, unknown algorithm names, signing with a public JWK, `expiresIn: "1h"`, a claim the `claims` schema does not declare). |
-| `scripts/test-exports.mjs` | Packs the tarball and installs it into a fresh project: exact file list, `.wasm` not inlined, every `exports` condition and every auth-kit subpath (`latticegate/exchange`, `latticegate/better-auth` and `latticegate/testing` included), unexported paths refused, no kit module loaded by the root entry, use by name from Node.js, Deno and Bun (the kit included, an exchange against a fake provider, the test issuer and a hand-written claims schema among it, with no framework installed; `latticegate/better-auth` with Better Auth installed), TypeScript consumers with `NodeNext` and `Bundler` resolution (the adapters against the real Hono, Express, Fastify, TanStack Start and Better Auth types, with a claims schema's type in each), and a Vite SSR bundle (of the kit too) with `ssr.noExternal` (runs where the package is installed; fails with a clear `ERR_WASM_LOAD` where it is not; works after `init(bytes)`; never pairs with another installed version). |
+| `scripts/test-exports.mjs` | Packs the tarball and installs it into a fresh project: exact file list, `.wasm` not inlined, every `exports` condition and every auth-kit subpath (`latticegate/koa`, `/elysia`, `/nestjs`, `/exchange`, `/better-auth` and `/testing` included), unexported paths refused, no kit module loaded by the root entry, use by name from Node.js, Deno and Bun (the kit included, an exchange against a fake provider, the test issuer and a hand-written claims schema among it, with no framework installed; `latticegate/better-auth` with Better Auth installed), TypeScript consumers with `NodeNext` and `Bundler` resolution (the adapters against the real Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS and Better Auth types, with a claims schema's type in each), and a Vite SSR bundle (of the kit too) with `ssr.noExternal` (runs where the package is installed; fails with a clear `ERR_WASM_LOAD` where it is not; works after `init(bytes)`; never pairs with another installed version). |
 | `scripts/test-browser.mjs` | Real Chrome: Vite build under a strict CSP, the CSP failure path, no bundler, Vite dev server; cross-check against Chrome's native ML-DSA and ML-KEM in both directions. |
 | `scripts/test-workerd.mjs` | Wrangler bundling and a local workerd run (needs `WRANGLER=/path/to/wrangler`). |
 | [`bindings/wasm/tests`](https://github.com/BetaBots-LLC/latticegate/tree/main/bindings/wasm/tests) | The same logic natively in Rust, with a longer randomized test. |

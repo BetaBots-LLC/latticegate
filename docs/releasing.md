@@ -99,6 +99,10 @@ tags.
    `CITATION.cff`; run `cargo update --workspace` and `pnpm install`; move the
    "Unreleased" entries of `CHANGELOG.md` into a section `## [x.y.z] - date`.
    `python3 scripts/check-release-version.py vx.y.z` checks all of it.
+   Then take out what marked the release's contents as unreleased: the
+   "Not in …" notes in the READMEs and recipes (`grep -rn "Not in 0\." --include="*.md" .`),
+   and the names in `unreleasedAdapters` in `site/src/content/facts.ts`, so
+   that the home page lists the new adapters.
 2. Run `scripts/deep-vectors.sh` (hours) on that commit and record the result
    in `crates/mldsa/CONFORMANCE.md`.
 3. Merge the branch. When CI is green on `main`, rehearse: Actions → release →

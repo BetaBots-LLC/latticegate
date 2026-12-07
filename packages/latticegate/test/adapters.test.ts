@@ -1,22 +1,40 @@
 // The framework adapters, each run in-process against the real framework
-// with every request of test/auth-cases.ts. Express and Fastify are served
-// over a real socket (127.0.0.1, port 0) so that two Authorization header
-// fields really arrive as two fields; Hono and TanStack Start take Fetch
-// Requests, which join repeated fields with ", ".
+// with every request of test/auth-cases.ts. Express, Fastify, Koa and NestJS
+// (on its Express and its Fastify platform) are served over a real socket
+// (127.0.0.1, port 0) so that two Authorization header fields really arrive
+// as two fields; Hono and TanStack Start take Fetch Requests, which join
+// repeated fields with ", ". Elysia's tests are in test/elysia.test.ts.
 
+import type { EventEmitter } from "node:events";
 import { request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
+import {
+  type CanActivate,
+  Controller,
+  type ExecutionContext,
+  Get,
+  type LoggerService,
+  Module,
+  Req,
+  UseGuards,
+} from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
+import { FastifyAdapter, type NestFastifyApplication } from "@nestjs/platform-fastify";
 import { createMiddleware, createServerFn } from "@tanstack/react-start";
 import express from "express";
 import express4 from "express4";
 import Fastify from "fastify";
 import { Hono } from "hono";
+import Koa from "koa";
+import koa2 from "koa2";
 import { afterEach, describe, expect, it } from "vitest";
-import type { AuthenticatorOptions } from "../dist/auth.js";
+import type { AuthenticatorOptions, AuthResult } from "../dist/auth.js";
 import { requireAuth as expressAuth } from "../dist/express.js";
 import { authPlugin, requireAuth as fastifyAuth } from "../dist/fastify.js";
 import { requireAuth as honoAuth } from "../dist/hono.js";
+import { requireAuth as koaAuth } from "../dist/koa.js";
+import { requireAuth as nestAuth } from "../dist/nestjs.js";
 import { jwk, type LatticegateError } from "../dist/node.js";
 import { type AuthContext, runRequestMiddleware, requireAuth as startAuth } from "../dist/tanstack-start.js";
 import { createTestIssuer } from "../dist/testing.js";
@@ -91,6 +109,51 @@ const listen = async (server: Server): Promise<number> => {
   servers.push(server);
   if (!server.listening) await new Promise<void>((resolve) => server.once("listening", resolve));
   return (server.address() as AddressInfo).port;
+};
+
+const NEST_PLATFORMS = ["Express", "Fastify"] as const;
+type NestPlatform = (typeof NEST_PLATFORMS)[number];
+
+/**
+ * A NestJS app on 127.0.0.1 with GET /public and GET /api/orders (which
+ * answers { user }), guarded by `global` (app.useGlobalGuards) and `route`
+ * (@UseGuards on the handler). `ran` counts the handler's calls.
+ */
+const nestApp = async (
+  platform: NestPlatform,
+  guards: { readonly global?: readonly CanActivate[]; readonly route?: readonly CanActivate[] },
+  logger: LoggerService | false = false,
+) => {
+  const ran: string[] = [];
+  @Controller()
+  class OrdersController {
+    @Get("public")
+    open() {
+      return { public: true };
+    }
+
+    @Get("api/orders")
+    @UseGuards(...(guards.route ?? []))
+    orders(@Req() req: { auth?: AuthResult }) {
+      ran.push("handler");
+      return { user: req.auth?.claims.sub ?? null };
+    }
+  }
+  @Module({ controllers: [OrdersController] })
+  class AppModule {}
+  const app =
+    platform === "Express"
+      ? await NestFactory.create(AppModule, { logger })
+      : await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), { logger });
+  app.useGlobalGuards(...(guards.global ?? []));
+  return {
+    app,
+    ran,
+    listen: async () => {
+      await app.listen(0, "127.0.0.1");
+      return { port: (app.getHttpServer().address() as AddressInfo).port, close: () => app.close() };
+    },
+  };
 };
 
 describe("latticegate/hono", () => {
@@ -268,6 +331,164 @@ describe("latticegate/tanstack-start", () => {
   });
 });
 
+describe("latticegate/koa", () => {
+  for (const [version, Factory] of [
+    ["Koa 3", Koa],
+    ["Koa 2", koa2],
+  ] as const) {
+    it(`${version}: answers every case over HTTP`, async () => {
+      const { f, errors, options } = await setup();
+      const app = new Factory();
+      app.use(async (ctx, next) => {
+        if (ctx.path === "/public") ctx.body = { public: true };
+        else await next();
+      });
+      app.use(koaAuth(options));
+      app.use((ctx) => {
+        ctx.body = { user: ctx.state.auth.claims.sub ?? null };
+      });
+      const port = await listen(app.listen(0, "127.0.0.1"));
+      expect(await runCases(f, (pairs, query) => overHttp(port, pairs, query), errors)).toBe(35);
+      expect((await overHttp(port, [], "", "/public")).status).toBe(200);
+    });
+  }
+
+  it("types ctx.state.auth for the middleware chained after it", async () => {
+    const issuer = await createTestIssuer({ audience: AUDIENCE });
+    const app = new Koa().use(koaAuth(issuer.authenticatorOptions())).use((ctx) => {
+      const { claims, scopes, algorithm, postQuantum } = ctx.state.auth;
+      const sub: string | undefined = claims.sub;
+      ctx.body = { sub: sub ?? null, scopes, algorithm, postQuantum };
+    });
+    const port = await listen(app.listen(0, "127.0.0.1"));
+    const token = await issuer.tokenFor({ sub: "alice", scope: "orders:read" });
+    expect((await overHttp(port, [["authorization", `Bearer ${token}`]], "", "/")).body).toEqual({
+      sub: "alice",
+      scopes: ["orders:read"],
+      algorithm: "ML-DSA-65",
+      postQuantum: true,
+    });
+  });
+
+  it("hands an exception after authentication to Koa's error handling, not to the refusal", async () => {
+    const { f, options } = await setup();
+    const app = new Koa();
+    app.silent = true;
+    app.use(async (ctx, next) => {
+      try {
+        await next();
+      } catch {
+        ctx.status = 500;
+        ctx.body = { handled: true };
+      }
+    });
+    app.use(koaAuth(options));
+    app.use(() => {
+      throw new Error("handler failed");
+    });
+    const port = await listen(app.listen(0, "127.0.0.1"));
+    const token = await f.issuer.sign({ sub: "alice", scope: "orders:read" });
+    const answer = await overHttp(port, [["authorization", `Bearer ${token}`]], "", "/");
+    expect(answer).toMatchObject({ status: 500, body: { handled: true } });
+    expect(answer.headers["www-authenticate"]).toBeUndefined();
+  });
+});
+
+describe("latticegate/nestjs", () => {
+  for (const platform of NEST_PLATFORMS) {
+    it(`${platform} platform, @UseGuards on the route: answers every case over HTTP`, async () => {
+      const { f, errors, options } = await setup();
+      const nest = await nestApp(platform, { route: [nestAuth(options)] });
+      const server = await nest.listen();
+      try {
+        expect(await runCases(f, (pairs, query) => overHttp(server.port, pairs, query), errors)).toBe(35);
+        expect((await overHttp(server.port, [], "", "/public")).status).toBe(200);
+      } finally {
+        await server.close();
+      }
+    });
+
+    it(`${platform} platform, app.useGlobalGuards: answers every case, and guards every route`, async () => {
+      const { f, errors, options } = await setup();
+      const nest = await nestApp(platform, { global: [nestAuth(options)] });
+      const server = await nest.listen();
+      try {
+        expect(await runCases(f, (pairs, query) => overHttp(server.port, pairs, query), errors)).toBe(35);
+        const open = await overHttp(server.port, [], "", "/public");
+        expect(open.status).toBe(401);
+        expect(open.headers["www-authenticate"]).toBe("Bearer");
+      } finally {
+        await server.close();
+      }
+    });
+
+    it(`${platform} platform: a refusal is answered once, the handler never runs, and Nest logs nothing`, async () => {
+      const { f, options } = await setup();
+      const logged: unknown[][] = [];
+      const record =
+        (level: string) =>
+        (...args: unknown[]) => {
+          logged.push([level, ...args]);
+        };
+      const logger: LoggerService = { log: () => undefined, error: record("error"), warn: record("warn") };
+      const nest = await nestApp(platform, { route: [nestAuth(options)] }, logger);
+      if (platform === "Fastify") {
+        // An asynchronous onSend hook delays the answer: the guard must wait until it has gone out,
+        // or Nest's exception layer would find the reply unsent and answer a second time.
+        const fastify = (nest.app as NestFastifyApplication).getHttpAdapter().getInstance();
+        fastify.addHook("onSend", async (_request, _reply, payload) => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return payload;
+        });
+      }
+      const server = await nest.listen();
+      try {
+        for (const pairs of [
+          [],
+          [["authorization", "Bearer a b"]],
+          [["authorization", `Bearer ${await f.issuer.sign({ sub: "alice" })}`]],
+        ] as Pairs[]) {
+          const answer = await overHttp(server.port, pairs, "");
+          expect(answer.status).toBeGreaterThanOrEqual(400);
+          expect(answer.status).toBeLessThan(500);
+          expect(answer.headers["www-authenticate"]).toMatch(/^Bearer/);
+          expect(answer.headers["content-type"]).toMatch(/^application\/json/);
+          expect(answer.headers["cache-control"]).toBe("no-store");
+          expect(JSON.stringify(answer.body)).not.toMatch(/forbidden/i);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50)); // a late second answer or handler would show here
+        expect(nest.ran).toEqual([]);
+        expect(logged).toEqual([]);
+        const token = await f.issuer.sign({ sub: "alice", scope: "orders:read" });
+        expect((await overHttp(server.port, [["authorization", `Bearer ${token}`]], "")).body).toEqual({
+          user: "alice",
+        });
+        expect(nest.ran).toEqual(["handler"]);
+      } finally {
+        await server.close();
+      }
+    });
+  }
+
+  it("fails closed outside HTTP and on a platform whose response it cannot write", async () => {
+    const { options } = await setup();
+    const guard = nestAuth(options);
+    const context = (type: string, response: unknown) =>
+      ({
+        getType: () => type,
+        switchToHttp: () => ({ getRequest: () => ({ headers: {} }), getResponse: () => response }),
+      }) as unknown as ExecutionContext;
+    await expect(guard.canActivate(context("ws", {}))).rejects.toMatchObject({
+      code: "ERR_CONFIGURATION",
+      message: expect.stringMatching(/HTTP routes.*createAuthenticator/),
+    });
+    await expect(guard.canActivate(context("http", { end: () => undefined }))).rejects.toMatchObject({
+      code: "ERR_CONFIGURATION",
+      message: expect.stringMatching(/platform-express or @nestjs\/platform-fastify/),
+    });
+  });
+});
+
 describe("an auth value planted before the middleware never survives", () => {
   const PLANTED = Object.freeze({ claims: { sub: "mallory" }, scopes: ["admin"] });
   const tokens = async (f: Awaited<ReturnType<typeof fixture>>) => ({
@@ -374,6 +595,63 @@ describe("an auth value planted before the middleware never survives", () => {
       expect(refused.result).toBeInstanceOf(Response);
     }
   });
+
+  it("Koa: replaced on success, removed on every refusal", async () => {
+    const { f, options } = await setup();
+    const after: unknown[] = [];
+    const app = new Koa();
+    app.use(async (ctx, next) => {
+      ctx.state.auth = PLANTED;
+      await next();
+      after.push(ctx.state.auth);
+    });
+    app.use(koaAuth(options));
+    app.use((ctx) => {
+      ctx.body = { sub: ctx.state.auth.claims.sub };
+    });
+    const port = await listen(app.listen(0, "127.0.0.1"));
+    const { valid, refusals } = await tokens(f);
+    const pairs = (headers: Record<string, string>) => Object.entries(headers) as [string, string][];
+    expect((await overHttp(port, pairs(valid), "", "/")).body).toEqual({ sub: "alice" });
+    expect((after.pop() as { claims: { sub: string } }).claims.sub).toBe("alice");
+    for (const headers of refusals) {
+      expect((await overHttp(port, pairs(headers), "", "/")).status).toBeGreaterThanOrEqual(400);
+      expect(after.pop()).toBeUndefined();
+    }
+  });
+
+  for (const platform of NEST_PLATFORMS) {
+    it(`NestJS (${platform} platform): replaced on success, removed on every refusal`, async () => {
+      const { f, options } = await setup();
+      const after: unknown[] = [];
+      // A guard that runs first plants a value, and reads request.auth once the response has gone out.
+      const planter: CanActivate = {
+        canActivate(context) {
+          const http = context.switchToHttp();
+          const request = http.getRequest<{ auth?: unknown }>();
+          // Express's response is the Node.js response; Fastify's reply has it in raw.
+          const response = http.getResponse<{ raw?: EventEmitter }>();
+          request.auth = PLANTED;
+          (response.raw ?? (response as EventEmitter)).once("finish", () => after.push(request.auth));
+          return true;
+        },
+      };
+      const nest = await nestApp(platform, { global: [planter, nestAuth(options)] });
+      const server = await nest.listen();
+      try {
+        const { valid, refusals } = await tokens(f);
+        const pairs = (headers: Record<string, string>) => Object.entries(headers) as [string, string][];
+        expect((await overHttp(server.port, pairs(valid), "")).body).toEqual({ user: "alice" });
+        expect((after.pop() as { claims: { sub: string } }).claims.sub).toBe("alice");
+        for (const headers of refusals) {
+          expect((await overHttp(server.port, pairs(headers), "")).status).toBeGreaterThanOrEqual(400);
+          expect(after.pop()).toBeUndefined();
+        }
+      } finally {
+        await server.close();
+      }
+    });
+  }
 });
 
 describe("every method, and repeated headers through each adapter's real server stack", () => {
@@ -430,6 +708,24 @@ describe("every method, and repeated headers through each adapter's real server 
         return { port: (app.server.address() as AddressInfo).port, close: () => app.close() };
       },
     ],
+    [
+      "Koa 3",
+      async (options) => {
+        const app = new Koa().use(koaAuth(options)).use((ctx) => {
+          ctx.body = { user: ctx.state.auth.claims.sub ?? null };
+        });
+        const server = app.listen(0, "127.0.0.1");
+        await new Promise<void>((resolve) => server.once("listening", resolve));
+        return {
+          port: (server.address() as AddressInfo).port,
+          close: () => new Promise((r) => server.close(() => r())),
+        };
+      },
+    ],
+    ...NEST_PLATFORMS.map((platform): [string, (options: AuthenticatorOptions) => Promise<Server>] => [
+      `NestJS (${platform} platform)`,
+      async (options) => (await nestApp(platform, { route: [nestAuth(options)] })).listen(),
+    ]),
   ];
   for (const [name, start] of servers) {
     it(`${name}: GET, HEAD and OPTIONS are protected; two Authorization headers are refused`, async () => {
@@ -492,6 +788,13 @@ describe("start-up failures in the adapters (U1)", () => {
       app.register(authPlugin, { issuer: ISSUER, audience: AUDIENCE, keys, profile: "cnsa2-strict" }),
     ).rejects.toMatchObject({ code: "ERR_CONFIGURATION" });
   });
+
+  it("Koa and NestJS: ready() rejects a configuration that refuses every request", async () => {
+    const keys = await jwk.toPublic(await jwk.generate("ML-DSA-65"));
+    const options = { issuer: ISSUER, audience: AUDIENCE, keys, profile: "cnsa2-strict" } as const;
+    await expect(koaAuth(options).ready()).rejects.toMatchObject({ code: "ERR_CONFIGURATION" });
+    await expect(nestAuth(options).ready()).rejects.toMatchObject({ code: "ERR_CONFIGURATION" });
+  });
 });
 
 describe("runRequestMiddleware runs a TanStack Start middleware chain against a Request (U8)", () => {
@@ -549,7 +852,7 @@ describe("Fastify: a refusal ends the request (mutant M16)", () => {
 describe("the adapters build an authenticator from the same options", () => {
   it("and refuse bad options when they are created, not on the first request", async () => {
     const bad = { issuer: ISSUER, jwksUri: "http://id.example.com/jwks", audience: AUDIENCE };
-    for (const make of [honoAuth, expressAuth, fastifyAuth, startAuth]) {
+    for (const make of [honoAuth, expressAuth, fastifyAuth, startAuth, koaAuth, nestAuth]) {
       throws(() => make(bad), /uses http/);
       throws(() => make({ issuer: ISSUER } as never), /audience is required/);
     }

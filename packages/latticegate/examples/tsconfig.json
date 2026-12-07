@@ -4,7 +4,9 @@
     "noEmit": true,
     "rootDir": ".",
     "rootDirs": [],
-    "declaration": false
+    "declaration": false,
+    "experimentalDecorators": true
   },
-  "include": ["quickstart.ts", "type-errors.ts", "kit/*.ts", "../src/bun-sqlite.d.ts"]
+  "include": ["quickstart.ts", "type-errors.ts", "kit/*.ts", "../src/bun-sqlite.d.ts"],
+  "exclude": ["kit/elysia.ts"]
 }

@@ -38,7 +38,7 @@ export const tokenFor = (userId: string) => issuer.sign({ sub: userId, scope: "o
 // GET /.well-known/jwks.json: the public keys the APIs fetch.
 export const jwksRoute = () => issuer.jwksResponse();
 
-// API (any framework; Hono, Express, Fastify and TanStack Start have requireAuth).
+// API (any framework; Hono, Express, Fastify, TanStack Start, Koa, Elysia and NestJS have requireAuth).
 const auth = createAuthenticator({
   issuer: "https://id.example.com",
   audience: "orders-api",

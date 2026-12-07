@@ -4,10 +4,13 @@
 // below are checked by `pnpm typecheck` (test/tsconfig.json).
 
 import type { AddressInfo } from "node:net";
+import { Controller, Get, Module, Req, UseGuards } from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
 import { createMiddleware } from "@tanstack/react-start";
 import express from "express";
 import Fastify from "fastify";
 import { Hono } from "hono";
+import Koa from "koa";
 import * as v from "valibot";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -15,6 +18,8 @@ import { createAuthenticator } from "../dist/auth.js";
 import { requireAuth as expressAuth } from "../dist/express.js";
 import { requireAuth as fastifyAuth } from "../dist/fastify.js";
 import { requireAuth as honoAuth } from "../dist/hono.js";
+import { requireAuth as koaAuth } from "../dist/koa.js";
+import { requireAuth as nestAuth } from "../dist/nestjs.js";
 import { type ClaimsSchema, jwk, jwt, type LatticegateError, type StandardSchemaV1 } from "../dist/node.js";
 import { runRequestMiddleware, requireAuth as startAuth } from "../dist/tanstack-start.js";
 import { createTestIssuer } from "../dist/testing.js";
@@ -403,6 +408,104 @@ describe("createAuthenticator and the adapters with a claims schema", () => {
     expect((await app.inject({ url: "/unprotected", headers: bearer(token) })).statusCode).toBe(500);
     expect((await app.inject({ url: "/planted", headers: bearer(token) })).statusCode).toBe(500);
     await app.close();
+  });
+
+  it("Koa: ctx.state.auth and auth.from(ctx) are typed; from() throws for a request the middleware did not let through", async () => {
+    const issuer = await createTestIssuer({ audience: AUDIENCE });
+    const auth = koaAuth({ ...issuer.authenticatorOptions(), claims: Claims });
+    // Chained: the state type reaches the middleware after it.
+    const app = new Koa().use(auth).use((ctx) => {
+      const orgId: string = ctx.state.auth.claims.orgId;
+      // @ts-expect-error not in the schema
+      void ctx.state.auth.claims.tenant;
+      const roles: ("admin" | "member")[] = auth.from(ctx).claims.roles;
+      ctx.body = { orgId, roles };
+    });
+    // Not behind the middleware, and with a value planted by other code: not a verification by it.
+    const other = new Koa().use((ctx) => {
+      if (ctx.path === "/planted") ctx.state.auth = { claims: { iss: ISSUER, orgId: "planted" } };
+      try {
+        ctx.body = { orgId: auth.from(ctx).claims.orgId };
+      } catch (error) {
+        ctx.status = 500;
+        ctx.body = { code: (error as LatticegateError).code };
+      }
+    });
+    const servers = [app.listen(0, "127.0.0.1"), other.listen(0, "127.0.0.1")];
+    await Promise.all(servers.map((s) => new Promise<void>((resolve) => s.once("listening", resolve))));
+    try {
+      const [base, otherBase] = servers.map((s) => `http://127.0.0.1:${(s.address() as AddressInfo).port}`);
+      const token = await issuer.tokenFor({ sub: "u", orgId: "acme", roles: ["member"] });
+      expect(await (await fetch(`${base}/api/org`, { headers: bearer(token) })).json()).toEqual({
+        orgId: "acme",
+        roles: ["member"],
+      });
+      expect(
+        (await fetch(`${base}/api/org`, { headers: bearer(await issuer.tokenFor({ sub: "u", roles: [] })) })).status,
+      ).toBe(401);
+      for (const path of ["/unprotected", "/planted"]) {
+        const unprotected = await fetch(`${otherBase}${path}`, { headers: bearer(token) });
+        expect(await unprotected.json(), path).toEqual({ code: "ERR_CONFIGURATION" });
+      }
+    } finally {
+      for (const s of servers) s.close();
+    }
+  });
+
+  it("NestJS: auth.from(req) is typed, and throws for a request the guard did not let through", async () => {
+    const issuer = await createTestIssuer({ audience: AUDIENCE });
+    const auth = nestAuth({ ...issuer.authenticatorOptions(), claims: Claims });
+    const read = (req: object) => {
+      try {
+        return { orgId: auth.from(req).claims.orgId };
+      } catch (error) {
+        return { code: (error as LatticegateError).code };
+      }
+    };
+    @Controller()
+    class OrgController {
+      @Get("api/org")
+      @UseGuards(auth)
+      org(@Req() req: { auth?: { claims: { orgId?: unknown } } }) {
+        const roles: ("admin" | "member")[] = auth.from(req).claims.roles;
+        // @ts-expect-error not in the schema
+        void auth.from(req).claims.tenant;
+        return { orgId: auth.from(req).claims.orgId, plain: req.auth?.claims.orgId, roles };
+      }
+
+      @Get("unprotected")
+      unprotected(@Req() req: object) {
+        return read(req);
+      }
+
+      @Get("planted")
+      planted(@Req() req: { auth?: unknown }) {
+        req.auth = { claims: { iss: ISSUER, orgId: "planted" } };
+        return read(req);
+      }
+    }
+    @Module({ controllers: [OrgController] })
+    class AppModule {}
+    const app = await NestFactory.create(AppModule, { logger: false });
+    await app.listen(0, "127.0.0.1");
+    try {
+      const base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
+      const token = await issuer.tokenFor({ sub: "u", orgId: "acme", roles: ["admin"] });
+      expect(await (await fetch(`${base}/api/org`, { headers: bearer(token) })).json()).toEqual({
+        orgId: "acme",
+        plain: "acme",
+        roles: ["admin"],
+      });
+      expect(
+        (await fetch(`${base}/api/org`, { headers: bearer(await issuer.tokenFor({ sub: "u", roles: [] })) })).status,
+      ).toBe(401);
+      for (const path of ["/unprotected", "/planted"]) {
+        const unprotected = await fetch(`${base}${path}`, { headers: bearer(token) });
+        expect(await unprotected.json(), path).toEqual({ code: "ERR_CONFIGURATION" });
+      }
+    } finally {
+      await app.close();
+    }
   });
 
   it("TanStack Start: context.auth.claims has the schema's type, in runRequestMiddleware too", async () => {
