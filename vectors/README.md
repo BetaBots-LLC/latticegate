@@ -38,9 +38,20 @@ inputs together with the expected outputs.
 | `SHAKE-128-1.0`, `SHAKE-256-1.0`, `SHAKE-128-FIPS202`, `SHAKE-256-FIPS202` | `latticegate-keccak` | Functional, Monte Carlo and variable-output (VOT) tests |
 | `ML-KEM-keyGen-FIPS203` | `latticegate-mlkem` | Key generation from the seeds `d`, `z` for all three parameter sets |
 | `ML-KEM-encapDecap-FIPS203` | `latticegate-mlkem` | Encapsulation with fixed `m`, decapsulation including modified ciphertexts (implicit rejection), and the encapsulation-key and decapsulation-key input checks of FIPS 203 Section 7 |
+| `ML-KEM-encapDecap-FIPS203-tr1` | `latticegate-mlkem` | The same four functions, with the group property `keyFormat`: decapsulation from the seed `d`, `z` (`"seed"`) and from the expanded `dk` (`"expanded"`). The expanded groups add ciphertexts for a key whose error vector was sampled with an enlarged `η`, so that decryption returns the wrong `m'` (`m' mismatch`, implicit rejection) |
 | `ML-DSA-keyGen-FIPS204` | `latticegate-mldsa` | Key generation from the seed `ξ` for all three parameter sets |
 | `ML-DSA-sigGen-FIPS204` | `latticegate-mldsa` | Signing: deterministic and hedged, external (pure and pre-hash) and internal interfaces, including external `μ` |
+| `ML-DSA-sigGen-FIPS204-tr1` | `latticegate-mldsa` | The same 24 kinds of signing group, each once with the private key given as the seed `ξ` (`keyFormat: "seed"`) and once in the expanded encoding; every case carries the seed, the expanded key and the public key |
 | `ML-DSA-sigVer-FIPS204` | `latticegate-mldsa` | Verification of valid signatures and of signatures with a modified message, commitment hash, response `z`, or hint |
+
+A `-tr1` directory is a later test revision against the same standard. Its
+new property is the private-key format, `seed` or `expanded`; upstream
+publishes `-tr1` sets for ML-KEM encapDecap and ML-DSA sigGen only, so
+keyGen and sigVer have no such revision. In `ML-KEM-encapDecap-FIPS203-tr1`
+at the pinned commit, the cases labelled "decrypt pass decapsulation fail"
+hold unmodified ciphertexts with the non-rejecting shared secret: the
+upstream case generator has no branch for that label (see
+`crates/mlkem/tests/acvp.rs`).
 
 Only byte-aligned SHA-3 and SHAKE cases are run: the crate exposes a
 byte-oriented interface, which is a registration option of the ACVP SHA-3

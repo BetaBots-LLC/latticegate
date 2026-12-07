@@ -132,6 +132,17 @@ pub fn prehash_digest(prehash: PreHash, message: &[u8]) -> Vec<u8> {
     digest
 }
 
+/// A private key in either of the two formats ACVP vectors give it.
+#[derive(Clone, Copy)]
+pub enum PrivateKey<'a> {
+    /// The 32-byte seed `ξ` of ML-DSA.KeyGen_internal (FIPS 204, Algorithm 6),
+    /// imported with `SigningKey::from_seed`.
+    Seed(&'a [u8; 32]),
+    /// The expanded encoding `skEncode` (FIPS 204, Algorithm 24), imported
+    /// with `SigningKey::from_expanded_bytes`.
+    Expanded(&'a [u8]),
+}
+
 /// A byte-oriented view of one parameter-set module, so that one test body
 /// can run against all three.
 pub trait Scheme {
@@ -144,23 +155,31 @@ pub trait Scheme {
     fn keygen(seed: &[u8; 32]) -> (Vec<u8>, Vec<u8>);
     /// The public key of an expanded private key, or the import error.
     fn import_expanded(sk: &[u8]) -> Result<Vec<u8>, Error>;
-    fn sign_deterministic(sk: &[u8], message: &[u8], context: &[u8]) -> Result<Vec<u8>, Error>;
+    fn sign_deterministic(
+        key: PrivateKey<'_>,
+        message: &[u8],
+        context: &[u8],
+    ) -> Result<Vec<u8>, Error>;
     fn sign(
-        sk: &[u8],
+        key: PrivateKey<'_>,
         rng: &mut dyn SecureRandom,
         message: &[u8],
         context: &[u8],
     ) -> Result<Vec<u8>, Error>;
     fn sign_prehashed(
-        sk: &[u8],
+        key: PrivateKey<'_>,
         rng: &mut dyn SecureRandom,
         prehash: PreHash,
         digest: &[u8],
         context: &[u8],
     ) -> Result<Vec<u8>, Error>;
-    fn sign_mu(sk: &[u8], rng: &mut dyn SecureRandom, mu: &[u8; 64]) -> Result<Vec<u8>, Error>;
-    fn sign_internal(sk: &[u8], m_prime: &[u8], rnd: &[u8; 32]) -> Vec<u8>;
-    fn sign_mu_internal(sk: &[u8], mu: &[u8; 64], rnd: &[u8; 32]) -> Vec<u8>;
+    fn sign_mu(
+        key: PrivateKey<'_>,
+        rng: &mut dyn SecureRandom,
+        mu: &[u8; 64],
+    ) -> Result<Vec<u8>, Error>;
+    fn sign_internal(key: PrivateKey<'_>, m_prime: &[u8], rnd: &[u8; 32]) -> Vec<u8>;
+    fn sign_mu_internal(key: PrivateKey<'_>, mu: &[u8; 64], rnd: &[u8; 32]) -> Vec<u8>;
     fn sign_seed_deterministic(
         seed: &[u8; 32],
         message: &[u8],
@@ -184,9 +203,16 @@ macro_rules! scheme {
         pub struct $ty;
 
         impl $ty {
-            fn signing_key(sk: &[u8]) -> latticegate_mldsa::$module::SigningKey {
-                latticegate_mldsa::$module::SigningKey::from_expanded_bytes(sk)
-                    .expect("vector private key imports")
+            fn signing_key(key: PrivateKey<'_>) -> latticegate_mldsa::$module::SigningKey {
+                match key {
+                    PrivateKey::Seed(seed) => {
+                        latticegate_mldsa::$module::SigningKey::from_seed(seed)
+                    }
+                    PrivateKey::Expanded(sk) => {
+                        latticegate_mldsa::$module::SigningKey::from_expanded_bytes(sk)
+                            .expect("vector private key imports")
+                    }
+                }
             }
 
             fn verifying_key(pk: &[u8]) -> Result<latticegate_mldsa::$module::VerifyingKey, Error> {
@@ -214,52 +240,52 @@ macro_rules! scheme {
             }
 
             fn sign_deterministic(
-                sk: &[u8],
+                key: PrivateKey<'_>,
                 message: &[u8],
                 context: &[u8],
             ) -> Result<Vec<u8>, Error> {
-                Self::signing_key(sk)
+                Self::signing_key(key)
                     .sign_deterministic(message, context)
                     .map(|s| s.to_vec())
             }
 
             fn sign(
-                sk: &[u8],
+                key: PrivateKey<'_>,
                 rng: &mut dyn SecureRandom,
                 message: &[u8],
                 context: &[u8],
             ) -> Result<Vec<u8>, Error> {
-                Self::signing_key(sk)
+                Self::signing_key(key)
                     .sign(rng, message, context)
                     .map(|s| s.to_vec())
             }
 
             fn sign_prehashed(
-                sk: &[u8],
+                key: PrivateKey<'_>,
                 rng: &mut dyn SecureRandom,
                 prehash: PreHash,
                 digest: &[u8],
                 context: &[u8],
             ) -> Result<Vec<u8>, Error> {
-                Self::signing_key(sk)
+                Self::signing_key(key)
                     .sign_prehashed(rng, prehash, digest, context)
                     .map(|s| s.to_vec())
             }
 
             fn sign_mu(
-                sk: &[u8],
+                key: PrivateKey<'_>,
                 rng: &mut dyn SecureRandom,
                 mu: &[u8; 64],
             ) -> Result<Vec<u8>, Error> {
-                Self::signing_key(sk).sign_mu(rng, mu).map(|s| s.to_vec())
+                Self::signing_key(key).sign_mu(rng, mu).map(|s| s.to_vec())
             }
 
-            fn sign_internal(sk: &[u8], m_prime: &[u8], rnd: &[u8; 32]) -> Vec<u8> {
-                Self::signing_key(sk).sign_internal(m_prime, rnd).to_vec()
+            fn sign_internal(key: PrivateKey<'_>, m_prime: &[u8], rnd: &[u8; 32]) -> Vec<u8> {
+                Self::signing_key(key).sign_internal(m_prime, rnd).to_vec()
             }
 
-            fn sign_mu_internal(sk: &[u8], mu: &[u8; 64], rnd: &[u8; 32]) -> Vec<u8> {
-                Self::signing_key(sk).sign_mu_internal(mu, rnd).to_vec()
+            fn sign_mu_internal(key: PrivateKey<'_>, mu: &[u8; 64], rnd: &[u8; 32]) -> Vec<u8> {
+                Self::signing_key(key).sign_mu_internal(mu, rnd).to_vec()
             }
 
             fn sign_seed_deterministic(
