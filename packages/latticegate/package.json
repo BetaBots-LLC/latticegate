@@ -73,6 +73,18 @@
       "types": "./dist/tanstack-start.d.ts",
       "default": "./dist/tanstack-start.js"
     },
+    "./koa": {
+      "types": "./dist/koa.d.ts",
+      "default": "./dist/koa.js"
+    },
+    "./elysia": {
+      "types": "./dist/elysia.d.ts",
+      "default": "./dist/elysia.js"
+    },
+    "./nestjs": {
+      "types": "./dist/nestjs.d.ts",
+      "default": "./dist/nestjs.js"
+    },
     "./exchange": {
       "types": "./dist/exchange.d.ts",
       "default": "./dist/exchange.js"
@@ -116,7 +128,7 @@
     "test": "vitest run",
     "test:exports": "node scripts/test-exports.mjs",
     "test:browser": "node scripts/test-browser.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p examples/tsconfig.json && tsc -p test/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p examples/tsconfig.json && tsc -p test/tsconfig.json && tsc -p test/tsconfig.elysia.json",
     "lint": "biome check .",
     "format": "biome format --write .",
     "size": "node scripts/size.mjs",
@@ -125,17 +137,26 @@
     "test:mutants": "node scripts/mutate-kit.mjs"
   },
   "peerDependencies": {
+    "@nestjs/common": "^12.0.0",
     "@tanstack/react-start": "^1.170.0",
     "better-auth": "^1.7.0",
+    "elysia": "^1.4.0",
     "express": "^4.17.0 || ^5.0.0",
     "fastify": "^5.0.0",
-    "hono": "^4.0.0"
+    "hono": "^4.0.0",
+    "koa": "^2.0.0 || ^3.0.0"
   },
   "peerDependenciesMeta": {
+    "@nestjs/common": {
+      "optional": true
+    },
     "@tanstack/react-start": {
       "optional": true
     },
     "better-auth": {
+      "optional": true
+    },
+    "elysia": {
       "optional": true
     },
     "express": {
@@ -146,24 +167,37 @@
     },
     "hono": {
       "optional": true
+    },
+    "koa": {
+      "optional": true
     }
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
     "@hono/node-server": "2.1.11",
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@nestjs/platform-fastify": "12.6.3",
     "@tanstack/react-start": "1.170.0",
     "@types/express": "5.0.6",
+    "@types/koa": "3.0.4",
     "@types/node": "26.6.6",
     "better-auth": "1.7.26",
     "binaryen": "132.0.0",
+    "elysia": "1.4.32",
     "express": "5.3.0",
     "express4": "npm:express@4.22.3",
     "fastify": "5.12.8",
     "hono": "4.13.23",
     "jose": "6.2.18",
+    "koa": "3.3.0",
+    "koa2": "npm:koa@2.16.4",
     "playwright-core": "1.65.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
     "typescript": "7.0.2",
     "valibot": "1.5.0",
     "vite": "8.3.8",

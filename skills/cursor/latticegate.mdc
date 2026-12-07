@@ -36,11 +36,11 @@ API is not in them, it does not exist: say so.
   feature `axum`). Never hand-build access tokens with
   `sign_jwt_with_header`: it checks nothing.
 - Protect APIs with the middleware, not `jwt.verify` in each handler:
-  `requireAuth` from `latticegate/hono`, `/express`, `/fastify` or
-  `/tanstack-start`; `createAuthenticator` from `latticegate/auth` for any
-  other framework (it takes a Fetch `Request` or a Node.js request; recipe
-  `any-framework` covers SvelteKit, React Router, Astro, Nitro/Nuxt,
-  Elysia, Koa, NestJS and Next.js, which have no adapters); `AuthLayer` from
+  `requireAuth` from `latticegate/hono`, `/express`, `/fastify`,
+  `/tanstack-start`, `/koa`, `/elysia` or `/nestjs`; `createAuthenticator`
+  from `latticegate/auth` for any other framework (it takes a Fetch
+  `Request` or a Node.js request; recipe `any-framework` covers SvelteKit,
+  React Router, Astro, Nitro/Nuxt and Next.js, which have no adapters); `AuthLayer` from
   the Rust crate `latticegate-tower`. Pass `issuer`, `audience`, `jwksUri`
   and `scopes` from configuration, never from the token, and
   `await auth.ready()` at start-up.

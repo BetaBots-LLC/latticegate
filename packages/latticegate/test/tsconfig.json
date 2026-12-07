@@ -4,7 +4,9 @@
     "noEmit": true,
     "rootDir": "..",
     "rootDirs": [],
-    "declaration": false
+    "declaration": false,
+    "experimentalDecorators": true
   },
-  "include": ["*.ts", "../vitest.config.ts", "../src/bun-sqlite.d.ts"]
+  "include": ["*.ts", "../vitest.config.ts", "../src/bun-sqlite.d.ts"],
+  "exclude": ["elysia.test.ts"]
 }

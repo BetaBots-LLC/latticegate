@@ -23,9 +23,9 @@ possible forgery; log those as security events.
 
 ## TypeScript: an HTTP API
 
-With `requireAuth` (Hono, Express, Fastify, TanStack Start) there is nothing
-to write but `onError`. For any other framework, `createAuthenticator` gives
-you the same answer through `failure(error)`:
+With `requireAuth` (Hono, Express, Fastify, TanStack Start, Koa, Elysia,
+NestJS) there is nothing to write but `onError`. For any other framework,
+`createAuthenticator` gives you the same answer through `failure(error)`:
 
 ```ts
 import { createAuthenticator } from "latticegate/auth";

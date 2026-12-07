@@ -4,6 +4,7 @@
   "files": {
     "includes": ["**", "!dist", "!node_modules", "!LICENSE-*", "!**/*.md"]
   },
+  "javascript": { "parser": { "unsafeParameterDecoratorsEnabled": true } },
   "formatter": {
     "indentStyle": "space",
     "indentWidth": 2,

@@ -43,7 +43,7 @@ describe("README blocks are the example files", () => {
       const marked = text.match(/<!-- tested: \S+ -->\n```ts\n/g)?.length ?? 0;
       expect(marked).toBe(blocks);
     }
-    expect(annotated.length).toBe(22);
+    expect(annotated.length).toBe(25);
   });
 
   for (const [, path = "", block = ""] of annotated) {
@@ -176,6 +176,57 @@ describe("the README's examples run", () => {
     expect(await (await run(bearer(await kit.tokenFor("user-123")))).json()).toEqual({ user: "user-123" });
     expect((await run({})).status).toBe(401);
     expect(typeof listOrders).toBe("function");
+  });
+
+  it("step 3, Koa", async () => {
+    const { app } = await import("../examples/kit/koa.js");
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/orders`;
+      const ok = await realFetch(url, { headers: bearer(await kit.tokenFor("user-123")) });
+      expect(await ok.json()).toEqual({ user: "user-123" });
+      const refused = await realFetch(url);
+      expect(refused.status).toBe(401);
+      expect(refused.headers.get("www-authenticate")).toBe("Bearer");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("step 3, Elysia", async () => {
+    // Loaded without its types: Elysia's declarations do not pass TypeScript 7's library check, so
+    // examples/kit/elysia.ts is type-checked by test/tsconfig.elysia.json instead.
+    const example = "../examples/kit/elysia.js";
+    const { app } = (await import(example)) as { app: { handle(request: Request): Promise<Response> } };
+    const ok = await app.handle(
+      new Request("http://localhost/api/orders", { headers: bearer(await kit.tokenFor("user-123")) }),
+    );
+    expect(await ok.json()).toEqual({ user: "user-123" });
+    const refused = await app.handle(
+      new Request("http://localhost/api/orders", { headers: { authorization: "Bearer a b" } }),
+    );
+    expect(refused.status).toBe(400);
+    expect(refused.headers.get("www-authenticate")).toBe('Bearer error="invalid_request"');
+  });
+
+  it("step 3, NestJS", async () => {
+    const { NestFactory } = await import("@nestjs/core");
+    const { AppModule } = await import("../examples/kit/nestjs.js");
+    const app = await NestFactory.create(AppModule, { logger: false });
+    await app.listen(0, "127.0.0.1");
+    try {
+      const url = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/api/orders`;
+      const ok = await realFetch(url, { headers: bearer(await kit.tokenFor("user-123")) });
+      expect(await ok.json()).toEqual({ user: "user-123" });
+      const noScope = await realFetch(url, {
+        headers: bearer(await kit.issuer.sign({ sub: "user-123", scope: "orders:write" })),
+      });
+      expect(noScope.status).toBe(403);
+      expect(noScope.headers.get("www-authenticate")).toBe('Bearer error="insufficient_scope", scope="orders:read"');
+    } finally {
+      await app.close();
+    }
   });
 
   it("step 3, TanStack Start: testing the protected route with runRequestMiddleware", async () => {

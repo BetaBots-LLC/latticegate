@@ -80,8 +80,8 @@ latticegate doctor     # will these tokens fit through my cookies, proxies and l
 ```
 
 **Protect an API** ([five-minute guide](packages/latticegate/README.md#protect-an-api-in-five-minutes)):
-one middleware call for Hono, Express, Fastify or TanStack Start, or a Tower
-layer for axum ([`latticegate-tower`](crates/tower)).
+one middleware call for Hono, Express, Fastify, TanStack Start, Koa, Elysia
+or NestJS, or a Tower layer for axum ([`latticegate-tower`](crates/tower)).
 
 ```ts
 import { requireAuth } from "latticegate/hono";
@@ -121,7 +121,7 @@ environment variable.
 | [`latticegate-tower`](crates/tower) | Tower and axum middleware: admits only requests with a valid ML-DSA bearer token, keeps the issuer's JWK Set fresh, answers 400, 401, 403 or 503 as RFC 6750 describes; `ServeJwks` for the issuer's keys; `TestIssuer` (feature `testing`) to test protected routes |
 | [`latticegate-policy`](crates/policy) | Profiles as versioned data — `cnsa2-strict`, `cnsa2-transitional`, `nist-default`, `eu-hybrid`, `pq-web`, `compat` — with dates and sources ([docs/profiles.md](docs/profiles.md)) |
 | [`latticegate` CLI](crates/cli) | Keys, signatures, tokens, profiles, and `doctor` for token sizes |
-| [`latticegate` on npm](packages/latticegate) | The same API in TypeScript, built to WebAssembly, plus the auth kit: `latticegate/issuer`, `/jwks`, `/session`, `/auth`, middleware for Hono, Express, Fastify and TanStack Start (and [any other framework](docs/recipes/any-framework.md)), typed claims with any Standard Schema, `/testing` to test protected routes, `/exchange` for Clerk, Auth0, Supabase and OpenID Connect tokens, and `/better-auth`. The same behaviour as the Rust kit: [docs/parity.md](docs/parity.md) |
+| [`latticegate` on npm](packages/latticegate) | The same API in TypeScript, built to WebAssembly, plus the auth kit: `latticegate/issuer`, `/jwks`, `/session`, `/auth`, middleware for Hono, Express, Fastify, TanStack Start, Koa, Elysia and NestJS (and [any other framework](docs/recipes/any-framework.md)), typed claims with any Standard Schema, `/testing` to test protected routes, `/exchange` for Clerk, Auth0, Supabase and OpenID Connect tokens, and `/better-auth`. The same behaviour as the Rust kit: [docs/parity.md](docs/parity.md) |
 | [`latticegate-mcp`](packages/mcp) | MCP server that gives AI assistants computed answers: policy decisions, token sizes, token inspection, error explanations |
 | [`latticegate-keccak`](crates/keccak), [`-ct`](crates/ct), [`-rng`](crates/rng) | SHA-3/SHAKE, constant-time helpers, randomness |
 

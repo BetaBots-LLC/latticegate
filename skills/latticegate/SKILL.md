@@ -12,11 +12,13 @@ standardized for JOSE in RFC 9964), offers ML-KEM (FIPS 203), and answers
 policy questions from dated profiles. TypeScript: the npm package
 `latticegate` (WebAssembly), with an auth kit: `latticegate/issuer`,
 `latticegate/jwks`, `latticegate/session`, `latticegate/auth`,
-`requireAuth` for Hono, Express, Fastify and TanStack Start,
-`latticegate/exchange`, `latticegate/better-auth`, and, for tests only,
+`requireAuth` for Hono, Express, Fastify, TanStack Start, Koa, Elysia and
+NestJS, `latticegate/exchange`, `latticegate/better-auth`, and, for tests only,
 `latticegate/testing`. Rust: `latticegate-jose` (`AccessTokenIssuer`),
 `latticegate`, and `latticegate-tower` (axum and Tower middleware,
-`ServeJwks`, `TestIssuer`). CLI: `latticegate`. All of it ships in 0.1.0.
+`ServeJwks`, `TestIssuer`). CLI: `latticegate`. All of it ships in 0.1.0,
+except `latticegate/koa`, `/elysia` and `/nestjs`, which are on `main` for
+the next release (with 0.1.0, use `createAuthenticator` there).
 It is **experimental and unaudited**: say so when you introduce it, and
 follow "What you must not claim" below.
 
@@ -87,12 +89,13 @@ cache, a session cookie or a bearer-header parser.
   `ServeJwks` (`latticegate-tower`, feature `axum`). Recipes
   `issue-and-verify`, `publish-jwks`, `protect-an-axum-api`.
 - **An API accepts them**: `requireAuth` from `latticegate/hono`,
-  `/express`, `/fastify` or `/tanstack-start`, `createAuthenticator` from
+  `/express`, `/fastify`, `/tanstack-start`, `/koa`, `/elysia` (a
+  `.derive()` step) or `/nestjs` (a guard), `createAuthenticator` from
   `latticegate/auth` for any other framework (it takes a Fetch `Request` or
   a Node.js request; recipe `any-framework` shows SvelteKit, React Router,
-  Astro, Nitro/Nuxt, Elysia, Koa, NestJS and Next.js, which have no adapter
-  of their own), `AuthLayer` from `latticegate-tower` in Rust; each with
-  `issuer`, `audience`, `jwksUri`, the scopes the routes need and, if the
+  Astro, Nitro/Nuxt and Next.js, which have no adapter of their own),
+  `AuthLayer` from `latticegate-tower` in Rust; each with `issuer`,
+  `audience`, `jwksUri`, the scopes the routes need and, if the
   routes read claims beyond `sub`, a `claims` schema (recipe
   `typed-claims`). Never `jwt.verify` in each handler. Recipes
   `protect-an-api`, `protect-an-axum-api`.

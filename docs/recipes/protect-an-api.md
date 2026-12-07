@@ -27,7 +27,8 @@ why; the reason, an `ERR_*` code, goes to `onError` for your log:
 | The issuer's keys cannot be fetched or used | 503, `Retry-After` | none | [`ERR_JWKS_UNAVAILABLE`](../errors.md#err_jwks_unavailable), [`ERR_JWKS_INVALID`](../errors.md#err_jwks_invalid) |
 | A bug or a broken configuration | 500 | none | its code |
 
-The blocks below run as written in this project's checks, with
+The blocks below run as written in this project's checks (all but the
+NestJS one, whose decorators Node.js does not run without a build step), with
 `https://id.example.com/.well-known/jwks.json` answered by a test issuer and
 `ISSUER_PRIVATE_JWK` set, as your deployment would provide them.
 
@@ -182,11 +183,151 @@ The [TanStack Start example](../../examples/tanstack-start-auth/README.md)
 runs this middleware in a complete app, with an issuer, sessions and a
 separate orders service.
 
+`latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are not in
+the published 0.1.0: they ship in the next release. With 0.1.0, use
+[`createAuthenticator`](#any-other-framework-createauthenticator).
+
+## Koa (3 or 2)
+
+```ts
+import type { AddressInfo } from "node:net";
+import Koa from "koa";
+import { createIssuer } from "latticegate/issuer";
+import { requireAuth } from "latticegate/koa";
+
+// The middleware after it runs only for a verified request; ctx.state.auth is typed there.
+export const app = new Koa()
+  .use(
+    requireAuth({
+      issuer: "https://id.example.com",
+      audience: "orders-api",
+      jwksUri: "https://id.example.com/.well-known/jwks.json",
+      scopes: ["orders:read"],
+      onError: (error) => console.warn(`refused: ${error.code}`),
+    }),
+  )
+  .use((ctx) => {
+    ctx.body = { user: ctx.state.auth.claims.sub, orders: [] };
+  });
+
+// Try it on a local port.
+const server = app.listen(0);
+await new Promise((resolve) => server.once("listening", resolve));
+const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+const issuer = await createIssuer({ issuer: "https://id.example.com", key: process.env.ISSUER_PRIVATE_JWK, audience: "orders-api" });
+const token = await issuer.sign({ sub: "user-123", scope: "orders:read" });
+const ok = await fetch(`${base}/api/orders`, { headers: { authorization: `Bearer ${token}` } });
+console.log(ok.status, await ok.json()); // 200 { user: "user-123", orders: [] }
+const anonymous = await fetch(`${base}/api/orders`);
+console.log(anonymous.status, anonymous.headers.get("www-authenticate")); // 401 Bearer
+server.close();
+```
+
+Put it after the middleware that must see every request (CORS, logging) and
+before your router. Where the state type does not reach (a router's
+handlers), `auth.from(ctx)` returns the verified token with the `claims`
+schema's type, and throws for a request the middleware did not let through.
+
+## Elysia
+
+`requireAuth` returns the function you give to `.derive()`. The handlers
+registered after it get `auth`, typed; a refused request is answered before
+validation and the handler.
+
+```ts
+import { Elysia } from "elysia";
+import { createIssuer } from "latticegate/issuer";
+import { requireAuth } from "latticegate/elysia";
+
+export const app = new Elysia()
+  .get("/health", () => "ok") // registered before the derive: public
+  .derive(
+    requireAuth({
+      issuer: "https://id.example.com",
+      audience: "orders-api",
+      jwksUri: "https://id.example.com/.well-known/jwks.json",
+      scopes: ["orders:read"],
+      onError: (error) => console.warn(`refused: ${error.code}`),
+    }),
+  )
+  .get("/api/orders", ({ auth }) => ({ user: auth.claims.sub, orders: [] }));
+
+// Try it without a server: app.handle takes a Request (Bun: app.listen(3000); Node.js: the @elysia/node adapter).
+const issuer = await createIssuer({ issuer: "https://id.example.com", key: process.env.ISSUER_PRIVATE_JWK, audience: "orders-api" });
+const token = await issuer.sign({ sub: "user-123", scope: "orders:read" });
+const ok = await app.handle(new Request("http://localhost/api/orders", { headers: { authorization: `Bearer ${token}` } }));
+console.log(ok.status, await ok.json()); // 200 { user: "user-123", orders: [] }
+const anonymous = await app.handle(new Request("http://localhost/api/orders"));
+console.log(anonymous.status, anonymous.headers.get("www-authenticate")); // 401 Bearer
+console.log((await app.handle(new Request("http://localhost/health"))).status); // 200
+```
+
+The scope is Elysia's: `.derive(auth)` covers the routes after it on that
+instance. In a plugin, `.derive({ as: "scoped" }, auth)` also covers the
+instance that uses the plugin. Do not write `.use(requireAuth(...))`: it
+fails at start-up and says to write `.derive(...)`.
+
+## NestJS (Express or Fastify platform)
+
+A guard, with nothing to register or inject: `app.useGlobalGuards(auth)` for
+every route, or `@UseGuards(auth)` on a controller or a handler. A refused
+request is answered by the guard itself, with the status, `WWW-Authenticate`
+or `Retry-After` and body of the table above; the handler, its pipes and its
+interceptors do not run.
+
+```ts no-run
+// auth.ts: created once, at module scope.
+import { requireAuth } from "latticegate/nestjs";
+
+export const auth = requireAuth({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+  scopes: ["orders:read"],
+  onError: (error) => console.warn(`refused: ${error.code}`),
+});
+
+// orders.controller.ts
+import { Controller, Get, Req, UseGuards } from "@nestjs/common";
+import { auth } from "./auth.js";
+
+@Controller("api")
+@UseGuards(auth)
+export class OrdersController {
+  @Get("orders")
+  list(@Req() req: object) {
+    return { user: auth.from(req).claims.sub, orders: [] }; // typed, also with a claims schema
+  }
+}
+
+// main.ts: or guard every route instead of using @UseGuards
+const app = await NestFactory.create(AppModule);
+app.useGlobalGuards(auth);
+await auth.ready(); // a configuration that would refuse every request stops the server here
+await app.listen(3000);
+```
+
+This block is not run by the recipe checks (Node.js's type stripping does
+not run decorators); the same guard is run against NestJS 12 on both
+platforms by the package's tests, and the
+[README example](../../packages/latticegate/README.md#protect-an-api-in-five-minutes)
+is run as written. `request.auth` holds the verified token too (on the
+Express platform it is on Express's `Request` type).
+
+The guard answers through the platform's response and then returns
+`false`, so Nest stops the request. Nest's exception layer then receives its
+usual `ForbiddenException`, finds the answer already sent, and only ends the
+response. An exception filter of your own that catches every exception must
+do the same: check `response.headersSent` (Fastify: `reply.sent`) before
+answering, or it will try to answer twice. The guard is for HTTP: in a
+WebSocket gateway, a microservice or a GraphQL resolver it throws
+`ERR_CONFIGURATION`; call `createAuthenticator` in a guard of your own there.
+
 ## Any other framework: `createAuthenticator`
 
 Cloudflare Workers, Bun, Deno, or anything that hands you a `Request`, a
-Node.js request or a header object (SvelteKit, React Router, Astro, Nuxt,
-Elysia, Koa, NestJS and Next.js: [Protect an API in any framework](any-framework.md)):
+Node.js request or a header object (SvelteKit, React Router, Astro, Nuxt and
+Next.js: [Protect an API in any framework](any-framework.md)):
 
 ```ts
 import { createAuthenticator } from "latticegate/auth";

@@ -1,8 +1,10 @@
 # Protect an API in any framework
 
 **Use it when** your framework has no `requireAuth` of its own in this
-package (the adapters are Hono, Express, Fastify and TanStack Start;
-[Protect an API](protect-an-api.md)). `createAuthenticator` from
+package. The adapters are Hono, Express, Fastify, TanStack Start, Koa,
+Elysia and NestJS: use those as [Protect an API](protect-an-api.md) shows
+(Koa, Elysia and NestJS ship after 0.1.0; with 0.1.0, follow the three steps
+below in your own code). `createAuthenticator` from
 `latticegate/auth` takes a Fetch `Request` (or a Node.js request, or a
 header object), so it works wherever one exists. It does everything the
 adapters do: one `Authorization: Bearer` header, the ML-DSA token verified
@@ -78,9 +80,6 @@ step 1, created once in a module of your app (`auth.server.ts`, `lib/auth.ts`).
 | React Router 7, Remix | each `loader` and `action` | `request` | a local | `throw Response.json(body, { status, headers })` |
 | Astro | `onRequest` in `src/middleware.ts` | `context.request` | `context.locals.auth` | `return Response.json(...)` instead of `next()` |
 | Nitro, H3 v2 (Nuxt server) | a middleware | `event.req` (H3 v1: `toWebRequest(event)`) | `event.context.auth` | `return Response.json(...)` |
-| Elysia | `.derive(...)` | `request` | the returned `{ auth }` | `Object.assign(set.headers, headers); return status(code, body)` |
-| Koa | `app.use(async (ctx, next) => ...)` | `ctx.req` | `ctx.state.auth` | `ctx.status = status; ctx.set(headers); ctx.body = body` |
-| NestJS (Express platform) | a guard's `canActivate` | `context.switchToHttp().getRequest()` | `request.auth` | `response.set(headers); throw new HttpException(body, status)` |
 | Next.js (App Router) | each route handler, `app/**/route.ts` | `request` | a local | `return Response.json(...)` |
 
 ### SvelteKit
@@ -146,59 +145,6 @@ app.use("/api/**", async (event) => {
 });
 ```
 
-### Elysia
-
-```ts no-run
-export const app = new Elysia()
-  .derive(async ({ request, set, status }) => {
-    try {
-      return { auth: await auth.authenticate(request) };
-    } catch (error) {
-      const failure = auth.failure(error);
-      Object.assign(set.headers, failure.headers);
-      return status(failure.status, failure.body); // returned from derive: the request ends here
-    }
-  })
-  .get("/api/orders", ({ auth }) => ({ user: auth.claims.sub }));
-```
-
-### Koa
-
-```ts no-run
-app.use(async (ctx, next) => {
-  try {
-    ctx.state.auth = await auth.authenticate(ctx.req); // the Node.js request: two Authorization headers are noticed
-  } catch (error) {
-    const { status, headers, body } = auth.failure(error);
-    ctx.status = status;
-    ctx.set(headers);
-    ctx.body = body;
-    return;
-  }
-  await next();
-});
-```
-
-### NestJS
-
-```ts no-run
-@Injectable()
-export class PostQuantumGuard implements CanActivate {
-  async canActivate(context: ExecutionContext): Promise<boolean> {
-    const http = context.switchToHttp();
-    const request = http.getRequest<Request & { auth?: AuthResult }>();
-    try {
-      request.auth = await auth.authenticate(request);
-      return true;
-    } catch (error) {
-      const { status, headers, body } = auth.failure(error);
-      http.getResponse<Response>().set(headers); // Express platform: WWW-Authenticate, Retry-After
-      throw new HttpException(body, status);
-    }
-  }
-}
-```
-
 ### Next.js route handlers
 
 ```ts no-run
@@ -217,7 +163,11 @@ export async function GET(request: Request) {
 With a `claims` schema ([Typed claims](typed-claims.md)), the result has
 its type in each of these. None of them is a subpath export of the package:
 the lines above are all there is, and they need no update when the
-framework releases.
+framework releases. For Koa, Elysia and NestJS, use their adapters
+(`latticegate/koa`, `latticegate/elysia`, `latticegate/nestjs`), which are
+these calls with the details done: the Node.js request read so that two
+`Authorization` headers are noticed, a value planted by earlier code
+cleared, and the refusal answered before your handler.
 
 ## Things to get right
 

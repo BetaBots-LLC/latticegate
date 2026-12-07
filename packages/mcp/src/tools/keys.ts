@@ -123,7 +123,7 @@ export function registerKeyTools(server: McpServer): void {
         "Move the file's contents into your secret manager as ISSUER_PRIVATE_JWK and delete the file.",
         `Issue tokens with createIssuer from latticegate/issuer: const issuer = await createIssuer({ issuer: "https://id.example.com", key: process.env.ISSUER_PRIVATE_JWK, audience: "orders-api" }); then await issuer.sign({ sub, scope }) gives a ${algorithm} access token (typ at+jwt). audience is required; set lifetimes with expiresIn, never exp/iat/nbf in the claims.`,
         "Serve issuer.jwksResponse() at GET /.well-known/jwks.json (recipe publish-jwks); it publishes the public JWK above.",
-        'Protect APIs with const auth = requireAuth({ issuer, audience, jwksUri: "https://id.example.com/.well-known/jwks.json", scopes }) from latticegate/hono, /express, /fastify or /tanstack-start, and await auth.ready() at start-up (recipe protect-an-api); in Rust, AuthLayer (recipe protect-an-axum-api).',
+        'Protect APIs with const auth = requireAuth({ issuer, audience, jwksUri: "https://id.example.com/.well-known/jwks.json", scopes }) from latticegate/hono, /express, /fastify, /tanstack-start, /koa, /elysia or /nestjs, and await auth.ready() at start-up (recipe protect-an-api); in Rust, AuthLayer (recipe protect-an-axum-api).',
       ];
       const lines = [
         `Wrote a new ${algorithm} private key to ${path} (mode 0600, owner read/write only). It is a secret: never commit it, paste it into chat, or put it in client-side code.`,
