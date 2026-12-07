@@ -13,6 +13,48 @@ maturity label means.
 
 ## [Unreleased]
 
+### Added
+
+- `latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs`:
+  `requireAuth` for Koa (3 and 2), Elysia and NestJS (on Express and on
+  Fastify), with the same options, typed claims, start-up check and answers
+  as the other adapters. Each passes the shared request cases against the
+  real framework.
+- `latticegate-dit`, and a `dit` feature on `latticegate-mlkem`,
+  `latticegate-mldsa`, `latticegate`, `latticegate-jose`, `latticegate-tower`
+  and the command-line tool: on AArch64 processors that have it, the `DIT`
+  bit (data-independent timing) is set around every operation on secret data
+  and restored afterwards. Off by default; does nothing on other
+  architectures. It is one hardening measure and not a claim of
+  constant-time behaviour
+  ([ADR 0007](docs/decisions/0007-data-independent-timing-on-aarch64.md)).
+- `latticegate::backend::active().data_independent_timing()`, and a `timing`
+  line and a `backend.data_independent_timing` member in `latticegate info`,
+  say whether that bit is set in the running build.
+- The seed-format (`tr1`) NIST ACVP vector sets for ML-KEM encapsulation and
+  decapsulation and for ML-DSA signature generation are vendored and run:
+  261 and 720 cases, from the seed and from the expanded private key.
+- The test suite runs on Windows in CI.
+- `code --add-mcp` and Cursor's `cursor-agent mcp enable` in the MCP
+  server's setup instructions, which now say for each client what was tried
+  in the client itself.
+
+### Fixed
+
+- Command-line tool on Windows: writing several output files is all or
+  nothing again, and two spellings of one file are recognised. Before,
+  `keygen --out c.jwk --public-out C.jwk` could leave a file behind, and with
+  `--force` could overwrite the public key with the private one.
+- Command-line tool on Windows: commands run on a thread with an 8 MiB stack.
+  The main thread there has 1 MiB, which ML-DSA-87 key generation came close
+  to in a release build and exceeded in an unoptimised one.
+- Command-line tool on Windows: the summaries of `keygen` and `jwt sign` no
+  longer say that a key file is owner-only (mode 0600), which Windows does
+  not enforce; they say that it inherits its folder's permissions.
+- Key, token and claims files with CRLF line endings are accepted.
+- The home page listed the token exchange, the Better Auth plugin and the
+  test helpers as frameworks.
+
 ### Changed
 
 - `LatticegateError.docs`, and the links the MCP server gives for error
