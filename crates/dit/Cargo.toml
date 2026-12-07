@@ -1,0 +1,46 @@
+[package]
+name = "latticegate-dit"
+description = "Data-independent timing on AArch64: a guard that sets the DIT bit of the processor state around an operation on secret data and restores it afterwards. Does nothing on other architectures. Unaudited."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+categories = ["cryptography", "no-std", "hardware-support"]
+keywords = ["constant-time", "dit", "aarch64", "side-channel", "timing"]
+readme = "README.md"
+
+[features]
+default = []
+# Ask the operating system at run time whether the processor has FEAT_DIT
+# (`std::arch::is_aarch64_feature_detected!`). Without this feature the guard
+# acts only when the build itself targets a processor with DIT
+# (`target_feature = "dit"`, which every Apple silicon Mac target has).
+std = []
+
+[dependencies]
+
+# This crate exists to hold the few lines of inline assembly that read and
+# write the DIT bit, so it does not inherit the workspace-wide
+# `unsafe_code = "forbid"`. The primitives that call it stay free of `unsafe`.
+[lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+float_arithmetic = "deny"
+dbg_macro = "deny"
+
+[[example]]
+name = "overhead"
+required-features = ["std"]
+
+[package.metadata.docs.rs]
+all-features = true

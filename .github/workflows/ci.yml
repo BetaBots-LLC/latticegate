@@ -156,7 +156,7 @@ jobs:
         run: |
           cargo "+$MSRV" check --workspace --lib --bins --locked
           cargo "+$MSRV" check -p latticegate -p latticegate-cli --lib --bins --locked --features hybrid
-          cargo "+$MSRV" check -p latticegate-mlkem -p latticegate-mldsa --lib --locked --features hazmat
+          cargo "+$MSRV" check -p latticegate-mlkem -p latticegate-mldsa --lib --locked --features hazmat,dit
           cargo "+$MSRV" check -p latticegate-tower --lib --locked --features fetch,axum,testing
       - name: All features, `classical` included, build with its own MSRV
         run: cargo "+$MSRV_CLASSICAL" check --workspace --lib --bins --locked --all-features
@@ -187,6 +187,9 @@ jobs:
           for target in thumbv7em-none-eabihf wasm32-unknown-unknown; do
             cargo build --release --no-default-features --locked --target "$target" \
               -p latticegate-keccak -p latticegate-ct -p latticegate-rng \
+              -p latticegate-mlkem -p latticegate-mldsa -p latticegate-dit
+            # The same primitives with the guard of latticegate-dit linked in.
+            cargo build --release --no-default-features --features dit --locked --target "$target" \
               -p latticegate-mlkem -p latticegate-mldsa
           done
 

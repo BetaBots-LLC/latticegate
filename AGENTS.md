@@ -23,7 +23,9 @@ task with the same API shape in Rust, the CLI and TypeScript.
    no `unsafe`; no branch, table index, division, early exit or variable-time
    instruction that depends on a secret; every intentional disclosure of a
    secret-derived value carries a `DECLASSIFY:` comment that says why it is
-   safe. Do not add dependencies to these crates.
+   safe. Do not add dependencies to these crates (the optional
+   `latticegate-dit` behind the `dit` feature is the one decided exception,
+   ADR 0007).
 3. **Test vectors are never removed, skipped or loosened** to make a change
    pass. A failing vector means the code is wrong.
 4. **Secrets**: types that hold them zeroize on drop and implement neither
@@ -45,7 +47,8 @@ task with the same API shape in Rust, the CLI and TypeScript.
 | Path | What it is |
 | --- | --- |
 | `crates/keccak`, `crates/ct`, `crates/rng` | SHA-3/SHAKE, constant-time helpers, random-source trait |
-| `crates/ct-grind` | Valgrind client requests; the only crate with `unsafe`, test-only |
+| `crates/ct-grind` | Valgrind client requests; `unsafe` (inline assembly), test-only |
+| `crates/dit` | Guard that sets the AArch64 `DIT` bit around operations on secret data; the only other crate with `unsafe`, linked only with the `dit` feature (ADR 0007) |
 | `crates/mlkem`, `crates/mldsa` | The primitives (FIPS 203, FIPS 204), `no_std` |
 | `crates/latticegate` | Run-time algorithm choice, PKIX keys, hybrids behind `hybrid` |
 | `crates/jose` | RFC 9964 JWS/JWT/JWK and the migration verifier |

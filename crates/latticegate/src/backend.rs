@@ -79,6 +79,60 @@ impl fmt::Display for Maturity {
     }
 }
 
+/// Whether operations on secret data run with the AArch64 `DIT` bit
+/// (data-independent timing) set: the `dit` feature, decision record 0007.
+///
+/// The bit makes the architecture's promise about instruction timing hold
+/// for the instructions it lists. It is one hardening measure among several
+/// and not a claim that the code is constant-time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DataIndependentTiming {
+    /// Built with the `dit` feature, on a processor that has the bit: it is
+    /// set around every operation on secret data.
+    Enabled,
+    /// Built with the `dit` feature, but there is no such bit here: another
+    /// architecture, or an AArch64 processor without `FEAT_DIT`.
+    Unavailable,
+    /// Built without the `dit` feature. Nothing is set.
+    NotBuilt,
+}
+
+impl DataIndependentTiming {
+    /// A short machine-readable label: `"enabled"`, `"unavailable"` or
+    /// `"not-built"`.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Enabled => "enabled",
+            Self::Unavailable => "unavailable",
+            Self::NotBuilt => "not-built",
+        }
+    }
+
+    /// One sentence for a report.
+    #[must_use]
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::Enabled => {
+                "AArch64 data-independent timing (DIT) is on during operations on secret data"
+            }
+            Self::Unavailable => {
+                "this processor has no AArch64 data-independent timing (DIT) bit; nothing is set"
+            }
+            Self::NotBuilt => {
+                "AArch64 data-independent timing (DIT) is not built in (the `dit` feature)"
+            }
+        }
+    }
+}
+
+impl fmt::Display for DataIndependentTiming {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
 /// A component library a backend is built from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Component {
@@ -146,6 +200,13 @@ macro_rules! native_components {
                 name: "base64ct",
                 provides: "constant-time Base64 for PEM key files",
                 first_party: false,
+            },
+            #[cfg(feature = "dit")]
+            Component {
+                name: "latticegate-dit",
+                provides: "the AArch64 DIT bit (data-independent timing) around operations \
+                           on secret data",
+                first_party: true,
             },
             $($extra,)*
         ]
@@ -220,10 +281,29 @@ impl Backend {
     /// The Cargo features of this crate enabled in this build.
     #[must_use]
     pub fn enabled_features(&self) -> &'static [&'static str] {
-        if cfg!(feature = "hybrid") {
-            &["hybrid"]
-        } else {
-            &[]
+        &[
+            #[cfg(feature = "dit")]
+            "dit",
+            #[cfg(feature = "hybrid")]
+            "hybrid",
+        ]
+    }
+
+    /// Whether operations on secret data run with the AArch64 `DIT` bit set
+    /// in this build on this processor.
+    #[must_use]
+    pub fn data_independent_timing(&self) -> DataIndependentTiming {
+        #[cfg(feature = "dit")]
+        {
+            if latticegate_dit::is_supported() {
+                DataIndependentTiming::Enabled
+            } else {
+                DataIndependentTiming::Unavailable
+            }
+        }
+        #[cfg(not(feature = "dit"))]
+        {
+            DataIndependentTiming::NotBuilt
         }
     }
 
@@ -252,6 +332,11 @@ impl fmt::Display for Backend {
         } else {
             writeln!(f, "features: {}", features.join(", "))?;
         }
+        writeln!(
+            f,
+            "timing: {}",
+            self.data_independent_timing().description()
+        )?;
         f.write_str("signature algorithms:")?;
         for algorithm in self.signature_algorithms() {
             write!(f, " {algorithm}")?;

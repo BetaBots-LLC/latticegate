@@ -95,6 +95,7 @@ mod api;
 #[cfg(test)]
 mod coverage_tests;
 mod ct_util;
+mod dit;
 mod encode;
 mod field;
 mod hash;

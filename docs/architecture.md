@@ -53,11 +53,14 @@ flowchart TB
 | [`latticegate-mlkem`](../crates/mlkem) | ML-KEM-512, -768, -1024 (FIPS 203) | the three above, `zeroize` |
 | [`latticegate-mldsa`](../crates/mldsa) | ML-DSA-44, -65, -87 (FIPS 204), pure, pre-hash and external-μ | the three above, `zeroize` |
 | [`latticegate-ct-grind`](../crates/ct-grind) | Valgrind requests for constant-time taint tests; test tooling only | none |
+| [`latticegate-dit`](../crates/dit) | A guard that sets the AArch64 `DIT` bit (data-independent timing) around an operation and restores it; linked only with the `dit` feature ([ADR 0007](decisions/0007-data-independent-timing-on-aarch64.md)) | none |
 
 Rules that hold for every primitive crate:
 
-- `no_std`, no allocation, **no `unsafe`** (forbidden by a workspace lint; the
-  only crate that contains `unsafe` is the test-only `latticegate-ct-grind`).
+- `no_std`, no allocation, **no `unsafe`** (forbidden by a workspace lint).
+  Two small crates hold the inline assembly the others may not: the
+  test-only `latticegate-ct-grind`, and `latticegate-dit`, which the
+  primitives call only when built with the optional `dit` feature.
 - Written from the standards, with each function naming the algorithm it
   implements.
 - No operation whose timing or memory access pattern depends on secret data,

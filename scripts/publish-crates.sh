@@ -22,6 +22,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # list and the workspace disagree, so a new crate cannot be forgotten.
 CRATES=(
   latticegate-ct-grind
+  latticegate-dit
   latticegate-keccak
   latticegate-policy
   latticegate-rng

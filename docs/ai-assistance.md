@@ -55,6 +55,7 @@ release that is not labelled experimental.
 | --- | --- | --- |
 | `latticegate-keccak` | AI | Pending |
 | `latticegate-ct`, `latticegate-ct-grind` | AI | Pending |
+| `latticegate-dit` | AI | Pending |
 | `latticegate-rng` | AI | Pending |
 | `latticegate-mlkem` | AI | Pending |
 | `latticegate-mldsa` | AI | Pending |

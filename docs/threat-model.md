@@ -74,6 +74,19 @@ and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-c
 >   processors the equivalent mode is controlled by the operating system.
 >   Data-dependent prefetchers and frequency scaling have leaked secrets from
 >   code with no secret-dependent branches.
+> - **The AArch64 `DIT` bit** is set around operations on secret data only in
+>   builds with the `dit` feature, which is off by default and not in 0.1.0
+>   (it ships in the next release;
+>   [ADR 0007](decisions/0007-data-independent-timing-on-aarch64.md)). With
+>   it, on a processor that has the bit, the architecture's promise holds for
+>   the instructions it lists while ML-KEM and ML-DSA work on a private key
+>   or a shared secret. It does not cover division (the primitives contain
+>   none), branches, memory addresses, caches, speculation or the
+>   data-memory-dependent prefetcher of Apple M1 and M2 processors, and it
+>   does not cover verification, the session-cookie HMAC, the classical
+>   verifiers or the WebAssembly build. `latticegate info` and
+>   `latticegate::backend::active()` say whether it is on. Nothing is set on
+>   x86-64.
 > - **Compilers.** The checks cover the compiler versions, targets and
 >   optimisation levels in the test matrix, not all of them.
 > - **WebAssembly and JavaScript.** A just-in-time compiler recompiles the
