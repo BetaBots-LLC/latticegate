@@ -27,7 +27,7 @@ latticegate-policy = { path = "../../crates/policy", version = "0.1.0" }
 wasm-bindgen = "=0.2.130"
 js-sys = "=0.3.107"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 zeroize = { version = "1.8", default-features = false, features = ["alloc"] }
 # Constant-time Base64 (already used by latticegate and latticegate-jose):
 # decodes the seed of a private JWK after latticegate-jose has validated it.
