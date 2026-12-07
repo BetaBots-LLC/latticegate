@@ -269,13 +269,31 @@ unoptimised (opt-level 0) builds need about 1 MiB, which is also the default
 stack of `wasm32-unknown-unknown`. Frame sizes differ between targets and
 these figures are not measured on microcontrollers: measure on the target.
 
-**Windows.** On `x86_64-pc-windows-msvc` key generation needs more than
-512 KiB under the workspace test profile: the test above overflowed there
-the first time it ran. The figures for Windows have not been measured
+**Unoptimised builds, and Windows.** The example under [Usage](#usage)
+(ML-DSA-65, two key pairs alive at once) needs just under 1 MiB of stack in an
+unoptimised build such as `cargo run` without `--release`, about 512 KiB with
+`opt-level = 1`, and less than 512 KiB in a release build (measured on
+aarch64-apple-darwin). Linux and macOS give the main thread 8 MiB. Windows
+gives every thread 1 MiB, the main thread included, so an unoptimised build
+of that example overflows its stack there. On Windows, do one of these:
+
+```toml
+# Cargo.toml of your application: optimise development builds a little.
+[profile.dev]
+opt-level = 1
+```
+
+or build with `--release`, or create keys on a thread you gave a larger stack
+(`std::thread::Builder::new().stack_size(4 << 20)`). Optimising only this
+crate (`[profile.dev.package.latticegate-mldsa]`) does not help: the entry
+points are generic over the random source, so their code is compiled as part
+of your crate.
+
+On `x86_64-pc-windows-msvc` the operations also need more stack than on the
+targets measured above: under the workspace test profile, key generation
+overflowed a 512 KiB thread there. Those figures have not been measured
 ([issue 54](https://github.com/BetaBots-LLC/latticegate/issues/54)); on
-Windows the test gives each operation 1 MiB, the default stack of a Windows
-thread. If you create ML-DSA keys on a Windows thread whose stack you made
-smaller than that default, test it.
+Windows `tests/stack_budget.rs` gives each operation 1 MiB.
 
 As a guide, ML-DSA-87 key generation needs about 360 KiB including the key
 object itself, more than many `thumbv7em` parts have, and without an MPU

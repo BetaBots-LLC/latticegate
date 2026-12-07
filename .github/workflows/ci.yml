@@ -147,6 +147,17 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: echo "AWS_LC_SYS_PREBUILT_NASM=1" >>"$GITHUB_ENV"
+      # Documentation tests run on the main thread and are built without
+      # optimisation. Linux and macOS give that thread 8 MiB; Windows gives it
+      # 1 MiB, which the ML-DSA example of crates/mldsa/README.md needs all of
+      # in an unoptimised build (its README says what to do about that;
+      # issue 54). The documentation tests are linked here with the 8 MiB the
+      # other platforms have. Written with a dash, which the linker accepts,
+      # because bash on Windows rewrites arguments that start with a slash.
+      - name: Documentation tests on Windows get the main-thread stack of the other platforms
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "RUSTDOCFLAGS=-C link-arg=-STACK:8388608" >>"$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test
