@@ -152,7 +152,9 @@ jobs:
           shared-key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - shell: bash
-        run: cargo test --workspace --all-features --locked
+        # --no-fail-fast: one run reports every failing test binary, not
+        # only the first. A run on a new platform costs a round trip.
+        run: cargo test --workspace --all-features --locked --no-fail-fast
 
   rust-msrv:
     name: rust / msrv

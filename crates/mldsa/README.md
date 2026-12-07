@@ -268,6 +268,15 @@ optimised builds, give threads that create ML-DSA-87 keys at least 512 KiB;
 unoptimised (opt-level 0) builds need about 1 MiB, which is also the default
 stack of `wasm32-unknown-unknown`. Frame sizes differ between targets and
 these figures are not measured on microcontrollers: measure on the target.
+
+**Windows.** On `x86_64-pc-windows-msvc` key generation needs more than
+512 KiB under the workspace test profile: the test above overflowed there
+the first time it ran. The figures for Windows have not been measured
+([issue 54](https://github.com/BetaBots-LLC/latticegate/issues/54)); on
+Windows the test gives each operation 1 MiB, the default stack of a Windows
+thread. If you create ML-DSA keys on a Windows thread whose stack you made
+smaller than that default, test it.
+
 As a guide, ML-DSA-87 key generation needs about 360 KiB including the key
 object itself, more than many `thumbv7em` parts have, and without an MPU
 stack guard an overflow corrupts memory silently instead of faulting.
@@ -308,7 +317,7 @@ exact number of cases it ran, per file and per category.
 | Encoding boundaries (`tests/encoding_boundaries.rs`) | all-zero and all-0xff keys, seeds and signatures; hints with exactly ω and ω + 1 indices; z at both ends of its encoding |
 | Message representative (`tests/message_representative.rs`) | μ re-derived from the text of FIPS 204 for pure and pre-hash signing, contexts of 0, 1, 254 and 255 bytes |
 | Secret types (`tests/secret_types.rs`) | `SigningKey` is not `Clone`, `Copy`, `PartialEq` or `Hash`, has drop glue, and does not print key bytes |
-| Stack budget (`tests/stack_budget.rs`) | every operation of every parameter set on a 512 KiB thread |
+| Stack budget (`tests/stack_budget.rs`) | every operation of every parameter set on a 512 KiB thread (1 MiB on Windows) |
 | Arithmetic (unit tests) | reduction exact on all 2^27 inputs, Decompose quotient exact on all of [0, q), norm checks exact on all of [0, q) for every bound used, NTT against its definition and schoolbook multiplication, zetas against FIPS 204 Appendix B |
 
 ```sh
