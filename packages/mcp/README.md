@@ -62,7 +62,11 @@ From a checkout:
 Add `--scope project` to write it to `.mcp.json` in the project root for
 everyone who clones the project, or `--scope user` for all your projects.
 Everything after `--` is the command Claude Code runs. `claude mcp list`
-shows whether it connected.
+(or `claude mcp get latticegate`) shows whether it connected.
+
+Tried with Claude Code 2.1.321 on macOS, 2026-12-07: the command above
+registers the server, `claude mcp get latticegate` reports `✔ Connected`, and
+a `policy_check` call returns its answer.
 
 ### Claude Desktop
 
@@ -84,6 +88,10 @@ Edit `claude_desktop_config.json` (macOS:
 From a checkout: `"command": "node"` and
 `"args": ["/absolute/path/to/latticegate/packages/mcp/dist/index.js"]`.
 
+Not yet tried in the application (the file location and its `mcpServers`
+object were checked against an installation on macOS, 2026-12-07; the server
+entry itself was not).
+
 ### Cursor
 
 `.cursor/mcp.json` in the project (or `~/.cursor/mcp.json` for every
@@ -100,6 +108,19 @@ project):
   }
 }
 ```
+
+Cursor loads a server it finds in a project file only after you approve it.
+With Cursor's command-line agent, `cursor-agent mcp list` shows
+`latticegate: not loaded (needs approval)` until you run:
+
+```sh
+cursor-agent mcp enable latticegate
+cursor-agent mcp list-tools latticegate    # the ten tools, with their argument names
+```
+
+Tried with Cursor's command-line agent (`cursor-agent` 2026.06.15) on macOS,
+2026-12-07: after `enable`, the server is listed as `ready` with its ten
+tools. Not yet tried in the Cursor application.
 
 The rules for assistants are also available as a Cursor project rule:
 [skills/cursor/latticegate.mdc](https://github.com/BetaBots-LLC/latticegate/blob/main/skills/cursor/latticegate.mdc).
@@ -126,11 +147,25 @@ workspaces. Or use **Chat: Open Customizations** > **MCP Servers** >
 
 Older VS Code configurations in `.vscode/mcp.json` use a top-level `servers`
 object with the same `type`, `command` and `args`; VS Code's documentation
-marks that format as deprecated for new configurations.
+marks that format as deprecated for new configurations. It is still what the
+command line writes, into your user profile:
 
-These setups were checked against each vendor's documentation in December
-2026; client configuration formats change, so check your client's current
-documentation if one does not connect.
+```sh
+code --add-mcp '{"name":"latticegate","type":"stdio","command":"npx","args":["-y","latticegate-mcp"]}'
+```
+
+Tried with VS Code 1.130.0 on macOS, 2026-12-07: `code --add-mcp` answers
+`Added MCP servers: latticegate` and writes the definition to the profile's
+`mcp.json`. Starting the server from the chat view, and the `.mcp.json` and
+`~/.copilot/mcp-config.json` files above, are not yet tried in the
+application.
+
+Every setup here was checked against its vendor's documentation in December
+2026, and each section says what was tried in the client itself. Client
+configuration formats change, so check your client's current documentation if
+one does not connect, and
+[say so](https://github.com/BetaBots-LLC/latticegate/issues/17) if these
+steps are wrong.
 
 ## Tools
 
