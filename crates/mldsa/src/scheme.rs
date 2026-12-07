@@ -37,7 +37,6 @@ const T0_B: u32 = 1 << (D - 1);
 /// temporary and copied, which doubles the stack use and, for the secret
 /// half, leaves an unwiped copy in a dead stack frame (review findings
 /// SC-2 and ROB-1).
-#[derive(Clone)]
 pub(crate) struct PublicKeyState<const K: usize, const L: usize> {
     /// The public seed ρ.
     pub(crate) rho: [u8; SEED_BYTES],
@@ -50,14 +49,28 @@ pub(crate) struct PublicKeyState<const K: usize, const L: usize> {
 }
 
 impl<const K: usize, const L: usize> PublicKeyState<K, L> {
-    /// An all-zero state, to be filled in place.
-    pub(crate) fn zeroed() -> Self {
-        Self {
-            rho: [0; SEED_BYTES],
-            t1_hat: zero_vec(),
-            a_hat: zero_matrix(),
-            tr: [0; TR_BYTES],
+    /// An all-zero state, to be filled in place. A constant, for the reason
+    /// given at [`Poly::ZERO`].
+    pub(crate) const ZERO: Self = Self {
+        rho: [0; SEED_BYTES],
+        t1_hat: zero_vec(),
+        a_hat: zero_matrix(),
+        tr: [0; TR_BYTES],
+    };
+
+    /// Copies `source` into `self` field by field, polynomial by polynomial,
+    /// without building a second state on the stack first.
+    pub(crate) fn copy_from(&mut self, source: &Self) {
+        self.rho = source.rho;
+        for (to, from) in self.t1_hat.iter_mut().zip(&source.t1_hat) {
+            to.0 = from.0;
         }
+        for (to_row, from_row) in self.a_hat.iter_mut().zip(&source.a_hat) {
+            for (to, from) in to_row.iter_mut().zip(from_row) {
+                to.0 = from.0;
+            }
+        }
+        self.tr = source.tr;
     }
 }
 
@@ -90,15 +103,14 @@ impl<const K: usize, const L: usize> Drop for SecretKeyState<K, L> {
 }
 
 impl<const K: usize, const L: usize> SecretKeyState<K, L> {
-    /// An all-zero state, to be filled in place (see [`PublicKeyState`]).
-    pub(crate) fn zeroed() -> Self {
-        Self {
-            key: [0; SEED_BYTES],
-            s1_hat: zero_vec(),
-            s2_hat: zero_vec(),
-            t0_hat: zero_vec(),
-        }
-    }
+    /// An all-zero state, to be filled in place (see [`PublicKeyState`]). A
+    /// constant, for the reason given at [`Poly::ZERO`].
+    pub(crate) const ZERO: Self = Self {
+        key: [0; SEED_BYTES],
+        s1_hat: zero_vec(),
+        s2_hat: zero_vec(),
+        t0_hat: zero_vec(),
+    };
 }
 
 /// Rejects, at compile time, a parameter set whose `K`, `L` disagree with
@@ -380,22 +392,22 @@ struct SignScratch<const K: usize, const L: usize> {
 }
 
 impl<const K: usize, const L: usize> SignScratch<K, L> {
-    fn new() -> Self {
-        Self {
-            rho_double_prime: [0; 64],
-            y: zero_vec(),
-            y_hat: zero_vec(),
-            w: zero_vec(),
-            w1: zero_vec(),
-            z: zero_vec(),
-            ct0: zero_vec(),
-            c_hat: Poly::default(),
-            product: Poly::default(),
-            hint: [[0; N]; K],
-            c_tilde: [0; 64],
-            w1_bytes: [0; 32 * 6],
-        }
-    }
+    /// All-zero working memory. A constant, for the reason given at
+    /// [`Poly::ZERO`].
+    const ZERO: Self = Self {
+        rho_double_prime: [0; 64],
+        y: zero_vec(),
+        y_hat: zero_vec(),
+        w: zero_vec(),
+        w1: zero_vec(),
+        z: zero_vec(),
+        ct0: zero_vec(),
+        c_hat: Poly::ZERO,
+        product: Poly::ZERO,
+        hint: [[0; N]; K],
+        c_tilde: [0; 64],
+        w1_bytes: [0; 32 * 6],
+    };
 }
 
 impl<const K: usize, const L: usize> Drop for SignScratch<K, L> {
@@ -438,7 +450,7 @@ pub(crate) fn sign<P: Params, const K: usize, const L: usize>(
     const { check_dimensions::<P, K, L>() };
     debug_assert_eq!(sigma.len(), P::SIG_LEN);
 
-    let mut s = SignScratch::<K, L>::new();
+    let mut s = SignScratch::<K, L>::ZERO;
     // Line 7: ρ″ ← H(K ‖ rnd ‖ μ, 64).
     rho_double_prime(&secret.key, rnd, mu, &mut s.rho_double_prime);
     // Line 8: κ ← 0 (kept modulo 2^16, see `expand_mask`).
@@ -589,6 +601,20 @@ struct VerifyScratch<const K: usize, const L: usize> {
     w1_bytes: [u8; 32 * 6],
 }
 
+impl<const K: usize, const L: usize> VerifyScratch<K, L> {
+    /// All-zero working memory. A constant, for the reason given at
+    /// [`Poly::ZERO`].
+    const ZERO: Self = Self {
+        z: zero_vec(),
+        w: zero_vec(),
+        w1: zero_vec(),
+        c_hat: Poly::ZERO,
+        product: Poly::ZERO,
+        c_tilde: [0; 64],
+        w1_bytes: [0; 32 * 6],
+    };
+}
+
 impl<const K: usize, const L: usize> Drop for VerifyScratch<K, L> {
     fn drop(&mut self) {
         self.z.zeroize();
@@ -618,15 +644,7 @@ pub(crate) fn verify<P: Params, const K: usize, const L: usize>(
     if sigma.len() != P::SIG_LEN {
         return false;
     }
-    let mut s = VerifyScratch::<K, L> {
-        z: zero_vec(),
-        w: zero_vec(),
-        w1: zero_vec(),
-        c_hat: Poly::default(),
-        product: Poly::default(),
-        c_tilde: [0; 64],
-        w1_bytes: [0; 32 * 6],
-    };
+    let mut s = VerifyScratch::<K, L>::ZERO;
     // Lines 2–4: (c̃, z, h) ← sigDecode(σ); return false if h = ⊥.
     let Some((c_tilde, hint)) = sig_decode::<P, K, L>(sigma, &mut s.z) else {
         return false;

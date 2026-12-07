@@ -54,6 +54,21 @@ maturity label means.
 - Key, token and claims files with CRLF line endings are accepted.
 - The home page listed the token exchange, the Better Auth plugin and the
   test helpers as frameworks.
+- `latticegate-mldsa` uses much less stack, above all in unoptimised builds
+  (`cargo run` and `cargo test` without a profile of your own). The first
+  example of its README needed 996 KiB of stack unoptimised and overflowed
+  the 1 MiB main thread of a Windows program; it now needs 724 KiB.
+  ML-DSA-87 key generation went from 1044 KiB to 596 KiB unoptimised, from
+  468 KiB to 372 KiB under an optimised profile with debug assertions, and
+  its peak inside the crate from 263 KiB to 205 KiB in release builds
+  (aarch64-apple-darwin). Nothing about what is computed changed: zeroed key
+  objects now come from constants instead of constructors that copied them,
+  public keys are copied in place, the key-generation self-test holds its
+  decoded public key only while it verifies, and builds with debug
+  assertions no longer overwrite a key size more of stack than they used.
+  The check that no secret stays in dead stack frames passes at every
+  optimisation level. The README has the figures and a new test,
+  `tests/stack_usage.rs`, measures them on every platform in CI.
 
 ### Changed
 

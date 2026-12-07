@@ -147,17 +147,6 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: echo "AWS_LC_SYS_PREBUILT_NASM=1" >>"$GITHUB_ENV"
-      # Documentation tests run on the main thread and are built without
-      # optimisation. Linux and macOS give that thread 8 MiB; Windows gives it
-      # 1 MiB, which the ML-DSA example of crates/mldsa/README.md needs all of
-      # in an unoptimised build (its README says what to do about that;
-      # issue 54). The documentation tests are linked here with the 8 MiB the
-      # other platforms have. Written with a dash, which the linker accepts,
-      # because bash on Windows rewrites arguments that start with a slash.
-      - name: Documentation tests on Windows get the main-thread stack of the other platforms
-        if: runner.os == 'Windows'
-        shell: bash
-        run: echo "RUSTDOCFLAGS=-C link-arg=-STACK:8388608" >>"$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: test
@@ -165,7 +154,32 @@ jobs:
       - shell: bash
         # --no-fail-fast: one run reports every failing test binary, not
         # only the first. A run on a new platform costs a round trip.
+        #
+        # Documentation tests are built without optimisation and run on the
+        # main thread, which has 1 MiB on Windows and 8 MiB elsewhere. The
+        # ML-DSA example of crates/mldsa/README.md passing here is the check
+        # that an unoptimised build of it fits a Windows main thread
+        # (issue 54).
         run: cargo test --workspace --all-features --locked --no-fail-fast
+      # Measurements, printed for every platform: the smallest thread stack
+      # on which each ML-DSA operation completes, under the test profile and
+      # in an unoptimised build. They run even when a test above failed, so
+      # that the figures are there to explain a stack overflow.
+      - name: Smallest thread stack per ML-DSA operation (test profile)
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 15
+        run: cargo test -p latticegate-mldsa --all-features --locked --test stack_usage -- --ignored --nocapture smallest_stack_per_operation
+      - name: Smallest thread stack per ML-DSA operation (unoptimised build)
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 20
+        # The README's first example must fit the 1 MiB main thread of a
+        # Windows program in an unoptimised build, with room for the few
+        # kilobytes a program needs before `main`.
+        env:
+          LATTICEGATE_README_EXAMPLE_MAX_KIB: "960"
+        run: cargo test -p latticegate-mldsa --all-features --locked --profile dev --test stack_usage -- --ignored --nocapture smallest_stack_per_operation
 
   rust-msrv:
     name: rust / msrv
