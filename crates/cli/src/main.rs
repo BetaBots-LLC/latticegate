@@ -36,8 +36,32 @@ mod time;
 
 use std::process::ExitCode;
 
+/// Stack of the thread that runs the command: 8 MiB, what the main thread
+/// gets on Linux and macOS. Windows gives the main thread only 1 MiB, and
+/// ML-DSA-87 key generation through this tool peaks at about 560 KiB in a
+/// release build and above 1 MiB in an unoptimised one (measured on
+/// aarch64-apple-darwin with Rust 1.96), so the command does not run on the
+/// main thread. The size is a reservation: memory is committed as it is used.
+const STACK_SIZE: usize = 8 << 20;
+
 fn main() -> ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    let code = output::run(&args);
+    let worker = std::thread::Builder::new()
+        .name("latticegate".to_owned())
+        .stack_size(STACK_SIZE)
+        .spawn({
+            let args = args.clone();
+            move || output::run(&args)
+        });
+    let code = match worker {
+        // A panic has already been reported by the panic hook; continuing it
+        // here ends the process as a panic on the main thread would.
+        Ok(handle) => handle
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+        // The operating system would not create a thread: run here, on the
+        // main thread's stack, rather than not at all.
+        Err(_) => output::run(&args),
+    };
     ExitCode::from(code)
 }

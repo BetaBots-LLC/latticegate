@@ -281,6 +281,33 @@ optimised builds, give threads that create ML-DSA-87 keys at least 512 KiB;
 unoptimised (opt-level 0) builds need about 1 MiB, which is also the default
 stack of `wasm32-unknown-unknown`. Frame sizes differ between targets and
 these figures are not measured on microcontrollers: measure on the target.
+
+**Unoptimised builds, and Windows.** The example under [Usage](#usage)
+(ML-DSA-65, two key pairs alive at once) needs just under 1 MiB of stack in an
+unoptimised build such as `cargo run` without `--release`, about 512 KiB with
+`opt-level = 1`, and less than 512 KiB in a release build (measured on
+aarch64-apple-darwin). Linux and macOS give the main thread 8 MiB. Windows
+gives every thread 1 MiB, the main thread included, so an unoptimised build
+of that example overflows its stack there. On Windows, do one of these:
+
+```toml
+# Cargo.toml of your application: optimise development builds a little.
+[profile.dev]
+opt-level = 1
+```
+
+or build with `--release`, or create keys on a thread you gave a larger stack
+(`std::thread::Builder::new().stack_size(4 << 20)`). Optimising only this
+crate (`[profile.dev.package.latticegate-mldsa]`) does not help: the entry
+points are generic over the random source, so their code is compiled as part
+of your crate.
+
+On `x86_64-pc-windows-msvc` the operations also need more stack than on the
+targets measured above: under the workspace test profile, key generation
+overflowed a 512 KiB thread there. Those figures have not been measured
+([issue 54](https://github.com/BetaBots-LLC/latticegate/issues/54)); on
+Windows `tests/stack_budget.rs` gives each operation 1 MiB.
+
 As a guide, ML-DSA-87 key generation needs about 360 KiB including the key
 object itself, more than many `thumbv7em` parts have, and without an MPU
 stack guard an overflow corrupts memory silently instead of faulting.
@@ -322,7 +349,7 @@ exact number of cases it ran, per file and per category.
 | Encoding boundaries (`tests/encoding_boundaries.rs`) | all-zero and all-0xff keys, seeds and signatures; hints with exactly ω and ω + 1 indices; z at both ends of its encoding |
 | Message representative (`tests/message_representative.rs`) | μ re-derived from the text of FIPS 204 for pure and pre-hash signing, contexts of 0, 1, 254 and 255 bytes |
 | Secret types (`tests/secret_types.rs`) | `SigningKey` is not `Clone`, `Copy`, `PartialEq` or `Hash`, has drop glue, and does not print key bytes |
-| Stack budget (`tests/stack_budget.rs`) | every operation of every parameter set on a 512 KiB thread |
+| Stack budget (`tests/stack_budget.rs`) | every operation of every parameter set on a 512 KiB thread (1 MiB on Windows) |
 | Arithmetic (unit tests) | reduction exact on all 2^27 inputs, Decompose quotient exact on all of [0, q), norm checks exact on all of [0, q) for every bound used, NTT against its definition and schoolbook multiplication, zetas against FIPS 204 Appendix B |
 
 ```sh

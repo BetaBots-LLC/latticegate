@@ -214,7 +214,9 @@ pub(crate) fn sign(args: &JwtSignArgs, json_mode: bool) -> Result<Report, CliErr
                 token.len(),
                 match out {
                     Location::Std => "standard output".to_owned(),
-                    Location::Path(path) => format!("{} (owner-only, mode 0600)", path.display()),
+                    Location::Path(path) => {
+                        format!("{} ({})", path.display(), files::SECRET_FILE_NOTE)
+                    }
                 },
                 key.kid()
             )

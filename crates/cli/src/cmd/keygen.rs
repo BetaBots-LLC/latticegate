@@ -153,9 +153,9 @@ pub(crate) fn run(args: &KeygenArgs, json_mode: bool) -> Result<Report, CliError
     human.push_str(&format!(
         "  private key: {private_name}{}   keep it secret\n",
         if matches!(private_location, Location::Path(_)) {
-            " (owner-only, mode 0600)"
+            format!(" ({})", files::SECRET_FILE_NOTE)
         } else {
-            ""
+            String::new()
         }
     ));
     human.push_str(&format!("  public key:  {public_name}\n"));
