@@ -34,25 +34,53 @@ const frameworkLabels: Record<string, string> = {
   express: "Express",
   fastify: "Fastify",
   "tanstack-start": "TanStack Start",
+  koa: "Koa",
+  elysia: "Elysia",
+  nestjs: "NestJS",
 };
-const kitSubpaths = new Set(["jwks", "issuer", "session", "auth", "latticegate.wasm", "package.json"]);
+// The kit's own modules, the token exchange, the Better Auth plugin and the test helpers are not API middleware.
+const kitSubpaths = new Set([
+  "jwks",
+  "issuer",
+  "session",
+  "auth",
+  "exchange",
+  "better-auth",
+  "testing",
+  "latticegate.wasm",
+  "package.json",
+]);
+// Adapters that `main` exports (or is about to) but the published npm version does not have yet.
+// The site lists what can be installed today: empty this set in the release that ships them.
+const unreleasedAdapters = new Set(["koa", "elysia", "nestjs"]);
 
 /**
  * Depends on: the `exports` of packages/latticegate/package.json. Every
  * subpath that is not part of the kit itself is a framework adapter
- * (`latticegate/hono`, ...); a new adapter appears here when it is exported.
+ * (`latticegate/hono`, ...). A new export must be classified here, as a kit
+ * module or as an adapter with its label, or the site does not build: a
+ * guessed label once put "Exchange, Better Auth and Testing" in the list of
+ * frameworks on the home page.
  */
 export const frameworks: string[] = (() => {
   const exports = (JSON.parse(repo.npmPackage.text) as { exports?: Record<string, unknown> }).exports ?? {};
   const names = Object.keys(exports)
     .map((key) => key.replace(/^\.\/?/, ""))
     .filter((key) => key !== "" && !kitSubpaths.has(key));
-  if (names.length === 0) throw new Error("packages/latticegate/package.json exports no framework adapter");
-  return names.map(
-    (name) =>
-      frameworkLabels[name] ??
-      name.replace(/(^|-)(\w)/g, (_m, dash: string, c: string) => `${dash ? " " : ""}${c.toUpperCase()}`),
-  );
+  const labels = names
+    .filter((name) => !unreleasedAdapters.has(name))
+    .map((name) => {
+      const label = frameworkLabels[name];
+      if (label === undefined) {
+        throw new Error(
+          `packages/latticegate/package.json exports "./${name}", which site/src/content/facts.ts does not know: ` +
+            "add it to kitSubpaths if it is a module of the kit, or to frameworkLabels if it is a framework adapter",
+        );
+      }
+      return label;
+    });
+  if (labels.length === 0) throw new Error("packages/latticegate/package.json exports no framework adapter");
+  return labels;
 })();
 
 /** Depends on: the first column of the "Where it runs" table in packages/latticegate/README.md. */
