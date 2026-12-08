@@ -10,7 +10,7 @@ This file is for AI assistants writing code that uses latticegate. If you are ch
 - Tokens: `jwt.sign(claims, privateJwk)` and `jwt.verify(token, publicKeys, options)`. `options` must contain `algorithms`, `issuer`, and either `audience` or `anyAudience: true`. They come from the verifier's own configuration, never from the token.
 - The default and recommended signature algorithm is `"ML-DSA-65"`. Algorithm names are exactly `"ML-DSA-44"`, `"ML-DSA-65"`, `"ML-DSA-87"`, `"ML-KEM-512"`, `"ML-KEM-768"`, `"ML-KEM-1024"`.
 - Await every call into the npm package: everything that signs, verifies, generates or fetches returns a Promise, and so does `createIssuer`. `jwt.verify` and `mldsa.verify` reject on failure; they never resolve to `false`. Do not write `if (jwt.verify(...))`. (The configuration factories `createAuthenticator`, `createRemoteJwkSet`, `createSessionManager` and `requireAuth` are synchronous so they fail at start-up; awaiting them is harmless.)
-- To protect an API, use the middleware (`requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa`, `/elysia` or `/nestjs`, or `AuthLayer` from the Rust crate `latticegate-tower`) instead of calling `jwt.verify` in each handler. It answers 400 for a malformed `Authorization` header, 401 for a missing or invalid token, 403 for a missing scope and 503 when the issuer's keys cannot be fetched, and never says why in the response; read `error.code` in `onError`.
+- To protect an API, use the middleware (`requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa`, `/elysia`, `/nestjs`, and from 0.2.0 `/sveltekit`, `/h3`, `/astro` or `/react-router`, or `AuthLayer` from the Rust crate `latticegate-tower`) instead of calling `jwt.verify` in each handler. It answers 400 for a malformed `Authorization` header, 401 for a missing or invalid token, 403 for a missing scope and 503 when the issuer's keys cannot be fetched, and never says why in the response; read `error.code` in `onError`.
 - Access tokens carry `typ: "at+jwt"` (RFC 9068). `createIssuer` issues them that way and the middleware requires it; a token made with plain `jwt.sign` needs `{ type: "at+jwt" }` to pass the middleware.
 - Catch `LatticegateError` and branch on `error.code` (for example `"ERR_JWT_EXPIRED"`), never on the message text. Only `ERR_JWT_SIGNATURE_INVALID` and `ERR_SIGNATURE_INVALID` mean possible forgery.
 - Times are seconds since 1970, not milliseconds. `expiresIn` is in seconds (default 300, at most 86400). `clockTolerance` is in seconds (default 60, at most 600).
@@ -42,7 +42,7 @@ export const jwksRoute = () => issuer.jwksResponse(); // serve at GET /.well-kno
 ```
 
 ```ts
-// API (Hono shown; latticegate/express, /fastify, /tanstack-start, /koa, /elysia and /nestjs export the same requireAuth)
+// API (Hono shown; latticegate/express, /fastify, /tanstack-start, /koa, /elysia, /nestjs, /sveltekit, /h3, /astro and /react-router export the same requireAuth)
 import { Hono } from "hono";
 import { requireAuth } from "latticegate/hono";
 
@@ -152,7 +152,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 
 ## Choosing what to use
 
-- Protect an API: `requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa` (`app.use(auth)`, `ctx.state.auth`), `/elysia` (`.derive(auth)`, `auth` in the handler) or `/nestjs` (a guard: `app.useGlobalGuards(auth)` or `@UseGuards(auth)`, `auth.from(req)`) (Koa, Elysia and NestJS: since 0.1.1; with 0.1.0 use `createAuthenticator`); any other framework: `createAuthenticator` from `latticegate/auth` (takes a Fetch `Request` or a headers object).
+- Protect an API: `requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa` (`app.use(auth)`, `ctx.state.auth`), `/elysia` (`.derive(auth)`, `auth` in the handler) or `/nestjs` (a guard: `app.useGlobalGuards(auth)` or `@UseGuards(auth)`, `auth.from(req)`) (Koa, Elysia and NestJS: since 0.1.1; with 0.1.0 use `createAuthenticator`); from 0.2.0 (not in 0.1.1), `/sveltekit` (`export const handle = requireAuth(options)` in `src/hooks.server.ts`, `event.locals.auth`, `auth.from(event)`), `/h3` (`app.use(auth)`, or `defineEventHandler(auth.protect((event, token) => ...))` for a Nitro or Nuxt server route; `auth.from(event)`), `/astro` (`export const onRequest = requireAuth(options)` in `src/middleware.ts`, `context.locals.auth`, `auth.from(context)`) and `/react-router` (`export const loader = auth.protect((args, token) => ...)`, or `export const middleware = [auth.middleware]` and `auth.from(context)`); any other framework (Next.js route handlers, a Fetch handler): `createAuthenticator` from `latticegate/auth` (takes a Fetch `Request` or a headers object).
 - Issue tokens and publish keys, with rotation: `createIssuer` from `latticegate/issuer` (`sign`, `jwks`, `jwksResponse`, `previousKeys`, `nextKeys`).
 - Verify against an issuer's published keys: `createRemoteJwkSet(url)` from `latticegate/jwks`, passed to `jwt.verify` where a JWK Set goes; it caches, shares one fetch, rate-limits refetches and fails closed.
 - Browser sessions: `createSessionManager` from `latticegate/session`: an opaque `HttpOnly` cookie; the ML-DSA token stays on the server.

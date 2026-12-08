@@ -21,7 +21,7 @@ production secrets yet ([compliance.md](../compliance.md)). Install it with
 | Recipe | Use it to |
 | --- | --- |
 | [Protect an API](protect-an-api.md) | Accept only post-quantum access tokens in Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS or any `Request` handler, with `requireAuth` / `createAuthenticator`. Start here. |
-| [Protect an API in any framework](any-framework.md) | The same two calls in SvelteKit, React Router, Astro, Nitro and Nuxt, Next.js, or any `Request` handler (`createAuthenticator`). |
+| [Protect an API in any framework](any-framework.md) | The same two calls in Next.js or any `Request` handler (`createAuthenticator`); the adapters for SvelteKit, H3 (Nitro, Nuxt), Astro and React Router (from 0.2.0). |
 | [Write an adapter](write-an-adapter.md) | Write `requireAuth` for a framework this package does not ship, and test it with the adapter kit, the requests every adapter here passes (`checkAdapter`, `latticegate/testing`); adapters maintained elsewhere that pass it. |
 | [Require and type the claims your API relies on](typed-claims.md) | Refuse tokens without the claims your routes read, and type them, with a zod, valibot or any Standard Schema (`claims`). |
 | [Test protected routes](test-protected-routes.md) | Test routes behind `requireAuth` with real tokens and no identity provider (`createTestIssuer`, `latticegate/testing`). |

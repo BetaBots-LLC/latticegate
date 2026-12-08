@@ -1,9 +1,10 @@
 // The examples that only latticegate.dev's quick starts (/docs/start/<framework>) show, run here
 // so that every code block of those pages comes from a tested file:
 //
-// - the tests of Fastify, Koa, Elysia and NestJS routes (examples/kit/testing-*.ts), which are
-//   test files themselves: importing them registers their tests (Hono, Express and TanStack
-//   Start have theirs in the README, run by test/readme-testing.test.ts);
+// - the tests of Fastify, Koa, Elysia, NestJS, SvelteKit, H3, Astro and React Router routes
+//   (examples/kit/testing-*.ts), which are test files themselves: importing them registers their
+//   tests (Hono, Express and TanStack Start have theirs in the README, run by
+//   test/readme-testing.test.ts);
 // - the token exchange at the edge for Auth0, Supabase and any OpenID Connect provider
 //   (examples/kit/exchange-*.ts; Clerk's is the README's, run by test/readme.test.ts), each
 //   driven here against a fake provider at the URLs the example names.
@@ -12,14 +13,20 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { jwk, jwt } from "../dist/node.js";
 import { AUTH0, NOW, type ProviderKey, providerKey, SUPABASE, sign } from "./exchange-helpers.js";
 
+import "../examples/kit/testing-astro.js";
 import "../examples/kit/testing-fastify.js";
 import "../examples/kit/testing-koa.js";
 import "../examples/kit/testing-nestjs.js";
+import "../examples/kit/testing-react-router.js";
+import "../examples/kit/testing-sveltekit.js";
 
 // Loaded without its types, as test/readme.test.ts loads examples/kit/elysia.ts: Elysia's declarations
 // do not pass TypeScript 7's library check, so the file is type-checked by test/tsconfig.elysia.json.
 const elysiaExample = "../examples/kit/testing-elysia.js";
 await import(elysiaExample);
+// The same for H3: its declarations do not pass TypeScript 7's library check either (test/tsconfig.elysia.json).
+const h3Example = "../examples/kit/testing-h3.js";
+await import(h3Example);
 
 type Edge = { request(path: string, init?: RequestInit): Response | Promise<Response> };
 

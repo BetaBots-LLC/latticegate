@@ -7,17 +7,20 @@ trustworthy is a list of requests it must answer correctly. That list is
 published as the adapter kit in `latticegate/testing`: `adapterCases`
 lists the requests, and `checkAdapter` sends each one through your app and
 reports, case by case, what the answer got wrong. Every adapter in this
-package (Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS) is
-tested with it. Two fail the body cases where the framework parses the
-body before any hook an adapter can use, as their documentation says: the
-NestJS guard (Nest runs guards after body parsing) and Elysia on a route
-that reads its body (JSON that does not parse).
+package (Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS,
+SvelteKit, H3, Astro, React Router) is tested with it. Some fail cases
+that the framework answers before any hook an adapter can use, as their
+documentation says: the NestJS guard and Elysia on a route that reads its
+body (the body is parsed first), SvelteKit (its CSRF check answers a
+`POST`, `PUT`, `PATCH` or `DELETE` without a `Content-Type` with 403), and
+Astro on Node.js (Node.js keeps only the first of two `Authorization`
+fields).
 
 This recipe writes an adapter for plain Node.js `http` servers, which this
 package does not ship, in about thirty lines, and tests it with the kit. For
 a framework whose request is a Fetch `Request`, the same steps apply; the
-[any-framework recipe](any-framework.md) shows where the two calls go in
-SvelteKit, React Router, Astro, Nitro and Next.js.
+[any-framework recipe](any-framework.md) shows where the two calls go in a
+Fetch handler and in Next.js.
 
 ## What an adapter does
 

@@ -9,5 +9,5 @@
     "allowImportingTsExtensions": true
   },
   "include": ["quickstart.ts", "type-errors.ts", "kit/*.ts", "adapter/*.ts", "../src/bun-sqlite.d.ts"],
-  "exclude": ["kit/elysia.ts", "kit/testing-elysia.ts"]
+  "exclude": ["kit/elysia.ts", "kit/testing-elysia.ts", "kit/h3.ts", "kit/testing-h3.ts"]
 }

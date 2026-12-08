@@ -17,6 +17,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createRemoteJwkSet } from "../dist/jwks.js";
 import { jwk, jwt, type PrivateJwk } from "../dist/node.js";
 import { CLERK, NOW, providerKey, sign } from "./exchange-helpers.js";
+import { astroApp, reactRouterApp, sveltekitApp } from "./framework-apps.js";
 import { clock, fakeEndpoint, JWKS_URL, rejects } from "./kit-helpers.js";
 
 const packageDir = fileURLToPath(new URL("../", import.meta.url));
@@ -43,7 +44,7 @@ describe("README blocks are the example files", () => {
       const marked = text.match(/<!-- tested: \S+ -->\n```ts\n/g)?.length ?? 0;
       expect(marked).toBe(blocks);
     }
-    expect(annotated.length).toBe(25);
+    expect(annotated.length).toBe(29);
   });
 
   for (const [, path = "", block = ""] of annotated) {
@@ -226,6 +227,79 @@ describe("the README's examples run", () => {
       expect(noScope.headers.get("www-authenticate")).toBe('Bearer error="insufficient_scope", scope="orders:read"');
     } finally {
       await app.close();
+    }
+  });
+
+  it("step 3, SvelteKit: the handle hook, in SvelteKit's own server (test/apps/sveltekit)", async () => {
+    const { handle } = await import("../examples/kit/sveltekit.js");
+    const app = await sveltekitApp();
+    globalThis.latticegateTest = { handle };
+    try {
+      const ok = await app.respond(
+        new Request("http://localhost/api/orders", { headers: bearer(await kit.tokenFor("user-123")) }),
+      );
+      expect(await ok.json()).toEqual({ user: "user-123" });
+      const refused = await app.respond(new Request("http://localhost/api/orders"));
+      expect(refused.status).toBe(401);
+      expect(refused.headers.get("www-authenticate")).toBe("Bearer");
+    } finally {
+      globalThis.latticegateTest = undefined;
+      await app.close();
+    }
+  });
+
+  it("step 3, H3", async () => {
+    // Loaded without its types: H3's declarations do not pass TypeScript 7's library check, so
+    // examples/kit/h3.ts is type-checked by test/tsconfig.elysia.json instead.
+    const example = "../examples/kit/h3.js";
+    const { app } = (await import(example)) as { app: { fetch(request: Request): Promise<Response> } };
+    const ok = await app.fetch(
+      new Request("http://localhost/api/orders", { headers: bearer(await kit.tokenFor("user-123")) }),
+    );
+    expect(await ok.json()).toEqual({ user: "user-123" });
+    const refused = await app.fetch(
+      new Request("http://localhost/api/orders", { headers: { authorization: "Bearer a b" } }),
+    );
+    expect(refused.status).toBe(400);
+    expect(refused.headers.get("www-authenticate")).toBe('Bearer error="invalid_request"');
+  });
+
+  it("step 3, Astro: the onRequest middleware, in Astro's dev server (test/apps/astro)", async () => {
+    const { onRequest } = await import("../examples/kit/astro.js");
+    const app = await astroApp();
+    globalThis.latticegateTest = { onRequest };
+    try {
+      const url = `http://127.0.0.1:${app.port}/api/orders`;
+      const ok = await realFetch(url, { headers: bearer(await kit.tokenFor("user-123")) });
+      expect(await ok.json()).toEqual({ user: "user-123" });
+      const refused = await realFetch(url);
+      expect(refused.status).toBe(401);
+      expect(refused.headers.get("www-authenticate")).toBe("Bearer");
+    } finally {
+      globalThis.latticegateTest = undefined;
+      await app.close();
+    }
+  });
+
+  it("step 3, React Router: the loader, in React Router's own request handler (test/apps/react-router)", async () => {
+    const { loader } = await import("../examples/kit/react-router.js");
+    const app = await reactRouterApp();
+    globalThis.latticegateTest = { loader, action: loader };
+    try {
+      const ok = await app.fetch(
+        new Request("http://localhost/api/orders", { headers: bearer(await kit.tokenFor("user-123")) }),
+      );
+      expect(await ok.json()).toEqual({ user: "user-123" });
+      const noScope = await app.fetch(
+        new Request("http://localhost/api/orders", {
+          headers: bearer(await kit.issuer.sign({ sub: "user-123", scope: "orders:write" })),
+        }),
+      );
+      expect(noScope.status).toBe(403);
+      expect(noScope.headers.get("www-authenticate")).toBe('Bearer error="insufficient_scope", scope="orders:read"');
+    } finally {
+      globalThis.latticegateTest = undefined;
+      app.close();
     }
   });
 

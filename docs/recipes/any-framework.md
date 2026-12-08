@@ -2,9 +2,12 @@
 
 **Use it when** your framework has no `requireAuth` of its own in this
 package. The adapters are Hono, Express, Fastify, TanStack Start, Koa,
-Elysia and NestJS: use those as [Protect an API](protect-an-api.md) shows
-(Koa, Elysia and NestJS since 0.1.1; with 0.1.0, follow the three steps
-below in your own code). `createAuthenticator` from
+Elysia, NestJS, SvelteKit, H3 (Nitro and Nuxt server routes), Astro and
+React Router: use those as [Protect an API](protect-an-api.md) and the
+[package README](../../packages/latticegate/README.md#protect-an-api-in-five-minutes)
+show (Koa, Elysia and NestJS since 0.1.1; SvelteKit, H3, Astro and React
+Router from 0.2.0: with an earlier version, follow the three steps below in
+your own code). `createAuthenticator` from
 `latticegate/auth` takes a Fetch `Request` (or a Node.js request, or a
 header object), so it works wherever one exists. It does everything the
 adapters do: one `Authorization: Bearer` header, the ML-DSA token verified
@@ -67,85 +70,13 @@ const refused = await handler.fetch(new Request("https://api.example.com/orders"
 console.log(refused.status, refused.headers.get("www-authenticate")); // 401 Bearer
 ```
 
-## Framework by framework
+## Next.js route handlers
 
-Where the two calls go, checked against each framework's documentation as
-of 2026-12-05. The fragments are not run here (the frameworks are not
-installed in this project), unlike the block above. The fragments below assume `auth` is the authenticator of
-step 1, created once in a module of your app (`auth.server.ts`, `lib/auth.ts`).
-
-| Framework | Where | The request | Keep the result in | Refuse with |
-| --- | --- | --- | --- | --- |
-| SvelteKit | `handle` in `src/hooks.server.ts` | `event.request` | `event.locals.auth` | `return Response.json(body, { status, headers })` instead of `resolve(event)` |
-| React Router 7, Remix | each `loader` and `action` | `request` | a local | `throw Response.json(body, { status, headers })` |
-| Astro | `onRequest` in `src/middleware.ts` | `context.request` | `context.locals.auth` | `return Response.json(...)` instead of `next()` |
-| Nitro, H3 v2 (Nuxt server) | a middleware | `event.req` (H3 v1: `toWebRequest(event)`) | `event.context.auth` | `return Response.json(...)` |
-| Next.js (App Router) | each route handler, `app/**/route.ts` | `request` | a local | `return Response.json(...)` |
-
-### SvelteKit
-
-```ts no-run
-// src/hooks.server.ts. Declare auth in App.Locals (src/app.d.ts).
-import type { Handle } from "@sveltejs/kit/hooks"; // SvelteKit 2: from "@sveltejs/kit"
-
-export const handle: Handle = async ({ event, resolve }) => {
-  if (!event.url.pathname.startsWith("/api/")) return resolve(event);
-  try {
-    event.locals.auth = await auth.authenticate(event.request);
-  } catch (error) {
-    const { status, headers, body } = auth.failure(error);
-    return Response.json(body, { status, headers });
-  }
-  return resolve(event);
-};
-```
-
-### React Router 7 and Remix
-
-```ts no-run
-// app/routes/orders.ts. Actions take the same request; so do Remix's loaders and actions.
-export async function loader({ request }: Route.LoaderArgs) {
-  const { claims } = await auth.authenticate(request).catch((error: unknown) => {
-    const { status, headers, body } = auth.failure(error);
-    throw Response.json(body, { status, headers });
-  });
-  return { user: claims.sub };
-}
-```
-
-### Astro
-
-```ts no-run
-// src/middleware.ts. Declare auth in App.Locals (src/env.d.ts).
-import { defineMiddleware } from "astro:middleware";
-
-export const onRequest = defineMiddleware(async (context, next) => {
-  if (!context.url.pathname.startsWith("/api/")) return next();
-  try {
-    context.locals.auth = await auth.authenticate(context.request);
-  } catch (error) {
-    const { status, headers, body } = auth.failure(error);
-    return Response.json(body, { status, headers });
-  }
-  return next();
-});
-```
-
-### Nitro and H3 (Nuxt server routes)
-
-```ts no-run
-// H3 v2 (Nitro 3): a middleware that returns a value ends the request with it.
-app.use("/api/**", async (event) => {
-  try {
-    event.context.auth = await auth.authenticate(event.req); // H3 v1 (Nitro 2): toWebRequest(event)
-  } catch (error) {
-    const { status, headers, body } = auth.failure(error);
-    return Response.json(body, { status, headers });
-  }
-});
-```
-
-### Next.js route handlers
+Where the two calls go in Next.js (App Router), checked against its
+documentation as of 2026-12-05. This fragment is not run here (Next.js is
+not installed in this project), unlike the block above; it assumes `auth`
+is the authenticator of step 1, created once in a module of your app
+(`lib/auth.ts`).
 
 ```ts no-run
 // app/api/orders/route.ts. Create auth in a module of its own (lib/auth.ts), not per request.
@@ -160,14 +91,18 @@ export async function GET(request: Request) {
 }
 ```
 
+SvelteKit, H3 (Nitro, Nuxt), Astro and React Router have adapters, tested
+against each framework's own request handling: `requireAuth` from
+`latticegate/sveltekit` (a `handle` hook), `latticegate/h3` (middleware,
+or `auth.protect(fn)` around one handler), `latticegate/astro` (an
+`onRequest` middleware) and `latticegate/react-router` (`auth.protect(fn)`
+around a loader or an action, or `auth.middleware`).
+
 With a `claims` schema ([Typed claims](typed-claims.md)), the result has
-its type in each of these. None of them is a subpath export of the package:
-the lines above are all there is, and they need no update when the
-framework releases. For Koa, Elysia and NestJS, use their adapters
-(`latticegate/koa`, `latticegate/elysia`, `latticegate/nestjs`), which are
-these calls with the details done: the Node.js request read so that two
-`Authorization` headers are noticed, a value planted by earlier code
-cleared, and the refusal answered before your handler.
+its type in each of these. The adapters are these calls with the details
+done: the request read so that two `Authorization` headers are noticed
+where the framework lets them through, a value planted by earlier code
+cleared, and the refusal answered before your handler reads the body.
 To turn these lines into an adapter others can use, and test it with the
 requests every adapter here passes, see [Write an adapter](write-an-adapter.md).
 
@@ -181,12 +116,13 @@ requests every adapter here passes, see [Write an adapter](write-an-adapter.md).
   explicitly. A check written into each handler is easy to forget in one.
 - **CORS before the check.** The check refuses every method, `OPTIONS`
   included; a browser's CORS preflight never carries the token.
-- **Server bundles.** SvelteKit, Nuxt, Next.js and Astro bundle server code.
-  If the first call fails with
+- **Server bundles.** SvelteKit, Nuxt, Next.js, Astro and React Router
+  bundle server code. If the first call fails with
   [`ERR_WASM_LOAD`](../errors.md#err_wasm_load), keep `latticegate`
   external to the server bundle or load the module with `init()`
   ([Server bundles](../../packages/latticegate/README.md#server-bundles)).
-  These frameworks' server builds have not been tested.
+  The adapters' tests run these frameworks' request handling with the
+  adapter loaded from the test process, not inlined in their server builds.
 
 ## What can go wrong
 
