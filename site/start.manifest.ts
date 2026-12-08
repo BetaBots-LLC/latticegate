@@ -180,7 +180,8 @@ export const frameworks: Framework[] = [
       file: kit("testing-tanstack-start"),
       text: `${vitest} \`runRequestMiddleware\` runs the middleware against a \`Request\` the way Start runs it, without a running app.`,
     },
-    example: "A complete sign-in flow around this middleware, with sessions and tests: [examples/tanstack-start-auth](../../examples/tanstack-start-auth/README.md), which runs inside the repository.",
+    example:
+      "A complete sign-in flow around this middleware, with sessions and tests: [examples/tanstack-start-auth](../../examples/tanstack-start-auth/README.md), which runs inside the repository.",
   },
   {
     id: "koa",
@@ -358,7 +359,9 @@ export const providers: Provider[] = [
     title: "Amazon Cognito",
     file: kit("exchange-cognito"),
     text: "Keep your Amazon Cognito user pool. Your edge verifies the user's access token (not the ID token) once and exchanges it for a five-minute ML-DSA token for your API (an OAuth 2.0 token exchange, RFC 8693).",
-    after: exchangeAfter("[Exchange an Amazon Cognito access token](../recipes/exchange-cognito-token.md) has the details."),
+    after: exchangeAfter(
+      "[Exchange an Amazon Cognito access token](../recipes/exchange-cognito-token.md) has the details.",
+    ),
   },
   {
     id: "entra",
@@ -366,7 +369,9 @@ export const providers: Provider[] = [
     title: "Microsoft Entra ID",
     file: kit("exchange-entra"),
     text: "Keep Microsoft Entra ID. Your edge verifies the v2.0 access token for your API once and exchanges it for a five-minute ML-DSA token for your API (an OAuth 2.0 token exchange, RFC 8693). Set `requestedAccessTokenVersion` to 2 in your API's app manifest if it still issues v1.0 tokens.",
-    after: exchangeAfter("[Exchange a Microsoft Entra ID access token](../recipes/exchange-entra-token.md) has the details."),
+    after: exchangeAfter(
+      "[Exchange a Microsoft Entra ID access token](../recipes/exchange-entra-token.md) has the details.",
+    ),
   },
   {
     id: "okta",
