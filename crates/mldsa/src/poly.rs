@@ -21,9 +21,21 @@ use crate::params::N;
 #[derive(Clone)]
 pub(crate) struct Poly(pub(crate) [Elem; N]);
 
+impl Poly {
+    /// The zero polynomial.
+    ///
+    /// A constant on purpose: zeroed vectors, matrices and key objects are
+    /// built from it by the compiler and written to their destination in one
+    /// step. A constructor function returns its value through a temporary of
+    /// the same size in unoptimised builds, and `core::array::from_fn`
+    /// through several, which made zero-initialising a key the deepest point
+    /// of the stack in such builds (issue 54).
+    pub(crate) const ZERO: Self = Self([Elem::ZERO; N]);
+}
+
 impl Default for Poly {
     fn default() -> Self {
-        Self([Elem::ZERO; N])
+        Self::ZERO
     }
 }
 
@@ -69,14 +81,14 @@ pub(crate) type Matrix<const K: usize, const L: usize> = [[Poly; L]; K];
 /// A hint vector h ∈ R_2^k, one byte (0 or 1) per coefficient.
 pub(crate) type Hint<const K: usize> = [[u8; N]; K];
 
-/// A vector of zero polynomials.
-pub(crate) fn zero_vec<const M: usize>() -> PolyVec<M> {
-    core::array::from_fn(|_| Poly::default())
+/// A vector of zero polynomials (see [`Poly::ZERO`]).
+pub(crate) const fn zero_vec<const M: usize>() -> PolyVec<M> {
+    [Poly::ZERO; M]
 }
 
-/// A matrix of zero polynomials.
-pub(crate) fn zero_matrix<const K: usize, const L: usize>() -> Matrix<K, L> {
-    core::array::from_fn(|_| zero_vec())
+/// A matrix of zero polynomials (see [`Poly::ZERO`]).
+pub(crate) const fn zero_matrix<const K: usize, const L: usize>() -> Matrix<K, L> {
+    [const { [Poly::ZERO; L] }; K]
 }
 
 /// Applies the NTT (FIPS 204, Algorithm 41) to every polynomial of `v`.

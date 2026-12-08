@@ -49,8 +49,8 @@ fn run<P: Params, const K: usize, const L: usize>(
         };
         let mut pk = std::vec![0u8; P::PK_LEN];
         let mut sk = std::vec![0u8; P::SK_LEN];
-        let mut public = PublicKeyState::<K, L>::zeroed();
-        let mut secret = SecretKeyState::<K, L>::zeroed();
+        let mut public = PublicKeyState::<K, L>::ZERO;
+        let mut secret = SecretKeyState::<K, L>::ZERO;
         keygen_internal::<P, K, L>(&seed, &mut public, &mut secret, &mut pk, &mut sk);
         for case in group["tests"].as_array().expect("tests") {
             let comment = case["comment"].as_str().unwrap_or_default();
@@ -74,8 +74,8 @@ fn run<P: Params, const K: usize, const L: usize>(
     for key in 0..extra {
         let mut pk = std::vec![0u8; P::PK_LEN];
         let mut sk = std::vec![0u8; P::SK_LEN];
-        let mut public = PublicKeyState::<K, L>::zeroed();
-        let mut secret = SecretKeyState::<K, L>::zeroed();
+        let mut public = PublicKeyState::<K, L>::ZERO;
+        let mut secret = SecretKeyState::<K, L>::ZERO;
         keygen_internal::<P, K, L>(&[key; 32], &mut public, &mut secret, &mut pk, &mut sk);
         for message in 0u8..50 {
             let mut sigma = std::vec![0u8; P::SIG_LEN];

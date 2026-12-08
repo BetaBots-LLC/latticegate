@@ -5,9 +5,11 @@
 //!
 //! On Windows the budget is 1 MiB, the default stack of every Windows
 //! thread. The first run of this test there (x86_64-pc-windows-msvc, CI,
-//! 2026-12-07) overflowed 512 KiB in key generation, which no other target
-//! does; how much the operations need on Windows has not been measured yet
-//! (issue 54). The larger budget is stated in the README next to the figures.
+//! 2026-12-07) overflowed 512 KiB in key generation, when the operation
+//! needed 468 KiB on aarch64-apple-darwin; it needs 372 KiB there now
+//! (issue 54). `tests/stack_usage.rs` measures every platform in CI: once
+//! its figures for Windows are known, this budget follows them. The larger
+//! budget is stated in the README next to the figures.
 //!
 //! Regression test for review finding ROB-1: key generation and expanded-key
 //! import used to build the 37–97 KB key object, and its 89 KB of parts,

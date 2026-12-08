@@ -266,29 +266,50 @@ constructors):
 
 | Operation | ML-DSA-44 | ML-DSA-65 | ML-DSA-87 | ML-DSA-87, opt-level 0 |
 | --- | --- | --- | --- | --- |
-| `generate` (with the consistency test) | 118 | 177 | 263 | 773 |
-| `from_seed` | 63 | 95 | 140 | 583 |
-| `from_expanded_bytes` | 75 | 113 | 165 | 773 |
-| `sign`, `sign_mu` | 42 | 55 | 70 | 158 |
-| `VerifyingKey::from_bytes` | 31 | 50 | 80 | — |
-| `verify_mu` | 23 | 29 | 36 | — |
+| `generate` (with the consistency test) | 85 | 132 | 205 | 327 |
+| `from_seed` | 63 | 95 | 140 | 175 |
+| `from_expanded_bytes` | 75 | 113 | 165 | 287 |
+| `sign`, `sign_mu` | 42 | 55 | 70 | 71 |
+| `VerifyingKey::from_bytes` | 10 | 12 | 14 | 84 |
+| `verify_mu` | 23 | 29 | 36 | 48 |
 
-Before review finding ROB-1 was fixed, ML-DSA-87 `generate` and
-`from_expanded_bytes` needed about 650 KiB in release builds and aborted on a
-512 KiB thread. Now every operation of every parameter set runs on a 512 KiB
-thread (`tests/stack_budget.rs`, under the workspace test profile). For
-optimised builds, give threads that create ML-DSA-87 keys at least 512 KiB;
-unoptimised (opt-level 0) builds need about 1 MiB, which is also the default
-stack of `wasm32-unknown-unknown`. Frame sizes differ between targets and
-these figures are not measured on microcontrollers: measure on the target.
+What a caller has to provide is more than these peaks: the key object it
+receives, and whatever its own code does with it. `tests/stack_usage.rs`
+measures that directly, as the smallest thread stack on which each operation
+completes (aarch64-apple-darwin, Rust 1.96, in KiB):
 
-**Unoptimised builds, and Windows.** The example under [Usage](#usage)
-(ML-DSA-65, two key pairs alive at once) needs just under 1 MiB of stack in an
-unoptimised build such as `cargo run` without `--release`, about 512 KiB with
-`opt-level = 1`, and less than 512 KiB in a release build (measured on
-aarch64-apple-darwin). Linux and macOS give the main thread 8 MiB. Windows
-gives every thread 1 MiB, the main thread included, so an unoptimised build
-of that example overflows its stack there. On Windows, do one of these:
+| | Test profile (optimised, debug assertions) | Unoptimised |
+| --- | --- | --- |
+| ML-DSA-44 `generate` | 132 | 228 |
+| ML-DSA-65 `generate` | 228 | 372 |
+| ML-DSA-87 `generate` | 372 | 596 |
+| ML-DSA-87 `from_expanded_bytes` | 324 | 548 |
+| ML-DSA-87 `sign` | 52 | 68 |
+| The example under [Usage](#usage) | 388 | 724 |
+
+Continuous integration prints the whole table for Linux (x86-64 and
+AArch64), macOS and Windows on every change.
+
+Every operation of every parameter set runs on a 512 KiB thread
+(`tests/stack_budget.rs`, under the workspace test profile). For optimised
+builds, give threads that create ML-DSA-87 keys at least 512 KiB, and 1 MiB
+in unoptimised builds; 1 MiB is also the default stack of
+`wasm32-unknown-unknown`. Frame sizes differ between targets and these
+figures are not measured on microcontrollers: measure on the target.
+
+**Unoptimised builds, and Windows.** Linux and macOS give the main thread
+8 MiB. Windows gives every thread 1 MiB, the main thread included. The
+example under [Usage](#usage) (ML-DSA-65, two key pairs alive at once) needs
+about 725 KiB in an unoptimised build such as `cargo run` without
+`--release` (745 KiB on x86-64), about 405 KiB with `opt-level = 1` and about
+390 KiB in a release build, so it fits a Windows main thread as it is:
+continuous integration runs it there, unoptimised. Most of what an
+unoptimised build needs is in the calling code, not in this crate: without
+optimisation, Rust keeps a key that comes back through `?` three times on
+the caller's stack.
+
+If your own code holds several ML-DSA-87 keys on one stack in an unoptimised
+build, or runs on a thread you made smaller than 1 MiB, do one of these:
 
 ```toml
 # Cargo.toml of your application: optimise development builds a little.
@@ -298,17 +319,24 @@ opt-level = 1
 
 or build with `--release`, or create keys on a thread you gave a larger stack
 (`std::thread::Builder::new().stack_size(4 << 20)`). Optimising only this
-crate (`[profile.dev.package.latticegate-mldsa]`) does not help: the entry
+crate (`[profile.dev.package.latticegate-mldsa]`) helps little: the entry
 points are generic over the random source, so their code is compiled as part
-of your crate.
+of your crate, and the copies described above are in your code.
 
-On `x86_64-pc-windows-msvc` the operations also need more stack than on the
-targets measured above: under the workspace test profile, key generation
-overflowed a 512 KiB thread there. Those figures have not been measured
-([issue 54](https://github.com/BetaBots-LLC/latticegate/issues/54)); on
-Windows `tests/stack_budget.rs` gives each operation 1 MiB.
+Two earlier states, for the record. Before review finding ROB-1 was fixed,
+ML-DSA-87 `generate` and `from_expanded_bytes` needed about 650 KiB in
+release builds. Before
+[issue 54](https://github.com/BetaBots-LLC/latticegate/issues/54) was fixed,
+unoptimised builds zero-initialised key objects through several temporary
+copies, and builds with debug assertions overwrote one key size more of
+stack than they used: ML-DSA-87 `generate` then needed 1044 KiB unoptimised
+and 468 KiB under the test profile, the usage example 996 KiB unoptimised,
+and the example overflowed the main thread of a Windows program. On Windows
+`tests/stack_budget.rs` still gives each operation 1 MiB, the default there,
+until the figures that continuous integration now prints for Windows are in
+this table.
 
-As a guide, ML-DSA-87 key generation needs about 360 KiB including the key
+As a guide, ML-DSA-87 key generation needs about 300 KiB including the key
 object itself, more than many `thumbv7em` parts have, and without an MPU
 stack guard an overflow corrupts memory silently instead of faulting.
 

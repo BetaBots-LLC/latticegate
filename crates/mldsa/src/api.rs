@@ -45,29 +45,26 @@ macro_rules! parameter_set {
             /// copy of the key object, plus the working set of key
             /// generation and import (s1, s2, t0, t1 and t, that is ℓ + 4k
             /// polynomials of 1 KiB), which is live in the builder's frames
-            /// at the same time. In optimised builds the scrub is therefore
-            /// never larger than the stack the builder itself used.
+            /// at the same time. The scrub is therefore never larger than
+            /// the stack the builder itself used.
             ///
-            /// Builds with debug assertions (the dev and test profiles)
-            /// scrub one more key size: unoptimised code keeps an extra
-            /// temporary of the key in the builder's frame, which pushes
-            /// the filled copy deeper (measured with `tools/stack-residue`
-            /// at opt-level 0). Unoptimised builds use several times this
-            /// much stack anyway; optimised test builds may use up to one
-            /// key size more than without the scrub.
-            const KEY_SCRUB_WORDS: usize = (core::mem::size_of::<SigningKey>() >> 3)
-                * (1 + cfg!(debug_assertions) as usize)
-                + (L + 4 * K) * 128;
+            /// The builder's frame holds one copy of the key in every build
+            /// profile: the zeroed key comes from a constant
+            /// ([`SigningKey::ZEROED_OK`]), not from a constructor whose
+            /// result unoptimised code would keep as a second copy above
+            /// the filled one. `tools/stack-residue` checks at opt-levels
+            /// 0, 1, 2, 3, s and z that nothing survives below this size.
+            const KEY_SCRUB_WORDS: usize =
+                (core::mem::size_of::<SigningKey>() >> 3) + (L + 4 * K) * 128;
 
             /// Stack overwritten when `generate` returns, in 8-byte words:
-            /// as [`KEY_SCRUB_WORDS`], plus the public state that the
-            /// pairwise consistency test decodes, which can sit between the
-            /// caller and the builder's copy of the key in the same frame.
-            /// The test's signing scratch (larger than the key-generation
-            /// working set) is live under it at the same time, so this
-            /// too stays within the stack the builder used.
-            const GENERATE_SCRUB_WORDS: usize =
-                KEY_SCRUB_WORDS + (core::mem::size_of::<PublicKeyState<K, L>>() >> 3);
+            /// as [`KEY_SCRUB_WORDS`], plus the signature of the pairwise
+            /// consistency test and 1 KiB for its two hashers, which can
+            /// sit in the builder's frame above its copy of the key when
+            /// the test is inlined. (The public key the test decodes is in
+            /// a frame of its own, below: see
+            /// `verify_against_encoded_public_key`.)
+            const GENERATE_SCRUB_WORDS: usize = KEY_SCRUB_WORDS + (SIGNATURE_LEN >> 3) + 128;
 
             /// Stack overwritten when `to_expanded_bytes` returns: one copy
             /// of the encoded key plus 512 bytes, in 8-byte words.
@@ -114,17 +111,24 @@ macro_rules! parameter_set {
                 /// not construct it in the caller's slot); the
                 /// [`crate::scrub::OnDrop`] guard of each constructor clears
                 /// that copy.
-                fn zeroed() -> Self {
-                    Self {
-                        public: PublicKeyState::zeroed(),
-                        secret: SecretKeyState::zeroed(),
-                        public_bytes: [0u8; VERIFYING_KEY_LEN],
-                        expanded: [0u8; SIGNING_KEY_LEN],
-                        seed: None,
-                    }
-                }
+                ///
+                /// A constant, for the reason given at `Poly::ZERO`: a
+                /// constructor function hands the object over through
+                /// temporaries of its own size in unoptimised builds.
+                const ZEROED: Self = Self {
+                    public: PublicKeyState::ZERO,
+                    secret: SecretKeyState::ZERO,
+                    public_bytes: [0u8; VERIFYING_KEY_LEN],
+                    expanded: [0u8; SIGNING_KEY_LEN],
+                    seed: None,
+                };
 
-                /// Fills a [`zeroed`](Self::zeroed) key from the seed ξ
+                /// [`ZEROED`](Self::ZEROED) already inside the `Result` the
+                /// fallible constructors return, so that it is written to
+                /// its place in one step.
+                const ZEROED_OK: Result<Self, Error> = Ok(Self::ZEROED);
+
+                /// Fills a [`ZEROED`](Self::ZEROED) key from the seed ξ
                 /// (FIPS 204, Algorithm 6).
                 fn fill_from_seed(&mut self, seed: &[u8; SEED_LEN]) {
                     crate::scheme::keygen_internal::<P, K, L>(
@@ -182,8 +186,8 @@ macro_rules! parameter_set {
                     // Line 1: ξ ← 𝔹^32.
                     let mut xi = Zeroizing::new([0u8; SEED_LEN]);
                     rng.fill(&mut xi[..])?;
-                    // Line 5, built inside the value returned (see `zeroed`).
-                    let mut result = Ok(Self::zeroed());
+                    // Line 5, built inside the value returned (see `ZEROED`).
+                    let mut result = Self::ZEROED_OK;
                     let outcome = result.as_mut().map_or(Ok(()), |key| {
                         key.fill_from_seed(&xi);
                         key.pairwise_consistency_test(rng)
@@ -228,7 +232,7 @@ macro_rules! parameter_set {
                 /// (see [`generate_in_own_frame`](Self::generate_in_own_frame)).
                 #[inline(never)]
                 fn from_seed_in_own_frame(seed: &[u8; SEED_LEN]) -> Self {
-                    let mut key = Self::zeroed();
+                    let mut key = Self::ZEROED;
                     key.fill_from_seed(seed);
                     key
                 }
@@ -292,8 +296,8 @@ macro_rules! parameter_set {
                 /// [`generate_in_own_frame`](Self::generate_in_own_frame)).
                 #[inline(never)]
                 fn from_expanded_bytes_in_own_frame(bytes: &[u8]) -> Result<Self, Error> {
-                    // Built inside the value returned (see `zeroed`).
-                    let mut result = Ok(Self::zeroed());
+                    // Built inside the value returned (see `ZEROED`).
+                    let mut result = Self::ZEROED_OK;
                     let outcome = result.as_mut().map_or(Ok(()), |key| {
                         crate::scheme::expanded_key_pair::<P, K, L>(
                             bytes,
@@ -331,10 +335,11 @@ macro_rules! parameter_set {
                 /// Returns the matching verifying key.
                 #[must_use]
                 pub fn verifying_key(&self) -> VerifyingKey {
-                    VerifyingKey {
-                        bytes: self.public_bytes,
-                        inner: self.public.clone(),
-                    }
+                    // Copied into place, without a second copy on the way.
+                    let mut key = VerifyingKey::ZEROED;
+                    key.bytes = self.public_bytes;
+                    key.inner.copy_from(&self.public);
+                    key
                 }
 
                 /// Signs `message` with context string `context`: FIPS 204,
@@ -473,8 +478,23 @@ macro_rules! parameter_set {
                     hasher.update(PCT_MESSAGE);
                     let mu = Zeroizing::new(hasher.finalize());
                     let signature = Zeroizing::new(self.sign_mu(rng, &mu)?);
+                    self.verify_against_encoded_public_key(&signature)
+                }
 
-                    let mut decoded = PublicKeyState::<K, L>::zeroed();
+                /// The second half of the pairwise consistency test:
+                /// decodes the encoded public key afresh and verifies
+                /// `signature` over [`PCT_MESSAGE`] with it.
+                ///
+                /// Never inlined: the decoded key is 22–68 KB, and in a
+                /// frame of its own it is on the stack only while the
+                /// signature is verified, after signing has returned,
+                /// instead of lying under the signing for the whole test.
+                #[inline(never)]
+                fn verify_against_encoded_public_key(
+                    &self,
+                    signature: &[u8; SIGNATURE_LEN],
+                ) -> Result<(), Error> {
+                    let mut decoded = PublicKeyState::<K, L>::ZERO;
                     crate::scheme::public_key_from_bytes::<P, K, L>(&self.public_bytes, &mut decoded);
                     let mut hasher = MuHasher::pure(&decoded.tr, &[])?;
                     hasher.update(PCT_MESSAGE);
@@ -553,10 +573,25 @@ macro_rules! parameter_set {
             /// NTT(t1·2^d)), so that verification does not repeat it.
             /// Verification handles only public data and is not written to
             /// run in constant time.
-            #[derive(Clone)]
             pub struct VerifyingKey {
                 bytes: [u8; VERIFYING_KEY_LEN],
                 inner: PublicKeyState<K, L>,
+            }
+
+            impl Clone for VerifyingKey {
+                /// Copies the key into a new object in place. The derived
+                /// implementation would build the 22–68 KB expansion as a
+                /// temporary first and then copy it again.
+                fn clone(&self) -> Self {
+                    let mut key = Self::ZEROED;
+                    key.clone_from(self);
+                    key
+                }
+
+                fn clone_from(&mut self, source: &Self) {
+                    self.bytes = source.bytes;
+                    self.inner.copy_from(&source.inner);
+                }
             }
 
             impl PartialEq for VerifyingKey {
@@ -581,6 +616,17 @@ macro_rules! parameter_set {
             }
 
             impl VerifyingKey {
+                /// A key object with every field zero, to be filled in
+                /// place (see `SigningKey::ZEROED`).
+                const ZEROED: Self = Self {
+                    bytes: [0u8; VERIFYING_KEY_LEN],
+                    inner: PublicKeyState::ZERO,
+                };
+
+                /// [`ZEROED`](Self::ZEROED) already inside the `Result`
+                /// that [`from_bytes`](Self::from_bytes) returns.
+                const ZEROED_OK: Result<Self, Error> = Ok(Self::ZEROED);
+
                 /// Decodes a public key: FIPS 204, Algorithm 23 (pkDecode).
                 ///
                 /// Every byte string of the right length decodes to a valid
@@ -591,15 +637,14 @@ macro_rules! parameter_set {
                 ///
                 #[doc = concat!("[`Error::InvalidLength`] unless `bytes` is exactly [`VERIFYING_KEY_LEN`] bytes long (FIPS 204, Section 3.6.2).")]
                 pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
-                    let bytes: [u8; VERIFYING_KEY_LEN] =
-                        bytes.try_into().map_err(|_| Error::InvalidLength)?;
+                    if bytes.len() != VERIFYING_KEY_LEN {
+                        return Err(Error::InvalidLength);
+                    }
                     // Expanded inside the value returned, so that the
                     // 22–68 KB state is not built and then copied.
-                    let mut result = Ok(Self {
-                        bytes,
-                        inner: PublicKeyState::zeroed(),
-                    });
+                    let mut result = Self::ZEROED_OK;
                     if let Ok(key) = result.as_mut() {
+                        key.bytes.copy_from_slice(bytes);
                         crate::scheme::public_key_from_bytes::<P, K, L>(&key.bytes, &mut key.inner);
                     }
                     result
