@@ -183,8 +183,8 @@ The [TanStack Start example](../../examples/tanstack-start-auth/README.md)
 runs this middleware in a complete app, with an issuer, sessions and a
 separate orders service.
 
-`latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are not in
-the published 0.1.0: they ship in the next release. With 0.1.0, use
+`latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are in
+0.1.1 and later. With 0.1.0, use
 [`createAuthenticator`](#any-other-framework-createauthenticator).
 
 ## Koa (3 or 2)

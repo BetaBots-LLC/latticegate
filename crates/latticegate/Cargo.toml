@@ -26,8 +26,8 @@ hybrid = ["dep:x25519-dalek"]
 dit = ["latticegate-mlkem/dit", "latticegate-mldsa/dit", "dep:latticegate-dit"]
 
 [dependencies]
-latticegate-mlkem = { path = "../mlkem", version = "0.1.0", default-features = false }
-latticegate-mldsa = { path = "../mldsa", version = "0.1.0", default-features = false }
+latticegate-mlkem = { path = "../mlkem", version = "0.1.1", default-features = false }
+latticegate-mldsa = { path = "../mldsa", version = "0.1.1", default-features = false }
 latticegate-rng = { workspace = true, features = ["getrandom"] }
 latticegate-keccak = { workspace = true }
 # The guard itself, for the operations this crate adds on top of the

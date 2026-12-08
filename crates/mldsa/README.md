@@ -85,7 +85,7 @@ default, and ML-DSA-65 is a common general-purpose choice.
   and verification never takes the guard. One hardening measure, not a claim
   of constant-time behaviour
   ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)).
-  Not in 0.1.0: it is on `main` and ships in the next release.
+  Since 0.1.1.
 
 The crate builds with `--no-default-features` for `thumbv7em-none-eabihf` and
 `wasm32-unknown-unknown`. It never allocates; note the stack and object sizes
@@ -276,19 +276,22 @@ constructors):
 What a caller has to provide is more than these peaks: the key object it
 receives, and whatever its own code does with it. `tests/stack_usage.rs`
 measures that directly, as the smallest thread stack on which each operation
-completes (aarch64-apple-darwin, Rust 1.96, in KiB):
+completes. Continuous integration prints it on every change, for every
+platform it tests. In KiB, from the run of 2026-12-07 (Rust 1.96; Windows
+reserves stacks in steps of 64 KiB):
 
-| | Test profile (optimised, debug assertions) | Unoptimised |
-| --- | --- | --- |
-| ML-DSA-44 `generate` | 132 | 228 |
-| ML-DSA-65 `generate` | 228 | 372 |
-| ML-DSA-87 `generate` | 372 | 596 |
-| ML-DSA-87 `from_expanded_bytes` | 324 | 548 |
-| ML-DSA-87 `sign` | 52 | 68 |
-| The example under [Usage](#usage) | 388 | 724 |
-
-Continuous integration prints the whole table for Linux (x86-64 and
-AArch64), macOS and Windows on every change.
+| | x86-64 Windows | x86-64 Linux | AArch64 Linux | AArch64 macOS |
+| --- | --- | --- | --- | --- |
+| **Test profile** (optimised, debug assertions) | | | | |
+| ML-DSA-44 `generate` | 132 | 164 | 164 | 148 |
+| ML-DSA-65 `generate` | 260 | 256 | 260 | 228 |
+| ML-DSA-87 `generate` | 388 | 396 | 404 | 388 |
+| The example under [Usage](#usage) | 388 | 416 | 436 | 388 |
+| **Unoptimised** | | | | |
+| ML-DSA-44 `generate` | 260 | 248 | 248 | 228 |
+| ML-DSA-65 `generate` | 388 | 392 | 396 | 372 |
+| ML-DSA-87 `generate` | 580 | 612 | 616 | 596 |
+| The example under [Usage](#usage) | 772 | 752 | 756 | 724 |
 
 Every operation of every parameter set runs on a 512 KiB thread
 (`tests/stack_budget.rs`, under the workspace test profile). For optimised
@@ -300,9 +303,9 @@ figures are not measured on microcontrollers: measure on the target.
 **Unoptimised builds, and Windows.** Linux and macOS give the main thread
 8 MiB. Windows gives every thread 1 MiB, the main thread included. The
 example under [Usage](#usage) (ML-DSA-65, two key pairs alive at once) needs
-about 725 KiB in an unoptimised build such as `cargo run` without
-`--release` (745 KiB on x86-64), about 405 KiB with `opt-level = 1` and about
-390 KiB in a release build, so it fits a Windows main thread as it is:
+724 to 772 KiB in an unoptimised build such as `cargo run` without
+`--release` (772 KiB on Windows), about 405 KiB with `opt-level = 1` and
+about 390 KiB in a release build, so it fits a Windows main thread as it is:
 continuous integration runs it there, unoptimised. Most of what an
 unoptimised build needs is in the calling code, not in this crate: without
 optimisation, Rust keeps a key that comes back through `?` three times on
@@ -330,11 +333,9 @@ release builds. Before
 unoptimised builds zero-initialised key objects through several temporary
 copies, and builds with debug assertions overwrote one key size more of
 stack than they used: ML-DSA-87 `generate` then needed 1044 KiB unoptimised
-and 468 KiB under the test profile, the usage example 996 KiB unoptimised,
-and the example overflowed the main thread of a Windows program. On Windows
-`tests/stack_budget.rs` still gives each operation 1 MiB, the default there,
-until the figures that continuous integration now prints for Windows are in
-this table.
+and 468 KiB under the test profile (on aarch64-apple-darwin; more than
+512 KiB on Windows), the usage example 996 KiB unoptimised, and the example
+overflowed the main thread of a Windows program.
 
 As a guide, ML-DSA-87 key generation needs about 300 KiB including the key
 object itself, more than many `thumbv7em` parts have, and without an MPU

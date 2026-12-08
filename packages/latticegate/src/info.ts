@@ -4,7 +4,7 @@ import { run } from "./util.js";
 import { backendInfo } from "./wasm/latticegate.js";
 
 /** The version of this npm package. */
-export const version = "0.1.0";
+export const version = "0.1.1";
 
 /** What {@link info} returns. */
 export interface Info {

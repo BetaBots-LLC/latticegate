@@ -32,9 +32,9 @@ classical = ["latticegate-jose/classical"]
 dit = ["latticegate/dit", "latticegate-jose/dit"]
 
 [dependencies]
-latticegate = { path = "../latticegate", version = "0.1.0" }
-latticegate-jose = { path = "../jose", version = "0.1.0" }
-latticegate-policy = { path = "../policy", version = "0.1.0" }
+latticegate = { path = "../latticegate", version = "0.1.1" }
+latticegate-jose = { path = "../jose", version = "0.1.1" }
+latticegate-policy = { path = "../policy", version = "0.1.1" }
 clap = { version = "4.6", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions", "wrap_help"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

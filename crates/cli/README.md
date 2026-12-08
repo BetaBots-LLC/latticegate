@@ -41,7 +41,7 @@ build attestation, and the release lists every archive's SHA-256 in
 `SHA256SUMS`:
 
 ```sh
-gh attestation verify latticegate-0.1.0-x86_64-unknown-linux-gnu.tar.gz --repo BetaBots-LLC/latticegate
+gh attestation verify latticegate-0.1.1-x86_64-unknown-linux-gnu.tar.gz --repo BetaBots-LLC/latticegate
 sha256sum --check --ignore-missing SHA256SUMS   # or: shasum -a 256 --check --ignore-missing SHA256SUMS
 ```
 
@@ -324,7 +324,7 @@ $ latticegate verify --json --key issuer.pub.jwk --signature notes.sig notes.txt
 | `hybrid` | off | X-Wing for `keygen` and `kem` (and the X25519MLKEM768 TLS group in `info`). X-Wing follows **draft-connolly-cfrg-xwing-kem-11**, an Internet-Draft: it is draft-pinned, and the wire format may change with a later revision. |
 | `classical` | off | Verification-only ES256, Ed25519, EdDSA, RS256 and PS256 for `jwt verify --accept-classical`, so a verifier can accept existing tokens during a migration. Every one is quantum-vulnerable and is reported as such on every token. Needs Rust 1.87 (see [latticegate-jose](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose)). |
 
-| `dit` | off | On AArch64 processors that have it, sets the `DIT` bit (data-independent timing) around every operation on a private key and restores it afterwards. Does nothing on other architectures. `latticegate info` says whether it is on. It is one hardening measure, not a claim that the code is constant-time ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Not in 0.1.0: it is on `main` and ships in the next release. |
+| `dit` | off | On AArch64 processors that have it, sets the `DIT` bit (data-independent timing) around every operation on a private key and restores it afterwards. Does nothing on other architectures. `latticegate info` says whether it is on. It is one hardening measure, not a claim that the code is constant-time ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Since 0.1.1. |
 
 ```sh
 cargo install latticegate-cli --locked --features classical   # or --features hybrid, or several: --features classical,hybrid,dit

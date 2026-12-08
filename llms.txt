@@ -148,7 +148,7 @@ Every crate and both npm packages share one version number (0.1.0 is the first).
 
 ## Choosing what to use
 
-- Protect an API: `requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa` (`app.use(auth)`, `ctx.state.auth`), `/elysia` (`.derive(auth)`, `auth` in the handler) or `/nestjs` (a guard: `app.useGlobalGuards(auth)` or `@UseGuards(auth)`, `auth.from(req)`) (Koa, Elysia and NestJS: next release, not in the published 0.1.0; with 0.1.0 use `createAuthenticator`); any other framework: `createAuthenticator` from `latticegate/auth` (takes a Fetch `Request` or a headers object).
+- Protect an API: `requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa` (`app.use(auth)`, `ctx.state.auth`), `/elysia` (`.derive(auth)`, `auth` in the handler) or `/nestjs` (a guard: `app.useGlobalGuards(auth)` or `@UseGuards(auth)`, `auth.from(req)`) (Koa, Elysia and NestJS: since 0.1.1; with 0.1.0 use `createAuthenticator`); any other framework: `createAuthenticator` from `latticegate/auth` (takes a Fetch `Request` or a headers object).
 - Issue tokens and publish keys, with rotation: `createIssuer` from `latticegate/issuer` (`sign`, `jwks`, `jwksResponse`, `previousKeys`, `nextKeys`).
 - Verify against an issuer's published keys: `createRemoteJwkSet(url)` from `latticegate/jwks`, passed to `jwt.verify` where a JWK Set goes; it caches, shares one fetch, rate-limits refetches and fails closed.
 - Browser sessions: `createSessionManager` from `latticegate/session`: an opaque `HttpOnly` cookie; the ML-DSA token stays on the server.

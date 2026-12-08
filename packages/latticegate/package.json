@@ -1,6 +1,6 @@
 {
   "name": "latticegate",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Post-quantum authentication for JavaScript: ML-DSA (FIPS 204) and ML-KEM (FIPS 203), RFC 9964 JWTs and JWKs, policy profiles and token size budgets. WebAssembly build of the latticegate Rust core. Experimental and unaudited.",
   "type": "module",
   "license": "MIT OR Apache-2.0",

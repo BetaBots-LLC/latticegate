@@ -1,6 +1,6 @@
 {
   "name": "latticegate-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Model Context Protocol server for latticegate: computed answers about post-quantum (ML-DSA) tokens, policy profiles, token size budgets and error codes, for AI coding assistants. Experimental and unaudited.",
   "type": "module",
   "license": "MIT OR Apache-2.0",

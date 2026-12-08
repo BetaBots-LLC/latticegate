@@ -52,7 +52,7 @@ const kitSubpaths = new Set([
 ]);
 // Adapters that `main` exports (or is about to) but the published npm version does not have yet.
 // The site lists what can be installed today: empty this set in the release that ships them.
-const unreleasedAdapters = new Set(["koa", "elysia", "nestjs"]);
+const unreleasedAdapters = new Set<string>([]);
 
 /**
  * Depends on: the `exports` of packages/latticegate/package.json. Every

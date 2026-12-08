@@ -13,6 +13,12 @@ maturity label means.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-07
+
+Additions and fixes on top of 0.1.0; nothing in it changes what 0.1.0 does
+([docs/versioning.md](docs/versioning.md)). Still experimental and
+unaudited.
+
 ### Added
 
 - `latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs`:

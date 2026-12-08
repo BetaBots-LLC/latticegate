@@ -139,7 +139,7 @@ Every crate and both npm packages share one version number (0.1.0 is the first).
 
 ## Choosing what to use
 
-- Protect an API: `requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa` (`app.use(auth)`, `ctx.state.auth`), `/elysia` (`.derive(auth)`, `auth` in the handler) or `/nestjs` (a guard: `app.useGlobalGuards(auth)` or `@UseGuards(auth)`, `auth.from(req)`) (Koa, Elysia and NestJS: next release, not in the published 0.1.0; with 0.1.0 use `createAuthenticator`); any other framework: `createAuthenticator` from `latticegate/auth` (takes a Fetch `Request` or a headers object).
+- Protect an API: `requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa` (`app.use(auth)`, `ctx.state.auth`), `/elysia` (`.derive(auth)`, `auth` in the handler) or `/nestjs` (a guard: `app.useGlobalGuards(auth)` or `@UseGuards(auth)`, `auth.from(req)`) (Koa, Elysia and NestJS: since 0.1.1; with 0.1.0 use `createAuthenticator`); any other framework: `createAuthenticator` from `latticegate/auth` (takes a Fetch `Request` or a headers object).
 - Issue tokens and publish keys, with rotation: `createIssuer` from `latticegate/issuer` (`sign`, `jwks`, `jwksResponse`, `previousKeys`, `nextKeys`).
 - Verify against an issuer's published keys: `createRemoteJwkSet(url)` from `latticegate/jwks`, passed to `jwt.verify` where a JWK Set goes; it caches, shares one fetch, rate-limits refetches and fails closed.
 - Browser sessions: `createSessionManager` from `latticegate/session`: an opaque `HttpOnly` cookie; the ML-DSA token stays on the server.
@@ -403,11 +403,8 @@ export const ordersAnswer = (request: Request) =>
   runRequestMiddleware(auth, request, ({ context }) => Response.json({ user: context.auth.claims.sub }));
 ```
 
-> [!note] Not in 0.1.0
-> `latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are on
-> `main` and ship in the next release. Until then, build the package from
-> source to use them, or use `createAuthenticator` as
-> [Any other framework](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#any-other-framework) shows.
+`latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are in
+0.1.1 and later.
 
 With Koa (3 or 2):
 
@@ -2094,17 +2091,17 @@ is served from another origin, that origin must also be allowed by
 
 ## Sizes and speed
 
-Shipped files of version 0.1.0 (`node scripts/size.mjs`):
+Shipped files of version 0.1.1 (`node scripts/size.mjs`):
 
 | File | Bytes | gzip -9 |
 | --- | ---: | ---: |
-| WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 882,534 | 319,258 |
+| WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 882,966 | 319,087 |
 | wasm-bindgen glue (`dist/wasm/latticegate.js`) | 30,272 | 5,034 |
-| TypeScript wrapper (`dist/*.js`, 29 files, unminified) | 291,944 | 81,327 |
+| TypeScript wrapper (`dist/*.js`, 32 files, unminified) | 303,051 | 84,525 |
 
 | Entry point (Node.js) | JavaScript it loads | gzip -9 |
 | --- | ---: | ---: |
-| `latticegate` (13 modules, plus the glue and the module above) | 64,295 | 18,955 |
+| `latticegate` (13 modules, plus the glue and the module above) | 64,272 | 18,933 |
 | `latticegate/jwks`: in addition (jwks.js, http.js, keycache.js) | +40,271 | +12,850 |
 | `latticegate/issuer`: in addition (issuer.js, http.js) | +29,563 | +9,484 |
 | `latticegate/session`: in addition (session.js, http.js) | +34,466 | +11,080 |
@@ -2113,6 +2110,9 @@ Shipped files of version 0.1.0 (`node scripts/size.mjs`):
 | `latticegate/express`: in addition (express.js, auth.js, http.js, jwks.js, keycache.js) | +61,954 | +18,693 |
 | `latticegate/fastify`: in addition (fastify.js, auth.js, http.js, jwks.js, keycache.js) | +63,813 | +19,246 |
 | `latticegate/tanstack-start`: in addition (tanstack-start.js, auth.js, http.js, jwks.js, keycache.js) | +63,892 | +19,215 |
+| `latticegate/koa`: in addition (koa.js, auth.js, http.js, jwks.js, keycache.js) | +62,057 | +18,736 |
+| `latticegate/elysia`: in addition (elysia.js, auth.js, http.js, jwks.js, keycache.js) | +62,521 | +18,901 |
+| `latticegate/nestjs`: in addition (nestjs.js, auth.js, http.js, jwks.js, keycache.js) | +64,983 | +19,596 |
 | `latticegate/exchange`: in addition (exchange.js, classical.js, http.js, keycache.js, issuer.js) | +143,990 | +40,542 |
 | `latticegate/better-auth`: in addition (better-auth.js, http.js, issuer.js) | +39,491 | +12,021 |
 | `latticegate/testing`: in addition (testing.js, http.js, issuer.js, jwks.js, keycache.js; for tests only) | +69,159 | +20,269 |
@@ -2613,7 +2613,7 @@ No error depends on secret data.
 | Feature | Default | Adds |
 | --- | --- | --- |
 | `classical` | off | Verification-only `ES256` (`p256` 0.14), `Ed25519` and the deprecated `EdDSA` (`ed25519-dalek` 3, `verify_strict`), `RS256` and `PS256` (`rsa` 0.10, 2048 to 8192-bit keys). All quantum-vulnerable. |
-| `dit` | off | On AArch64 processors that have it (found at run time), sets the `DIT` bit (data-independent timing) around key generation, key import and signing, and restores it afterwards. Does nothing on other architectures; verification never needs it. One hardening measure, not a claim of constant-time behaviour ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Not in 0.1.0: it is on `main` and ships in the next release. |
+| `dit` | off | On AArch64 processors that have it (found at run time), sets the `DIT` bit (data-independent timing) around key generation, key import and signing, and restores it afterwards. Does nothing on other architectures; verification never needs it. One hardening measure, not a claim of constant-time behaviour ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Since 0.1.1. |
 
 Dependency review for `classical`, against the RustSec advisory database on
 2026-12-04: `rsa` before 0.10 has the Marvin timing attack
@@ -3464,8 +3464,7 @@ sets the AArch64 `DIT` bit (data-independent timing) around every operation
 on secret data, where the processor has it;
 `backend::active().data_independent_timing()` says whether it does
 ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)).
-The feature and that method are not in 0.1.0: they are on `main` and ship in
-the next release.
+The feature and that method are new in 0.1.1.
 `backend::active().components()` lists exactly the ones in your build. The key
 types keep backend keys in private enums, so a validated backend
 ([ADR 0002](https://latticegate.dev/docs/project/decisions/0002-first-party-primitives-with-a-backend-seam))
@@ -3578,7 +3577,7 @@ build attestation, and the release lists every archive's SHA-256 in
 `SHA256SUMS`:
 
 ```sh
-gh attestation verify latticegate-0.1.0-x86_64-unknown-linux-gnu.tar.gz --repo BetaBots-LLC/latticegate
+gh attestation verify latticegate-0.1.1-x86_64-unknown-linux-gnu.tar.gz --repo BetaBots-LLC/latticegate
 sha256sum --check --ignore-missing SHA256SUMS   # or: shasum -a 256 --check --ignore-missing SHA256SUMS
 ```
 
@@ -3861,7 +3860,7 @@ $ latticegate verify --json --key issuer.pub.jwk --signature notes.sig notes.txt
 | `hybrid` | off | X-Wing for `keygen` and `kem` (and the X25519MLKEM768 TLS group in `info`). X-Wing follows **draft-connolly-cfrg-xwing-kem-11**, an Internet-Draft: it is draft-pinned, and the wire format may change with a later revision. |
 | `classical` | off | Verification-only ES256, Ed25519, EdDSA, RS256 and PS256 for `jwt verify --accept-classical`, so a verifier can accept existing tokens during a migration. Every one is quantum-vulnerable and is reported as such on every token. Needs Rust 1.87 (see [latticegate-jose](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose)). |
 
-| `dit` | off | On AArch64 processors that have it, sets the `DIT` bit (data-independent timing) around every operation on a private key and restores it afterwards. Does nothing on other architectures. `latticegate info` says whether it is on. It is one hardening measure, not a claim that the code is constant-time ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Not in 0.1.0: it is on `main` and ships in the next release. |
+| `dit` | off | On AArch64 processors that have it, sets the `DIT` bit (data-independent timing) around every operation on a private key and restores it afterwards. Does nothing on other architectures. `latticegate info` says whether it is on. It is one hardening measure, not a claim that the code is constant-time ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Since 0.1.1. |
 
 ```sh
 cargo install latticegate-cli --locked --features classical   # or --features hybrid, or several: --features classical,hybrid,dit
@@ -4809,12 +4808,12 @@ or leave `publicKey` out and let it be derived.
 
 ### ERR_UNEXPECTED_ALGORITHM
 
-Raised by: no function of npm package version 0.1.0.
+Raised by: no function of npm package version 0.1.1.
 
 **What it means:** a key was imported for one algorithm but belongs to
 another (an ML-DSA-44 key where ML-DSA-87 is configured). The key was not
 loaded. The code is reserved in the npm package for key imports that name
-an expected algorithm (such as PKCS#8), which version 0.1.0 does not offer;
+an expected algorithm (such as PKCS#8), which version 0.1.1 does not offer;
 the Rust crate `latticegate` raises it as `Error::UnexpectedAlgorithm`.
 
 **Most likely cause:** loading the key file of another parameter set.
@@ -5870,8 +5869,8 @@ The [TanStack Start example](https://raw.githubusercontent.com/BetaBots-LLC/latt
 runs this middleware in a complete app, with an issuer, sessions and a
 separate orders service.
 
-`latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are not in
-the published 0.1.0: they ship in the next release. With 0.1.0, use
+`latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are in
+0.1.1 and later. With 0.1.0, use
 [`createAuthenticator`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md#any-other-framework-createauthenticator).
 
 ## Koa (3 or 2)
@@ -6091,7 +6090,7 @@ configuration stops the server instead of answering 500 to every request.
 **Use it when** your framework has no `requireAuth` of its own in this
 package. The adapters are Hono, Express, Fastify, TanStack Start, Koa,
 Elysia and NestJS: use those as [Protect an API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md) shows
-(Koa, Elysia and NestJS ship after 0.1.0; with 0.1.0, follow the three steps
+(Koa, Elysia and NestJS since 0.1.1; with 0.1.0, follow the three steps
 below in your own code). `createAuthenticator` from
 `latticegate/auth` takes a Fetch `Request` (or a Node.js request, or a
 header object), so it works wherever one exists. It does everything the

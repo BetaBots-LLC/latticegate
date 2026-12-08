@@ -508,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-ct"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "latticegate-interop"
@@ -534,14 +534,14 @@ dependencies = [
 
 [[package]]
 name = "latticegate-keccak"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "zeroize",
 ]
 
 [[package]]
 name = "latticegate-mldsa"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "latticegate-ct",
  "latticegate-keccak",
@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-mlkem"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "latticegate-ct",
  "latticegate-keccak",
@@ -561,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-rng"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.4.3",
 ]
