@@ -513,6 +513,41 @@ fn typ_is_checked_when_required() {
     );
 }
 
+/// Found by the `jws` and `bearer` fuzz targets (fuzz/): a `typ` whose 13th
+/// byte falls inside a multi-byte character panicked the verifier while it
+/// looked for an `application/` prefix, before any signature was checked,
+/// so an unsigned token in an `Authorization` header was enough. It is a
+/// type mismatch like any other.
+#[test]
+fn typ_with_a_multibyte_character_at_the_prefix_boundary_is_a_mismatch() {
+    let verifier = builder_for(&[&key(ALG, LABEL)])
+        .require_type("at+jwt")
+        .build()
+        .expect("build");
+    // 11 ASCII bytes, then U+04FE (bytes 11 and 12 of the value), as the
+    // fuzzer found it; then U+00E9 across byte 12 after 11 bytes, and a
+    // three-byte character that starts at byte 10.
+    for typ in [
+        "fuzz-MLRRRR\u{4fe}",
+        "aaaaaaaaaaa\u{e9}",
+        "aaaaaaaaaa\u{20ac}x",
+    ] {
+        let header = format!(r#"{{"alg":"ML-DSA-65","typ":"{typ}"}}"#);
+        // Unsigned: the type is checked before the signature.
+        let unsigned = format!("{}.{}.AA", b64(header.as_bytes()), b64(b"{}"));
+        assert_eq!(
+            err(verifier.verify(&unsigned)),
+            Error::TypeMismatch,
+            "{typ}"
+        );
+        assert_eq!(
+            err(verifier.verify(&token_with_header(&header))),
+            Error::TypeMismatch,
+            "{typ}"
+        );
+    }
+}
+
 // --- Structure and size ------------------------------------------------------
 
 #[test]
