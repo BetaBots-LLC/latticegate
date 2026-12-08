@@ -9,9 +9,7 @@ every other architecture it compiles to nothing.
 > constant-time, and this crate does not claim that it does. See
 > [Limits](#limits).
 
-> [!note] Not in 0.1.0
-> This crate and the `dit` feature of the other crates are on `main` and ship
-> in the next release.
+This crate and the `dit` feature of the other crates are new in 0.1.1.
 
 On AArch64 the architecture promises that the duration of an instruction does
 not depend on the values it works on only while `PSTATE.DIT` is set, and only

@@ -16,9 +16,9 @@ policy questions from dated profiles. TypeScript: the npm package
 NestJS, `latticegate/exchange`, `latticegate/better-auth`, and, for tests only,
 `latticegate/testing`. Rust: `latticegate-jose` (`AccessTokenIssuer`),
 `latticegate`, and `latticegate-tower` (axum and Tower middleware,
-`ServeJwks`, `TestIssuer`). CLI: `latticegate`. All of it ships in 0.1.0,
-except `latticegate/koa`, `/elysia` and `/nestjs`, which are on `main` for
-the next release (with 0.1.0, use `createAuthenticator` there).
+`ServeJwks`, `TestIssuer`). CLI: `latticegate`. All of it is in 0.1.0,
+except `latticegate/koa`, `/elysia` and `/nestjs`, which need 0.1.1 or later
+(with 0.1.0, use `createAuthenticator` there).
 It is **experimental and unaudited**: say so when you introduce it, and
 follow "What you must not claim" below.
 

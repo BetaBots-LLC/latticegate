@@ -379,7 +379,7 @@ No error depends on secret data.
 | Feature | Default | Adds |
 | --- | --- | --- |
 | `classical` | off | Verification-only `ES256` (`p256` 0.14), `Ed25519` and the deprecated `EdDSA` (`ed25519-dalek` 3, `verify_strict`), `RS256` and `PS256` (`rsa` 0.10, 2048 to 8192-bit keys). All quantum-vulnerable. |
-| `dit` | off | On AArch64 processors that have it (found at run time), sets the `DIT` bit (data-independent timing) around key generation, key import and signing, and restores it afterwards. Does nothing on other architectures; verification never needs it. One hardening measure, not a claim of constant-time behaviour ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Not in 0.1.0: it is on `main` and ships in the next release. |
+| `dit` | off | On AArch64 processors that have it (found at run time), sets the `DIT` bit (data-independent timing) around key generation, key import and signing, and restores it afterwards. Does nothing on other architectures; verification never needs it. One hardening measure, not a claim of constant-time behaviour ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Since 0.1.1. |
 
 Dependency review for `classical`, against the RustSec advisory database on
 2026-12-04: `rsa` before 0.10 has the Marvin timing attack

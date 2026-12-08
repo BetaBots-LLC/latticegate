@@ -36,11 +36,10 @@ from each section.
 
 Everything in 0.1 is labelled experimental and unaudited.
 
-### 0.1.1 — additions and fixes (in progress)
+### 0.1.1 — additions and fixes (2026-12-07)
 
 A patch release: nothing in it changes what 0.1.0 does
-([versioning.md](versioning.md)). Tracked in
-[#48](https://github.com/BetaBots-LLC/latticegate/issues/48).
+([versioning.md](versioning.md)).
 
 - Middleware for three more frameworks: `latticegate/koa`,
   `latticegate/elysia` and `latticegate/nestjs`.
@@ -51,6 +50,11 @@ A patch release: nothing in it changes what 0.1.0 does
   secret data, as an optional feature
   ([#15](https://github.com/BetaBots-LLC/latticegate/issues/15)).
 - The MCP server's setup instructions, tried in the clients themselves.
+- ML-DSA needs much less stack, above all in unoptimised builds: the first
+  example of its README no longer overflows the main thread of a Windows
+  program ([#54](https://github.com/BetaBots-LLC/latticegate/issues/54)).
+- `serde_json` 1.0.157 or later is required, for two advisories that the
+  0.1.0 packages were not exposed to.
 
 ## 0.2 — Adopt it in one command, in any stack
 

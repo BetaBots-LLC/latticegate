@@ -16,7 +16,9 @@
 //! figure includes what the operation returns and the few kilobytes a thread
 //! needs to start. It is what a caller must provide, which is why it is
 //! larger than the peaks `tools/stack-residue` reports. Windows reserves
-//! stacks in units of 64 KiB, so figures there move in those steps.
+//! stacks in units of 64 KiB, so figures there move in those steps. Linux
+//! on AArch64 gives no thread less than 128 KiB, so an operation that needs
+//! less than that reads there as the smallest size tried (12 KiB).
 //!
 //! Continuous integration prints this table on every platform it tests
 //! (issue 54 asked for the Windows figures). `tests/stack_budget.rs` is the

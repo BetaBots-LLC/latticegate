@@ -75,8 +75,7 @@ and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-c
 >   Data-dependent prefetchers and frequency scaling have leaked secrets from
 >   code with no secret-dependent branches.
 > - **The AArch64 `DIT` bit** is set around operations on secret data only in
->   builds with the `dit` feature, which is off by default and not in 0.1.0
->   (it ships in the next release;
+>   builds with the `dit` feature, which is off by default (since 0.1.1;
 >   [ADR 0007](decisions/0007-data-independent-timing-on-aarch64.md)). With
 >   it, on a processor that has the bit, the architecture's promise holds for
 >   the instructions it lists while ML-KEM and ML-DSA work on a private key

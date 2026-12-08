@@ -3,13 +3,12 @@
 //! and a common size for thread pools and threads created by foreign
 //! callers.
 //!
-//! On Windows the budget is 1 MiB, the default stack of every Windows
-//! thread. The first run of this test there (x86_64-pc-windows-msvc, CI,
-//! 2026-12-07) overflowed 512 KiB in key generation, when the operation
-//! needed 468 KiB on aarch64-apple-darwin; it needs 372 KiB there now
-//! (issue 54). `tests/stack_usage.rs` measures every platform in CI: once
-//! its figures for Windows are known, this budget follows them. The larger
-//! budget is stated in the README next to the figures.
+//! The budget is the same on every platform. The first run of this test on
+//! Windows (x86_64-pc-windows-msvc, CI, 2026-12-07) overflowed it in key
+//! generation, which then needed 468 KiB on aarch64-apple-darwin and more
+//! than 512 KiB on Windows. Since issue 54 was fixed it needs 372 to
+//! 404 KiB on the four platforms CI measures (`tests/stack_usage.rs`;
+//! 388 KiB on Windows), which leaves a fifth of the budget free.
 //!
 //! Regression test for review finding ROB-1: key generation and expanded-key
 //! import used to build the 37–97 KB key object, and its 89 KB of parts,
@@ -26,13 +25,7 @@ use std::hint::black_box;
 use latticegate_mldsa::{PreHash, SystemRandom};
 
 /// Stack of the thread each operation runs on.
-#[cfg(not(windows))]
 const BUDGET: usize = 512 * 1024;
-
-/// Stack of the thread each operation runs on: on Windows, the default stack
-/// of a thread there (see the module documentation and issue 54).
-#[cfg(windows)]
-const BUDGET: usize = 1024 * 1024;
 
 fn on_small_stack(name: &str, operation: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()

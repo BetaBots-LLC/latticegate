@@ -378,12 +378,12 @@ or leave `publicKey` out and let it be derived.
 
 ### ERR_UNEXPECTED_ALGORITHM
 
-Raised by: no function of npm package version 0.1.0.
+Raised by: no function of npm package version 0.1.1.
 
 **What it means:** a key was imported for one algorithm but belongs to
 another (an ML-DSA-44 key where ML-DSA-87 is configured). The key was not
 loaded. The code is reserved in the npm package for key imports that name
-an expected algorithm (such as PKCS#8), which version 0.1.0 does not offer;
+an expected algorithm (such as PKCS#8), which version 0.1.1 does not offer;
 the Rust crate `latticegate` raises it as `Error::UnexpectedAlgorithm`.
 
 **Most likely cause:** loading the key file of another parameter set.

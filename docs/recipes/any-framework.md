@@ -3,7 +3,7 @@
 **Use it when** your framework has no `requireAuth` of its own in this
 package. The adapters are Hono, Express, Fastify, TanStack Start, Koa,
 Elysia and NestJS: use those as [Protect an API](protect-an-api.md) shows
-(Koa, Elysia and NestJS ship after 0.1.0; with 0.1.0, follow the three steps
+(Koa, Elysia and NestJS since 0.1.1; with 0.1.0, follow the three steps
 below in your own code). `createAuthenticator` from
 `latticegate/auth` takes a Fetch `Request` (or a Node.js request, or a
 header object), so it works wherever one exists. It does everything the

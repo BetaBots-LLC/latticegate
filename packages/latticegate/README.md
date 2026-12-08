@@ -205,11 +205,8 @@ export const ordersAnswer = (request: Request) =>
   runRequestMiddleware(auth, request, ({ context }) => Response.json({ user: context.auth.claims.sub }));
 ```
 
-> [!note] Not in 0.1.0
-> `latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are on
-> `main` and ship in the next release. Until then, build the package from
-> source to use them, or use `createAuthenticator` as
-> [Any other framework](#any-other-framework) shows.
+`latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are in
+0.1.1 and later.
 
 With Koa (3 or 2):
 
@@ -1896,17 +1893,17 @@ is served from another origin, that origin must also be allowed by
 
 ## Sizes and speed
 
-Shipped files of version 0.1.0 (`node scripts/size.mjs`):
+Shipped files of version 0.1.1 (`node scripts/size.mjs`):
 
 | File | Bytes | gzip -9 |
 | --- | ---: | ---: |
-| WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 882,534 | 319,258 |
+| WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 882,966 | 319,087 |
 | wasm-bindgen glue (`dist/wasm/latticegate.js`) | 30,272 | 5,034 |
-| TypeScript wrapper (`dist/*.js`, 29 files, unminified) | 291,944 | 81,327 |
+| TypeScript wrapper (`dist/*.js`, 32 files, unminified) | 303,051 | 84,525 |
 
 | Entry point (Node.js) | JavaScript it loads | gzip -9 |
 | --- | ---: | ---: |
-| `latticegate` (13 modules, plus the glue and the module above) | 64,295 | 18,955 |
+| `latticegate` (13 modules, plus the glue and the module above) | 64,272 | 18,933 |
 | `latticegate/jwks`: in addition (jwks.js, http.js, keycache.js) | +40,271 | +12,850 |
 | `latticegate/issuer`: in addition (issuer.js, http.js) | +29,563 | +9,484 |
 | `latticegate/session`: in addition (session.js, http.js) | +34,466 | +11,080 |
@@ -1915,6 +1912,9 @@ Shipped files of version 0.1.0 (`node scripts/size.mjs`):
 | `latticegate/express`: in addition (express.js, auth.js, http.js, jwks.js, keycache.js) | +61,954 | +18,693 |
 | `latticegate/fastify`: in addition (fastify.js, auth.js, http.js, jwks.js, keycache.js) | +63,813 | +19,246 |
 | `latticegate/tanstack-start`: in addition (tanstack-start.js, auth.js, http.js, jwks.js, keycache.js) | +63,892 | +19,215 |
+| `latticegate/koa`: in addition (koa.js, auth.js, http.js, jwks.js, keycache.js) | +62,057 | +18,736 |
+| `latticegate/elysia`: in addition (elysia.js, auth.js, http.js, jwks.js, keycache.js) | +62,521 | +18,901 |
+| `latticegate/nestjs`: in addition (nestjs.js, auth.js, http.js, jwks.js, keycache.js) | +64,983 | +19,596 |
 | `latticegate/exchange`: in addition (exchange.js, classical.js, http.js, keycache.js, issuer.js) | +143,990 | +40,542 |
 | `latticegate/better-auth`: in addition (better-auth.js, http.js, issuer.js) | +39,491 | +12,021 |
 | `latticegate/testing`: in addition (testing.js, http.js, issuer.js, jwks.js, keycache.js; for tests only) | +69,159 | +20,269 |

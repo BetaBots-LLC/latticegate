@@ -27,7 +27,7 @@ classical = ["dep:p256", "dep:ed25519-dalek", "dep:curve25519-dalek", "dep:rsa"]
 dit = ["latticegate-mldsa/dit", "dep:latticegate-dit"]
 
 [dependencies]
-latticegate-mldsa = { path = "../mldsa", version = "0.1.0" }
+latticegate-mldsa = { path = "../mldsa", version = "0.1.1" }
 latticegate-rng = { workspace = true, features = ["getrandom"] }
 # Only to switch on run-time detection of the processor feature for `dit`.
 latticegate-dit = { workspace = true, optional = true, features = ["std"] }
@@ -48,7 +48,7 @@ rsa = { version = "0.10", optional = true, default-features = false, features = 
 [dev-dependencies]
 # The RFC 9964 examples were produced with deterministic signing; the
 # `hazmat` entry point reproduces them byte for byte (tests only).
-latticegate-mldsa = { path = "../mldsa", version = "0.1.0", features = ["hazmat"] }
+latticegate-mldsa = { path = "../mldsa", version = "0.1.1", features = ["hazmat"] }
 hex = { workspace = true }
 
 [lints]

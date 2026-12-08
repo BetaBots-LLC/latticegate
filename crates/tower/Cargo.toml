@@ -38,7 +38,7 @@ testing = []
 dit = ["latticegate-jose/dit"]
 
 [dependencies]
-latticegate-jose = { path = "../jose", version = "0.1.0" }
+latticegate-jose = { path = "../jose", version = "0.1.1" }
 http = "1.1"
 tower-layer = "0.3.3"
 tower-service = "0.3.3"

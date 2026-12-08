@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0 OR MIT"
@@ -13,11 +13,11 @@ homepage = "https://latticegate.dev"
 categories = ["cryptography", "no-std"]
 
 [workspace.dependencies]
-latticegate-ct = { path = "crates/ct", version = "0.1.0" }
-latticegate-ct-grind = { path = "crates/ct-grind", version = "0.1.0" }
-latticegate-dit = { path = "crates/dit", version = "0.1.0", default-features = false }
-latticegate-keccak = { path = "crates/keccak", version = "0.1.0" }
-latticegate-rng = { path = "crates/rng", version = "0.1.0", default-features = false }
+latticegate-ct = { path = "crates/ct", version = "0.1.1" }
+latticegate-ct-grind = { path = "crates/ct-grind", version = "0.1.1" }
+latticegate-dit = { path = "crates/dit", version = "0.1.1", default-features = false }
+latticegate-keccak = { path = "crates/keccak", version = "0.1.1" }
+latticegate-rng = { path = "crates/rng", version = "0.1.1", default-features = false }
 zeroize = { version = "1.8", default-features = false }
 getrandom = { version = "0.4", default-features = false }
 
