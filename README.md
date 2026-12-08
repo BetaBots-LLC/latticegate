@@ -29,6 +29,17 @@ change.
 
 ## Five minutes
 
+**One command** adds post-quantum tokens to a Hono, Express, Fastify,
+TanStack Start, Koa, Elysia, NestJS, SvelteKit, H3, Astro or React Router
+app, or makes a new one: a signing key kept out of git, an issuer and its JWK
+Set route, `requireAuth` on a route, and that route's test, all copied from
+examples this repository tests ([create-latticegate](packages/create-latticegate/README.md)).
+
+> [!note] Not in 0.1.1
+> `npm create latticegate` (or `pnpm create`, `yarn create`, `bun create`)
+> is published with the next release. Until then, follow the
+> [quick start](https://latticegate.dev/docs/start) for your framework.
+
 **JavaScript / TypeScript** ([full guide](packages/latticegate/README.md)):
 
 ```ts
@@ -145,7 +156,9 @@ Prebuilt `latticegate` binaries for Linux, macOS and Windows are on
 Each package's guide (linked in the table) has the details.
 
 > [!note] Not in 0.1.1
-> From the next release, the same binaries install without a Rust toolchain:
+> From the next release, `npm create latticegate` sets up an app in one
+> command ([above](#five-minutes)), and the same binaries install without a
+> Rust toolchain:
 > `npx latticegate-cli doctor` runs the command-line tool from npm (or
 > `npm install --save-dev latticegate-cli`, then `npx latticegate`; the
 > library `latticegate` does not contain it), `cargo binstall latticegate-cli`

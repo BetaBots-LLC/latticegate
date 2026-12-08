@@ -8,7 +8,8 @@ name: ci
 #                          assurance / ...   constant-time, interop, vectors: the primitives
 #                          js / ...          npm packages (the command-line launcher on
 #                                            Linux, macOS and Windows), example, recipes,
-#                                            token-exchange parity with Rust
+#                                            token-exchange parity with Rust, the starter
+#                                            (an app per framework, run end to end)
 #                          site              the website and the files it is built from
 #   Push to main,        everything, including the slow known-answer runs.
 #   weekly, by hand
@@ -460,6 +461,35 @@ jobs:
           pnpm --filter latticegate-mcp typecheck
           pnpm --filter latticegate-mcp lint
 
+  # The starter, `npm create latticegate` (packages/create-latticegate, ADR
+  # 0009). Its templates must be what the quick starts' tested examples make.
+  # Then, for each framework, the packed starter makes an app in an empty
+  # folder with this repository's packed latticegate: the app's test passes,
+  # it type-checks, the key is mode 0600 and ignored by git, its dev server
+  # answers 401 without a token and 200 with one, and a second run changes
+  # nothing. npm installs each framework from the registry: about 30 s with a
+  # warm npm cache, a few minutes cold.
+  js-starter:
+    name: js / starter
+    needs: js-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-js
+        with:
+          download-build: "true"
+      - name: The templates are what the tested examples make
+        run: node packages/create-latticegate/scripts/build-templates.mjs --check
+      # No dependencies of its own: it uses the Biome that packages/latticegate installs.
+      - name: Lint
+        working-directory: packages/create-latticegate
+        run: ../latticegate/node_modules/.bin/biome check .
+      - name: Dry run, refusals, prompt, additions and the key (no network)
+        run: pnpm --filter create-latticegate test
+      - name: An app per framework, from an empty folder, run end to end
+        run: pnpm --filter create-latticegate test:e2e
+
   # ------------------------------------------------------------------ site
 
   # The website (latticegate.dev) is built from the repository's own
@@ -507,6 +537,7 @@ jobs:
       - js-example
       - js-exchange-parity
       - js-recipes-mcp
+      - js-starter
       - site
     runs-on: ubuntu-24.04
     timeout-minutes: 5

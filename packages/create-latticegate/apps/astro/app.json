@@ -1,0 +1,14 @@
+{
+  "dependencies": ["astro"],
+  "scripts": {
+    "dev": "node --env-file=.latticegate/issuer.env node_modules/astro/bin/astro.mjs dev",
+    "typecheck": "astro sync && tsc --noEmit"
+  },
+  "gitignore": ["dist/", ".astro/"],
+  "defaultPort": 4321,
+  "describe": {
+    "src/middleware.ts": "runs requireAuth for /api/",
+    "src/pages/api/orders.ts": "the protected route",
+    "src/pages/.well-known/jwks.json.ts": "the JWK Set route"
+  }
+}

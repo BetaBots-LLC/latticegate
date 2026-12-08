@@ -125,6 +125,7 @@ export const docsManifest: DocsGroup[] = [
       decision("0006-token-exchange-accepts-classical-signatures"),
       decision("0007-data-independent-timing-on-aarch64"),
       decision("0008-command-line-tool-on-npm-and-binstall"),
+      decision("0009-starter-create-latticegate"),
     ],
   },
 ];

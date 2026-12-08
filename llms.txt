@@ -28,6 +28,8 @@ This file is for AI assistants writing code that uses latticegate. If you are ch
 
 ## Quick start: protect an API (TypeScript)
 
+From the next release (not in 0.1.1), `npm create latticegate` (or `pnpm`, `yarn` or `bun create latticegate`) writes this setup into an existing app of any framework below, or makes a new app in an empty folder, from the same tested examples: the signing key in `.latticegate/issuer.env` (ignored by git, read as `ISSUER_PRIVATE_JWK`), `src/latticegate/issuer.ts`, `orders.ts` with `requireAuth` and `orders.test.ts`. It never overwrites a file; `--dry-run` shows what it would write.
+
 ```ts
 // auth server
 import { createIssuer } from "latticegate/issuer";

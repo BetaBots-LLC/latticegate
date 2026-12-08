@@ -56,6 +56,7 @@ task with the same API shape in Rust, the CLI and TypeScript.
 | `crates/policy` | Profiles as data (`profiles/*.toml`), decision engine, size budgets |
 | `crates/cli` | The `latticegate` binary |
 | `bindings/wasm`, `packages/latticegate` | WebAssembly bindings and the npm package |
+| `packages/create-latticegate` | The starter that `npm create latticegate` runs: no dependencies; what it writes, `templates.json`, is made by `scripts/build-templates.mjs` from `site/start.manifest.ts`, the tested examples it names and `apps/` (ADR 0009) |
 | `packages/cli` | The npm package `latticegate-cli`: a launcher without dependencies for the prebuilt binaries, which `scripts/assemble-npm-cli.py` packs into one package per platform (ADR 0008); outside the pnpm workspace |
 | `examples/tanstack-start-auth` | A complete sign-in flow (port 3030) |
 | `site/` | The website, latticegate.dev (TanStack Start, prerendered; port 3050). Its documentation pages are built from the repository's Markdown; `site/docs.manifest.ts` says which file is published where |
@@ -86,6 +87,9 @@ pnpm --filter latticegate build           # needs the wasm32-unknown-unknown Rus
 pnpm --filter latticegate test
 pnpm --filter tanstack-start-auth test
 pnpm --filter latticegate-site test       # builds the website and checks every page, link and companion file
+node packages/create-latticegate/scripts/build-templates.mjs   # after changing a quick start's example, site/start.manifest.ts or apps/
+pnpm --filter create-latticegate test     # the starter: dry run, refusals, additions, the key; no network
+pnpm --filter create-latticegate test:e2e # an app per framework from the packed starter, run end to end; needs the build and the network
 ```
 
 Run the first four for any Rust change, the `pnpm` lines for any change under

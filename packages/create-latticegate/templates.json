@@ -1,0 +1,579 @@
+{
+  "comment": "Written by scripts/build-templates.mjs from site/start.manifest.ts, the tested files it names and apps/. Do not edit: run `node scripts/build-templates.mjs`.",
+  "site": "https://latticegate.dev",
+  "issuer": {
+    "source": "packages/latticegate/examples/kit/issuer.ts",
+    "text": "import { createIssuer } from \"latticegate/issuer\";\n\nexport const issuer = await createIssuer({\n  issuer: \"https://id.example.com\",\n  key: process.env.ISSUER_PRIVATE_JWK, // the JSON from step 1, from your secret manager\n  audience: \"orders-api\",\n});\n\n// After your login succeeds: a five-minute ML-DSA access token for the orders API.\nexport const tokenFor = (userId: string) => issuer.sign({ sub: userId, scope: \"orders:read\" });\n\n// GET /.well-known/jwks.json: the public keys your APIs fetch.\nexport const jwksRoute = () => issuer.jwksResponse();"
+  },
+  "frameworks": [
+    {
+      "id": "hono",
+      "name": "Hono",
+      "dependency": "hono",
+      "quickStart": "https://latticegate.dev/docs/start/hono",
+      "dir": "src/latticegate",
+      "defaultPort": 3000,
+      "protect": {
+        "source": "packages/latticegate/examples/kit/hono.ts",
+        "text": "import { Hono } from \"hono\";\nimport { requireAuth } from \"latticegate/hono\";\n\nexport const app = new Hono()\n  .use(\n    \"/api/*\",\n    requireAuth({\n      issuer: \"https://id.example.com\",\n      audience: \"orders-api\",\n      jwksUri: \"https://id.example.com/.well-known/jwks.json\",\n      scopes: [\"orders:read\"],\n    }),\n  )\n  .get(\"/api/orders\", (c) => c.json({ user: c.get(\"auth\").claims.sub }));"
+      },
+      "test": {
+        "source": "packages/latticegate/examples/kit/testing-hono.ts",
+        "text": "import { Hono } from \"hono\";\nimport { type AuthenticatorOptions, requireAuth } from \"latticegate/hono\";\nimport { createTestIssuer } from \"latticegate/testing\";\nimport { describe, expect, it } from \"vitest\";\n\n// The app, built from its auth options (in your code, its own module). In production:\n// createApp({ issuer: \"https://id.example.com\", audience: \"orders-api\", jwksUri: \"https://id.example.com/.well-known/jwks.json\" })\nfunction createApp(auth: AuthenticatorOptions) {\n  return new Hono()\n    .use(\"/api/*\", requireAuth({ ...auth, scopes: [\"orders:read\"] }))\n    .get(\"/api/orders\", (c) => c.json({ user: c.get(\"auth\").claims.sub }));\n}\n\nconst issuer = await createTestIssuer({ audience: \"orders-api\" });\nconst app = createApp(issuer.authenticatorOptions());\nconst get = async (token: string) => app.request(\"/api/orders\", { headers: { authorization: `Bearer ${token}` } });\n\ndescribe(\"GET /api/orders (Hono)\", () => {\n  it(\"answers a token with the orders:read scope\", async () => {\n    const response = await get(await issuer.tokenFor({ sub: \"user-123\", scope: \"orders:read\" }));\n    expect(await response.json()).toEqual({ user: \"user-123\" });\n  });\n\n  it(\"refuses an expired token, one for another API, and one without the scope\", async () => {\n    const claims = { sub: \"user-123\", scope: \"orders:read\" };\n    expect((await get(await issuer.tokenFor(claims, { expired: true }))).status).toBe(401);\n    expect((await get(await issuer.tokenFor(claims, { wrongAudience: true }))).status).toBe(401);\n    expect((await get(await issuer.tokenFor({ sub: \"user-123\" }))).status).toBe(403);\n  });\n});"
+      },
+      "app": {
+        "dir": "src/latticegate",
+        "dependencies": {
+          "@hono/node-server": "^2.1.11",
+          "hono": "^4.13.23"
+        },
+        "devDependencies": {
+          "@types/node": "^26.6.6",
+          "tsx": "^4.23.15",
+          "typescript": "^7.0.2",
+          "vitest": "^5.1.1"
+        },
+        "scripts": {
+          "test": "vitest run",
+          "dev": "tsx watch --env-file=.latticegate/issuer.env src/server.ts",
+          "typecheck": "tsc --noEmit",
+          "token": "tsx --env-file=.latticegate/issuer.env src/latticegate/token.ts"
+        },
+        "gitignore": [
+          "node_modules/",
+          ".latticegate/"
+        ],
+        "describe": {
+          "src/server.ts": "the server: the JWK Set route and the protected route, on one port"
+        },
+        "files": {
+          "src/latticegate/token.ts": "// Prints an access token from this app's issuer (./issuer.ts), signed with the development key in\n// .latticegate/issuer.env, to try the protected route: `npm run -s token` prints one for user-123,\n// `npm run -s token -- alice` one for alice. Written by create-latticegate.\nimport { tokenFor } from \"./issuer.js\";\n\nconsole.log(await tokenFor(process.argv[2] ?? \"user-123\"));\n",
+          "src/server.ts": "// The server of this app, on one port: the issuer's JWK Set at /.well-known/jwks.json and the\n// protected API of ./latticegate/orders.ts. Written by create-latticegate.\nimport { serve } from \"@hono/node-server\";\nimport { jwksRoute } from \"./latticegate/issuer.js\";\nimport { app } from \"./latticegate/orders.js\";\n\napp.get(\"/.well-known/jwks.json\", () => jwksRoute());\n\nconst port = Number(process.env.PORT ?? 3000);\nserve({ fetch: app.fetch, port }, () => console.log(`Listening on http://localhost:${port}`));\n",
+          "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"NodeNext\",\n    \"moduleResolution\": \"NodeNext\",\n    \"lib\": [\n      \"ES2022\",\n      \"DOM\"\n    ],\n    \"types\": [\n      \"node\"\n    ],\n    \"strict\": true,\n    \"noUncheckedIndexedAccess\": true,\n    \"isolatedModules\": true,\n    \"verbatimModuleSyntax\": true,\n    \"skipLibCheck\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\n    \"src\"\n  ]\n}\n"
+        }
+      }
+    },
+    {
+      "id": "express",
+      "name": "Express",
+      "dependency": "express",
+      "quickStart": "https://latticegate.dev/docs/start/express",
+      "dir": "src/latticegate",
+      "defaultPort": 3000,
+      "protect": {
+        "source": "packages/latticegate/examples/kit/express.ts",
+        "text": "import express from \"express\";\nimport { requireAuth } from \"latticegate/express\";\n\nexport const app = express();\n\napp.use(\n  \"/api\",\n  requireAuth({\n    issuer: \"https://id.example.com\",\n    audience: \"orders-api\",\n    jwksUri: \"https://id.example.com/.well-known/jwks.json\",\n    scopes: [\"orders:read\"],\n  }),\n);\n\napp.get(\"/api/orders\", (req, res) => {\n  res.json({ user: req.auth?.claims.sub });\n});"
+      },
+      "test": {
+        "source": "packages/latticegate/examples/kit/testing-express.ts",
+        "text": "import type { AddressInfo } from \"node:net\";\nimport express from \"express\";\nimport { type AuthenticatorOptions, requireAuth } from \"latticegate/express\";\nimport { createTestIssuer } from \"latticegate/testing\";\nimport { describe, expect, it } from \"vitest\";\n\n// An app built from its auth options (in your code, its own module): production passes\n// { issuer, audience, jwksUri }.\nfunction createApp(auth: AuthenticatorOptions) {\n  const app = express();\n  app.use(\"/api\", requireAuth({ ...auth, scopes: [\"orders:read\"] }));\n  app.get(\"/api/orders\", (req, res) => {\n    res.json({ user: req.auth?.claims.sub });\n  });\n  return app;\n}\n\ndescribe(\"GET /api/orders (Express)\", () => {\n  it(\"answers a valid token and refuses a tampered one\", async () => {\n    const issuer = await createTestIssuer({ audience: \"orders-api\" });\n    const server = createApp(issuer.authenticatorOptions()).listen(0, \"127.0.0.1\");\n    await new Promise((resolve) => server.once(\"listening\", resolve));\n    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/orders`;\n    const get = (token: string) => fetch(url, { headers: { authorization: `Bearer ${token}` } });\n    try {\n      const claims = { sub: \"user-123\", scope: \"orders:read\" };\n      expect(await (await get(await issuer.tokenFor(claims))).json()).toEqual({ user: \"user-123\" });\n      expect((await get(await issuer.tokenFor(claims, { tampered: true }))).status).toBe(401);\n    } finally {\n      server.close();\n    }\n  });\n});"
+      },
+      "app": {
+        "dir": "src/latticegate",
+        "dependencies": {
+          "express": "^5.3.0"
+        },
+        "devDependencies": {
+          "@types/express": "^5.0.6",
+          "@types/node": "^26.6.6",
+          "tsx": "^4.23.15",
+          "typescript": "^7.0.2",
+          "vitest": "^5.1.1"
+        },
+        "scripts": {
+          "test": "vitest run",
+          "dev": "tsx watch --env-file=.latticegate/issuer.env src/server.ts",
+          "typecheck": "tsc --noEmit",
+          "token": "tsx --env-file=.latticegate/issuer.env src/latticegate/token.ts"
+        },
+        "gitignore": [
+          "node_modules/",
+          ".latticegate/"
+        ],
+        "describe": {
+          "src/server.ts": "the server: the JWK Set route and the protected route, on one port"
+        },
+        "files": {
+          "src/latticegate/token.ts": "// Prints an access token from this app's issuer (./issuer.ts), signed with the development key in\n// .latticegate/issuer.env, to try the protected route: `npm run -s token` prints one for user-123,\n// `npm run -s token -- alice` one for alice. Written by create-latticegate.\nimport { tokenFor } from \"./issuer.js\";\n\nconsole.log(await tokenFor(process.argv[2] ?? \"user-123\"));\n",
+          "src/server.ts": "// The server of this app, on one port: the issuer's JWK Set at /.well-known/jwks.json and the\n// protected API of ./latticegate/orders.ts. Written by create-latticegate.\nimport { jwksRoute } from \"./latticegate/issuer.js\";\nimport { app } from \"./latticegate/orders.js\";\n\napp.get(\"/.well-known/jwks.json\", async (_req, res) => {\n  const jwks = await jwksRoute();\n  res\n    .status(jwks.status)\n    .set(Object.fromEntries(jwks.headers))\n    .send(await jwks.text());\n});\n\nconst port = Number(process.env.PORT ?? 3000);\napp.listen(port, () => console.log(`Listening on http://localhost:${port}`));\n",
+          "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"NodeNext\",\n    \"moduleResolution\": \"NodeNext\",\n    \"lib\": [\n      \"ES2022\",\n      \"DOM\"\n    ],\n    \"types\": [\n      \"node\"\n    ],\n    \"strict\": true,\n    \"noUncheckedIndexedAccess\": true,\n    \"isolatedModules\": true,\n    \"verbatimModuleSyntax\": true,\n    \"skipLibCheck\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\n    \"src\"\n  ]\n}\n"
+        }
+      }
+    },
+    {
+      "id": "fastify",
+      "name": "Fastify",
+      "dependency": "fastify",
+      "quickStart": "https://latticegate.dev/docs/start/fastify",
+      "dir": "src/latticegate",
+      "defaultPort": 3000,
+      "protect": {
+        "source": "packages/latticegate/examples/kit/fastify.ts",
+        "text": "import Fastify from \"fastify\";\nimport { requireAuth } from \"latticegate/fastify\";\n\nexport const app = Fastify();\n\nconst auth = requireAuth({\n  issuer: \"https://id.example.com\",\n  audience: \"orders-api\",\n  jwksUri: \"https://id.example.com/.well-known/jwks.json\",\n  scopes: [\"orders:read\"],\n});\n\napp.get(\"/api/orders\", { onRequest: auth }, async (request) => ({ user: request.auth?.claims.sub }));"
+      },
+      "test": {
+        "source": "packages/latticegate/examples/kit/testing-fastify.ts",
+        "text": "import Fastify from \"fastify\";\nimport { type AuthenticatorOptions, requireAuth } from \"latticegate/fastify\";\nimport { createTestIssuer } from \"latticegate/testing\";\nimport { describe, expect, it } from \"vitest\";\n\n// The app, built from its auth options (in your code, its own module). In production:\n// createApp({ issuer: \"https://id.example.com\", audience: \"orders-api\", jwksUri: \"https://id.example.com/.well-known/jwks.json\" })\nfunction createApp(auth: AuthenticatorOptions) {\n  const app = Fastify();\n  const guard = requireAuth({ ...auth, scopes: [\"orders:read\"] });\n  app.get(\"/api/orders\", { onRequest: guard }, async (request) => ({ user: request.auth?.claims.sub }));\n  return app;\n}\n\nconst issuer = await createTestIssuer({ audience: \"orders-api\" });\nconst app = createApp(issuer.authenticatorOptions());\nconst get = (token: string) => app.inject({ url: \"/api/orders\", headers: { authorization: `Bearer ${token}` } });\n\ndescribe(\"GET /api/orders (Fastify)\", () => {\n  it(\"answers a token with the orders:read scope\", async () => {\n    const response = await get(await issuer.tokenFor({ sub: \"user-123\", scope: \"orders:read\" }));\n    expect(response.json()).toEqual({ user: \"user-123\" });\n  });\n\n  it(\"refuses an expired token, one for another API, and one without the scope\", async () => {\n    const claims = { sub: \"user-123\", scope: \"orders:read\" };\n    expect((await get(await issuer.tokenFor(claims, { expired: true }))).statusCode).toBe(401);\n    expect((await get(await issuer.tokenFor(claims, { wrongAudience: true }))).statusCode).toBe(401);\n    expect((await get(await issuer.tokenFor({ sub: \"user-123\" }))).statusCode).toBe(403);\n  });\n});"
+      },
+      "app": {
+        "dir": "src/latticegate",
+        "dependencies": {
+          "fastify": "^5.12.8"
+        },
+        "devDependencies": {
+          "@types/node": "^26.6.6",
+          "tsx": "^4.23.15",
+          "typescript": "^7.0.2",
+          "vitest": "^5.1.1"
+        },
+        "scripts": {
+          "test": "vitest run",
+          "dev": "tsx watch --env-file=.latticegate/issuer.env src/server.ts",
+          "typecheck": "tsc --noEmit",
+          "token": "tsx --env-file=.latticegate/issuer.env src/latticegate/token.ts"
+        },
+        "gitignore": [
+          "node_modules/",
+          ".latticegate/"
+        ],
+        "describe": {
+          "src/server.ts": "the server: the JWK Set route and the protected route, on one port"
+        },
+        "files": {
+          "src/latticegate/token.ts": "// Prints an access token from this app's issuer (./issuer.ts), signed with the development key in\n// .latticegate/issuer.env, to try the protected route: `npm run -s token` prints one for user-123,\n// `npm run -s token -- alice` one for alice. Written by create-latticegate.\nimport { tokenFor } from \"./issuer.js\";\n\nconsole.log(await tokenFor(process.argv[2] ?? \"user-123\"));\n",
+          "src/server.ts": "// The server of this app, on one port: the issuer's JWK Set at /.well-known/jwks.json and the\n// protected API of ./latticegate/orders.ts. Written by create-latticegate.\nimport { jwksRoute } from \"./latticegate/issuer.js\";\nimport { app } from \"./latticegate/orders.js\";\n\napp.get(\"/.well-known/jwks.json\", async (_request, reply) => {\n  const jwks = await jwksRoute();\n  return reply\n    .code(jwks.status)\n    .headers(Object.fromEntries(jwks.headers))\n    .send(await jwks.text());\n});\n\nconst port = Number(process.env.PORT ?? 3000);\nawait app.listen({ port });\nconsole.log(`Listening on http://localhost:${port}`);\n",
+          "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"NodeNext\",\n    \"moduleResolution\": \"NodeNext\",\n    \"lib\": [\n      \"ES2022\",\n      \"DOM\"\n    ],\n    \"types\": [\n      \"node\"\n    ],\n    \"strict\": true,\n    \"noUncheckedIndexedAccess\": true,\n    \"isolatedModules\": true,\n    \"verbatimModuleSyntax\": true,\n    \"skipLibCheck\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\n    \"src\"\n  ]\n}\n"
+        }
+      }
+    },
+    {
+      "id": "tanstack-start",
+      "name": "TanStack Start",
+      "dependency": "@tanstack/react-start",
+      "quickStart": "https://latticegate.dev/docs/start/tanstack-start",
+      "dir": "src/latticegate",
+      "defaultPort": 3000,
+      "protect": {
+        "source": "packages/latticegate/examples/kit/tanstack-start.ts",
+        "text": "import { createMiddleware, createServerFn } from \"@tanstack/react-start\";\nimport { requireAuth } from \"latticegate/tanstack-start\";\n\nexport const auth = createMiddleware().server(\n  requireAuth({\n    issuer: \"https://id.example.com\",\n    audience: \"orders-api\",\n    jwksUri: \"https://id.example.com/.well-known/jwks.json\",\n    scopes: [\"orders:read\"],\n  }),\n);\n\n// A server function behind it. For a server route, put auth in its\n// server.middleware array; the handler gets the same context.auth.\nexport const listOrders = createServerFn()\n  .middleware([auth])\n  .handler(async ({ context }) => ({ user: context.auth.claims.sub }));"
+      },
+      "test": {
+        "source": "packages/latticegate/examples/kit/testing-tanstack-start.ts",
+        "text": "import { createMiddleware } from \"@tanstack/react-start\";\nimport { requireAuth, runRequestMiddleware } from \"latticegate/tanstack-start\";\nimport { createTestIssuer } from \"latticegate/testing\";\nimport { describe, expect, it } from \"vitest\";\n\n// The middleware in front of listOrders, as your app makes it, with the test issuer's options.\nconst issuer = await createTestIssuer({ audience: \"orders-api\" });\nconst auth = createMiddleware().server(requireAuth({ ...issuer.authenticatorOptions(), scopes: [\"orders:read\"] }));\n\n// What listOrders sees: the middleware run against a Request, then the server function's body.\nconst listOrders = async (token: string) =>\n  runRequestMiddleware(\n    auth,\n    new Request(\"https://app.example/_serverFn/listOrders\", { headers: { authorization: `Bearer ${token}` } }),\n    ({ context }) => Response.json({ user: context.auth.claims.sub }),\n  );\n\ndescribe(\"listOrders (TanStack Start)\", () => {\n  it(\"runs for a valid token and is refused a classical one\", async () => {\n    const claims = { sub: \"user-123\", scope: \"orders:read\" };\n    expect(await (await listOrders(await issuer.tokenFor(claims))).json()).toEqual({ user: \"user-123\" });\n    expect((await listOrders(await issuer.tokenFor(claims, { classical: true }))).status).toBe(401);\n  });\n});"
+      },
+      "app": {
+        "dir": "src/latticegate",
+        "dependencies": {
+          "@tanstack/react-router": "^1.170.46",
+          "@tanstack/react-start": "^1.170.0",
+          "react": "^19.3.1",
+          "react-dom": "^19.3.1"
+        },
+        "devDependencies": {
+          "@types/node": "^26.6.6",
+          "@types/react": "^19.3.3",
+          "@types/react-dom": "^19.3.0",
+          "@vitejs/plugin-react": "^6.3.0",
+          "tsx": "^4.23.15",
+          "typescript": "^7.0.2",
+          "vite": "^8.3.8",
+          "vitest": "^5.1.1"
+        },
+        "scripts": {
+          "test": "vitest run",
+          "dev": "node --env-file=.latticegate/issuer.env node_modules/vite/bin/vite.js dev",
+          "typecheck": "tsc --noEmit",
+          "token": "tsx --env-file=.latticegate/issuer.env src/latticegate/token.ts"
+        },
+        "gitignore": [
+          "node_modules/",
+          ".latticegate/",
+          "dist/",
+          ".tanstack/"
+        ],
+        "describe": {
+          "src/routes/api/orders.ts": "the protected route, behind the auth middleware",
+          "src/routes/[.]well-known/jwks[.]json.ts": "the JWK Set route"
+        },
+        "files": {
+          "src/latticegate/token.ts": "// Prints an access token from this app's issuer (./issuer.ts), signed with the development key in\n// .latticegate/issuer.env, to try the protected route: `npm run -s token` prints one for user-123,\n// `npm run -s token -- alice` one for alice. Written by create-latticegate.\nimport { tokenFor } from \"./issuer.js\";\n\nconsole.log(await tokenFor(process.argv[2] ?? \"user-123\"));\n",
+          "src/router.tsx": "// Written by create-latticegate. routeTree.gen.ts is written by TanStack Start's plugin when the dev\n// server or the build starts.\nimport { createRouter } from \"@tanstack/react-router\";\nimport { routeTree } from \"./routeTree.gen\";\n\nexport const getRouter = () => createRouter({ routeTree, scrollRestoration: true });\n",
+          "src/routes/__root.tsx": "// Written by create-latticegate.\nimport { createRootRoute, HeadContent, Outlet, Scripts } from \"@tanstack/react-router\";\n\nexport const Route = createRootRoute({\n  head: () => ({\n    meta: [{ charSet: \"utf-8\" }, { name: \"viewport\", content: \"width=device-width, initial-scale=1\" }],\n  }),\n  shellComponent: ({ children }) => (\n    <html lang=\"en\">\n      <head>\n        <HeadContent />\n      </head>\n      <body>\n        {children}\n        <Scripts />\n      </body>\n    </html>\n  ),\n  component: Outlet,\n});\n",
+          "src/routes/[.]well-known/jwks[.]json.ts": "// The issuer's public keys, which the protected route fetches. Written by create-latticegate.\nimport { createFileRoute } from \"@tanstack/react-router\";\nimport { jwksRoute } from \"../../latticegate/issuer.js\";\n\nexport const Route = createFileRoute(\"/.well-known/jwks.json\")({\n  server: { handlers: { GET: () => jwksRoute() } },\n});\n",
+          "src/routes/api/orders.ts": "// The protected route, written by create-latticegate: the auth middleware of\n// ../../latticegate/orders.ts in front of a server route. Refused requests never reach the handler,\n// which gets the verified token as context.auth.\nimport { createFileRoute } from \"@tanstack/react-router\";\nimport { auth } from \"../../latticegate/orders.js\";\n\nexport const Route = createFileRoute(\"/api/orders\")({\n  server: {\n    middleware: [auth],\n    handlers: { GET: ({ context }) => Response.json({ user: context.auth.claims.sub }) },\n  },\n});\n",
+          "src/routes/index.tsx": "// Written by create-latticegate.\nimport { createFileRoute } from \"@tanstack/react-router\";\n\nexport const Route = createFileRoute(\"/\")({\n  component: () => (\n    <main>\n      <h1>Post-quantum tokens with latticegate</h1>\n      <p>\n        <code>GET /api/orders</code> accepts only an ML-DSA access token from this app's issuer, which publishes its\n        keys at <a href=\"/.well-known/jwks.json\">/.well-known/jwks.json</a>.\n      </p>\n    </main>\n  ),\n});\n",
+          "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"lib\": [\"ES2022\", \"DOM\", \"DOM.Iterable\"],\n    \"jsx\": \"react-jsx\",\n    \"types\": [\"node\", \"vite/client\"],\n    \"strict\": true,\n    \"isolatedModules\": true,\n    \"verbatimModuleSyntax\": true,\n    \"skipLibCheck\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"src\", \"vite.config.ts\", \"vitest.config.ts\"]\n}\n",
+          "vite.config.ts": "// Written by create-latticegate: TanStack Start's own plugins, and the port the issuer URL names.\nimport { tanstackStart } from \"@tanstack/react-start/plugin/vite\";\nimport viteReact from \"@vitejs/plugin-react\";\nimport { defineConfig } from \"vite\";\n\nexport default defineConfig({\n  server: { port: Number(process.env.PORT ?? 3000), strictPort: true },\n  plugins: [tanstackStart(), viteReact()],\n});\n",
+          "vitest.config.ts": "// Written by create-latticegate. The tests run the middleware against a Request themselves\n// (runRequestMiddleware), so they need none of the Start plugins of vite.config.ts.\nimport { defineConfig } from \"vitest/config\";\n\nexport default defineConfig({ test: { environment: \"node\" } });\n"
+        }
+      }
+    },
+    {
+      "id": "koa",
+      "name": "Koa",
+      "dependency": "koa",
+      "quickStart": "https://latticegate.dev/docs/start/koa",
+      "dir": "src/latticegate",
+      "defaultPort": 3000,
+      "protect": {
+        "source": "packages/latticegate/examples/kit/koa.ts",
+        "text": "import Koa from \"koa\";\nimport { requireAuth } from \"latticegate/koa\";\n\nexport const app = new Koa()\n  .use(\n    requireAuth({\n      issuer: \"https://id.example.com\",\n      audience: \"orders-api\",\n      jwksUri: \"https://id.example.com/.well-known/jwks.json\",\n      scopes: [\"orders:read\"],\n    }),\n  )\n  .use((ctx) => {\n    ctx.body = { user: ctx.state.auth.claims.sub };\n  });"
+      },
+      "test": {
+        "source": "packages/latticegate/examples/kit/testing-koa.ts",
+        "text": "import type { AddressInfo } from \"node:net\";\nimport Koa from \"koa\";\nimport { type AuthenticatorOptions, requireAuth } from \"latticegate/koa\";\nimport { createTestIssuer } from \"latticegate/testing\";\nimport { describe, expect, it } from \"vitest\";\n\n// An app built from its auth options (in your code, its own module): production passes\n// { issuer, audience, jwksUri }.\nfunction createApp(auth: AuthenticatorOptions) {\n  return new Koa().use(requireAuth({ ...auth, scopes: [\"orders:read\"] })).use((ctx) => {\n    ctx.body = { user: ctx.state.auth.claims.sub };\n  });\n}\n\ndescribe(\"GET /api/orders (Koa)\", () => {\n  it(\"answers a valid token and refuses a request without one\", async () => {\n    const issuer = await createTestIssuer({ audience: \"orders-api\" });\n    const server = createApp(issuer.authenticatorOptions()).listen(0, \"127.0.0.1\");\n    await new Promise((resolve) => server.once(\"listening\", resolve));\n    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/orders`;\n    try {\n      const token = await issuer.tokenFor({ sub: \"user-123\", scope: \"orders:read\" });\n      const ok = await fetch(url, { headers: { authorization: `Bearer ${token}` } });\n      expect(await ok.json()).toEqual({ user: \"user-123\" });\n      const refused = await fetch(url);\n      expect(refused.status).toBe(401);\n      expect(refused.headers.get(\"www-authenticate\")).toBe(\"Bearer\");\n    } finally {\n      server.close();\n    }\n  });\n});"
+      },
+      "app": {
+        "dir": "src/latticegate",
+        "dependencies": {
+          "koa": "^3.3.0"
+        },
+        "devDependencies": {
+          "@types/koa": "^3.0.4",
+          "@types/node": "^26.6.6",
+          "tsx": "^4.23.15",
+          "typescript": "^7.0.2",
+          "vitest": "^5.1.1"
+        },
+        "scripts": {
+          "test": "vitest run",
+          "dev": "tsx watch --env-file=.latticegate/issuer.env src/server.ts",
+          "typecheck": "tsc --noEmit",
+          "token": "tsx --env-file=.latticegate/issuer.env src/latticegate/token.ts"
+        },
+        "gitignore": [
+          "node_modules/",
+          ".latticegate/"
+        ],
+        "describe": {
+          "src/server.ts": "the server: the JWK Set route and the protected route, on one port"
+        },
+        "files": {
+          "src/latticegate/token.ts": "// Prints an access token from this app's issuer (./issuer.ts), signed with the development key in\n// .latticegate/issuer.env, to try the protected route: `npm run -s token` prints one for user-123,\n// `npm run -s token -- alice` one for alice. Written by create-latticegate.\nimport { tokenFor } from \"./issuer.js\";\n\nconsole.log(await tokenFor(process.argv[2] ?? \"user-123\"));\n",
+          "src/server.ts": "// The server of this app, on one port: the issuer's JWK Set at /.well-known/jwks.json and the\n// protected API of ./latticegate/orders.ts. The Koa app there runs requireAuth for every request it\n// gets, so the JWK Set, which must stay public, is answered before it. Written by create-latticegate.\nimport { createServer } from \"node:http\";\nimport { jwksRoute } from \"./latticegate/issuer.js\";\nimport { app } from \"./latticegate/orders.js\";\n\nconst api = app.callback();\nconst server = createServer(async (req, res) => {\n  if (req.method === \"GET\" && req.url === \"/.well-known/jwks.json\") {\n    const jwks = await jwksRoute();\n    res.writeHead(jwks.status, Object.fromEntries(jwks.headers)).end(await jwks.text());\n    return;\n  }\n  await api(req, res);\n});\n\nconst port = Number(process.env.PORT ?? 3000);\nserver.listen(port, () => console.log(`Listening on http://localhost:${port}`));\n",
+          "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"NodeNext\",\n    \"moduleResolution\": \"NodeNext\",\n    \"lib\": [\n      \"ES2022\",\n      \"DOM\"\n    ],\n    \"types\": [\n      \"node\"\n    ],\n    \"strict\": true,\n    \"noUncheckedIndexedAccess\": true,\n    \"isolatedModules\": true,\n    \"verbatimModuleSyntax\": true,\n    \"skipLibCheck\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\n    \"src\"\n  ]\n}\n"
+        }
+      }
+    },
+    {
+      "id": "elysia",
+      "name": "Elysia",
+      "dependency": "elysia",
+      "quickStart": "https://latticegate.dev/docs/start/elysia",
+      "dir": "src/latticegate",
+      "defaultPort": 3000,
+      "protect": {
+        "source": "packages/latticegate/examples/kit/elysia.ts",
+        "text": "import { Elysia } from \"elysia\";\nimport { requireAuth } from \"latticegate/elysia\";\n\nexport const app = new Elysia()\n  .derive(\n    requireAuth({\n      issuer: \"https://id.example.com\",\n      audience: \"orders-api\",\n      jwksUri: \"https://id.example.com/.well-known/jwks.json\",\n      scopes: [\"orders:read\"],\n    }),\n  )\n  .get(\"/api/orders\", ({ auth }) => ({ user: auth.claims.sub }));"
+      },
+      "test": {
+        "source": "packages/latticegate/examples/kit/testing-elysia.ts",
+        "text": "import { Elysia } from \"elysia\";\nimport { type AuthenticatorOptions, requireAuth } from \"latticegate/elysia\";\nimport { createTestIssuer } from \"latticegate/testing\";\nimport { describe, expect, it } from \"vitest\";\n\n// The app, built from its auth options (in your code, its own module): production passes\n// { issuer, audience, jwksUri }.\nfunction createApp(auth: AuthenticatorOptions) {\n  return new Elysia()\n    .derive(requireAuth({ ...auth, scopes: [\"orders:read\"] }))\n    .get(\"/api/orders\", ({ auth }) => ({ user: auth.claims.sub }));\n}\n\nconst issuer = await createTestIssuer({ audience: \"orders-api\" });\nconst app = createApp(issuer.authenticatorOptions());\nconst get = (authorization: string) =>\n  app.handle(new Request(\"http://localhost/api/orders\", { headers: { authorization } }));\n\ndescribe(\"GET /api/orders (Elysia)\", () => {\n  it(\"answers a token with the orders:read scope\", async () => {\n    const response = await get(`Bearer ${await issuer.tokenFor({ sub: \"user-123\", scope: \"orders:read\" })}`);\n    expect(await response.json()).toEqual({ user: \"user-123\" });\n  });\n\n  it(\"refuses a tampered token and a malformed header\", async () => {\n    const claims = { sub: \"user-123\", scope: \"orders:read\" };\n    expect((await get(`Bearer ${await issuer.tokenFor(claims, { tampered: true })}`)).status).toBe(401);\n    const malformed = await get(\"Bearer a b\");\n    expect(malformed.status).toBe(400);\n    expect(malformed.headers.get(\"www-authenticate\")).toBe('Bearer error=\"invalid_request\"');\n  });\n});"
+      },
+      "app": {
+        "dir": "src/latticegate",
+        "dependencies": {
+          "elysia": "^1.4.32",
+          "srvx": "^1.0.8"
+        },
+        "devDependencies": {
+          "@types/node": "^26.6.6",
+          "tsx": "^4.23.15",
+          "typescript": "^7.0.2",
+          "vitest": "^5.1.1"
+        },
+        "scripts": {
+          "test": "vitest run",
+          "dev": "tsx watch --env-file=.latticegate/issuer.env src/server.ts",
+          "typecheck": "tsc --noEmit",
+          "token": "tsx --env-file=.latticegate/issuer.env src/latticegate/token.ts"
+        },
+        "gitignore": [
+          "node_modules/",
+          ".latticegate/"
+        ],
+        "describe": {
+          "src/server.ts": "the server: the JWK Set route and the protected route, on one port"
+        },
+        "files": {
+          "src/latticegate/token.ts": "// Prints an access token from this app's issuer (./issuer.ts), signed with the development key in\n// .latticegate/issuer.env, to try the protected route: `npm run -s token` prints one for user-123,\n// `npm run -s token -- alice` one for alice. Written by create-latticegate.\nimport { tokenFor } from \"./issuer.js\";\n\nconsole.log(await tokenFor(process.argv[2] ?? \"user-123\"));\n",
+          "src/server.ts": "// The server of this app, on one port: the issuer's JWK Set at /.well-known/jwks.json and the\n// protected API of ./latticegate/orders.ts, on Node.js through srvx (with Bun, `app.listen(port)`\n// does the same). The Elysia app there derives auth for every route after requireAuth, so the JWK\n// Set, which must stay public, is answered before it. Written by create-latticegate.\nimport { serve } from \"srvx\";\nimport { jwksRoute } from \"./latticegate/issuer.js\";\nimport { app } from \"./latticegate/orders.js\";\n\nconst port = Number(process.env.PORT ?? 3000);\nserve({\n  port,\n  fetch: (request) => (new URL(request.url).pathname === \"/.well-known/jwks.json\" ? jwksRoute() : app.handle(request)),\n});\n",
+          "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"NodeNext\",\n    \"moduleResolution\": \"NodeNext\",\n    \"lib\": [\n      \"ES2022\",\n      \"DOM\"\n    ],\n    \"types\": [\n      \"node\"\n    ],\n    \"strict\": true,\n    \"noUncheckedIndexedAccess\": true,\n    \"isolatedModules\": true,\n    \"verbatimModuleSyntax\": true,\n    \"skipLibCheck\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\n    \"src\"\n  ]\n}\n"
+        }
+      }
+    },
+    {
+      "id": "nestjs",
+      "name": "NestJS",
+      "dependency": "@nestjs/core",
+      "quickStart": "https://latticegate.dev/docs/start/nestjs",
+      "dir": "src/latticegate",
+      "defaultPort": 3000,
+      "protect": {
+        "source": "packages/latticegate/examples/kit/nestjs.ts",
+        "text": "import { Controller, Get, Module, Req, UseGuards } from \"@nestjs/common\";\nimport { requireAuth } from \"latticegate/nestjs\";\n\nconst auth = requireAuth({\n  issuer: \"https://id.example.com\",\n  audience: \"orders-api\",\n  jwksUri: \"https://id.example.com/.well-known/jwks.json\",\n  scopes: [\"orders:read\"],\n});\n\n@Controller(\"api\")\n@UseGuards(auth) // or, for every route: app.useGlobalGuards(auth) after NestFactory.create\nexport class OrdersController {\n  @Get(\"orders\")\n  list(@Req() req: object) {\n    return { user: auth.from(req).claims.sub };\n  }\n}\n\n@Module({ controllers: [OrdersController] })\nexport class AppModule {}"
+      },
+      "test": {
+        "source": "packages/latticegate/examples/kit/testing-nestjs.ts",
+        "text": "import type { AddressInfo } from \"node:net\";\nimport { Controller, Get, Module, Req, UseGuards } from \"@nestjs/common\";\nimport { NestFactory } from \"@nestjs/core\";\nimport { type AuthenticatorOptions, requireAuth } from \"latticegate/nestjs\";\nimport { createTestIssuer } from \"latticegate/testing\";\nimport { describe, expect, it } from \"vitest\";\n\n// The module, built from its auth options (in your code, its own file): production passes\n// { issuer, audience, jwksUri }.\nfunction createModule(options: AuthenticatorOptions) {\n  const auth = requireAuth({ ...options, scopes: [\"orders:read\"] });\n\n  @Controller(\"api\")\n  @UseGuards(auth)\n  class OrdersController {\n    @Get(\"orders\")\n    list(@Req() req: object) {\n      return { user: auth.from(req).claims.sub };\n    }\n  }\n\n  @Module({ controllers: [OrdersController] })\n  class AppModule {}\n  return AppModule;\n}\n\ndescribe(\"GET /api/orders (NestJS)\", () => {\n  it(\"answers a valid token and refuses one without the scope\", async () => {\n    const issuer = await createTestIssuer({ audience: \"orders-api\" });\n    const app = await NestFactory.create(createModule(issuer.authenticatorOptions()), { logger: false });\n    await app.listen(0, \"127.0.0.1\");\n    const url = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/api/orders`;\n    const get = (token: string) => fetch(url, { headers: { authorization: `Bearer ${token}` } });\n    try {\n      expect(await (await get(await issuer.tokenFor({ sub: \"user-123\", scope: \"orders:read\" }))).json()).toEqual({\n        user: \"user-123\",\n      });\n      const noScope = await get(await issuer.tokenFor({ sub: \"user-123\" }));\n      expect(noScope.status).toBe(403);\n      expect(noScope.headers.get(\"www-authenticate\")).toBe('Bearer error=\"insufficient_scope\", scope=\"orders:read\"');\n    } finally {\n      await app.close();\n    }\n  });\n});"
+      },
+      "app": {
+        "dir": "src/latticegate",
+        "dependencies": {
+          "@nestjs/common": "^12.6.3",
+          "@nestjs/core": "^12.6.3",
+          "@nestjs/platform-express": "^12.6.3",
+          "reflect-metadata": "^0.2.2",
+          "rxjs": "^7.8.2"
+        },
+        "devDependencies": {
+          "@types/node": "^26.6.6",
+          "tsx": "^4.23.15",
+          "typescript": "^7.0.2",
+          "vitest": "^5.1.1"
+        },
+        "scripts": {
+          "test": "vitest run",
+          "dev": "tsx watch --env-file=.latticegate/issuer.env src/main.ts",
+          "typecheck": "tsc --noEmit",
+          "token": "tsx --env-file=.latticegate/issuer.env src/latticegate/token.ts"
+        },
+        "gitignore": [
+          "node_modules/",
+          ".latticegate/"
+        ],
+        "describe": {
+          "src/main.ts": "the server: the JWK Set route and the protected route, on one port"
+        },
+        "files": {
+          "src/latticegate/token.ts": "// Prints an access token from this app's issuer (./issuer.ts), signed with the development key in\n// .latticegate/issuer.env, to try the protected route: `npm run -s token` prints one for user-123,\n// `npm run -s token -- alice` one for alice. Written by create-latticegate.\nimport { tokenFor } from \"./issuer.js\";\n\nconsole.log(await tokenFor(process.argv[2] ?? \"user-123\"));\n",
+          "src/main.ts": "// The server of this app, on one port: the issuer's JWK Set at /.well-known/jwks.json and the\n// protected API of ./latticegate/orders.ts. Written by create-latticegate.\nimport type { ServerResponse } from \"node:http\";\nimport { NestFactory } from \"@nestjs/core\";\nimport { jwksRoute } from \"./latticegate/issuer.js\";\nimport { AppModule } from \"./latticegate/orders.js\";\n\nconst app = await NestFactory.create(AppModule);\napp.use(\"/.well-known/jwks.json\", async (_req: unknown, res: ServerResponse) => {\n  const jwks = await jwksRoute();\n  res.writeHead(jwks.status, Object.fromEntries(jwks.headers)).end(await jwks.text());\n});\n\nconst port = Number(process.env.PORT ?? 3000);\nawait app.listen(port);\nconsole.log(`Listening on http://localhost:${port}`);\n",
+          "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"NodeNext\",\n    \"moduleResolution\": \"NodeNext\",\n    \"lib\": [\n      \"ES2022\",\n      \"DOM\"\n    ],\n    \"types\": [\n      \"node\"\n    ],\n    \"strict\": true,\n    \"noUncheckedIndexedAccess\": true,\n    \"isolatedModules\": true,\n    \"verbatimModuleSyntax\": true,\n    \"skipLibCheck\": true,\n    \"noEmit\": true,\n    \"experimentalDecorators\": true\n  },\n  \"include\": [\n    \"src\"\n  ]\n}\n"
+        }
+      }
+    },
+    {
+      "id": "sveltekit",
+      "name": "SvelteKit",
+      "dependency": "@sveltejs/kit",
+      "quickStart": "https://latticegate.dev/docs/start/sveltekit",
+      "dir": "src/latticegate",
+      "defaultPort": 5173,
+      "protect": {
+        "source": "packages/latticegate/examples/kit/sveltekit.ts",
+        "text": "// src/hooks.server.ts: a +server.ts handler reads event.locals.auth.claims.sub\nimport { requireAuth } from \"latticegate/sveltekit\";\n\nexport const handle = requireAuth({\n  issuer: \"https://id.example.com\",\n  audience: \"orders-api\",\n  jwksUri: \"https://id.example.com/.well-known/jwks.json\",\n  scopes: [\"orders:read\"],\n});"
+      },
+      "test": {
+        "source": "packages/latticegate/examples/kit/testing-sveltekit.ts",
+        "text": "import { type AuthenticatorOptions, requireAuth } from \"latticegate/sveltekit\";\nimport { createTestIssuer } from \"latticegate/testing\";\nimport { describe, expect, it } from \"vitest\";\n\n// The hook, built from its auth options (in your code, src/hooks.server.ts). In production:\n// createHandle({ issuer: \"https://id.example.com\", audience: \"orders-api\", jwksUri: \"https://id.example.com/.well-known/jwks.json\" })\nconst createHandle = (auth: AuthenticatorOptions) => requireAuth({ ...auth, scopes: [\"orders:read\"] });\n\nconst issuer = await createTestIssuer({ audience: \"orders-api\" });\nconst handle = createHandle(issuer.authenticatorOptions());\n\n// What SvelteKit gives the hook: the request and its locals, and resolve(), which runs the route.\nconst get = (token: string) =>\n  handle({\n    event: {\n      request: new Request(\"http://localhost/api/orders\", { headers: { authorization: `Bearer ${token}` } }),\n      locals: {} as App.Locals,\n    },\n    resolve: async (event) => Response.json({ user: event.locals.auth?.claims.sub }),\n  });\n\ndescribe(\"GET /api/orders (SvelteKit)\", () => {\n  it(\"answers a token with the orders:read scope\", async () => {\n    const response = await get(await issuer.tokenFor({ sub: \"user-123\", scope: \"orders:read\" }));\n    expect(await response.json()).toEqual({ user: \"user-123\" });\n  });\n\n  it(\"refuses an expired token, one for another API, and one without the scope\", async () => {\n    const claims = { sub: \"user-123\", scope: \"orders:read\" };\n    expect((await get(await issuer.tokenFor(claims, { expired: true }))).status).toBe(401);\n    expect((await get(await issuer.tokenFor(claims, { wrongAudience: true }))).status).toBe(401);\n    expect((await get(await issuer.tokenFor({ sub: \"user-123\" }))).status).toBe(403);\n  });\n});"
+      },
+      "app": {
+        "dir": "src/latticegate",
+        "dependencies": {},
+        "devDependencies": {
+          "@sveltejs/kit": "^3.5.0",
+          "@sveltejs/vite-plugin-svelte": "^7.3.3",
+          "@types/node": "^26.6.6",
+          "svelte": "^5.60.2",
+          "tsx": "^4.23.15",
+          "typescript": "^6.0.3",
+          "vite": "^8.3.8",
+          "vitest": "^5.1.1"
+        },
+        "scripts": {
+          "test": "svelte-kit sync && vitest run",
+          "dev": "node --env-file=.latticegate/issuer.env node_modules/vite/bin/vite.js dev",
+          "typecheck": "svelte-kit sync && tsc --noEmit",
+          "token": "tsx --env-file=.latticegate/issuer.env src/latticegate/token.ts"
+        },
+        "gitignore": [
+          "node_modules/",
+          ".latticegate/",
+          ".svelte-kit/",
+          "build/"
+        ],
+        "describe": {
+          "src/hooks.server.ts": "runs requireAuth for /api/",
+          "src/routes/api/orders/+server.ts": "the protected route",
+          "src/routes/.well-known/jwks.json/+server.ts": "the JWK Set route"
+        },
+        "files": {
+          "src/app.html": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    %sveltekit.head%\n  </head>\n  <body>\n    <div>%sveltekit.body%</div>\n  </body>\n</html>\n",
+          "src/hooks.server.ts": "// Written by create-latticegate. requireAuth (the handle of ./latticegate/orders.ts) refuses every\n// request it sees without a valid token, so it runs here for /api/ only: the issuer's JWK Set at\n// /.well-known/jwks.json stays public. With more hooks, put it in SvelteKit's sequence(...).\nimport type { Handle } from \"@sveltejs/kit/hooks\";\nimport { handle as requireToken } from \"./latticegate/orders.js\";\n\nexport const handle: Handle = (input) =>\n  input.event.url.pathname.startsWith(\"/api/\") ? requireToken(input) : input.resolve(input.event);\n",
+          "src/latticegate/token.ts": "// Prints an access token from this app's issuer (./issuer.ts), signed with the development key in\n// .latticegate/issuer.env, to try the protected route: `npm run -s token` prints one for user-123,\n// `npm run -s token -- alice` one for alice. Written by create-latticegate.\nimport { tokenFor } from \"./issuer.js\";\n\nconsole.log(await tokenFor(process.argv[2] ?? \"user-123\"));\n",
+          "src/routes/.well-known/jwks.json/+server.ts": "// The issuer's public keys, which the protected route fetches. Written by create-latticegate.\nimport { jwksRoute } from \"../../../latticegate/issuer.js\";\n\nexport const GET = () => jwksRoute();\n",
+          "src/routes/api/orders/+server.ts": "// The protected route, written by create-latticegate: src/hooks.server.ts lets only a request with a\n// valid token reach it, and puts the verified token in locals.auth.\nimport type { RequestHandler } from \"@sveltejs/kit\";\n\nexport const GET: RequestHandler = ({ locals }) => Response.json({ user: locals.auth?.claims.sub });\n",
+          "tsconfig.json": "{\n  \"extends\": \"$app/tsconfig\",\n  \"compilerOptions\": { \"strict\": true, \"skipLibCheck\": true },\n  \"include\": [\"src\", \"test\", \"*\"],\n  \"exclude\": [\"src/service-worker\"]\n}\n",
+          "vite.config.ts": "// Written by create-latticegate: SvelteKit's own plugin, and the port the issuer URL names.\nimport { sveltekit } from \"@sveltejs/kit/vite\";\nimport { defineConfig } from \"vite\";\n\nexport default defineConfig({\n  server: { port: Number(process.env.PORT ?? 5173), strictPort: true },\n  plugins: [sveltekit()],\n});\n",
+          "vitest.config.ts": "// Written by create-latticegate. The tests call the hook themselves, as SvelteKit does, so they need\n// none of the plugins of vite.config.ts.\nimport { defineConfig } from \"vitest/config\";\n\nexport default defineConfig({ test: { environment: \"node\" } });\n"
+        }
+      }
+    },
+    {
+      "id": "h3",
+      "name": "H3",
+      "dependency": "h3",
+      "quickStart": "https://latticegate.dev/docs/start/h3",
+      "dir": "src/latticegate",
+      "defaultPort": 3000,
+      "protect": {
+        "source": "packages/latticegate/examples/kit/h3.ts",
+        "text": "import { H3 } from \"h3\";\nimport { requireAuth } from \"latticegate/h3\";\n\nconst auth = requireAuth({\n  issuer: \"https://id.example.com\",\n  audience: \"orders-api\",\n  jwksUri: \"https://id.example.com/.well-known/jwks.json\",\n  scopes: [\"orders:read\"],\n});\n\n// Nitro and Nuxt: export default defineEventHandler(auth.protect((event, token) => ...)) in a server route\nexport const app = new H3().use(auth).get(\"/api/orders\", (event) => ({ user: auth.from(event).claims.sub }));"
+      },
+      "test": {
+        "source": "packages/latticegate/examples/kit/testing-h3.ts",
+        "text": "import { H3 } from \"h3\";\nimport { type AuthenticatorOptions, requireAuth } from \"latticegate/h3\";\nimport { createTestIssuer } from \"latticegate/testing\";\nimport { describe, expect, it } from \"vitest\";\n\n// The app, built from its auth options (in your code, its own module). In production:\n// createApp({ issuer: \"https://id.example.com\", audience: \"orders-api\", jwksUri: \"https://id.example.com/.well-known/jwks.json\" })\nfunction createApp(options: AuthenticatorOptions) {\n  const auth = requireAuth({ ...options, scopes: [\"orders:read\"] });\n  return new H3().use(auth).get(\"/api/orders\", (event) => ({ user: auth.from(event).claims.sub }));\n}\n\nconst issuer = await createTestIssuer({ audience: \"orders-api\" });\nconst app = createApp(issuer.authenticatorOptions());\nconst get = (token: string) =>\n  app.fetch(new Request(\"http://localhost/api/orders\", { headers: { authorization: `Bearer ${token}` } }));\n\ndescribe(\"GET /api/orders (H3)\", () => {\n  it(\"answers a token with the orders:read scope\", async () => {\n    const response = await get(await issuer.tokenFor({ sub: \"user-123\", scope: \"orders:read\" }));\n    expect(await response.json()).toEqual({ user: \"user-123\" });\n  });\n\n  it(\"refuses an expired token, one for another API, and one without the scope\", async () => {\n    const claims = { sub: \"user-123\", scope: \"orders:read\" };\n    expect((await get(await issuer.tokenFor(claims, { expired: true }))).status).toBe(401);\n    expect((await get(await issuer.tokenFor(claims, { wrongAudience: true }))).status).toBe(401);\n    expect((await get(await issuer.tokenFor({ sub: \"user-123\" }))).status).toBe(403);\n  });\n});"
+      },
+      "app": {
+        "dir": "src/latticegate",
+        "dependencies": {
+          "h3": "^2.0.8"
+        },
+        "devDependencies": {
+          "@types/node": "^26.6.6",
+          "tsx": "^4.23.15",
+          "typescript": "^7.0.2",
+          "vitest": "^5.1.1"
+        },
+        "scripts": {
+          "test": "vitest run",
+          "dev": "tsx watch --env-file=.latticegate/issuer.env src/server.ts",
+          "typecheck": "tsc --noEmit",
+          "token": "tsx --env-file=.latticegate/issuer.env src/latticegate/token.ts"
+        },
+        "gitignore": [
+          "node_modules/",
+          ".latticegate/"
+        ],
+        "describe": {
+          "src/server.ts": "the server: the JWK Set route and the protected route, on one port"
+        },
+        "files": {
+          "src/latticegate/token.ts": "// Prints an access token from this app's issuer (./issuer.ts), signed with the development key in\n// .latticegate/issuer.env, to try the protected route: `npm run -s token` prints one for user-123,\n// `npm run -s token -- alice` one for alice. Written by create-latticegate.\nimport { tokenFor } from \"./issuer.js\";\n\nconsole.log(await tokenFor(process.argv[2] ?? \"user-123\"));\n",
+          "src/server.ts": "// The server of this app, on one port: the issuer's JWK Set at /.well-known/jwks.json and the\n// protected API of ./latticegate/orders.ts. The H3 app there runs requireAuth for every request it\n// gets, so the JWK Set, which must stay public, is answered before it. Written by create-latticegate.\nimport { H3, serve } from \"h3\";\nimport { jwksRoute } from \"./latticegate/issuer.js\";\nimport { app } from \"./latticegate/orders.js\";\n\nconst server = new H3().get(\"/.well-known/jwks.json\", () => jwksRoute()).all(\"/**\", (event) => app.fetch(event.req));\n\nserve(server, { port: Number(process.env.PORT ?? 3000) });\n",
+          "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"NodeNext\",\n    \"moduleResolution\": \"NodeNext\",\n    \"lib\": [\n      \"ES2022\",\n      \"DOM\"\n    ],\n    \"types\": [\n      \"node\"\n    ],\n    \"strict\": true,\n    \"noUncheckedIndexedAccess\": true,\n    \"isolatedModules\": true,\n    \"verbatimModuleSyntax\": true,\n    \"skipLibCheck\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\n    \"src\"\n  ]\n}\n"
+        }
+      }
+    },
+    {
+      "id": "astro",
+      "name": "Astro",
+      "dependency": "astro",
+      "quickStart": "https://latticegate.dev/docs/start/astro",
+      "dir": "src/latticegate",
+      "defaultPort": 4321,
+      "protect": {
+        "source": "packages/latticegate/examples/kit/astro.ts",
+        "text": "// src/middleware.ts: an endpoint rendered on demand reads context.locals.auth.claims.sub\nimport { requireAuth } from \"latticegate/astro\";\n\nexport const onRequest = requireAuth({\n  issuer: \"https://id.example.com\",\n  audience: \"orders-api\",\n  jwksUri: \"https://id.example.com/.well-known/jwks.json\",\n  scopes: [\"orders:read\"],\n});"
+      },
+      "test": {
+        "source": "packages/latticegate/examples/kit/testing-astro.ts",
+        "text": "import { type AuthenticatorOptions, requireAuth } from \"latticegate/astro\";\nimport { createTestIssuer } from \"latticegate/testing\";\nimport { describe, expect, it } from \"vitest\";\n\n// The middleware, built from its auth options (in your code, src/middleware.ts). In production:\n// createMiddleware({ issuer: \"https://id.example.com\", audience: \"orders-api\", jwksUri: \"https://id.example.com/.well-known/jwks.json\" })\nconst createMiddleware = (auth: AuthenticatorOptions) => requireAuth({ ...auth, scopes: [\"orders:read\"] });\n\nconst issuer = await createTestIssuer({ audience: \"orders-api\" });\nconst onRequest = createMiddleware(issuer.authenticatorOptions());\n\n// What Astro gives the middleware: the request and its locals, and next(), which renders the endpoint.\nconst get = (token: string) => {\n  const context = {\n    request: new Request(\"http://localhost/api/orders\", { headers: { authorization: `Bearer ${token}` } }),\n    locals: {} as App.Locals,\n  };\n  return onRequest(context, async () => Response.json({ user: context.locals.auth?.claims.sub }));\n};\n\ndescribe(\"GET /api/orders (Astro)\", () => {\n  it(\"answers a token with the orders:read scope\", async () => {\n    const response = await get(await issuer.tokenFor({ sub: \"user-123\", scope: \"orders:read\" }));\n    expect(await response.json()).toEqual({ user: \"user-123\" });\n  });\n\n  it(\"refuses an expired token, one for another API, and one without the scope\", async () => {\n    const claims = { sub: \"user-123\", scope: \"orders:read\" };\n    expect((await get(await issuer.tokenFor(claims, { expired: true }))).status).toBe(401);\n    expect((await get(await issuer.tokenFor(claims, { wrongAudience: true }))).status).toBe(401);\n    expect((await get(await issuer.tokenFor({ sub: \"user-123\" }))).status).toBe(403);\n  });\n});"
+      },
+      "app": {
+        "dir": "src/latticegate",
+        "dependencies": {
+          "astro": "^7.4.14"
+        },
+        "devDependencies": {
+          "@types/node": "^26.6.6",
+          "tsx": "^4.23.15",
+          "typescript": "^7.0.2",
+          "vitest": "^5.1.1"
+        },
+        "scripts": {
+          "test": "vitest run",
+          "dev": "node --env-file=.latticegate/issuer.env node_modules/astro/bin/astro.mjs dev",
+          "typecheck": "astro sync && tsc --noEmit",
+          "token": "tsx --env-file=.latticegate/issuer.env src/latticegate/token.ts"
+        },
+        "gitignore": [
+          "node_modules/",
+          ".latticegate/",
+          "dist/",
+          ".astro/"
+        ],
+        "describe": {
+          "src/middleware.ts": "runs requireAuth for /api/",
+          "src/pages/api/orders.ts": "the protected route",
+          "src/pages/.well-known/jwks.json.ts": "the JWK Set route"
+        },
+        "files": {
+          "astro.config.mjs": "// Written by create-latticegate: the port the issuer URL names. The API routes are rendered on\n// demand (export const prerender = false); to deploy them, add an adapter (astro add node).\nimport { defineConfig } from \"astro/config\";\n\nexport default defineConfig({ server: { port: Number(process.env.PORT ?? 4321) } });\n",
+          "src/latticegate/token.ts": "// Prints an access token from this app's issuer (./issuer.ts), signed with the development key in\n// .latticegate/issuer.env, to try the protected route: `npm run -s token` prints one for user-123,\n// `npm run -s token -- alice` one for alice. Written by create-latticegate.\nimport { tokenFor } from \"./issuer.js\";\n\nconsole.log(await tokenFor(process.argv[2] ?? \"user-123\"));\n",
+          "src/middleware.ts": "// Written by create-latticegate. requireAuth (the onRequest of ./latticegate/orders.ts) refuses every\n// request it sees without a valid token, so it runs here for /api/ only: the issuer's JWK Set at\n// /.well-known/jwks.json and the pages stay public. With more middleware, use Astro's sequence(...).\nimport { defineMiddleware } from \"astro:middleware\";\nimport { onRequest as requireToken } from \"./latticegate/orders.js\";\n\nexport const onRequest = defineMiddleware((context, next) =>\n  context.url.pathname.startsWith(\"/api/\") ? requireToken(context, next) : next(),\n);\n",
+          "src/pages/.well-known/jwks.json.ts": "// The issuer's public keys, which the protected route fetches. Written by create-latticegate.\nimport { jwksRoute } from \"../../latticegate/issuer.js\";\n\nexport const prerender = false;\n\nexport const GET = () => jwksRoute();\n",
+          "src/pages/api/orders.ts": "// The protected route, written by create-latticegate: src/middleware.ts lets only a request with a\n// valid token reach it, and puts the verified token in locals.auth.\nimport type { APIRoute } from \"astro\";\n\nexport const prerender = false;\n\nexport const GET: APIRoute = ({ locals }) => Response.json({ user: locals.auth?.claims.sub });\n",
+          "tsconfig.json": "{\n  \"extends\": \"astro/tsconfigs/strict\",\n  \"include\": [\".astro/types.d.ts\", \"**/*\"],\n  \"exclude\": [\"dist\"],\n  \"compilerOptions\": { \"types\": [\"node\"] }\n}\n",
+          "vitest.config.ts": "// Written by create-latticegate. The tests call the middleware themselves, as Astro does.\nimport { defineConfig } from \"vitest/config\";\n\nexport default defineConfig({ test: { environment: \"node\" } });\n"
+        }
+      }
+    },
+    {
+      "id": "react-router",
+      "name": "React Router",
+      "dependency": "@react-router/dev",
+      "quickStart": "https://latticegate.dev/docs/start/react-router",
+      "dir": "app/latticegate",
+      "defaultPort": 5173,
+      "protect": {
+        "source": "packages/latticegate/examples/kit/react-router.ts",
+        "text": "import { requireAuth } from \"latticegate/react-router\";\n\nexport const auth = requireAuth({\n  issuer: \"https://id.example.com\",\n  audience: \"orders-api\",\n  jwksUri: \"https://id.example.com/.well-known/jwks.json\",\n  scopes: [\"orders:read\"],\n});\n\n// app/routes/api.orders.ts (also for an action; or export const middleware = [auth.middleware])\nexport const loader = auth.protect((_args, token) => Response.json({ user: token.claims.sub }));"
+      },
+      "test": {
+        "source": "packages/latticegate/examples/kit/testing-react-router.ts",
+        "text": "import { type AuthenticatorOptions, requireAuth } from \"latticegate/react-router\";\nimport { createTestIssuer } from \"latticegate/testing\";\nimport { describe, expect, it } from \"vitest\";\n\n// The loader, built from its auth options (in your code, app/routes/api.orders.ts). In production:\n// createLoader({ issuer: \"https://id.example.com\", audience: \"orders-api\", jwksUri: \"https://id.example.com/.well-known/jwks.json\" })\nconst createLoader = (auth: AuthenticatorOptions) =>\n  requireAuth({ ...auth, scopes: [\"orders:read\"] }).protect((_args, token) =>\n    Response.json({ user: token.claims.sub }),\n  );\n\nconst issuer = await createTestIssuer({ audience: \"orders-api\" });\nconst loader = createLoader(issuer.authenticatorOptions());\n\n// A loader is a function of React Router's arguments; a refused request makes it throw the answer.\nconst get = (token: string) =>\n  loader({\n    request: new Request(\"http://localhost/api/orders\", { headers: { authorization: `Bearer ${token}` } }),\n    params: {},\n    context: undefined,\n  }).catch((refusal: Response) => refusal);\n\ndescribe(\"GET /api/orders (React Router)\", () => {\n  it(\"answers a token with the orders:read scope\", async () => {\n    const response = await get(await issuer.tokenFor({ sub: \"user-123\", scope: \"orders:read\" }));\n    expect(await response.json()).toEqual({ user: \"user-123\" });\n  });\n\n  it(\"refuses an expired token, one for another API, and one without the scope\", async () => {\n    const claims = { sub: \"user-123\", scope: \"orders:read\" };\n    expect((await get(await issuer.tokenFor(claims, { expired: true }))).status).toBe(401);\n    expect((await get(await issuer.tokenFor(claims, { wrongAudience: true }))).status).toBe(401);\n    expect((await get(await issuer.tokenFor({ sub: \"user-123\" }))).status).toBe(403);\n  });\n});"
+      },
+      "app": {
+        "dir": "app/latticegate",
+        "dependencies": {
+          "react": "^19.3.1",
+          "react-dom": "^19.3.1",
+          "react-router": "^8.5.3"
+        },
+        "devDependencies": {
+          "@react-router/dev": "^8.5.3",
+          "@types/node": "^26.6.6",
+          "@types/react": "^19.3.3",
+          "@types/react-dom": "^19.3.0",
+          "tsx": "^4.23.15",
+          "typescript": "^7.0.2",
+          "vite": "^8.3.8",
+          "vitest": "^5.1.1"
+        },
+        "scripts": {
+          "test": "vitest run",
+          "dev": "node --env-file=.latticegate/issuer.env node_modules/@react-router/dev/bin.cjs dev",
+          "typecheck": "react-router typegen && tsc --noEmit",
+          "token": "tsx --env-file=.latticegate/issuer.env app/latticegate/token.ts"
+        },
+        "gitignore": [
+          "node_modules/",
+          ".latticegate/",
+          "build/",
+          ".react-router/"
+        ],
+        "describe": {
+          "app/routes/api.orders.ts": "the protected route",
+          "app/routes/jwks.ts": "the JWK Set route"
+        },
+        "files": {
+          "app/entry.server.tsx": "// Written by create-latticegate: the server entry, rendered to a stream for every request.\nimport { renderToReadableStream } from \"react-dom/server\";\nimport { type EntryContext, ServerRouter } from \"react-router\";\n\nexport default async function handleRequest(request: Request, status: number, headers: Headers, context: EntryContext) {\n  const body = await renderToReadableStream(<ServerRouter context={context} url={request.url} />);\n  headers.set(\"content-type\", \"text/html\");\n  return new Response(body, { status, headers });\n}\n",
+          "app/latticegate/token.ts": "// Prints an access token from this app's issuer (./issuer.ts), signed with the development key in\n// .latticegate/issuer.env, to try the protected route: `npm run -s token` prints one for user-123,\n// `npm run -s token -- alice` one for alice. Written by create-latticegate.\nimport { tokenFor } from \"./issuer.js\";\n\nconsole.log(await tokenFor(process.argv[2] ?? \"user-123\"));\n",
+          "app/root.tsx": "// Written by create-latticegate.\nimport { Links, Meta, Outlet, Scripts } from \"react-router\";\n\nexport default function App() {\n  return (\n    <html lang=\"en\">\n      <head>\n        <meta charSet=\"utf-8\" />\n        <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n        <Meta />\n        <Links />\n      </head>\n      <body>\n        <Outlet />\n        <Scripts />\n      </body>\n    </html>\n  );\n}\n",
+          "app/routes.ts": "// Written by create-latticegate: a page, the protected route and the issuer's JWK Set.\nimport { index, type RouteConfig, route } from \"@react-router/dev/routes\";\n\nexport default [\n  index(\"routes/home.tsx\"),\n  route(\"api/orders\", \"routes/api.orders.ts\"),\n  route(\".well-known/jwks.json\", \"routes/jwks.ts\"),\n] satisfies RouteConfig;\n",
+          "app/routes/api.orders.ts": "// The protected route, written by create-latticegate: its loader is the one of\n// ../latticegate/orders.ts, which runs only with a verified token.\nexport { loader } from \"../latticegate/orders.js\";\n",
+          "app/routes/home.tsx": "// Written by create-latticegate.\nexport default function Home() {\n  return (\n    <main>\n      <h1>Post-quantum tokens with latticegate</h1>\n      <p>\n        <code>GET /api/orders</code> accepts only an ML-DSA access token from this app's issuer, which publishes its\n        keys at <a href=\"/.well-known/jwks.json\">/.well-known/jwks.json</a>.\n      </p>\n    </main>\n  );\n}\n",
+          "app/routes/jwks.ts": "// The issuer's public keys, which the protected route fetches. Written by create-latticegate.\nimport { jwksRoute } from \"../latticegate/issuer.js\";\n\nexport const loader = () => jwksRoute();\n",
+          "react-router.config.ts": "// Written by create-latticegate: framework mode, rendered on the server.\nimport type { Config } from \"@react-router/dev/config\";\n\nexport default { ssr: true } satisfies Config;\n",
+          "tsconfig.json": "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"Bundler\",\n    \"lib\": [\"ES2022\", \"DOM\", \"DOM.Iterable\"],\n    \"jsx\": \"react-jsx\",\n    \"types\": [\"node\", \"vite/client\"],\n    \"rootDirs\": [\".\", \"./.react-router/types\"],\n    \"strict\": true,\n    \"isolatedModules\": true,\n    \"verbatimModuleSyntax\": true,\n    \"skipLibCheck\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"app\", \".react-router/types/**/*\", \"vite.config.ts\", \"vitest.config.ts\", \"react-router.config.ts\"]\n}\n",
+          "vite.config.ts": "// Written by create-latticegate: React Router's own plugin, and the port the issuer URL names.\nimport { reactRouter } from \"@react-router/dev/vite\";\nimport { defineConfig } from \"vite\";\n\nexport default defineConfig({\n  server: { port: Number(process.env.PORT ?? 5173), strictPort: true },\n  plugins: [reactRouter()],\n});\n",
+          "vitest.config.ts": "// Written by create-latticegate. The tests call the loader themselves, as React Router does, so they\n// need none of the plugins of vite.config.ts.\nimport { defineConfig } from \"vitest/config\";\n\nexport default defineConfig({ test: { environment: \"node\" } });\n"
+        }
+      }
+    }
+  ],
+  "versions": {
+    "vitest": "^5.1.1"
+  }
+}

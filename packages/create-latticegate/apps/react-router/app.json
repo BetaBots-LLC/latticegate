@@ -1,0 +1,15 @@
+{
+  "dir": "app/latticegate",
+  "dependencies": ["react-router", "react", "react-dom"],
+  "devDependencies": ["@react-router/dev", "vite", "@types/react", "@types/react-dom"],
+  "scripts": {
+    "dev": "node --env-file=.latticegate/issuer.env node_modules/@react-router/dev/bin.cjs dev",
+    "typecheck": "react-router typegen && tsc --noEmit"
+  },
+  "gitignore": ["build/", ".react-router/"],
+  "defaultPort": 5173,
+  "describe": {
+    "app/routes/api.orders.ts": "the protected route",
+    "app/routes/jwks.ts": "the JWK Set route"
+  }
+}

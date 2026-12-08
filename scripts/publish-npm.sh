@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds, packs and publishes the npm packages: latticegate, then
-# latticegate-mcp (which depends on it).
+# latticegate-mcp (which depends on it), then create-latticegate (the
+# starter that `npm create latticegate` runs; ADR 0009).
 #
 # Safe to re-run: a version that is already on npm is skipped. The packages
 # are packed with pnpm, which replaces the `workspace:*` dependency with the
@@ -11,32 +12,61 @@
 #
 # Usage: scripts/publish-npm.sh --dry-run     build, pack and show what would be uploaded
 #        scripts/publish-npm.sh --execute     publish (irreversible: a version can never be reused)
+#        scripts/publish-npm.sh --execute --skip-new
+#            what the release workflow runs: a package that has never been on
+#            npm has no trusted publisher yet, so it is left for its first
+#            release by hand (docs/releasing.md)
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 mode="${1:-}"
+skip_new="${2:-}"
 case "$mode" in
   --dry-run | --execute) ;;
-  *)
-    echo "usage: scripts/publish-npm.sh --dry-run | --execute" >&2
-    exit 2
-    ;;
+  *) mode="" ;;
 esac
+if [ -z "$mode" ] || { [ -n "$skip_new" ] && [ "$skip_new" != "--skip-new" ]; }; then
+  echo "usage: scripts/publish-npm.sh --dry-run | --execute [--skip-new]" >&2
+  exit 2
+fi
 
-PACKAGES=(latticegate latticegate-mcp)
+# 200 or 404 from the registry; anything else (a network error, a rate limit)
+# stops the script: guessing would either skip a package or publish twice.
+registry() {
+  local status
+  status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 30 "https://registry.npmjs.org/$1")"
+  case "$status" in
+    200) return 0 ;;
+    404) return 1 ;;
+    *)
+      echo "publish-npm: the npm registry answered $status for $1; try again" >&2
+      exit 1
+      ;;
+  esac
+}
+
+PACKAGES=(latticegate latticegate-mcp create-latticegate)
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 
 pnpm install --frozen-lockfile
 pnpm --filter latticegate build
 pnpm --filter latticegate-mcp build
+# The starter's templates must be what the tested examples make (ADR 0009),
+# and it carries the licences, as the build copies them into packages/latticegate.
+node packages/create-latticegate/scripts/build-templates.mjs --check
+cp LICENSE-MIT LICENSE-APACHE packages/create-latticegate/
 
 for package in "${PACKAGES[@]}"; do
   directory="packages/${package/latticegate-mcp/mcp}"
   version="$(node -p "require('./$directory/package.json').version")"
   if npm view "$package@$version" version >/dev/null 2>&1; then
     echo "skip    $package $version (already on npm)"
+    continue
+  fi
+  if [ "$mode" = "--execute" ] && [ -n "$skip_new" ] && ! registry "$package"; then
+    echo "new     $package: not on npm yet; its first version is published by hand (docs/releasing.md)"
     continue
   fi
   pnpm --filter "$package" pack --pack-destination "$out" >/dev/null

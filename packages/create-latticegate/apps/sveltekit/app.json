@@ -1,0 +1,18 @@
+{
+  "devDependencies": ["@sveltejs/kit", "@sveltejs/vite-plugin-svelte", "svelte", "vite"],
+  "scripts": {
+    "dev": "node --env-file=.latticegate/issuer.env node_modules/vite/bin/vite.js dev",
+    "test": "svelte-kit sync && vitest run",
+    "typecheck": "svelte-kit sync && tsc --noEmit"
+  },
+  "gitignore": [".svelte-kit/", "build/"],
+  "defaultPort": 5173,
+  "describe": {
+    "src/hooks.server.ts": "runs requireAuth for /api/",
+    "src/routes/api/orders/+server.ts": "the protected route",
+    "src/routes/.well-known/jwks.json/+server.ts": "the JWK Set route"
+  },
+  "versions": {
+    "typescript": "^6.0.3"
+  }
+}

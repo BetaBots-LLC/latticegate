@@ -1,0 +1,4 @@
+# Copied in by scripts/publish-npm.sh before packing, as the other packages do.
+LICENSE-MIT
+LICENSE-APACHE
+*.tgz

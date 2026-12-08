@@ -14,6 +14,12 @@
 // framework adapter that the npm package exports has no entry here
 // (src/content/stack.ts), or if a file named here is not run by a test.
 //
+// The starter, `npm create latticegate`, writes the same files into a
+// project (packages/create-latticegate, ADR 0009): an npm framework also names
+// its `dependency`, and after a change to an entry or to a file it names,
+// `node packages/create-latticegate/scripts/build-templates.mjs` updates the
+// starter's templates (CI fails until it is run).
+//
 // Text is Markdown; links are relative to docs/start/ (the pages' place in
 // the repository, though no file is written there).
 
@@ -26,6 +32,11 @@ export type Framework = {
   language: Language;
   /** What the reader installs and imports it from: `latticegate/<id>`, or the crate. */
   package: string;
+  /**
+   * npm frameworks: the dependency in a project's package.json that says the project uses this
+   * framework. `npm create latticegate` (packages/create-latticegate) detects the framework by it.
+   */
+  dependency?: string;
   /** The few lines that protect a route: a tested file, and what to know before reading it. */
   protect: { file: string; text: string };
   /** The test of that route: a tested file, and how to run it. */
@@ -107,6 +118,7 @@ export const frameworks: Framework[] = [
     name: "Hono",
     language: "ts",
     package: "latticegate/hono",
+    dependency: "hono",
     protect: {
       file: kit("hono"),
       text: '`requireAuth` from `latticegate/hono` is middleware: put it in front of the routes it protects. The handler reads the verified token with `c.get("auth")`.',
@@ -118,6 +130,7 @@ export const frameworks: Framework[] = [
     name: "Express",
     language: "ts",
     package: "latticegate/express",
+    dependency: "express",
     protect: {
       file: kit("express"),
       text: "`requireAuth` from `latticegate/express` is middleware for Express 5 or 4: mount it on the path it protects. The handler reads the verified token from `req.auth`.",
@@ -129,6 +142,7 @@ export const frameworks: Framework[] = [
     name: "Fastify",
     language: "ts",
     package: "latticegate/fastify",
+    dependency: "fastify",
     protect: {
       file: kit("fastify"),
       text: "`requireAuth` from `latticegate/fastify` is an `onRequest` hook for Fastify 5: give it to each route it protects, or register `authPlugin` for a whole scope. It runs before Fastify parses the body, so a request without a token gets 401 whatever it sends. The handler reads the verified token from `request.auth`.",
@@ -140,6 +154,7 @@ export const frameworks: Framework[] = [
     name: "TanStack Start",
     language: "ts",
     package: "latticegate/tanstack-start",
+    dependency: "@tanstack/react-start",
     protect: {
       file: kit("tanstack-start"),
       text: "`requireAuth` from `latticegate/tanstack-start` is the server part of a request middleware. Put it in front of a server function, as here, or in a server route's `server.middleware`; the handler reads the verified token from `context.auth`, typed.",
@@ -154,6 +169,7 @@ export const frameworks: Framework[] = [
     name: "Koa",
     language: "ts",
     package: "latticegate/koa",
+    dependency: "koa",
     protect: {
       file: kit("koa"),
       text: "`requireAuth` from `latticegate/koa` is middleware for Koa 3 or 2: the middleware after it runs only for a verified request, and finds the token in `ctx.state.auth`.",
@@ -165,6 +181,7 @@ export const frameworks: Framework[] = [
     name: "Elysia",
     language: "ts",
     package: "latticegate/elysia",
+    dependency: "elysia",
     protect: {
       file: kit("elysia"),
       text: "`requireAuth` from `latticegate/elysia` returns the function you give to `.derive()`: the handlers registered after it get `auth`, typed. Routes registered before it stay public.",
@@ -176,6 +193,7 @@ export const frameworks: Framework[] = [
     name: "NestJS",
     language: "ts",
     package: "latticegate/nestjs",
+    dependency: "@nestjs/core",
     protect: {
       file: kit("nestjs"),
       text: "`requireAuth` from `latticegate/nestjs` is a guard, on the Express or the Fastify platform: `@UseGuards(auth)` on a controller or a handler, or `app.useGlobalGuards(auth)` for every route. `auth.from(req)` returns the verified token.",
@@ -187,6 +205,7 @@ export const frameworks: Framework[] = [
     name: "SvelteKit",
     language: "ts",
     package: "latticegate/sveltekit",
+    dependency: "@sveltejs/kit",
     protect: {
       file: kit("sveltekit"),
       text: "**Not in 0.1.1:** `latticegate/sveltekit` comes in 0.2.0; with 0.1.1, follow [Protect an API in any framework](../recipes/any-framework.md). `requireAuth` from `latticegate/sveltekit` is a `handle` hook for SvelteKit 3: export it from `src/hooks.server.ts`, or put it in SvelteKit's `sequence(...)`. A `+server.ts` handler, `load` function or form action reads the verified token from `event.locals.auth`. SvelteKit's own CSRF check answers a `POST` without a `Content-Type` from another origin before any hook: send `Content-Type: application/json` from API clients.",
@@ -201,6 +220,7 @@ export const frameworks: Framework[] = [
     name: "H3",
     language: "ts",
     package: "latticegate/h3",
+    dependency: "h3",
     protect: {
       file: kit("h3"),
       text: "**Not in 0.1.1:** `latticegate/h3` comes in 0.2.0; with 0.1.1, follow [Protect an API in any framework](../recipes/any-framework.md). `requireAuth` from `latticegate/h3` is middleware for H3 2 and H3 1: `app.use(auth)` for every route after it, or, in a Nitro or Nuxt server route, `export default defineEventHandler(auth.protect((event, token) => ...))`, where the handler receives the verified token. `auth.from(event)` gives it in a handler behind the middleware.",
@@ -212,6 +232,7 @@ export const frameworks: Framework[] = [
     name: "Astro",
     language: "ts",
     package: "latticegate/astro",
+    dependency: "astro",
     protect: {
       file: kit("astro"),
       text: "**Not in 0.1.1:** `latticegate/astro` comes in 0.2.0; with 0.1.1, follow [Protect an API in any framework](../recipes/any-framework.md). `requireAuth` from `latticegate/astro` is an `onRequest` middleware for Astro 7: export it from `src/middleware.ts`, or put it in Astro's `sequence(...)`. Endpoints and pages rendered on demand (`export const prerender = false`) read the verified token from `context.locals.auth`; a prerendered page is a file that no middleware protects.",
@@ -226,6 +247,7 @@ export const frameworks: Framework[] = [
     name: "React Router",
     language: "ts",
     package: "latticegate/react-router",
+    dependency: "@react-router/dev",
     protect: {
       file: kit("react-router"),
       text: "**Not in 0.1.1:** `latticegate/react-router` comes in 0.2.0; with 0.1.1, follow [Protect an API in any framework](../recipes/any-framework.md). `requireAuth` from `latticegate/react-router` wraps the loaders and actions of React Router 8 in framework mode: `auth.protect((args, token) => ...)` runs your function only with a verified token, its second argument. For a route and its children, `export const middleware = [auth.middleware]`, and `auth.from(context)` in their loaders and actions.",

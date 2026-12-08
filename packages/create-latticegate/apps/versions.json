@@ -1,0 +1,5 @@
+{
+  "comment": "Versions of what the minimal apps need and no package of this repository depends on. Everything else is taken, with ^, from the version the repository tests with (scripts/build-templates.mjs).",
+  "tsx": "^4.23.15",
+  "srvx": "^1.0.8"
+}
