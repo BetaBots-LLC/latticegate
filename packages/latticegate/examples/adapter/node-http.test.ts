@@ -28,11 +28,12 @@ test("the node:http adapter passes the adapter kit", async () => {
   await once(server, "listening");
   const { port } = server.address() as AddressInfo;
 
-  // One request over a real socket: a header named twice is sent as two fields.
+  // One request over a real socket: a header named twice is sent as two fields, and the body, if any, as it is.
   const send = (r: AdapterRequest) =>
     new Promise<AdapterAnswer>((resolve, reject) => {
       planted = r.plant;
-      const headers = ["host", `127.0.0.1:${port}`, ...r.headers.flat()];
+      const length = r.body === undefined ? [] : ["content-length", String(Buffer.byteLength(r.body))];
+      const headers = ["host", `127.0.0.1:${port}`, ...length, ...r.headers.flat()];
       request({ host: "127.0.0.1", port, method: r.method, path: r.path, headers }, (res) => {
         let body = "";
         res.setEncoding("utf8").on("data", (chunk: string) => {
@@ -43,7 +44,7 @@ test("the node:http adapter passes the adapter kit", async () => {
         );
       })
         .on("error", reject)
-        .end();
+        .end(r.body);
     });
 
   try {

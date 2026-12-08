@@ -143,7 +143,8 @@ tags.
    "Unreleased" entries of `CHANGELOG.md` into a section `## [x.y.z] - date`.
    `python3 scripts/check-release-version.py vx.y.z` checks all of it.
    Then take out what marked the release's contents as unreleased: the
-   "Not in …" notes in the READMEs and recipes (`grep -rn "Not in 0\." --include="*.md" .`),
+   "Not in …" notes in the READMEs, recipes and quick starts
+   (`grep -rn "Not in 0\." --include="*.md" --include="start.manifest.ts" .`),
    and the names in `unreleasedAdapters` in `site/src/content/facts.ts`, so
    that the home page lists the new adapters. The home page's install list
    is the code block under "Install" in `README.md`: a command that the

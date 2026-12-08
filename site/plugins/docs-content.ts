@@ -15,6 +15,14 @@
 //                        the browser by the navigation sheet and search)
 //   virtual:docs/search  server only: the search documents, also emitted as
 //                        /search-index.json (fetched when search first opens)
+//
+// The quick starts have no file: plugins/start-pages.ts writes their Markdown.
+// A code block marked `<!-- tested: <path> -->` (or `<!-- from: ... -->`)
+// carries its source file to the page (data-source on its <pre>); a block that
+// shows one framework's version of an example the quick starts know
+// (start.manifest.ts) gets tabs for the other frameworks of its language, and
+// `<!-- choice: idp -->` ... `<!-- /choice -->` sets the identity-provider
+// steps of a quick start as tabs (src/components/site/choice-tabs.tsx).
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -22,7 +30,7 @@ import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Element, ElementContent, Root as HastRoot } from "hast";
 import { toString as hastToString } from "hast-util-to-string";
-import type { Blockquote, Heading, Link, Root as MdastRoot, Paragraph, Text } from "mdast";
+import type { Blockquote, Code, Heading, Link, Root as MdastRoot, Paragraph, RootContent, Text } from "mdast";
 import { toString as mdastToString } from "mdast-util-to-string";
 import rehypeHighlight from "rehype-highlight";
 import rehypeSlug from "rehype-slug";
@@ -36,6 +44,9 @@ import { visit } from "unist-util-visit";
 import type { Plugin } from "vite";
 import { parse as parseYaml } from "yaml";
 import { type DocsEntry, docsManifest, unpublished } from "../docs.manifest.ts";
+import { START_MANIFEST } from "../start.manifest.ts";
+import { buildStartPages, exampleFamilies, type StartPage } from "./start-pages.ts";
+import { languageOf, shownText, testedBy } from "./tested-sources.ts";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const REPOSITORY = "https://github.com/BetaBots-LLC/latticegate";
@@ -44,19 +55,22 @@ const CALLOUT_KINDS = ["note", "tip", "info", "important", "warning", "caution",
 
 export type TocEntry = { depth: 2 | 3; id: string; text: string };
 export type NavEntry = { title: string; href: string; slug: string; source: string; section?: string };
+/** A page's heading, when it differs from its sidebar label (`title`). */
+type PageTitle = { pageTitle: string };
 export type NavGroup = { title: string; entries: NavEntry[] };
-export type DocPage = NavEntry & {
-  group: string;
-  description: string;
-  editUrl: string;
-  sourceUrl: string;
-  lastUpdated?: string;
-  toc: TocEntry[];
-  tree: HastRoot;
-  markdown: string;
-  prev?: NavEntry;
-  next?: NavEntry;
-};
+export type DocPage = NavEntry &
+  PageTitle & {
+    group: string;
+    description: string;
+    editUrl: string;
+    sourceUrl: string;
+    lastUpdated?: string;
+    toc: TocEntry[];
+    tree: HastRoot;
+    markdown: string;
+    prev?: NavEntry;
+    next?: NavEntry;
+  };
 export type SearchDocument = { id: string; page: string; heading: string; url: string; text: string };
 
 const docHref = (slug: string) => (slug === "" ? "/docs" : `/docs/${slug}`);
@@ -66,10 +80,11 @@ const fail = (source: string, message: string): never => {
   throw new Error(`[docs] ${source}: ${message}`);
 };
 
-/** The date of the last commit that touched a file, when git can say. */
-const lastCommitDate = (source: string): string | undefined => {
+/** The date of the last commit that touched a file (or any of several), when git can say. */
+const lastCommitDate = (source: string | string[]): string | undefined => {
   try {
-    const out = execFileSync("git", ["log", "-1", "--format=%cs", "--", source], { cwd: ROOT, encoding: "utf8" });
+    const paths = Array.isArray(source) ? source : [source];
+    const out = execFileSync("git", ["log", "-1", "--format=%cs", "--", ...paths], { cwd: ROOT, encoding: "utf8" });
     return out.trim() || undefined;
   } catch {
     return undefined;
@@ -199,6 +214,12 @@ const markDiagrams = () => (tree: HastRoot) => {
     const classes = (code.properties.className as string[] | undefined) ?? [];
     const language = classes.find((c) => c.startsWith("language-"))?.slice("language-".length);
     node.properties = { ...node.properties, dataLanguage: language ?? "text" };
+    // The source file of a marked block (markSources) belongs on the <pre>.
+    const { dataSource, dataSourceKind, ...rest } = code.properties;
+    if (typeof dataSource === "string") {
+      node.properties = { ...node.properties, dataSource, dataSourceKind };
+      code.properties = rest;
+    }
   });
 };
 
@@ -208,14 +229,29 @@ const stripPositions = (tree: HastRoot) => {
   });
 };
 
+/** The h2 and h3 of a page, except those inside tabs (a hidden panel's heading is no destination). */
 const tocOf = (tree: HastRoot): TocEntry[] => {
   const toc: TocEntry[] = [];
-  visit(tree, "element", (node: Element) => {
-    if ((node.tagName === "h2" || node.tagName === "h3") && typeof node.properties.id === "string") {
-      toc.push({ depth: node.tagName === "h2" ? 2 : 3, id: node.properties.id, text: hastToString(node) });
+  const walk = (node: HastRoot | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element" || child.tagName === "choice-tabs") continue;
+      if ((child.tagName === "h2" || child.tagName === "h3") && typeof child.properties.id === "string") {
+        toc.push({ depth: child.tagName === "h2" ? 2 : 3, id: child.properties.id, text: hastToString(child) });
+      }
+      walk(child);
     }
-  });
+  };
+  walk(tree);
   return toc;
+};
+
+/** The prose of tabs, for search: their paragraphs and headings, without the code. */
+const proseOf = (node: Element): string => {
+  const parts: string[] = [];
+  visit(node, "element", (child: Element) => {
+    if (child.tagName === "p" || /^h[2-4]$/.test(child.tagName)) parts.push(hastToString(child));
+  });
+  return parts.join(" ");
 };
 
 /** Sections of a page for search: the intro, then one per h2/h3. */
@@ -236,7 +272,7 @@ const searchDocumentsOf = (tree: HastRoot, page: NavEntry): SearchDocument[] => 
     }
     if (node.tagName === "pre") continue;
     const current = docs.at(-1);
-    if (current) current.text += ` ${hastToString(node)}`;
+    if (current) current.text += ` ${node.tagName === "choice-tabs" ? proseOf(node) : hastToString(node)}`;
   }
   return docs.map((doc) => ({ ...doc, text: doc.text.replace(/\s+/g, " ").trim().slice(0, 1200) }));
 };
@@ -268,6 +304,176 @@ const descriptionOf = (tree: MdastRoot, entry: DocsEntry): string => {
   return text.trim() ? summarise(text) : fail(entry.source, "no paragraph to describe the page");
 };
 
+// ------------------------------------------------- code from tested files ---
+
+const SOURCE_MARKER = /^<!--\s*(tested|from):\s*(\S+)\s*-->$/;
+
+const sourceOf = (node: RootContent | undefined): string | undefined =>
+  node?.type === "code" ? (node.data?.hProperties?.dataSource as string | undefined) : undefined;
+
+/**
+ * `<!-- tested: <path> -->` before a code block (the package README's
+ * convention; the quick starts use it too) names the file the block is; the
+ * path is relative to the Markdown file. `<!-- from: <path>#<section> -->`
+ * names the README section a command is copied from. Both reach the page as
+ * data-source on the block's <pre>.
+ */
+const markSources = (tree: MdastRoot, from: string) => {
+  visit(tree, (node) => {
+    if (!("children" in node)) return;
+    const children = node.children as RootContent[];
+    children.forEach((child, index) => {
+      const next = children[index + 1];
+      if (child.type !== "html" || next?.type !== "code") return;
+      const match = SOURCE_MARKER.exec(child.value.trim());
+      if (!match?.[2]) return;
+      const path = posix.normalize(posix.join(posix.dirname(from), match[2]));
+      next.data = {
+        ...next.data,
+        hProperties: { ...next.data?.hProperties, dataSource: path, dataSourceKind: match[1] },
+      };
+    });
+  });
+};
+
+type Panel = { value: string; label: string; anchor?: string; children: RootContent[] };
+
+/** An mdast node that becomes <choice-tabs> (src/components/site/choice-tabs.tsx). */
+const choiceTabs = (group: string, nojs: "first" | "all", panels: Panel[]): RootContent =>
+  ({
+    type: "choiceTabs",
+    data: {
+      hName: "choice-tabs",
+      hProperties: {
+        group,
+        nojs,
+        options: JSON.stringify(panels.map(({ value, label, anchor }) => ({ value, label, anchor }))),
+      },
+    },
+    children: panels.map((panel) => ({
+      type: "choicePanel",
+      data: { hName: "choice-panel", hProperties: { value: panel.value, anchor: panel.anchor ?? "" } },
+      children: panel.children,
+    })),
+  }) as unknown as RootContent;
+
+const CHOICE_OPEN = /^<!--\s*choice:\s*([a-z]+)\s*-->$/;
+const CHOICE_OPTION = /^<!--\s*option:\s*([a-z0-9-]+)\s*-->$/;
+const CHOICE_CLOSE = /^<!--\s*\/choice\s*-->$/;
+
+/**
+ * `<!-- choice: <group> -->`, then `<!-- option: <id> -->` and a heading
+ * before each option, then `<!-- /choice -->`: one tab per option, labelled
+ * with its heading. Without JavaScript every option shows in turn, under its
+ * heading, and `#with-<id>` leads to it.
+ */
+const choiceGroups = (tree: MdastRoot, source: string) => {
+  const out: RootContent[] = [];
+  let open: { group: string; panels: Panel[] } | undefined;
+  const close = () => {
+    if (!open) return;
+    if (open.panels.length === 0) fail(source, `<!-- choice: ${open.group} --> has no option`);
+    out.push(choiceTabs(open.group, "all", open.panels));
+    open = undefined;
+  };
+  for (const node of tree.children) {
+    const html = node.type === "html" ? node.value.trim() : "";
+    const opening = CHOICE_OPEN.exec(html);
+    if (opening?.[1]) {
+      close();
+      open = { group: opening[1], panels: [] };
+      continue;
+    }
+    if (CHOICE_CLOSE.test(html)) {
+      if (!open) fail(source, "<!-- /choice --> without <!-- choice: ... -->");
+      close();
+      continue;
+    }
+    if (!open) {
+      out.push(node);
+      continue;
+    }
+    const option = CHOICE_OPTION.exec(html);
+    if (option?.[1]) {
+      open.panels.push({ value: option[1], label: option[1], anchor: `with-${option[1]}`, children: [] });
+      continue;
+    }
+    const panel = open.panels.at(-1) ?? fail(source, `<!-- choice: ${open.group} -->: content before the first option`);
+    if (node.type === "heading" && panel.children.length === 0) {
+      panel.label = mdastToString(node);
+      node.data = { ...node.data, hProperties: { ...node.data?.hProperties, dataChoiceHeading: "" } };
+    }
+    panel.children.push(node);
+  }
+  if (open) fail(source, `<!-- choice: ${open.group} --> is not closed with <!-- /choice -->`);
+  tree.children = out;
+};
+
+/**
+ * Tabs for the other frameworks. A run of code blocks that are versions of
+ * one example (start.manifest.ts: each framework's protected route, each
+ * one's test), separated only by paragraphs, becomes one set of tabs, each
+ * block with the paragraphs before it; the versions the page does not show
+ * are added from their tested files. A page that already shows every
+ * version, one after another, is left as written. Without JavaScript the
+ * first tab, the page's own block, shows.
+ */
+const frameworkTabs = (tree: MdastRoot, source: string) => {
+  const families = exampleFamilies();
+  const familyOf = (path: string | undefined) =>
+    path ? families.find((family) => family.members.some((member) => member.file === path)) : undefined;
+  const shown = new Set(tree.children.map(sourceOf).filter((path): path is string => path !== undefined));
+  const out: RootContent[] = [];
+  const children = tree.children;
+  let index = 0;
+  while (index < children.length) {
+    const node = children[index] as RootContent;
+    const family = familyOf(sourceOf(node));
+    if (!family || family.members.every((member) => shown.has(member.file))) {
+      out.push(node);
+      index++;
+      continue;
+    }
+    const memberOf = (path: string | undefined) => family.members.find((member) => member.file === path);
+    const first = memberOf(sourceOf(node));
+    if (!first) throw new Error("unreachable");
+    const panels: Panel[] = [{ value: first.framework.id, label: first.framework.name, children: [node] }];
+    let next = index + 1;
+    for (;;) {
+      let cursor = next;
+      const lead: RootContent[] = [];
+      while (children[cursor]?.type === "paragraph" || children[cursor]?.type === "html") {
+        const between = children[cursor] as RootContent;
+        if (between.type === "paragraph") lead.push(between);
+        cursor++;
+      }
+      const member = memberOf(sourceOf(children[cursor]));
+      if (!member || panels.some((panel) => panel.value === member.framework.id)) break;
+      panels.push({
+        value: member.framework.id,
+        label: member.framework.name,
+        children: [...lead, children[cursor] as RootContent],
+      });
+      next = cursor + 1;
+    }
+    for (const member of family.members) {
+      if (shown.has(member.file)) continue;
+      testedBy(ROOT, member.file);
+      const code: Code = {
+        type: "code",
+        lang: languageOf(member.file),
+        value: shownText(ROOT, member.file),
+        data: { hProperties: { dataSource: member.file, dataSourceKind: "tested" } },
+      };
+      panels.push({ value: member.framework.id, label: member.framework.name, children: [code] });
+    }
+    if (panels.length < 2) fail(source, "a set of framework tabs with one tab");
+    out.push(choiceTabs("framework", "first", panels));
+    index = next;
+  }
+  tree.children = out;
+};
+
 export type Built = { pages: DocPage[]; nav: NavGroup[]; search: SearchDocument[]; warnings: string[] };
 
 export const buildDocs = (siteUrl: string): Built => {
@@ -287,6 +493,11 @@ export const buildDocs = (siteUrl: string): Built => {
       );
     }
   }
+  let generated: Map<string, StartPage> | undefined;
+  const generatedPage = (entry: DocsEntry): StartPage => {
+    generated ??= buildStartPages(ROOT);
+    return generated.get(entry.slug) ?? fail(entry.source, `no generated page for /docs/${entry.slug}`);
+  };
   const resolve = buildResolver(sources);
   const parser = unified().use(remarkParse).use(remarkFrontmatter, ["yaml"]).use(remarkGfm);
   const stringify = unified()
@@ -305,11 +516,15 @@ export const buildDocs = (siteUrl: string): Built => {
 
   const pages: DocPage[] = entries.map((entry) => {
     const absolute = join(ROOT, entry.source);
-    if (!existsSync(absolute)) fail(entry.source, "is listed in docs.manifest.ts but does not exist");
-    const text = readFileSync(absolute, "utf8");
+    const made = entry.generated ? generatedPage(entry) : undefined;
+    if (!made && !existsSync(absolute)) fail(entry.source, "is listed in docs.manifest.ts but does not exist");
+    const text = made ? made.markdown : readFileSync(absolute, "utf8");
     if (text.trim() === "") fail(entry.source, "is empty");
     const tree = parser.parse(text) as MdastRoot;
     const { title } = titleOf(tree, entry);
+    const pageTitle = entry.pageTitle ?? title;
+    // A generated page's edit and source links go to the file that says what it shows.
+    const shownSource = made ? START_MANIFEST : entry.source;
     // The page renders its title as the one h1; further h1s become h2s.
     tree.children = tree.children.filter((node) => node.type !== "yaml");
     const firstH1 = tree.children.findIndex((node) => node.type === "heading" && node.depth === 1);
@@ -321,11 +536,11 @@ export const buildDocs = (siteUrl: string): Built => {
 
     const twinTree = structuredClone(tree);
     rewriteLinks(twinTree, entry.source, resolve, "twin", siteUrl);
-    const sourceUrl = `${REPOSITORY}/blob/main/${entry.source}`;
+    const sourceUrl = `${REPOSITORY}/blob/main/${shownSource}`;
     const markdown = [
       `<!-- ${siteUrl}${docHref(entry.slug)} · source: ${sourceUrl} -->`,
       "",
-      `# ${title}`,
+      `# ${pageTitle}`,
       "",
       // remark-stringify escapes the callout marker; the twin keeps the source syntax.
       String(stringify.stringify(twinTree)).trim().replaceAll("\\[!", "[!"),
@@ -335,20 +550,24 @@ export const buildDocs = (siteUrl: string): Built => {
     rewriteLinks(tree, entry.source, resolve, "site", siteUrl);
     unlinkLocalhost(tree);
     markCallouts(tree);
+    markSources(tree, entry.source);
+    choiceGroups(tree, entry.source);
+    if (!made) frameworkTabs(tree, entry.source);
     const hast = toHast.runSync(tree) as HastRoot;
     stripPositions(hast);
 
     return {
       title,
+      pageTitle,
       slug: entry.slug,
       href: docHref(entry.slug),
       section: entry.section,
       group: entry.group,
-      source: entry.source,
+      source: shownSource,
       description,
-      editUrl: `${REPOSITORY}/edit/main/${entry.source}`,
+      editUrl: `${REPOSITORY}/edit/main/${shownSource}`,
       sourceUrl,
-      lastUpdated: lastCommitDate(entry.source),
+      lastUpdated: lastCommitDate(made ? made.inputs : entry.source),
       toc: tocOf(hast),
       tree: hast,
       markdown,
@@ -387,7 +606,7 @@ export const buildDocs = (siteUrl: string): Built => {
     title: group.title,
     entries: pages.filter((page) => page.group === group.title).map(navEntry),
   }));
-  const search = pages.flatMap((page) => searchDocumentsOf(page.tree, navEntry(page)));
+  const search = pages.flatMap((page) => searchDocumentsOf(page.tree, { ...navEntry(page), title: page.pageTitle }));
   return { pages, nav, search, warnings };
 };
 
@@ -440,7 +659,7 @@ export const docsContent = ({ siteUrl, initial }: { siteUrl: string; initial?: B
     },
     configureServer(server) {
       server.watcher.on("change", (file) => {
-        if (file.endsWith(".md") || file.endsWith("docs.manifest.ts")) {
+        if (file.endsWith(".md") || file.endsWith("docs.manifest.ts") || file.endsWith("start.manifest.ts")) {
           built = undefined;
           warned = false;
         }

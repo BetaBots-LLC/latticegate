@@ -62,7 +62,7 @@ export default defineConfig(({ command }) => {
       brandAssets({
         pages: [
           ...staticPages.map((page) => ({ path: page.path, title: page.ogTitle })),
-          ...docs.pages.map((page) => ({ path: page.href, title: page.title, section: page.group })),
+          ...docs.pages.map((page) => ({ path: page.href, title: page.pageTitle, section: page.group })),
         ],
       }),
     ],

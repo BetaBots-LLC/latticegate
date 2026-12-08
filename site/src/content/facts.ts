@@ -37,6 +37,10 @@ const frameworkLabels: Record<string, string> = {
   koa: "Koa",
   elysia: "Elysia",
   nestjs: "NestJS",
+  sveltekit: "SvelteKit",
+  h3: "H3",
+  astro: "Astro",
+  "react-router": "React Router",
 };
 // The kit's own modules, the token exchange, the Better Auth plugin and the test helpers are not API middleware.
 const kitSubpaths = new Set([
@@ -52,7 +56,7 @@ const kitSubpaths = new Set([
 ]);
 // Adapters that `main` exports (or is about to) but the published npm version does not have yet.
 // The site lists what can be installed today: empty this set in the release that ships them.
-const unreleasedAdapters = new Set<string>([]);
+const unreleasedAdapters = new Set<string>(["sveltekit", "h3", "astro", "react-router"]);
 
 /**
  * Depends on: the `exports` of packages/latticegate/package.json. Every

@@ -10,7 +10,7 @@ export const BUILD_DATE = BUILD_TIME.slice(0, 10);
  * build date: it changes only when the text of either page changes, and the
  * pages promise that a change carries a new date.
  */
-export const LEGAL_EFFECTIVE_DATE = "2026-12-06";
+export const LEGAL_EFFECTIVE_DATE = "2026-12-07";
 
 /** An absolute URL on this site. */
 export const siteUrl = (path: string) => `${SITE_URL}${path.startsWith("/") ? path : `/${path}`}`;

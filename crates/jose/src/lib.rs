@@ -105,7 +105,7 @@ pub use alg::Algorithm;
 pub use error::{Error, ErrorKind};
 pub use issuer::{
     ACCESS_TOKEN_TYPE, AccessClaims, AccessTokenIssuer, AccessTokenIssuerBuilder, ISSUER_CLAIMS,
-    MAX_LIFETIME_SECS, TEST_TOKEN_CLAIM,
+    IssueOptions, MAX_LIFETIME_SECS, TEST_TOKEN_CLAIM,
 };
 pub use jwk::{JwkSet, SigningKey, SkippedKey, VerifyingKey};
 pub use jwt::{Audience, Claims, Clock, DEFAULT_LIFETIME_SECS, FixedClock, SystemClock};

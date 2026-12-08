@@ -444,7 +444,44 @@ struct Inner {
     /// What each layer using this set builds from it; a fetched set is
     /// installed only if all of them succeed.
     consumers: RwLock<Vec<Consumer>>,
+    /// What a fetched document becomes.
+    contents: Contents,
 }
+
+/// What a fetched document becomes: an ML-DSA JWK Set for the layers that
+/// use it, or (for the token exchange only) a provider's classical keys,
+/// which never reach a layer or a `Verifier`.
+#[derive(Clone)]
+enum Contents {
+    PostQuantum,
+    #[cfg(feature = "exchange")]
+    Classical(ClassicalParser),
+}
+
+/// A failure of a classical document's fetch, repeated without a new
+/// attempt because the cool-down has not ended.
+#[cfg(feature = "exchange")]
+#[derive(Debug)]
+pub(crate) struct Repeated {
+    pub(crate) error: KeySetError,
+    pub(crate) wait: Duration,
+}
+
+#[cfg(feature = "exchange")]
+impl fmt::Display for Repeated {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let seconds = self.wait.as_secs() + u64::from(self.wait.subsec_nanos() > 0);
+        write!(f, "{} (not retried for another {seconds} s)", self.error)
+    }
+}
+
+#[cfg(feature = "exchange")]
+impl std::error::Error for Repeated {}
+
+/// Validates a provider's classical JWK Set document (UTF-8 text).
+#[cfg(feature = "exchange")]
+pub(crate) type ClassicalParser =
+    Arc<dyn Fn(&str) -> Result<crate::exchange::ClassicalKeys, KeySetError> + Send + Sync>;
 
 /// Builds the verifier of one layer from a key set.
 pub(crate) type Consumer = Arc<dyn Fn(&JwkSet) -> Result<Verifier, JoseError> + Send + Sync>;
@@ -468,13 +505,22 @@ pub(crate) struct Snapshot {
     pub(crate) generation: u64,
     pub(crate) set: JwkSet,
     pub(crate) verifiers: Vec<Verifier>,
+    /// The provider's keys, for a set made with
+    /// [`RemoteJwksBuilder::build_classical`] (the set above is then empty).
+    #[cfg(feature = "exchange")]
+    pub(crate) classical: Option<Arc<crate::exchange::ClassicalKeys>>,
     fetched_at: Duration,
 }
 
 type FlightOutcome = Result<Arc<Snapshot>, KeySetError>;
 
 /// A fetched set every layer can use, and its verifiers.
-type Accepted = (JwkSet, Vec<Verifier>);
+struct Accepted {
+    set: JwkSet,
+    verifiers: Vec<Verifier>,
+    #[cfg(feature = "exchange")]
+    classical: Option<Arc<crate::exchange::ClassicalKeys>>,
+}
 type Flight = Shared<BoxFuture<FlightOutcome>>;
 
 /// What the locked part of [`RemoteJwks::current`] or
@@ -680,6 +726,19 @@ impl RemoteJwks {
         }
         if let Some(error) = &state.last_error {
             if self.inner.blocked(&state, now) {
+                #[cfg(feature = "exchange")]
+                if matches!(self.inner.contents, Contents::Classical(_)) {
+                    // As the npm package's key cache: a failure repeated
+                    // within the cool-down is an unavailable set, whatever
+                    // the failure was.
+                    let wait = state
+                        .blocked_until
+                        .map_or(Duration::ZERO, |until| until.saturating_sub(now));
+                    return Decision::Ready(Err(KeySetError::Fetch(FetchError::new(Repeated {
+                        error: error.clone(),
+                        wait,
+                    }))));
+                }
                 return Decision::Ready(Err(error.clone()));
             }
         }
@@ -794,6 +853,7 @@ impl Inner {
         let fetcher = Arc::clone(&inner.fetcher);
         let timer = Arc::clone(&inner.timer);
         let url = inner.url.clone();
+        let contents = inner.contents.clone();
         let flight: BoxFuture<FlightOutcome> = Box::pin(async move {
             let consumers = weak.upgrade().map(|inner| inner.consumers());
             let attempt = AssertUnwindSafe(async move {
@@ -809,6 +869,23 @@ impl Inner {
                         });
                     }
                 };
+                match contents {
+                    Contents::PostQuantum => {}
+                    #[cfg(feature = "exchange")]
+                    Contents::Classical(parse) => {
+                        let text = core::str::from_utf8(&body).map_err(|_| {
+                            KeySetError::InvalidDocument("is not JSON (UTF-8)".to_owned())
+                        })?;
+                        // As TextDecoder does by default: a leading byte
+                        // order mark is not part of the text.
+                        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+                        return Ok(Accepted {
+                            set: JwkSet::new(),
+                            verifiers: Vec::new(),
+                            classical: Some(Arc::new(parse(text)?)),
+                        });
+                    }
+                }
                 let set = parse_document(&body, policy)?;
                 // Every layer using this set must be able to use it, or it
                 // is not installed (the previous set stays).
@@ -818,7 +895,12 @@ impl Inner {
                     .map(|consumer| consumer(&set))
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(KeySetError::Unusable)?;
-                Ok((set, verifiers))
+                Ok(Accepted {
+                    set,
+                    verifiers,
+                    #[cfg(feature = "exchange")]
+                    classical: None,
+                })
             })
             .catch_unwind()
             .await;
@@ -830,11 +912,13 @@ impl Inner {
             });
             match weak.upgrade() {
                 Some(inner) => inner.complete(outcome, started_at),
-                None => outcome.map(|(set, verifiers)| {
+                None => outcome.map(|accepted| {
                     Arc::new(Snapshot {
                         generation: 0,
-                        set,
-                        verifiers,
+                        set: accepted.set,
+                        verifiers: accepted.verifiers,
+                        #[cfg(feature = "exchange")]
+                        classical: accepted.classical,
                         fetched_at: started_at,
                     })
                 }),
@@ -852,12 +936,14 @@ impl Inner {
     ) -> FlightOutcome {
         let mut state = self.lock();
         match outcome {
-            Ok((set, verifiers)) => {
+            Ok(accepted) => {
                 state.generation = state.generation.wrapping_add(1);
                 let snapshot = Arc::new(Snapshot {
                     generation: state.generation,
-                    set,
-                    verifiers,
+                    set: accepted.set,
+                    verifiers: accepted.verifiers,
+                    #[cfg(feature = "exchange")]
+                    classical: accepted.classical,
                     fetched_at: started_at,
                 });
                 self.cached.store(Some(Arc::clone(&snapshot)));
@@ -1219,6 +1305,19 @@ impl RemoteJwksBuilder {
     /// than the cool-down or longer than [`MAX_CACHE_LIFETIME`], the timeout
     /// is zero or longer than the cool-down; or when a size limit is zero.
     pub fn build(self) -> Result<RemoteJwks, ConfigError> {
+        self.build_with(Contents::PostQuantum)
+    }
+
+    /// As [`build`](Self::build), for a provider's classical JWK Set: each
+    /// fetched document is validated by `parse` instead, and installed as
+    /// the snapshot's [`classical`](Snapshot::classical) keys. For the
+    /// token exchange only; no layer can use such a set.
+    #[cfg(feature = "exchange")]
+    pub(crate) fn build_classical(self, parse: ClassicalParser) -> Result<RemoteJwks, ConfigError> {
+        self.build_with(Contents::Classical(parse))
+    }
+
+    fn build_with(self, contents: Contents) -> Result<RemoteJwks, ConfigError> {
         let url: Uri = match self.url.parse() {
             Ok(url) => url,
             Err(_) => {
@@ -1295,6 +1394,7 @@ impl RemoteJwksBuilder {
                 cached: ArcSwapOption::empty(),
                 refresh: Mutex::new(RefreshState::default()),
                 consumers: RwLock::new(Vec::new()),
+                contents,
             }),
         })
     }
@@ -1387,7 +1487,15 @@ mod tests {
         let set = JwkSet::new().with_key(key.verifying_key());
         let installed = jwks
             .inner
-            .complete(Ok((set, Vec::new())), now)
+            .complete(
+                Ok(super::Accepted {
+                    set,
+                    verifiers: Vec::new(),
+                    #[cfg(feature = "exchange")]
+                    classical: None,
+                }),
+                now,
+            )
             .expect("installed");
         // 3. The request takes the lock: it must use that set, neither
         //    refuse nor fetch again.

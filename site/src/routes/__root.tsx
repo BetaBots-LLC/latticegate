@@ -1,10 +1,13 @@
 import codeFont from "@fontsource-variable/source-code-pro/files/source-code-pro-latin-wght-normal.woff2?url";
 import textFont from "@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2?url";
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
+import { createIsomorphicFn } from "@tanstack/react-start";
 import type { ReactNode } from "react";
 import { colours } from "~/brand/colours";
 import { NotFound } from "~/components/site/not-found";
 import { TooltipProvider } from "~/components/ui/tooltip";
+import { choiceScript } from "~/lib/choice";
+import { choiceCss } from "~/lib/choice-css";
 import appCss from "~/styles.css?url";
 
 // Shown only when scripting is off: content that the interactive parts
@@ -18,6 +21,13 @@ const noScriptCss = `<style>@layer base {
 [data-slot="accordion-content"][hidden]{display:block!important;height:auto!important}
 [data-slot="accordion-content"] > div{height:auto!important}
 }</style>`;
+
+// The rules that show the tab of a remembered choice (src/lib/choice.ts). The
+// browser keeps them from the prerendered HTML and never re-renders the
+// shell, so its bundle does not carry them (or the manifest they come from).
+const choiceStyles = createIsomorphicFn()
+  .server(() => choiceCss)
+  .client(() => "");
 
 export const Route = createRootRoute({
   head: () => ({
@@ -48,6 +58,11 @@ export const Route = createRootRoute({
         <meta name="theme-color" content={colours.dark.paper} media="(prefers-color-scheme: dark)" />
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: a constant stylesheet; <noscript> content must be raw HTML */}
         <noscript dangerouslySetInnerHTML={{ __html: noScriptCss }} />
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: built from start.manifest.ts at build time */}
+        <style suppressHydrationWarning dangerouslySetInnerHTML={{ __html: choiceStyles() }} />
+        {/* Before the body: applies the remembered choices before the first paint (no layout shift). Its hash is in each page's Content-Security-Policy (src/lib/csp.ts). */}
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: a constant script, src/lib/choice.ts */}
+        <script dangerouslySetInnerHTML={{ __html: choiceScript }} />
       </head>
       <body>
         <div className="isolate flex min-h-svh flex-col">

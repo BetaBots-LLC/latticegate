@@ -90,10 +90,12 @@ cache, a session cookie or a bearer-header parser.
   `issue-and-verify`, `publish-jwks`, `protect-an-axum-api`.
 - **An API accepts them**: `requireAuth` from `latticegate/hono`,
   `/express`, `/fastify`, `/tanstack-start`, `/koa`, `/elysia` (a
-  `.derive()` step) or `/nestjs` (a guard), `createAuthenticator` from
-  `latticegate/auth` for any other framework (it takes a Fetch `Request` or
-  a Node.js request; recipe `any-framework` shows SvelteKit, React Router,
-  Astro, Nitro/Nuxt and Next.js, which have no adapter of their own),
+  `.derive()` step) or `/nestjs` (a guard), and from 0.2.0 `/sveltekit`
+  (a `handle` hook), `/h3` (Nitro and Nuxt too), `/astro` (`onRequest`)
+  or `/react-router` (`auth.protect(fn)` around a loader or action),
+  `createAuthenticator` from `latticegate/auth` for any other framework (it
+  takes a Fetch `Request` or a Node.js request; recipe `any-framework` shows
+  Next.js),
   `AuthLayer` from `latticegate-tower` in Rust; each with `issuer`,
   `audience`, `jwksUri`, the scopes the routes need and, if the
   routes read claims beyond `sub`, a `claims` schema (recipe

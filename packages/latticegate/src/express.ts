@@ -11,6 +11,9 @@
  * app.get("/api/orders", (req, res) => res.json({ user: req.auth?.claims.sub }));
  * ```
  *
+ * Mount it before `express.json()` or any other body parser, so that a
+ * request without a token is refused before its body is read.
+ *
  * Options and answers are those of `createAuthenticator` (`latticegate/auth`).
  * Imports nothing from `express`: the types below describe the parts of
  * Express's request and response it uses, and `req.auth` is added to

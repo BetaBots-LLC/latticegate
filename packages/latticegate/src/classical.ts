@@ -131,16 +131,39 @@ function jwtError(
 }
 
 /**
+ * Whether a UTF-16 code unit may appear in an error message: not a C0 or C1
+ * control character, DEL, a quote or a backslash, a line or paragraph
+ * separator, or a bidirectional control (U+061C, U+200E, U+200F, U+202A to
+ * U+202E, U+2066 to U+2069), so a value from a token can neither forge a log
+ * line nor reorder one. The Rust crate's `quote` drops the same.
+ */
+function shownInMessages(c: number): boolean {
+  return !(
+    c < 0x20 ||
+    (c >= 0x7f && c <= 0x9f) ||
+    c === 0x22 ||
+    c === 0x5c ||
+    c === 0x2028 ||
+    c === 0x2029 ||
+    c === 0x061c ||
+    c === 0x200e ||
+    c === 0x200f ||
+    (c >= 0x202a && c <= 0x202e) ||
+    (c >= 0x2066 && c <= 0x2069)
+  );
+}
+
+/**
  * A string from a token, for an error message: at most 64 characters, control
- * characters and quotes left out, so a message never carries a token or
- * anything that could forge a log line. One pass, no regular expression.
+ * characters, quotes, line separators and bidirectional controls left out, so a
+ * message never carries a token or anything that could forge or reorder a log
+ * line. One pass, no regular expression.
  */
 export function quote(value: unknown): string {
   if (typeof value !== "string") return typeof value;
   let out = "";
   for (let i = 0; i < value.length && out.length < 64; i++) {
-    const c = value.charCodeAt(i);
-    if (c >= 0x20 && c !== 0x7f && c !== 0x22 && c !== 0x5c) out += value[i];
+    if (shownInMessages(value.charCodeAt(i))) out += value[i];
   }
   return `"${out}${value.length > 64 ? "…" : ""}"`;
 }

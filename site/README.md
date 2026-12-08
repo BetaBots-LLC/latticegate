@@ -27,7 +27,12 @@ The build writes the static site to `site/.output/public`.
 ## What the build produces
 
 - A page for `/`, every document in the manifest, `/privacy`, `/terms`,
-  `/contact` and a 404 page.
+  `/contact` and a 404 page. The quick starts (`/docs/start` and
+  `/docs/start/<framework>`) have no Markdown file: `plugins/start-pages.ts`
+  writes them from [start.manifest.ts](start.manifest.ts) and the
+  repository's tested examples, and `scripts/check-build.ts` confirms that
+  every code block on them, and every tab of a code block anywhere, is a file
+  a test runs. To add a framework, add its entry there.
 - For search engines: a title, description, canonical address and structured
   data on every page, `sitemap.xml` and `robots.txt`.
 - For AI assistants: `/llms.txt`, `/llms-full.txt` and a Markdown copy of
@@ -35,8 +40,10 @@ The build writes the static site to `site/.output/public`.
 - A search index, loaded in the browser on first use. What a visitor types is
   not sent anywhere.
 
-The site sets no cookies, uses no browser storage, loads nothing from other
-origins and runs no analytics. The privacy notice says so, and
+The site sets no cookies, loads nothing from other origins and runs no
+analytics. The one thing it keeps in the browser is the framework and
+identity provider a reader picks (localStorage, `src/lib/choice.ts`), so that
+the tabs of the next page show the same; the privacy notice says so. The privacy notice says so, and
 `scripts/check-build.ts` fails the build if a page loads anything from
 another origin.
 

@@ -16,7 +16,7 @@ import {
   checkAdapter,
   createAdapterFixture,
 } from "../dist/testing.js";
-import { KIT_CASES, rejects } from "./kit-helpers.js";
+import { BODY_CASES, KIT_CASES, rejects } from "./kit-helpers.js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -32,6 +32,11 @@ interface Flaws {
   getOnly?: boolean;
   /** Leaves a planted value in place when it refuses. */
   keepsPlanted?: boolean;
+  /**
+   * Parses the body before the check, as Fastify does before a preHandler:
+   * 415 for a content type it has no parser for, 400 for JSON that does not parse.
+   */
+  parsesBodyFirst?: boolean;
   /** Changes the refusal before it is sent. */
   refusal?: (answer: { status: number; headers: Record<string, string>; body: Record<string, unknown> }) => void;
 }
@@ -47,6 +52,17 @@ function adapter(options: AuthenticatorOptions, flaws: Flaws = {}) {
     let slot: unknown = request.plant;
     if (flaws.getOnly && request.method !== "GET" && request.method !== "HEAD") {
       return { status: 200, headers: {}, body: { user: null }, auth: slot };
+    }
+    if (flaws.parsesBodyFirst && request.body !== undefined) {
+      const json = { "content-type": "application/json" };
+      if (new Headers(request.headers).get("content-type") !== "application/json") {
+        return { status: 415, headers: json, body: { error: "Unsupported Media Type" }, auth: slot };
+      }
+      try {
+        JSON.parse(request.body);
+      } catch {
+        return { status: 400, headers: json, body: { error: "Bad Request" }, auth: slot };
+      }
     }
     let headers: Headers | Record<string, string> = new Headers(request.headers);
     if (flaws.firstFieldOnly) {
@@ -122,7 +138,27 @@ describe("the cases", () => {
       "PUT",
       "PATCH",
       "DELETE",
+      "POST",
+      "POST",
     ]);
+    // The body cases: a POST without a token, with a body the server cannot parse, refused as any request without one.
+    expect(cases.filter((c) => c.request.body !== undefined).map((c) => c.name)).toEqual([
+      BODY_CASES.unknownType,
+      BODY_CASES.invalidJson,
+    ]);
+    for (const [name, type] of [
+      [BODY_CASES.unknownType, "application/x-unknown"],
+      [BODY_CASES.invalidJson, "application/json"],
+    ] as const) {
+      expect(byName[name]).toMatchObject({
+        status: 401,
+        code: "ERR_BEARER_MISSING",
+        headers: { "www-authenticate": "Bearer", "cache-control": "no-store" },
+        body: { error: "unauthorized", message: "Authentication required." },
+        request: { method: "POST", path: "/api/orders", headers: [["content-type", type]] },
+      });
+    }
+    expect(() => JSON.parse(byName[BODY_CASES.invalidJson]?.request.body ?? "")).toThrow(SyntaxError);
   });
 
   it("are signed by the fixture, marked as test tokens, and refused by every verifier not built from it", async () => {
@@ -158,7 +194,9 @@ describe("checkAdapter", () => {
     });
     expect(report.results.at(-1)).toMatchObject({ name: "a JWK Set outage", codes: ["ERR_JWKS_UNAVAILABLE"] });
     expect(report.summary.split("\n")).toHaveLength(KIT_CASES + 1);
-    expect(report.summary).toMatch(/^adapter kit: 46 of 46 cases passed\nok {3}a valid token\n/);
+    expect(report.summary).toMatch(
+      new RegExp(`^adapter kit: ${KIT_CASES} of ${KIT_CASES} cases passed\nok {3}a valid token\n`),
+    );
     // The same fixture again: the outage is set up and cleared each time.
     expect((await checkAdapter({ fixture, send: adapter(fixture.authenticatorOptions()) })).ok).toBe(true);
   });
@@ -259,6 +297,12 @@ describe("checkAdapter", () => {
       /answered 401, expected (400|403|503)/,
     ],
     [
+      "parses the body before the check (Fastify's preHandler)",
+      { parsesBodyFirst: true },
+      [BODY_CASES.unknownType, BODY_CASES.invalidJson],
+      /answered (415|400), expected 401.*Refuse a request without a valid token before the framework reads or parses its body.*Fastify: onRequest, not preHandler/,
+    ],
+    [
       "adds its own WWW-Authenticate to the outage",
       { refusal: (a) => Object.assign(a.headers, { "www-authenticate": a.headers["www-authenticate"] ?? "Bearer" }) },
       ["a JWK Set outage"],
@@ -284,13 +328,14 @@ describe("checkAdapter", () => {
     const send = async (request: AdapterRequest): Promise<AdapterAnswer> => {
       const answer = await adapter(fixture.authenticatorOptions())(request);
       if (answer.status === 200) return answer;
-      return { ...answer, body: { ...(answer.body as object), got: request.headers[0]?.[1] ?? "" } };
+      return { ...answer, body: { ...(answer.body as object), got: request.body ?? request.headers[0]?.[1] ?? "" } };
     };
     const { report, names } = await failedNames(fixture, send);
     expect(names).toContain("an expired token");
     expect(names).toContain("two Authorization headers");
-    const echo = "the answer repeats part of a request header; a refusal must not echo the request";
+    const echo = "the answer repeats part of the request (a header or the body); a refusal must not echo the request";
     expect(report.failed.find((r) => r.name === "an expired token")?.problems).toContain(echo);
+    expect(report.failed.find((r) => r.name === BODY_CASES.unknownType)?.problems).toContain(echo);
     // Nothing sent, nothing echoed: only the body is wrong.
     expect(report.failed.find((r) => r.name === "no Authorization header")?.problems).not.toContain(echo);
   });

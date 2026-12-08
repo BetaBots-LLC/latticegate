@@ -7,14 +7,20 @@ trustworthy is a list of requests it must answer correctly. That list is
 published as the adapter kit in `latticegate/testing`: `adapterCases`
 lists the requests, and `checkAdapter` sends each one through your app and
 reports, case by case, what the answer got wrong. Every adapter in this
-package (Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS) is
-tested with it.
+package (Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS,
+SvelteKit, H3, Astro, React Router) is tested with it. Some fail cases
+that the framework answers before any hook an adapter can use, as their
+documentation says: the NestJS guard and Elysia on a route that reads its
+body (the body is parsed first), SvelteKit (its CSRF check answers a
+`POST`, `PUT`, `PATCH` or `DELETE` without a `Content-Type` with 403), and
+Astro on Node.js (Node.js keeps only the first of two `Authorization`
+fields).
 
 This recipe writes an adapter for plain Node.js `http` servers, which this
 package does not ship, in about thirty lines, and tests it with the kit. For
 a framework whose request is a Fetch `Request`, the same steps apply; the
-[any-framework recipe](any-framework.md) shows where the two calls go in
-SvelteKit, React Router, Astro, Nitro and Next.js.
+[any-framework recipe](any-framework.md) shows where the two calls go in a
+Fetch handler and in Next.js.
 
 ## What an adapter does
 
@@ -102,7 +108,9 @@ The kit needs three things from your test:
   array); Fetch `Headers` join them with ", ", which the kit also accepts.
   In four cases `request.plant` is set: put it where the adapter keeps its
   result before the adapter runs, as earlier code could, and add `auth` to
-  the answer: what is there once the answer has been written.
+  the answer: what is there once the answer has been written. In two cases
+  `request.body` is set: send it as the request's body, as it is, with
+  the `Content-Type` among the headers.
 
 `checkAdapter` resolves to a report and asserts nothing itself, so it works
 with any test runner: assert `report.ok`, with `report.summary` (one line
@@ -138,11 +146,12 @@ test("the node:http adapter passes the adapter kit", async () => {
   await once(server, "listening");
   const { port } = server.address() as AddressInfo;
 
-  // One request over a real socket: a header named twice is sent as two fields.
+  // One request over a real socket: a header named twice is sent as two fields, and the body, if any, as it is.
   const send = (r: AdapterRequest) =>
     new Promise<AdapterAnswer>((resolve, reject) => {
       planted = r.plant;
-      const headers = ["host", `127.0.0.1:${port}`, ...r.headers.flat()];
+      const length = r.body === undefined ? [] : ["content-length", String(Buffer.byteLength(r.body))];
+      const headers = ["host", `127.0.0.1:${port}`, ...length, ...r.headers.flat()];
       request({ host: "127.0.0.1", port, method: r.method, path: r.path, headers }, (res) => {
         let body = "";
         res.setEncoding("utf8").on("data", (chunk: string) => {
@@ -153,7 +162,7 @@ test("the node:http adapter passes the adapter kit", async () => {
         );
       })
         .on("error", reject)
-        .end();
+        .end(r.body);
     });
 
   try {
@@ -180,7 +189,7 @@ for (const item of await adapterCases(fixture)) {
 
 ## What the kit checks
 
-46 requests to `/api/orders`, each with the answer it must get:
+48 requests to `/api/orders`, each with the answer it must get:
 
 | Requests | Answer |
 | --- | --- |
@@ -191,13 +200,14 @@ for (const item of await adapterCases(fixture)) {
 | Not a JWT; a tampered signature; another audience or issuer; a key the issuer never published; expired; `RS256`, `ES256`, `none` or `HS256`; ML-DSA-87, outside the default allow-list; `typ: JWT` instead of `at+jwt` | 401, `Bearer error="invalid_token"` |
 | No `orders:read` scope: another scope, one that only starts like it, none at all | 403, `Bearer error="insufficient_scope", scope="orders:read"` |
 | `HEAD` with a valid token; `HEAD`, `OPTIONS`, `POST`, `PUT`, `PATCH` and `DELETE` without one | 200 (the route ran); 401, `Bearer` |
+| `POST` without a token, with a body of a type the server cannot parse (`application/x-unknown`), or with JSON that does not parse | 401, `Bearer`: refused before the framework parses the body, never its 415 or 400 |
 | A value planted before the adapter, then a valid token, no token, a malformed header, a token without the scope | as above, and afterwards the verified token, or nothing |
 | The issuer's JWK Set cannot be fetched (the kit takes it offline) | 503, `Retry-After: 30`, no `WWW-Authenticate` |
 
 Every refusal must also carry `Cache-Control: no-store` and exactly the
 JSON body of `auth.failure(error)`, contain no word that says why
 (`expired`, `signature`, `audience`, `issuer`, `kid`, an `ERR_` code, ...)
-and nothing of the request's headers, and `onError` must receive its code
+and nothing of the request's headers or body, and `onError` must receive its code
 exactly once. Over a real HTTP stack a `HEAD` answer has no body; the kit
 does not compare one.
 
@@ -219,7 +229,11 @@ code.
 ## Things to get right
 
 - **The earliest hook that sees the headers.** Refuse an unauthenticated
-  request before the framework reads, parses or validates its body.
+  request before the framework reads, parses or validates its body (Fastify:
+  `onRequest`, not `preHandler`; Express and Koa: before any body parser).
+  Otherwise a caller who has not authenticated gets the framework's 415 or
+  400, which tells it something about the route, and the server parses a
+  body it is about to refuse. The two body cases check it.
 - **The request, not a header string.** Node.js keeps only the first
   `Authorization` field in `req.headers`; `auth.authenticate(req)` reads
   `req.headersDistinct` and notices the second.
@@ -237,4 +251,5 @@ code.
 | Every valid token is refused | [`ERR_JWT_TEST_TOKEN`](../errors.md#err_jwt_test_token), [`ERR_JWT_KEY_NOT_FOUND`](../errors.md#err_jwt_key_not_found) | The adapter's keys are not the fixture's: build it from `fixture.authenticatorOptions()`. |
 | `two Authorization headers: answered 200` | none | The adapter passed one header value; pass the request itself. |
 | `send did not report auth` | none | For a request with `plant`, add `auth` to the answer: what is where the adapter keeps its result once the answer is written. |
-| `POST without a token: answered 415` (or 400) | none | The framework read the body before the check: your client sent `POST` without `Content-Length: 0`, and the check runs after body parsing. Move the check to an earlier hook, or send `Content-Length: 0` as fetch does. |
+| `POST without a token, with a body ...: answered 415` (or 400) | none | The framework parsed the body before the check ran. Move the check to the earliest hook that sees the headers (Fastify: `onRequest`). A framework that parses before any hook an adapter can use cannot pass these two cases: say so in its documentation. |
+| `POST without a token: answered 415` (no body in the case) | none | Your client sent `POST` without a body and without `Content-Length: 0`, and the check runs after body parsing. Move the check to an earlier hook, or send `Content-Length: 0` as fetch does. |

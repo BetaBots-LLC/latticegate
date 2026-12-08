@@ -5,7 +5,19 @@
 
 import { release, runtimes, version } from "./facts";
 import { faq } from "./faq";
-import { adopt, assistants, checks, contributing, hero, pieces, quickstart, roadmap, why } from "./landing";
+import {
+  adopt,
+  assistants,
+  checks,
+  contributing,
+  hero,
+  pieces,
+  protectTabs,
+  quickstart,
+  roadmap,
+  stack,
+  why,
+} from "./landing";
 import { inlineHtml, plainText } from "./markdown";
 
 const html = inlineHtml;
@@ -53,6 +65,8 @@ export const buildLandingView = () => ({
     timing: html(adopt.timing),
   },
   quickstartTour: quickstart.tour,
+  protectTabs,
+  stack: { intro: html(stack.intro), newcomers: html(stack.newcomers) },
   roadmap: { intro: html(roadmap.intro), items: roadmap.items },
   contributing: { intro: html(contributing.intro), items: contributing.items.map(html) },
 });
@@ -66,7 +80,12 @@ export const buildLandingIslands = () => ({
       id: tab.id,
       label: tab.label,
       more: html(tab.more),
-      steps: tab.steps.map((step) => ({ title: step.title, text: step.text ? html(step.text) : "", code: step.code })),
+      // A step with tabs renders them on the server only (ProtectTabs): its code stays out of the hydration data.
+      steps: tab.steps.map((step) => ({
+        title: step.title,
+        text: step.text ? html(step.text) : "",
+        ...(step.tabs ? { tabs: step.tabs } : { code: step.code }),
+      })),
     })),
   },
   faq: faq.map((item) => ({ id: item.id, question: item.question, answer: item.answer.map(html) })),

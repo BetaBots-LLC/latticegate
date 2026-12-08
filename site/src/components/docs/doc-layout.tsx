@@ -2,6 +2,7 @@ import { Hydrate } from "@tanstack/react-start";
 import { never } from "@tanstack/react-start/hydration";
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
 import { PageShell } from "~/components/site/page-shell";
+import { StackPicker } from "~/components/site/stack-picker";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -48,7 +49,7 @@ export const DocLayout = ({ meta }: { meta: DocMeta }) => (
                 <BreadcrumbItem>{meta.group}</BreadcrumbItem>
                 <BreadcrumbSeparator />
                 <BreadcrumbItem>
-                  <BreadcrumbPage>{meta.title}</BreadcrumbPage>
+                  <BreadcrumbPage>{meta.pageTitle}</BreadcrumbPage>
                 </BreadcrumbItem>
               </>
             ) : null}
@@ -56,7 +57,7 @@ export const DocLayout = ({ meta }: { meta: DocMeta }) => (
         </Breadcrumb>
 
         <h1 className="mt-5 max-w-[24ch] text-[clamp(2rem,1.55rem+1.7vw,2.9rem)] leading-[1.08] tracking-[-0.022em]">
-          {meta.title}
+          {meta.pageTitle}
         </h1>
         <p className="mt-4 flex flex-wrap gap-x-4 gap-y-1 text-[0.8125rem] text-muted-foreground">
           <a href={meta.editUrl} className="link">
@@ -85,6 +86,17 @@ export const DocLayout = ({ meta }: { meta: DocMeta }) => (
               <Toc entries={meta.toc} />
             </nav>
           </details>
+        ) : null}
+
+        {meta.slug === "" || meta.slug === "start" ? (
+          <section aria-labelledby="stack-title" className="mt-8 max-w-[72ch] rounded-lg border border-border">
+            <h2 id="stack-title" className="border-b border-border px-5 py-3.5 text-[1.0625rem] font-semibold">
+              Choose your stack
+            </h2>
+            <Hydrate when={never()}>
+              <StackPicker className="px-5 py-5" />
+            </Hydrate>
+          </section>
         ) : null}
 
         <div className="mt-8">

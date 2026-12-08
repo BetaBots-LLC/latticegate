@@ -7,7 +7,8 @@
 //   2. every "exports" condition resolves to the promised file, every auth
 //      kit subpath (latticegate/jwks, /issuer, /session, /auth, /hono,
 //      /express, /fastify, /tanstack-start, /koa, /elysia, /nestjs,
-//      /exchange, /better-auth, /testing) resolves, unexported paths are
+//      /sveltekit, /h3, /astro, /react-router, /exchange, /better-auth,
+//      /testing) resolves, unexported paths are
 //      refused, and the root entry loads none of the kit's modules;
 //   3. the package and every kit subpath work when imported by name from
 //      Node.js, Deno and Bun (each runtime that is installed; missing ones
@@ -90,11 +91,15 @@ const expected = [
     "browser",
     "claims",
     "classical",
+    "astro",
     "elysia",
     "errors",
     "exchange",
+    "exchange-preset",
+    "exchange-presets",
     "express",
     "fastify",
+    "h3",
     "hono",
     "http",
     "index",
@@ -112,7 +117,9 @@ const expected = [
     "nestjs",
     "node",
     "policy",
+    "react-router",
     "session",
+    "sveltekit",
     "tanstack-start",
     "testing",
     "util",
@@ -198,6 +205,10 @@ const KIT = [
   "koa",
   "elysia",
   "nestjs",
+  "sveltekit",
+  "h3",
+  "astro",
+  "react-router",
   "exchange",
   "better-auth",
   "testing",
@@ -210,7 +221,7 @@ for (const subpath of KIT) {
     );
   }
 }
-for (const internal of ["http", "keycache", "classical"]) {
+for (const internal of ["http", "keycache", "classical", "exchange-preset", "exchange-presets"]) {
   check(
     resolveWith(`latticegate/${internal}`, []).includes("ERR_PACKAGE_PATH_NOT_EXPORTED"),
     `the internal module ${internal} is not exported`,
@@ -233,7 +244,7 @@ const walk = (file) => {
 };
 for (const entry of ["node.js", "browser.js", "workerd.js"]) walk(entry);
 const loadedKit = [...reachable].filter((f) =>
-  [...KIT, "http", "keycache", "classical"].includes(f.replace(/\.js$/, "")),
+  [...KIT, "http", "keycache", "classical", "exchange-preset", "exchange-presets"].includes(f.replace(/\.js$/, "")),
 );
 check(
   loadedKit.length === 0,
@@ -280,13 +291,17 @@ writeFileSync(
   join(project, "kit-smoke.mjs"),
   `import { jwk } from "latticegate";
 import { createAuthenticator } from "latticegate/auth";
+import * as astro from "latticegate/astro";
 import * as elysia from "latticegate/elysia";
 import * as express from "latticegate/express";
 import * as fastify from "latticegate/fastify";
+import * as h3 from "latticegate/h3";
 import * as hono from "latticegate/hono";
 import { createIssuer } from "latticegate/issuer";
 import * as koa from "latticegate/koa";
 import * as nestjs from "latticegate/nestjs";
+import * as reactRouter from "latticegate/react-router";
+import * as sveltekit from "latticegate/sveltekit";
 import { createRemoteJwkSet } from "latticegate/jwks";
 import { createMemorySessionStore, createSessionManager } from "latticegate/session";
 import * as start from "latticegate/tanstack-start";
@@ -351,7 +366,7 @@ const report = await checkAdapter({ fixture, send: async (request) => {
   catch (error) { return { ...kitAuth.failure(error), auth: undefined }; }
 } });
 const adapterKit = report.ok ? report.results.length : report.summary;
-console.log(JSON.stringify({ sub: ok.claims.sub, statuses, session: read?.data.n, adapters: [hono, express, fastify, start, koa, elysia, nestjs].map((m) => typeof m.requireAuth).join(","), plugin: typeof fastify.authPlugin, exchanged, smallOrder, org, refusedClaims, guard, adapterKit }));
+console.log(JSON.stringify({ sub: ok.claims.sub, statuses, session: read?.data.n, adapters: [hono, express, fastify, start, koa, elysia, nestjs, sveltekit, h3, astro, reactRouter].map((m) => typeof m.requireAuth).join(","), plugin: typeof fastify.authPlugin, exchanged, smallOrder, org, refusedClaims, guard, adapterKit }));
 `,
 );
 const runtimes = [
@@ -394,14 +409,14 @@ for (const [runtime, args] of runtimes) {
     kit?.sub === "u" &&
       JSON.stringify(kit.statuses) === "[401,400,403]" &&
       kit.session === 1 &&
-      kit.adapters === "function,function,function,function,function,function,function" &&
+      kit.adapters === Array(11).fill("function").join(",") &&
       kit.plugin === "function" &&
       kit.exchanged === "x" &&
       kit.smallOrder === "ERR_JWKS_INVALID" &&
       kit.org === "acme" &&
       kit.refusedClaims === "ERR_JWT_CLAIMS_REJECTED" &&
       kit.guard === "ERR_CONFIGURATION" &&
-      kit.adapterKit === 46,
+      kit.adapterKit === 48,
     `${runtime} imports every kit subpath without the frameworks and runs issuer, remote JWK Set, authenticator, sessions, a token exchange (a small-order Ed25519 key refused), the test issuer (refused outside a test run), a claims schema and the adapter kit (${kit?.adapterKit ?? "?"})`,
   );
 }
@@ -470,6 +485,15 @@ import { authPlugin, requireAuth as fastifyAuth } from "latticegate/fastify";
 import { requireAuth as honoAuth } from "latticegate/hono";
 import { requireAuth as koaAuth } from "latticegate/koa";
 import { requireAuth as nestAuth } from "latticegate/nestjs";
+import { requireAuth as astroAuth } from "latticegate/astro";
+import { requireAuth as h3Auth } from "latticegate/h3";
+import { requireAuth as routerAuth } from "latticegate/react-router";
+import { requireAuth as sveltekitAuth } from "latticegate/sveltekit";
+import type { Handle } from "@sveltejs/kit/hooks";
+import { sequence } from "@sveltejs/kit/hooks";
+import type { MiddlewareHandler } from "astro";
+import { defineHandler, H3 } from "h3";
+import type { LoaderFunctionArgs, MiddlewareFunction } from "react-router";
 import { runRequestMiddleware, requireAuth as startAuth } from "latticegate/tanstack-start";
 import { type AdapterAnswer, checkAdapter, createAdapterFixture, createTestIssuer } from "latticegate/testing";
 import type { StandardSchemaV1 } from "latticegate";
@@ -482,7 +506,10 @@ e.get("/", (req, res) => {
 });
 const f = Fastify();
 await f.register(authPlugin, options);
-f.get("/", { preHandler: fastifyAuth(options) }, async (request) => request.auth?.claims.sub);
+f.get("/", { onRequest: fastifyAuth(options) }, async (request) => request.auth?.claims.sub);
+// Code written for 0.1 (the hook as a preHandler) still compiles.
+f.get("/legacy", { preHandler: fastifyAuth(options) }, async (request) => request.auth?.claims.sub);
+f.addHook("onRequest", fastifyAuth(options));
 const auth = createMiddleware().server(startAuth(options));
 export const fn = createServerFn().middleware([auth]).handler(async ({ context }) => context.auth.claims.sub);
 export const k = new Koa().use(koaAuth(options)).use((ctx) => {
@@ -492,6 +519,14 @@ export const el = new Elysia().derive(elysiaAuth(options)).get("/api/x", ({ auth
 declare const nest: INestApplication;
 nest.useGlobalGuards(nestAuth(options));
 export const guarded = UseGuards(nestAuth(options));
+export const handle: Handle = sveltekitAuth(options);
+export const sequenced: Handle = sequence(sveltekitAuth(options), ({ event, resolve }) => resolve(event));
+const h3Middleware = h3Auth(options);
+export const h3App = new H3().use(h3Middleware).get("/api/x", (event) => h3Middleware.from(event).claims.sub ?? "");
+export const onRequest: MiddlewareHandler = astroAuth(options);
+const router = routerAuth(options);
+export const middleware: MiddlewareFunction<Response>[] = [router.middleware];
+export const loader = router.protect((_args: LoaderFunctionArgs, token) => Response.json(token.claims.sub ?? null));
 // A claims schema types the claims in every adapter.
 const schema: StandardSchemaV1<unknown, { org: string }> = {
   "~standard": { version: 1, vendor: "consumer", validate: (value) => ({ value: value as { org: string } }) },
@@ -503,7 +538,7 @@ e.get("/org", expressTyped, (req, res) => {
   res.json(expressTyped.from(req).claims.org);
 });
 const fastifyTyped = fastifyAuth(typed);
-f.get("/org", { preHandler: fastifyTyped }, async (request) => fastifyTyped.from(request).claims.org);
+f.get("/org", { onRequest: fastifyTyped }, async (request) => fastifyTyped.from(request).claims.org);
 const typedAuth = createMiddleware().server(startAuth(typed));
 export const typedFn = createServerFn().middleware([typedAuth]).handler(async ({ context }) => context.auth.claims.org);
 const koaTyped = koaAuth(typed);
@@ -514,6 +549,29 @@ export const kt = new Koa().use(koaTyped).use((ctx) => {
 export const et = new Elysia().derive(elysiaAuth(typed)).get("/api/x", ({ auth }) => auth.claims.org);
 const nestTyped = nestAuth(typed);
 export const nestOrg = (req: object): string => nestTyped.from(req).claims.org;
+const sveltekitTyped = sveltekitAuth(typed);
+export const typedHandle: Handle = sequence(sveltekitTyped, ({ event, resolve }) => {
+  const org: string = sveltekitTyped.from(event).claims.org;
+  const sub: string | undefined = event.locals.auth?.claims.sub;
+  return org + sub === "" ? resolve(event) : resolve(event);
+});
+const h3Typed = h3Auth(typed);
+export const h3Org = defineHandler(h3Typed.protect((_event, token) => token.claims.org));
+const astroTyped = astroAuth(typed);
+export const typedOnRequest: MiddlewareHandler = (context, next) => {
+  const sub: string | undefined = context.locals.auth?.claims.sub;
+  return sub === undefined ? astroTyped(context, next) : next();
+};
+export const astroOrg = (context: { locals: object }): string => astroTyped.from(context).claims.org;
+const routerTyped = routerAuth(typed);
+export const typedLoader = routerTyped.protect((_args: LoaderFunctionArgs, token) => {
+  const org: string = token.claims.org;
+  return Response.json(org);
+});
+export const typedRouterLoader = ({ context }: LoaderFunctionArgs) => {
+  const org: string = routerTyped.from(context).claims.org;
+  return Response.json(org + (context.get(routerTyped.context)?.claims.org ?? ""));
+};
 export const tested = async () => {
   const issuer = await createTestIssuer({ issuer: "https://id.example.com", audience: "api" });
   const response = await runRequestMiddleware(typedAuth, new Request("https://app.example/"), ({ context }) =>
@@ -552,12 +610,17 @@ export const token = async (request: Request): Promise<string> => (await auth.ap
 mkdirSync(join(project, "node_modules/@types"), { recursive: true });
 mkdirSync(join(project, "node_modules/@tanstack"), { recursive: true });
 mkdirSync(join(project, "node_modules/@nestjs"), { recursive: true });
+mkdirSync(join(project, "node_modules/@sveltejs"), { recursive: true });
 for (const dependency of [
   "hono",
   "express",
   "fastify",
   "koa",
   "elysia",
+  "@sveltejs/kit",
+  "h3",
+  "astro",
+  "react-router",
   "@nestjs/common",
   "@types/express",
   "@types/koa",
@@ -619,7 +682,7 @@ for (const [module, moduleResolution] of [
   );
   check(
     adapters.status === 0,
-    `the adapters and the Better Auth plugin type-check against Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS and Better Auth with moduleResolution ${moduleResolution}${adapters.status === 0 ? "" : `: ${adapters.stdout}`}`,
+    `the adapters and the Better Auth plugin type-check against Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS, SvelteKit, H3, Astro, React Router and Better Auth with moduleResolution ${moduleResolution}${adapters.status === 0 ? "" : `: ${adapters.stdout}`}`,
   );
 }
 

@@ -457,6 +457,15 @@ export interface AdapterRequest {
    * place: ignore it, and report what the route received.
    */
   readonly plant?: object;
+  /**
+   * Set in the cases about the body (two `POST` requests without a token):
+   * send it as the request's body, as it is, with the `Content-Type` of
+   * {@link AdapterRequest.headers} and the `Content-Length` your transport computes. The
+   * answer must be the refusal of a request without a token, not the
+   * framework's 415 or 400: the adapter refuses before the framework reads
+   * or parses the body.
+   */
+  readonly body?: string;
 }
 
 /** What `send` resolves to: the answer as the client received it. */
@@ -579,6 +588,10 @@ const HINT_METHODS =
 const HINT_PLANTED =
   "remove what is where the adapter keeps its result before answering a refusal (delete req.auth), and set it " +
   "only to the verified token";
+const HINT_BODY =
+  "refuse a request without a valid token before the framework reads or parses its body: run the check in the " +
+  "earliest hook that sees the headers (Fastify: onRequest, not preHandler; Express and Koa: before any body " +
+  "parser), and have send deliver request.body with its Content-Type";
 
 /** What the kit keeps about a fixture. */
 interface FixtureState {
@@ -600,6 +613,8 @@ interface CaseSpec {
   readonly path: string;
   readonly headers: readonly (readonly [string, string])[];
   readonly plant: object | undefined;
+  /** The request's body, sent as it is; `undefined` for none. */
+  readonly requestBody: string | undefined;
   readonly status: number;
   readonly expectHeaders: Readonly<Record<string, string | null>>;
   readonly body: unknown;
@@ -723,6 +738,7 @@ export async function adapterCases(fixture: AdapterFixture): Promise<readonly Ad
     path: KIT_PATH,
     headers,
     plant: undefined,
+    requestBody: undefined,
     status: 200,
     expectHeaders: {},
     body: { user: KIT_SUBJECT },
@@ -755,6 +771,7 @@ export async function adapterCases(fixture: AdapterFixture): Promise<readonly Ad
       path: KIT_PATH,
       headers,
       plant: undefined,
+      requestBody: undefined,
       status,
       expectHeaders: {
         "www-authenticate": wwwAuthenticate,
@@ -845,6 +862,22 @@ export async function adapterCases(fixture: AdapterFixture): Promise<readonly Ad
         hint: HINT_METHODS,
       }),
     ),
+    // A body: the request is refused before the framework reads or parses it, so that a caller without a
+    // token learns nothing from the route's content types and costs no parsing.
+    refused(
+      "POST without a token, with a body of a type the server cannot parse: refused before the body is parsed",
+      [["content-type", "application/x-unknown"]],
+      401,
+      "ERR_BEARER_MISSING",
+      { method: "POST", requestBody: "an order in a format that no parser knows", hint: HINT_BODY },
+    ),
+    refused(
+      "POST without a token, with JSON that does not parse: refused before the body is parsed",
+      [["content-type", "application/json"]],
+      401,
+      "ERR_BEARER_MISSING",
+      { method: "POST", requestBody: '{"order": 1, "note": "cut off in the middle', hint: HINT_BODY },
+    ),
     // A value put where the adapter keeps its result, by code that runs before it.
     ok("a value planted before the adapter, then a valid token: the verified token replaces it", bearer(valid), {
       plant,
@@ -895,6 +928,7 @@ function requestOf(spec: CaseSpec): AdapterRequest {
     path: spec.path,
     headers: spec.headers.map(([name, value]): [string, string] => [name, value]),
     ...(spec.plant === undefined ? {} : { plant: spec.plant }),
+    ...(spec.requestBody === undefined ? {} : { body: spec.requestBody }),
   };
 }
 
@@ -1055,15 +1089,22 @@ async function runCase(
         `the answer says why (${leaked.map((word) => JSON.stringify(word)).join(", ")}); a refusal must not`,
       );
     }
+    // What the client sent: its header values (but its Content-Type, which an answer may well share) and its body.
+    const sent = [
+      ...spec.headers.filter(([name]) => name !== "content-type").map(([, value]) => value),
+      ...(spec.requestBody === undefined ? [] : [spec.requestBody]),
+    ];
     if (
-      spec.headers.some(([, value]) => {
+      sent.some((value) => {
         for (let i = 0; i + 16 <= value.length; i += 16) {
           if (everything.includes(value.slice(i, i + 16).toLowerCase())) return true;
         }
         return false;
       })
     ) {
-      problems.push("the answer repeats part of a request header; a refusal must not echo the request");
+      problems.push(
+        "the answer repeats part of the request (a header or the body); a refusal must not echo the request",
+      );
     }
   }
   if (spec.plant !== undefined) {

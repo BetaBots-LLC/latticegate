@@ -15,7 +15,7 @@ invented metrics).
 Ink on cool paper, one cobalt accent used sparingly: focus rings, the origin
 of the lattice mark, the release-status dot, link hover, and literals in code.
 Tokens are OKLCH custom properties in `src/styles.css`; dark mode follows
-`prefers-color-scheme` (no toggle, nothing stored). The sRGB equivalents for
+`prefers-color-scheme` (no toggle). The sRGB equivalents for
 images, the manifest and `theme-color` are in `src/brand/colours.ts`.
 
 | Token | Light | Dark | Use |
@@ -46,6 +46,14 @@ text is 17 px with a 72-character measure in the documentation.
 - Callouts from the repository's Markdown render as `Alert` with role
   `note`; warnings get a stronger border and the accent icon.
 - Motion: none beyond the components' own open and close transitions.
+- Tabs above code and the stack picker follow the reader's choice of
+  framework and identity provider across pages. The choice is an attribute
+  on `<html>`, set from localStorage by a script in `<head>` before the
+  first paint, and CSS shows the chosen panel: nothing moves after the page
+  appears. Tabs are line tabs (the active one in ink and semibold, with an
+  underline); picker options are chips with a hairline border, the checked
+  one in ink on `--accent`. Without JavaScript, code tabs show their first
+  panel and step tabs show every panel under its heading.
 
 ## Components
 

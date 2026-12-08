@@ -34,20 +34,19 @@
 import "#platform";
 import {
   CLAIM_RULES,
-  CLASSICAL_ALGORITHMS,
   type ClassicalAlgorithm,
   type ClassicalPolicy,
   type ClassicalSnapshot,
   createClassicalKeySet,
-  mediaType,
   quote,
   verifyClassical,
 } from "./classical.js";
 import { configurationError, invalidArgument, LatticegateError } from "./errors.js";
+import { rulesOf, type Upstream } from "./exchange-preset.js";
 import { base64url, type HeaderRecord, missingKeyMessage, type RequestLike, webCrypto } from "./http.js";
 import { createIssuer, type Issuer } from "./issuer.js";
 import type { JwkSet, PrivateJwk, PublicJwk } from "./jwk.js";
-import { checkUrl, type KeyCache } from "./keycache.js";
+import type { KeyCache } from "./keycache.js";
 import { TEST_TOKEN_CLAIM } from "./keysource.js";
 import { json, knownOptions } from "./util.js";
 
@@ -120,19 +119,20 @@ export const OWNED_CLAIMS: readonly string[] = Object.freeze([
 
 // ------------------------------------------------------------------ presets
 
-/** A provider description made by {@link clerk}, {@link auth0}, {@link supabase} or {@link oidc}. */
-export interface Upstream {
-  /** The preset that made it. */
-  readonly provider: "clerk" | "auth0" | "supabase" | "oidc";
-  /** The exact `iss` of the provider's tokens. */
-  readonly issuer: string;
-  /** Where the provider's public keys are fetched. */
-  readonly jwksUri: string;
-  /** The algorithms accepted from the provider. All are classical and quantum-vulnerable. */
-  readonly algorithms: readonly ClassicalAlgorithm[];
-  /** Which tokens are accepted, in words. */
-  readonly accepts: string;
-}
+// The presets are data (crates/tower/src/exchange/presets.json, shared with the
+// Rust crate); exchange-presets.ts is generated from it and exchange-preset.ts
+// interprets it.
+export type { Upstream } from "./exchange-preset.js";
+export {
+  type Auth0Options,
+  auth0,
+  type ClerkOptions,
+  clerk,
+  type OidcOptions,
+  oidc,
+  type SupabaseOptions,
+  supabase,
+} from "./exchange-presets.js";
 
 /** The claims of a verified provider token, as {@link TokenExchangeOptions.mapClaims} and `scopes` receive them. */
 export interface UpstreamClaims {
@@ -140,455 +140,6 @@ export interface UpstreamClaims {
   readonly sub: string;
   readonly exp: number;
   readonly [claim: string]: unknown;
-}
-
-interface UpstreamRules {
-  readonly policy: Omit<ClassicalPolicy, "clockTolerance">;
-  readonly emptyHint: string;
-  /** Refuses tokens of another kind than the preset accepts, with ERR_EXCHANGE_TOKEN_KIND. */
-  readonly check: (claims: Readonly<Record<string, unknown>>) => void;
-}
-
-/** The rules behind each description; a description not made by a preset has none and is refused. */
-const rules = new WeakMap<Upstream, UpstreamRules>();
-
-function upstream(description: Upstream, details: UpstreamRules): Upstream {
-  const frozen = Object.freeze({ ...description, algorithms: Object.freeze([...description.algorithms]) });
-  rules.set(frozen, details);
-  return frozen;
-}
-
-/** A boolean option: absent (false), true or false. */
-function flag(value: unknown, name: string): boolean {
-  if (value !== undefined && typeof value !== "boolean") configurationError(`options.${name} must be true or false`);
-  return value === true;
-}
-
-function kind(message: string): never {
-  throw new LatticegateError("ERR_EXCHANGE_TOKEN_KIND", message, "policy");
-}
-
-/** An `https:` origin (or `http:` on a loopback host, for local development), without path, query or fragment. */
-function originOption(value: unknown, name: string, example: string): URL {
-  const url = checkUrl(value, false, `options.${name}`);
-  if (url.pathname !== "/" || url.search !== "" || String(value).includes("#")) {
-    configurationError(
-      `options.${name} must be an origin, such as ${JSON.stringify(example)}, without a path or query`,
-    );
-  }
-  return url;
-}
-
-/** Options for {@link clerk}. */
-export interface ClerkOptions {
-  /**
-   * Your instance's Frontend API URL, which is also the `iss` of its session
-   * tokens: `"https://clerk.example.com"` in production,
-   * `"https://<name>.clerk.accounts.dev"` in development (Clerk Dashboard,
-   * API keys page). The JWK Set is fetched from `<frontendApi>/.well-known/jwks.json`.
-   */
-  readonly frontendApi: string;
-  /**
-   * The origins of your app that may request session tokens, such as
-   * `["https://app.example.com"]`. Required: a token's `azp` (the `Origin`
-   * of the request that obtained it) must be one of them, and a token without
-   * `azp` is refused.
-   */
-  readonly authorizedParties: readonly string[];
-}
-
-/**
- * Clerk session tokens: RS256, `iss` your Frontend API URL, `azp` one of
- * `authorizedParties`, with a session (`sid`) that is active. Refused:
- * JWT-template tokens (no `sid`), pending sessions (`sts` other than
- * `"active"`), tokens without `azp`.
- *
- * Sources (checked 2026-12-05): https://clerk.com/docs/guides/sessions/session-tokens
- * (claims `azp`, `iss`, `sid`, `sts`, `v`), https://clerk.com/docs/guides/sessions/manual-jwt-verification
- * (RS256, the JWKS URL, the `azp` check), https://clerk.com/docs/guides/sessions/jwt-templates
- * (template tokens carry no `sid`).
- */
-export function clerk(options: ClerkOptions): Upstream {
-  if (typeof options !== "object" || options === null) {
-    configurationError("clerk() needs { frontendApi, authorizedParties }");
-  }
-  knownOptions(options, ["frontendApi", "authorizedParties"], "options", "ERR_CONFIGURATION", {
-    publishableKey: "pass your Frontend API URL as frontendApi (Clerk Dashboard, API keys); the exchange needs no key",
-    secretKey: "the exchange needs no Clerk secret: it verifies session tokens with Clerk's public keys",
-    jwtKey: "the keys are fetched from <frontendApi>/.well-known/jwks.json; pass frontendApi",
-    issuer: "the issuer is your Frontend API URL: pass it as frontendApi",
-    audience: "Clerk session tokens carry no aud; name your app's origins in authorizedParties (matched against azp)",
-    azp: "did you mean authorizedParties (an array of origins)?",
-  });
-  // https://clerk.com/docs/guides/sessions/session-tokens: iss is "The Frontend API URL of your instance",
-  // e.g. https://clerk.your-site.com (production) or https://your-site.clerk.accounts.dev (development).
-  const origin = originOption(options.frontendApi, "frontendApi", "https://clerk.example.com").origin;
-  const parties = options.authorizedParties;
-  if (!Array.isArray(parties) || parties.length === 0) {
-    configurationError(
-      'options.authorizedParties is required: the origins of your app, such as ["https://app.example.com"]. ' +
-        "Clerk puts the Origin of the request that obtained a session token in its azp claim; tokens requested by any other origin are refused",
-    );
-  }
-  for (const [index, party] of parties.entries()) {
-    let parsed: URL | undefined;
-    try {
-      parsed = typeof party === "string" ? new URL(party) : undefined;
-    } catch {
-      parsed = undefined;
-    }
-    if (parsed === undefined || parsed.origin !== party) {
-      configurationError(
-        `options.authorizedParties[${index}] must be an origin such as "https://app.example.com" (scheme, host and port; no path, no trailing slash): it is compared exactly with the azp claim`,
-      );
-    }
-  }
-  return upstream(
-    {
-      provider: "clerk",
-      issuer: origin,
-      // https://clerk.com/docs/guides/sessions/manual-jwt-verification: the JWKS URL "is your Frontend API URL followed by /.well-known/jwks.json".
-      jwksUri: `${origin}/.well-known/jwks.json`,
-      // Same page: verify with "algorithms: ['RS256']".
-      algorithms: ["RS256"],
-      accepts: "Clerk session tokens (RS256) with an active session, requested from one of authorizedParties",
-    },
-    {
-      policy: {
-        issuer: origin,
-        algorithms: ["RS256"],
-        // Clerk does not document the typ header of session tokens; a token without one, or with "JWT", is accepted.
-        types: ["jwt"],
-        typeOptional: true,
-        audience: { claim: "azp", values: Object.freeze([...parties]) },
-        provider: "Clerk",
-      },
-      emptyHint: "Check frontendApi: it must be your instance's Frontend API URL (Clerk Dashboard, API keys)",
-      check(claims) {
-        // https://clerk.com/docs/guides/sessions/jwt-templates: sid is "only included in session-bound tokens, not in custom JWTs".
-        if (typeof claims.sid !== "string" || claims.sid === "") {
-          kind(
-            "the Clerk token has no sid: it is not a session token (a JWT-template token, for example). Exchange the session token: getToken() without a template",
-          );
-        }
-        // https://clerk.com/docs/guides/sessions/manual-jwt-verification: a session whose user has not finished
-        // required tasks carries sts "pending"; Clerk suggests rejecting such requests.
-        if (claims.sts !== undefined && claims.sts !== "active") {
-          kind(
-            `the Clerk session's status is ${quote(claims.sts)}, not active: the user has not finished what Clerk requires (choosing an organization, for example). Exchange the token once the session is active`,
-          );
-        }
-      },
-    },
-  );
-}
-
-/** Options for {@link auth0}. */
-export interface Auth0Options {
-  /**
-   * Your tenant's domain, such as `"example.us.auth0.com"`, or your custom
-   * domain if tokens are issued on it. The issuer is `https://<domain>/`
-   * (with the trailing slash) and the keys come from
-   * `https://<domain>/.well-known/jwks.json`.
-   */
-  readonly domain: string;
-  /**
-   * The Identifier of your API in Auth0 (Applications > APIs), such as
-   * `"https://api.example.com"`: the `aud` of the access tokens the
-   * exchange accepts. Compared exactly: Auth0 tells `https://api.example.com`
-   * and `https://api.example.com/` apart.
-   */
-  readonly audience: string;
-  /**
-   * Exchange machine-to-machine tokens too (client-credentials grants:
-   * `gty` `"client-credentials"`, or a `sub` ending in `@clients`). Default
-   * `false`: the exchange mints tokens for people who signed in at Auth0, and
-   * a machine's token is another kind of subject, which a service may take
-   * for a user. Auth0's RFC 9068 profile has no `gty`, and agent-linked
-   * clients have no `@clients` suffix; those machine tokens cannot be told
-   * apart and are exchanged as users' tokens.
-   */
-  readonly allowClientCredentials?: boolean;
-}
-
-/**
- * Auth0 access tokens for your API: RS256, `iss` `https://<domain>/`, `aud`
- * containing `audience`, `typ` `"JWT"` (the Auth0 token profile) or
- * `"at+jwt"` (the RFC 9068 profile). ID tokens are refused (their `aud` is a
- * client ID), and so are HS256 tokens and tokens for other APIs.
- *
- * Sources (checked 2026-12-05): https://auth0.com/docs/secure/tokens/access-tokens/access-token-profiles
- * (`typ`, `iss` with a trailing slash, `aud` as a string or an array),
- * https://auth0.com/docs/get-started/auth0-overview/set-up-apis (Identifier, HS256/RS256/PS256),
- * https://auth0.com/docs/customize/custom-domains/multiple-custom-domains/sdk-configuration (JWKS URL).
- */
-export function auth0(options: Auth0Options): Upstream {
-  if (typeof options !== "object" || options === null) configurationError("auth0() needs { domain, audience }");
-  knownOptions(options, ["domain", "audience", "allowClientCredentials"], "options", "ERR_CONFIGURATION", {
-    issuer: "pass the tenant's domain as domain; the issuer is https://<domain>/",
-    issuerBaseURL: 'pass the domain only, such as domain: "example.us.auth0.com"',
-    clientId:
-      "the exchange accepts access tokens for your API, whose aud is the API Identifier (audience), not ID tokens for a client",
-    clientSecret: "the exchange needs no client secret: it verifies tokens with the tenant's public keys",
-    jwksUri: "the keys come from https://<domain>/.well-known/jwks.json",
-  });
-  const domain = options.domain;
-  let host: string | undefined;
-  if (typeof domain === "string" && domain !== "" && !domain.includes("/") && !domain.includes("@")) {
-    try {
-      const url = new URL(`https://${domain}`);
-      if (url.host === domain.toLowerCase() && url.pathname === "/") host = url.host;
-    } catch {
-      host = undefined;
-    }
-  }
-  if (host === undefined) {
-    configurationError(
-      'options.domain must be your tenant\'s domain, such as "example.us.auth0.com" (or your custom domain), without https:// or a path',
-    );
-  }
-  if (typeof options.audience !== "string" || options.audience === "") {
-    configurationError(
-      'options.audience is required: the Identifier of your API in Auth0 (Applications > APIs), such as "https://api.example.com"',
-    );
-  }
-  const allowClientCredentials = flag(options.allowClientCredentials, "allowClientCredentials");
-  // https://auth0.com/docs/secure/tokens/access-tokens/access-token-profiles: iss is "Tenant domain: https://tenant.auth0.com/".
-  const issuer = `https://${host}/`;
-  return upstream(
-    {
-      provider: "auth0",
-      issuer,
-      jwksUri: `https://${host}/.well-known/jwks.json`,
-      algorithms: ["RS256"],
-      accepts: `Auth0 access tokens (RS256) whose aud includes ${JSON.stringify(options.audience)}; not ID tokens`,
-    },
-    {
-      policy: {
-        issuer,
-        algorithms: ["RS256"],
-        // Same page: the Auth0 profile's typ is "JWT", the RFC 9068 profile's "at+jwt".
-        types: ["jwt", "at+jwt"],
-        typeOptional: false,
-        audience: { claim: "aud", values: Object.freeze([options.audience]) },
-        provider: "Auth0",
-        hmacHint:
-          "Set the API's JSON Web Token signing algorithm to RS256 in the Auth0 dashboard (Applications > APIs > your API > Settings)",
-      },
-      emptyHint: "Check domain: it must be the domain your tokens are issued on",
-      check(claims) {
-        // https://auth0.com/docs/secure/tokens/access-tokens/access-token-profiles: gty "client-credentials"
-        // (Auth0 profile only); the sub of a machine-to-machine token is "<client id>@clients".
-        const machine =
-          claims.gty === "client-credentials" || (typeof claims.sub === "string" && claims.sub.endsWith("@clients"));
-        if (machine && !allowClientCredentials) {
-          kind(
-            "the Auth0 token is a machine-to-machine token (client credentials), not a signed-in user's, and machine subjects are not exchanged (a service could take a machine for a user); send a signed-in user's access token. Only if this service's configuration is the mistake and your services are built for machine subjects, set allowClientCredentials: true in auth0()",
-          );
-        }
-      },
-    },
-  );
-}
-
-/** Options for {@link supabase}. */
-export interface SupabaseOptions {
-  /**
-   * Your project's URL, such as `"https://abcdefghijklmnopqrst.supabase.co"`
-   * (`SUPABASE_URL`). The issuer is `<projectUrl>/auth/v1` and the keys come
-   * from `<projectUrl>/auth/v1/.well-known/jwks.json`.
-   */
-  readonly projectUrl: string;
-  /**
-   * Exchange the tokens of anonymous users too (`is_anonymous: true`, from
-   * `signInAnonymously`). Default `false`: anyone can start an anonymous
-   * session when the project allows them, so a service would get a token
-   * for a subject nobody vouched for.
-   */
-  readonly allowAnonymous?: boolean;
-}
-
-const SUPABASE_ASYMMETRIC =
-  "The project still signs with the legacy shared JWT secret (HS256): switch it to asymmetric JWT signing keys " +
-  "(ES256 recommended) in the Supabase dashboard (Project Settings > JWT Keys); the exchange never accepts HS256";
-
-/**
- * Supabase Auth access tokens of signed-in users: ES256 or RS256 from the
- * project's asymmetric signing keys, `iss` `<projectUrl>/auth/v1`, `aud`
- * `"authenticated"`, with a `session_id`. Refused: projects still on the
- * shared HS256 secret (with an error that says to switch to asymmetric
- * signing keys), API keys (`anon`, `service_role`), tokens Supabase's OAuth
- * server issued to third-party clients (`client_id`), EdDSA (which Supabase
- * lists as coming soon).
- *
- * Sources (checked 2026-12-05): https://supabase.com/docs/guides/auth/signing-keys
- * (ES256, RS256, EdDSA "coming soon", HS256), https://supabase.com/docs/guides/auth/jwts
- * (the JWKS URL; no keys while the project uses HS256), https://supabase.com/docs/guides/auth/jwt-fields
- * (`iss`, `aud`, `role`, `session_id`), https://supabase.com/docs/guides/auth/oauth-server/oauth-flows
- * (`client_id` in OAuth access tokens).
- */
-export function supabase(options: SupabaseOptions): Upstream {
-  if (typeof options !== "object" || options === null) configurationError("supabase() needs { projectUrl }");
-  knownOptions(options, ["projectUrl", "allowAnonymous"], "options", "ERR_CONFIGURATION", {
-    url: "did you mean projectUrl (SUPABASE_URL)?",
-    supabaseUrl: "did you mean projectUrl (SUPABASE_URL)?",
-    anonKey: "the exchange needs no API key: it verifies access tokens with the project's public signing keys",
-    jwtSecret:
-      "the exchange never accepts tokens signed with the shared JWT secret (HS256); switch the project to asymmetric JWT signing keys",
-    audience: 'the audience of user access tokens is "authenticated"',
-  });
-  const origin = originOption(options.projectUrl, "projectUrl", "https://abcdefghijklmnopqrst.supabase.co").origin;
-  const allowAnonymous = flag(options.allowAnonymous, "allowAnonymous");
-  // https://supabase.com/docs/guides/auth/jwt-fields: iss "https://project-ref.supabase.co/auth/v1".
-  const issuer = `${origin}/auth/v1`;
-  return upstream(
-    {
-      provider: "supabase",
-      issuer,
-      // https://supabase.com/docs/guides/auth/jwts: GET https://project-id.supabase.co/auth/v1/.well-known/jwks.json
-      jwksUri: `${issuer}/.well-known/jwks.json`,
-      // https://supabase.com/docs/guides/auth/signing-keys: ES256 (recommended), RS256; EdDSA "Coming soon".
-      algorithms: ["ES256", "RS256"],
-      accepts: 'Supabase Auth access tokens of signed-in users (aud "authenticated"), ES256 or RS256',
-    },
-    {
-      policy: {
-        issuer,
-        algorithms: ["ES256", "RS256"],
-        types: ["jwt"],
-        typeOptional: true,
-        audience: { claim: "aud", values: Object.freeze(["authenticated"]) },
-        provider: "Supabase",
-        hmacHint: SUPABASE_ASYMMETRIC,
-      },
-      // https://supabase.com/docs/guides/auth/jwts: the endpoint "does not return any keys if you are not using asymmetric JWT signing keys".
-      emptyHint: SUPABASE_ASYMMETRIC,
-      check(claims) {
-        if (typeof claims.session_id !== "string" || claims.session_id === "") {
-          kind(
-            "the Supabase token has no session_id: it is not a signed-in user's access token (an API key such as anon or service_role, for example)",
-          );
-        }
-        if (typeof claims.role !== "string" || claims.role === "anon" || claims.role === "service_role") {
-          kind(`the Supabase token's role is ${quote(claims.role)}: only signed-in users' tokens are exchanged`);
-        }
-        if (claims.client_id !== undefined) {
-          kind(
-            "the Supabase token was issued by Supabase's OAuth server to a third-party client (it has client_id): only your own app's session tokens are exchanged",
-          );
-        }
-        // https://supabase.com/docs/guides/auth/jwt-fields: is_anonymous, "Whether the user is anonymous".
-        if (claims.is_anonymous !== undefined && claims.is_anonymous !== false && !allowAnonymous) {
-          kind(
-            "the Supabase token belongs to an anonymous user (is_anonymous), and anonymous subjects are not exchanged (anyone can start an anonymous session); send the token of a signed-in user. Only if this service's configuration is the mistake and your services are built for anonymous subjects, set allowAnonymous: true in supabase()",
-          );
-        }
-      },
-    },
-  );
-}
-
-/** Options for {@link oidc}. */
-export interface OidcOptions {
-  /** The exact `iss` of the provider's tokens (its OpenID Connect `issuer`). */
-  readonly issuer: string;
-  /** The provider's JWK Set URL (its OpenID Connect `jwks_uri`). https only (http for loopback hosts). */
-  readonly jwksUri: string;
-  /** The algorithms the provider signs access tokens with: some of `"RS256"`, `"ES256"`, `"EdDSA"`. Required. */
-  readonly algorithms: readonly ClassicalAlgorithm[];
-  /** Your API's identifier in the provider: the access tokens' `aud` must contain it (or one of them). */
-  readonly audience: string | readonly string[];
-  /**
-   * The `typ` header the provider's access tokens carry (compared
-   * case-insensitively, `application/` prefix ignored). Default `"at+jwt"`
-   * (RFC 9068 access tokens): it is what tells an access token from an ID
-   * token of the same provider, whose `aud` may be the same value.
-   */
-  readonly typ?: string;
-  /**
-   * Also accept tokens with no `typ` or `typ: "JWT"`, for providers whose
-   * access tokens are untyped (Microsoft Entra, Keycloak and others). Default
-   * `false`. Their ID tokens are untyped too: then make sure `audience` is
-   * your API's identifier and never a client ID, because only `aud` and the
-   * ID-token claims (`nonce`, `at_hash`, `c_hash`, `s_hash`, always refused)
-   * still tell the two apart.
-   */
-  readonly allowUntypedTokens?: boolean;
-}
-
-/**
- * Any OpenID Connect or OAuth provider that signs JWT access tokens with
- * RS256, ES256 or EdDSA (Okta, Microsoft Entra, Keycloak, ...): tokens of
- * `issuer` whose `aud` contains `audience`, with `typ` `at+jwt` (or, with
- * `allowUntypedTokens`, none or `JWT`). Providers whose only JWTs are ID
- * tokens cannot be used: ID tokens are never exchanged. Google is one: "user
- * access tokens" are opaque (https://docs.cloud.google.com/docs/authentication/token-types,
- * checked 2026-12-05). EdDSA only where the runtime's WebCrypto has Ed25519
- * (`ready()` checks).
- */
-export function oidc(options: OidcOptions): Upstream {
-  if (typeof options !== "object" || options === null) {
-    configurationError("oidc() needs { issuer, jwksUri, algorithms, audience }");
-  }
-  knownOptions(
-    options,
-    ["issuer", "jwksUri", "algorithms", "audience", "typ", "allowUntypedTokens"],
-    "options",
-    "ERR_CONFIGURATION",
-    {
-      jwks_uri: "did you mean jwksUri?",
-      iss: "did you mean issuer?",
-      aud: "did you mean audience?",
-      algorithm: 'did you mean algorithms (an array, for example ["RS256"])?',
-      discovery: "discovery is not used: copy issuer and jwks_uri from the provider's .well-known/openid-configuration",
-    },
-  );
-  if (typeof options.issuer !== "string" || options.issuer === "") {
-    configurationError("options.issuer must be the exact iss of the provider's tokens");
-  }
-  const jwksUri = checkUrl(options.jwksUri, false, "options.jwksUri").href;
-  const algorithms = options.algorithms;
-  if (
-    !Array.isArray(algorithms) ||
-    algorithms.length === 0 ||
-    algorithms.some((a) => !(CLASSICAL_ALGORITHMS as readonly unknown[]).includes(a))
-  ) {
-    configurationError(
-      'options.algorithms must be a non-empty array of "RS256", "ES256" and "EdDSA": the algorithms the provider signs with. ' +
-        "HMAC (HS256 and the others) and none are never accepted; PS256 is not implemented",
-    );
-  }
-  const audience = typeof options.audience === "string" ? [options.audience] : options.audience;
-  if (!Array.isArray(audience) || audience.length === 0 || audience.some((a) => typeof a !== "string" || a === "")) {
-    configurationError("options.audience is required: your API's identifier in the provider (a string or an array)");
-  }
-  if (options.typ !== undefined && (typeof options.typ !== "string" || options.typ === "")) {
-    configurationError('options.typ must be a non-empty string such as "at+jwt"');
-  }
-  const untyped = flag(options.allowUntypedTokens, "allowUntypedTokens");
-  const typed = mediaType(options.typ ?? "at+jwt");
-  const unique = [...new Set(algorithms)];
-  return upstream(
-    {
-      provider: "oidc",
-      issuer: options.issuer,
-      jwksUri,
-      algorithms: unique,
-      accepts: `JWT access tokens of ${JSON.stringify(options.issuer)} (${unique.join(", ")}) whose aud includes ${audience.map((a) => JSON.stringify(a)).join(" or ")}, typ ${JSON.stringify(typed)}${untyped ? ", JWT or none" : ""}; never ID tokens`,
-    },
-    {
-      policy: {
-        issuer: options.issuer,
-        algorithms: unique,
-        types: untyped ? [...new Set([typed, "jwt"])] : [typed],
-        typeOptional: untyped,
-        audience: { claim: "aud", values: Object.freeze([...audience]) },
-        provider: "OIDC",
-      },
-      emptyHint: "Check jwksUri: it must be the provider's jwks_uri",
-      check() {},
-    },
-  );
 }
 
 // ------------------------------------------------------------------ the exchange
@@ -894,7 +445,7 @@ export function createTokenExchange(options: TokenExchangeOptions): TokenExchang
   }
   knownOptions(options, OPTIONS, "options", "ERR_CONFIGURATION", HINTS);
   const provider = options.upstream;
-  const upstreamRules = typeof provider === "object" && provider !== null ? rules.get(provider) : undefined;
+  const upstreamRules = rulesOf(provider);
   if (upstreamRules === undefined) {
     configurationError(
       "options.upstream must be made by clerk(...), auth0(...), supabase(...) or oidc(...) from latticegate/exchange; a hand-written description is refused, so that no provider rule can be left out",

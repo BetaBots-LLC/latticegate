@@ -18,6 +18,13 @@
  * covers the routes after it on that instance; in a plugin,
  * `.derive({ as: "scoped" }, auth)` also covers the instance that uses it.
  *
+ * Elysia parses the body before `derive` runs, but only for a route that
+ * uses it (reads `body`, or has a schema for it): on such a route, a
+ * request without a token and with JSON that does not parse gets Elysia's
+ * 400, not 401 (a body of a type Elysia does not parse is still refused
+ * with 401). On every other route the request is refused before anything
+ * is parsed.
+ *
  * Options and answers are those of `createAuthenticator` (`latticegate/auth`).
  * Imports nothing from `elysia`: the types below describe the parts of
  * Elysia's context it uses. Runs wherever Elysia runs (Bun, Node.js, Deno,

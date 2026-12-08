@@ -1,13 +1,18 @@
+import { Hydrate } from "@tanstack/react-start";
+import { never } from "@tanstack/react-start/hydration";
 import type { ReactNode } from "react";
 import { CodeBlock } from "~/components/site/code-block";
 import { Html } from "~/components/site/html";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import type { LandingIslands } from "~/content/landing-view";
 import { Frame } from "./frame";
+import { ProtectTabs } from "./static-sections";
 
 /**
  * The quick start in three languages. Interactive (Base UI tabs); every
  * panel is in the HTML, and without JavaScript all three are shown in turn.
+ * The API step shows each framework's version in tabs of its own
+ * (ChoiceTabs), which follow the reader's choice of framework.
  */
 export const Quickstart = ({ data, children }: { data: LandingIslands["quickstart"]; children?: ReactNode }) => (
   <Frame id="quickstart" title="Protect an API in five minutes" intro={<Html html={data.intro} className="prose" />}>
@@ -43,7 +48,14 @@ export const Quickstart = ({ data, children }: { data: LandingIslands["quickstar
                 {step.text ? (
                   <Html as="p" html={step.text} className="prose max-w-[66ch] text-muted-foreground" />
                 ) : null}
-                <CodeBlock code={step.code} />
+                {"tabs" in step ? (
+                  // The same route in every framework, with tabs that follow the reader's choice (server-rendered).
+                  <Hydrate when={never()}>
+                    <ProtectTabs />
+                  </Hydrate>
+                ) : (
+                  <CodeBlock code={step.code} />
+                )}
               </li>
             ))}
           </ol>

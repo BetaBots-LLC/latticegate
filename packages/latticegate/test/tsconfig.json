@@ -8,5 +8,5 @@
     "experimentalDecorators": true
   },
   "include": ["*.ts", "../vitest.config.ts", "../src/bun-sqlite.d.ts"],
-  "exclude": ["elysia.test.ts"]
+  "exclude": ["elysia.test.ts", "h3.test.ts"]
 }

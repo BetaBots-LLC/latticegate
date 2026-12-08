@@ -2,36 +2,25 @@
 // (findings F5, F6, F7): what mapClaims and a scopes function return is
 // checked after serialisation; every factory copies its options at creation;
 // Ed25519 keys of small order or with a non-canonical encoding, and P-256
-// points off the curve, are never imported. Also the classical verifier's
-// limits that no earlier test pinned down (several keys and no kid, RSA
-// modulus bounds and encoding, set size, aud array size, keys of an algorithm
-// the preset does not allow, a byte order mark).
+// points off the curve, are never imported. A token under such keys, and the
+// classical verifier's limits (several keys and no kid, RSA modulus bounds and
+// encoding, set size, aud array size, keys of an algorithm the preset does not
+// allow, a byte order mark), are cases of the file shared with the Rust crate,
+// crates/tower/tests/exchange-cases/cases.json, run by exchange-cases.test.ts.
 
 import { describe, expect, it } from "vitest";
 import { createAuthenticator } from "../dist/auth.js";
 import { ed25519KeyProblem, importClassicalKey, onP256 } from "../dist/classical.js";
-import { auth0, clerk, createTokenExchange, oidc, type TokenExchangeOptions } from "../dist/exchange.js";
+import { auth0, clerk, createTokenExchange, type TokenExchangeOptions } from "../dist/exchange.js";
 import { createIssuer } from "../dist/issuer.js";
 import { createRemoteJwkSet } from "../dist/jwks.js";
 import { jwk, jwt } from "../dist/node.js";
-import {
-  AUTH0,
-  b64,
-  CLERK,
-  fakeJwks,
-  mintingKey,
-  NOW,
-  NOW_MS,
-  type ProviderKey,
-  providerKey,
-  sign,
-  signature,
-} from "./exchange-helpers.js";
+import { AUTH0, CLERK, fakeJwks, mintingKey, NOW_MS, type ProviderKey, providerKey, sign } from "./exchange-helpers.js";
 import { rejects } from "./kit-helpers.js";
 
 const EDGE = "https://edge.example.com";
 const rsa = providerKey("RS256", "ins_rsa");
-const rsa2 = providerKey("RS256", "ins_rsa_2");
+const _rsa2 = providerKey("RS256", "ins_rsa_2");
 const ec = providerKey("ES256", "ec_1");
 
 async function clerkExchange(published: ProviderKey[] | (() => unknown), options: Partial<TokenExchangeOptions> = {}) {
@@ -205,28 +194,6 @@ describe("F7: Ed25519 keys of small order or non-canonical, and P-256 points off
     }
   });
 
-  it("a token with R = identity, S = 0 under a small-order key is refused (it verifies on some runtimes' WebCrypto)", async () => {
-    const identity = SMALL_ORDER[0] as string;
-    const exchange = createTokenExchange({
-      upstream: oidc({
-        issuer: "https://idp.example.com",
-        jwksUri: "https://idp.example.com/jwks",
-        algorithms: ["EdDSA"],
-        audience: "api://orders",
-      }),
-      issuer: EDGE,
-      key: await mintingKey(),
-      audiences: ["orders-api"],
-      fetch: fakeJwks(() => ({ keys: SMALL_ORDER.map((hex, i) => jwkOf(hex, `small-${i}`)) })).fetch,
-      now: () => NOW_MS,
-    });
-    const h = b64({ alg: "EdDSA", kid: "small-0", typ: "at+jwt" });
-    const p = b64({ iss: "https://idp.example.com", sub: "anyone", aud: "api://orders", iat: NOW, exp: NOW + 600 });
-    const forged = `${h}.${p}.${Buffer.concat([Buffer.from(identity, "hex"), Buffer.alloc(32)]).toString("base64url")}`;
-    const error = await rejects(exchange.exchange(forged), "ERR_JWKS_INVALID");
-    expect(error.message).toContain("small order");
-  });
-
   it("a P-256 key off the curve is refused at import", async () => {
     const one = Buffer.alloc(32);
     one[31] = 1;
@@ -242,76 +209,5 @@ describe("F7: Ed25519 keys of small order or non-canonical, and P-256 points off
       ["ES256"],
     );
     expect(result).toBe("a P-256 key that is not a point of the curve");
-  });
-});
-
-describe("the classical verifier's limits", () => {
-  it("a token without kid when the provider has several keys of its algorithm is ambiguous", async () => {
-    const exchange = await clerkExchange([await rsa, await rsa2]);
-    await rejects(
-      exchange.exchange(await sign(await rsa, CLERK.claims(), { kid: undefined })),
-      "ERR_JWT_AMBIGUOUS_KEY",
-    );
-    const single = await clerkExchange([await rsa]);
-    await single.exchange(await sign(await rsa, CLERK.claims(), { kid: undefined }));
-  });
-
-  it("RSA moduli over 8192 bits or with a leading zero byte are skipped", async () => {
-    const key = await rsa;
-    const n = Buffer.from(String(key.jwk.n), "base64url");
-    const huge = Buffer.concat([Buffer.from([0x80]), Buffer.alloc(1024, 0xab)]); // 8200 bits
-    const big = await clerkExchange(() => ({ keys: [{ ...key.jwk, n: huge.toString("base64url") }] }));
-    expect((await rejects(big.exchange(await sign(key, CLERK.claims())), "ERR_JWKS_INVALID")).message).toContain(
-      "8200 bits",
-    );
-    const padded = await clerkExchange(() => ({
-      keys: [{ ...key.jwk, n: Buffer.concat([Buffer.alloc(1), n]).toString("base64url") }],
-    }));
-    expect((await rejects(padded.exchange(await sign(key, CLERK.claims())), "ERR_JWKS_INVALID")).message).toContain(
-      "leading zero",
-    );
-  });
-
-  it("a provider set of more than 32 keys is refused", async () => {
-    const key = await rsa;
-    const exchange = await clerkExchange(() => ({
-      keys: Array.from({ length: 33 }, (_, i) => ({ ...key.jwk, kid: `k${i}` })),
-    }));
-    expect((await rejects(exchange.exchange(await sign(key, CLERK.claims())), "ERR_JWKS_INVALID")).message).toContain(
-      "33 keys",
-    );
-  });
-
-  it("an aud array of more than 64 entries is refused", async () => {
-    const key = await rsa;
-    const exchange = createTokenExchange({
-      upstream: auth0({ domain: AUTH0.domain, audience: AUTH0.audience }),
-      issuer: EDGE,
-      key: await mintingKey(),
-      audiences: ["orders-api"],
-      fetch: fakeJwks([key]).fetch,
-      now: () => NOW_MS,
-    });
-    const many = [...Array.from({ length: 64 }, (_, i) => `x${i}`), AUTH0.audience];
-    await rejects(exchange.exchange(await sign(key, AUTH0.claims({ aud: many }))), "ERR_JWT_INVALID_CLAIM");
-    await exchange.exchange(await sign(key, AUTH0.claims({ aud: many.slice(1) })));
-  });
-
-  it("keys of an algorithm the preset does not allow are skipped", async () => {
-    const exchange = await clerkExchange([await ec]);
-    const error = await rejects(exchange.exchange(await sign(await rsa, CLERK.claims())), "ERR_JWKS_INVALID");
-    expect(error.message).toContain("may not use");
-  });
-
-  it("a header or payload with a byte order mark is refused", async () => {
-    const key = await rsa;
-    const exchange = await clerkExchange([key]);
-    const bom = Buffer.from([0xef, 0xbb, 0xbf]);
-    const h = Buffer.concat([bom, Buffer.from(JSON.stringify({ alg: "RS256", kid: "ins_rsa" }))]).toString("base64url");
-    const p = b64(CLERK.claims());
-    await rejects(exchange.exchange(`${h}.${p}.${await signature(key, `${h}.${p}`)}`), "ERR_JWT_MALFORMED");
-    const h2 = b64({ alg: "RS256", kid: "ins_rsa" });
-    const p2 = Buffer.concat([bom, Buffer.from(JSON.stringify(CLERK.claims()))]).toString("base64url");
-    await rejects(exchange.exchange(`${h2}.${p2}.${await signature(key, `${h2}.${p2}`)}`), "ERR_JWT_MALFORMED");
   });
 });

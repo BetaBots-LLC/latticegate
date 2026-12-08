@@ -11,6 +11,7 @@ import {
   Hero,
   HowItIsChecked,
   Roadmap,
+  Stack,
   TourDetails,
   WhatYouGet,
   WhyNow,
@@ -75,6 +76,7 @@ function Landing() {
         </ul>
       </nav>
       <Hydrate when={never()}>
+        <Stack />
         <WhyNow />
       </Hydrate>
       <Quickstart data={quickstart}>

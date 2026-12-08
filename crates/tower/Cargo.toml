@@ -36,6 +36,12 @@ testing = []
 # Data-independent timing on AArch64 (the `DIT` bit) around the signing done
 # by `AccessTokenIssuer`; see the same feature of latticegate-jose.
 dit = ["latticegate-jose/dit"]
+# The RFC 8693 token exchange (module `exchange`): verifies an identity
+# provider's RS256, ES256 or EdDSA token, with the verification-only
+# `classical` feature of latticegate-jose (quantum-vulnerable algorithms,
+# accepted here and nowhere else: ADR 0006), and mints a short-lived ML-DSA
+# access token. Nothing signs classically. Needs Rust 1.87 (as `classical`).
+exchange = ["latticegate-jose/classical", "dep:sha2", "dep:http-body", "dep:bytes"]
 
 [dependencies]
 latticegate-jose = { path = "../jose", version = "0.1.1" }
@@ -67,6 +73,14 @@ rustls-native-certs = { version = "0.8", optional = true }
 axum-core = { version = "0.5", optional = true, default-features = false }
 bytes = { version = "1", optional = true, default-features = false }
 
+# Behind `exchange`, both already in the tree (through latticegate-jose, and
+# through `http-body-util`, hyper and axum-core). `sha2`: the identifier of a
+# provider token that `on_exchange` receives (SHA-256, as in the npm
+# package). `http-body`: reading the token endpoint's request body frame by
+# frame, within its size limit and time limit.
+sha2 = { version = "0.11", optional = true, default-features = false }
+http-body = { version = "1", optional = true }
+
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
 tokio = { version = "1.43", features = ["macros", "rt", "rt-multi-thread", "net", "time", "test-util", "io-util", "sync"] }
@@ -79,6 +93,18 @@ tokio-rustls = { version = "0.26.2", default-features = false, features = ["aws_
 [[example]]
 name = "axum_api"
 required-features = ["axum", "fetch"]
+
+[[test]]
+name = "exchange_cases"
+required-features = ["exchange"]
+
+[[test]]
+name = "exchange"
+required-features = ["exchange", "axum"]
+
+[[test]]
+name = "exchange_differential"
+required-features = ["exchange"]
 
 # The README's TestIssuer example, verbatim (tests/testing.rs checks the copy).
 [[test]]

@@ -2,7 +2,17 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true, "root": "../.." },
   "files": {
-    "includes": ["**", "!dist", "!node_modules", "!LICENSE-*", "!**/*.md"]
+    "includes": [
+      "**",
+      "!dist",
+      "!node_modules",
+      "!LICENSE-*",
+      "!**/*.md",
+      "!test/apps/sveltekit/.svelte-kit",
+      "!test/apps/astro/.astro",
+      "!test/apps/react-router/build",
+      "!test/apps/react-router/.react-router"
+    ]
   },
   "javascript": { "parser": { "unsafeParameterDecoratorsEnabled": true } },
   "formatter": {
@@ -15,5 +25,11 @@
       "preset": "recommended"
     }
   },
-  "assist": { "actions": { "source": { "organizeImports": "on" } } }
+  "assist": { "actions": { "source": { "organizeImports": "on" } } },
+  "overrides": [
+    {
+      "includes": ["src/exchange-presets.ts"],
+      "formatter": { "enabled": false }
+    }
+  ]
 }

@@ -24,6 +24,20 @@
  * `response.headersSent`, Fastify: `reply.sent`) or it will try to answer
  * twice.
  *
+ * **The body is parsed before any guard.** Nest runs guards inside the
+ * route handler, after the platform has parsed the body, and a guard
+ * cannot run earlier. A request without a token whose body does not parse
+ * gets the platform's answer instead of 401 (Fastify: 415 for a content
+ * type it has no parser for, 400 for JSON that does not parse; Express:
+ * 400 for JSON that does not parse), and the body of a request the guard
+ * would refuse is parsed. To refuse before the body is parsed, put this
+ * package's adapter for the platform in front of Nest's body parsing
+ * instead of the guard: on Fastify, `await app.register(authPlugin, options)`
+ * from `latticegate/fastify`; on Express, create the app with
+ * `bodyParser: false`, then `app.use(requireAuth(options))` from
+ * `latticegate/express` and `app.useBodyParser("json")`. Both set
+ * `request.auth` for every route.
+ *
  * Options and answers are those of `createAuthenticator` (`latticegate/auth`).
  * Imports only types from `@nestjs/common`: answering with Nest's own
  * `HttpException` would need it at run time. HTTP only: in a WebSocket,

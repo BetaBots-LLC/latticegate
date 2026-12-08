@@ -32,8 +32,10 @@ The same:
 - A lifetime of 300 seconds by default and at most 86,400.
 - A token longer than a verifier accepts by default (16,384 bytes) is not
   signed, and the error names its largest claim.
-- One issuer serves one audience; another API gets another issuer, which may
-  load the same key. The public JWK Set lists the signing key, then the next
+- Several APIs: TypeScript makes another issuer with the same key; Rust may
+  also configure one issuer with several audiences (see below).
+- The lifetime and time of one token: `sign(claims, { expiresIn, currentDate })`
+  and `sign_with(&claims, &IssueOptions)`, within the issuer's limit. The public JWK Set lists the signing key, then the next
   keys, then the previous keys, and is served with the same headers
   (`application/json; charset=utf-8`, `Cache-Control: public, max-age=300`,
   `X-Content-Type-Options: nosniff`): `jwksResponse()` and `ServeJwks`.
@@ -42,8 +44,7 @@ Deliberate differences:
 
 | Behaviour | TypeScript | Rust | Why |
 | --- | --- | --- | --- |
-| Lifetime and time of one token | `sign(claims, { expiresIn, currentDate })` per call, within the issuer's limit | set on the builder only | the token exchange (TypeScript only) mints tokens that must not outlive the provider's |
-| Audience | one string, or one list that every token carries | one string | the list exists for an API that must accept one token under several names; prefer one issuer per API |
+| Audience | one string, or one list that every token carries | one or several, each token carrying exactly one, chosen with `IssueOptions::audience` (`sign` without one refuses when there are several) | the list exists for an API that must accept one token under several names; the Rust form lets one issuer (one owner of the key) serve several APIs, as the token exchange needs |
 | The claims argument | one JSON copy of a plain object, so a `toJSON` or a getter cannot slip a value past a check | `AccessClaims`, a typed value | the same rule in each language's terms |
 | `latticegate_test_token` in the claims | refused: only `latticegate/testing` sets it | refused by `AccessTokenIssuer::sign`: only `sign_test_token`, which `TestIssuer` uses, sets it | the same rule |
 
@@ -89,6 +90,69 @@ Deliberate differences:
 | A refetch that fails while the cached set is still current | reported to `onError` | reported only for the requests it affects | the TypeScript middleware has one `onError` for everything |
 | A fetched set whose keys fit none of the accepted algorithms | installed; each request then gets 500 | the previous set is kept | the TypeScript cache does not know which algorithms the verifier accepts; the configuration error says what to fix |
 | Duplicate member names in the JWK Set document | parsed once with `JSON.parse` (the last value wins), and exactly what was parsed is used | the document is refused | JavaScript has no duplicate-detecting JSON parser in the platform |
+
+## The token exchange: `latticegate/exchange` and the `exchange` feature
+
+The same:
+
+- The presets (`clerk`, `auth0`, `supabase`, `oidc`) are data, in one file:
+  `crates/tower/src/exchange/presets.json`. The Rust crate embeds it; the npm
+  package reads a copy that `scripts/build-exchange-presets.py` generates
+  (with the `clerk()`, `auth0()`, ... factories and their option types), and
+  CI fails when the copy is out of date (`--check`). Both read it with the
+  same interpreter rules (options and their checks, templates, token-kind
+  rules), so a preset added to the file works in both without new code. The
+  option names, their checks and the messages are the same.
+- The provider token is checked in the same order with the same codes:
+  size, the compact form and canonical base64url, a strict JSON header and
+  payload (no duplicate member names, 32 levels deep at most, no byte order
+  mark), `alg` from the preset's list (never `none` or HMAC), `crit`, `b64`,
+  `typ`, `kid`, `iss`, the key from the provider's set only (one refetch per
+  cool-down for an unknown `kid`), the signature, `exp`, `nbf`, `iat`, the
+  audience rule, `sub`, the restricting claims (`cnf`,
+  `authorization_details`, ID-token claims), `act`, the preset's kind rules,
+  the requested audience and scope, the hooks. The provider's key set is
+  validated alike (RSA 2048 to 8192 bits and exponent 65537, P-256 points on
+  the curve, Ed25519 keys neither of small order nor non-canonical, private
+  material refusing the whole set, two usable keys with one `kid` refused).
+- Minted tokens: the same claims (`sub`, `act.sub`, `scope`,
+  `latticegate_upstream`, mapped claims; `typ` `at+jwt`), a lifetime capped
+  by the provider token's `exp`, and the same `onExchange` identifier of the
+  provider's token (`jti:`, `sid:` or `signed:` and a SHA-256) whenever its
+  `iat`, if the identifier uses it, is an integer of magnitude at most
+  2^53 - 1 (every real token; shared cases check the boundaries and other
+  spellings such as `1767225600.0` and `-0`), so a replay store can be
+  shared between the two. For another `iat` (a fraction, a larger integer)
+  the identifiers may differ.
+- The token endpoint: the same parameters and checks, the same status,
+  `error`, generic `error_description` and headers (`Cache-Control:
+  no-store`, `Pragma: no-cache`, `Retry-After` on 503, `Allow: POST` on 405)
+  for every request.
+- Evidence: the cases of `test/exchange*.test.ts` that are a request and an
+  answer live in one file, `crates/tower/tests/exchange-cases/cases.json`,
+  run by both test suites, and a differential test
+  (`crates/tower/tests/exchange_differential.rs`, CI job `js / exchange
+  parity`) sends every case and seeded mutations of it (about 3,300
+  requests) to both implementations and requires equal answers.
+
+Deliberate differences:
+
+| Behaviour | TypeScript | Rust | Why |
+| --- | --- | --- | --- |
+| Making a provider description | `clerk({ frontendApi, authorizedParties })` | `Upstream::preset("clerk").option("frontendApi", ..).option(..).build()?` | the factories are generated per preset in TypeScript; in Rust a preset added to the data needs no new function |
+| `scopes` and `mapClaims` functions | may return a promise | `scopes_with` and `map_claims` are synchronous closures; `on_exchange` is async | they are functions of the claims; the replay check of `on_exchange` is the hook that needs I/O |
+| What the hooks get wrong | a `toJSON`, a Proxy, a `BigInt`, a value of another type: checked after a JSON copy | the types (`Vec<String>`, `Map<String, Value>`) rule these out | each language's way to the same rule |
+| The HTTP handler | `handler(request)` (Fetch) and `nodeHandler(req, res)` | `TokenExchange::handle` and `TokenEndpoint`, a Tower service (axum `route_service`, hyper) | each language's servers |
+| `ready()` (the key works, Ed25519 is available) | a promise to await at start-up | none: the key is a `SigningKey` and Ed25519 is always there; `preload()` fetches the provider's keys | there is nothing left to check after `build()` |
+| `onError` | `(error, request)`, also for start-up failures and refetches that fail while the cached set is in use | `on_error(error, request head)` for refusals only | as for `RemoteJwks`: the Rust cache reports failures to the requests they affect |
+| A string with an unpaired surrogate escape (`"\ud800"`) in the provider token | accepted by `JSON.parse` | refused (`ERR_JWT_MALFORMED`) | a Rust string cannot hold it; refusing fails closed |
+| A host outside ASCII in a preset's URL options | converted to its `xn--` form by the URL parser | refused at `build()`: write the `xn--` form | the crate has no IDNA tables |
+| `ExchangeEvent.expiresAt` of a provider token with a fractional `exp` | the number as given | whole seconds, rounded down | Rust has no floating point in its public types; the token is refused from that second anyway |
+| Numbers in the provider token | read as doubles by `JSON.parse` (beyond about 1.8e308: `Infinity`) | read as exact decimal text, with no floating point; a number of 10^308 or more counts as not finite (a time claim: `ERR_JWT_INVALID_CLAIM`; for the hooks and the kind rules: `null`) | Rust does no floating-point arithmetic on untrusted input; between 1e308 and 1.8e308 Rust is the stricter |
+| A time claim (`exp`, `nbf`, `iat`) with a fraction | compared as the double it rounds to | accepted when it has at most six decimal places and is below 2^32 seconds (where the double cannot round to another second), refused (`ERR_JWT_INVALID_CLAIM`) otherwise, `1e-400` included | without floating point Rust cannot reproduce the rounding, so it refuses where the two could disagree; issuers send whole seconds |
+| Integers above 2^53 in time claims | rounded to a double | exact | the same outcome either way (the far past or future); `ExchangeEvent.expiresAt` may differ by the rounding |
+| Numbers in a preset's kind rules (`equals`, `in`, ...) | JavaScript's `===` on doubles | exact decimal comparison (`-0` equals `0`) | the same for every number of at most 15 significant digits; no preset compares numbers today |
+| A clock that goes back, a refetch that fails while the set is current | as `createRemoteJwkSet` | as `RemoteJwks` (see above) | the provider's keys are cached by each language's remote key set |
 
 ## Testing: `latticegate/testing` and the `testing` feature
 

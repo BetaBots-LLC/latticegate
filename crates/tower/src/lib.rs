@@ -66,6 +66,15 @@
 //!   issuer serves its JWK Set with.
 //! * `testing`: [`TestIssuer`], tokens and a layer for testing protected
 //!   routes without an identity provider. For `[dev-dependencies]` only.
+//! * `exchange`: [`exchange`], the RFC 8693 token exchange: it verifies an
+//!   identity provider's classical, quantum-vulnerable token (RS256, ES256
+//!   or EdDSA, from Clerk, Auth0, Supabase Auth or any OpenID Connect
+//!   provider) and mints a new, short-lived ML-DSA access token in exchange,
+//!   with an endpoint for axum or any Tower stack. The provider's sign-in
+//!   stays classical. The
+//!   one place in this crate where a classical, quantum-vulnerable
+//!   signature is accepted (ADR 0006); nothing signs with one. Needs Rust
+//!   1.87.
 //!
 //! [Tower]: https://docs.rs/tower
 //! [axum]: https://docs.rs/axum
@@ -77,6 +86,8 @@
 mod axum;
 mod bearer;
 mod error;
+#[cfg(feature = "exchange")]
+pub mod exchange;
 #[cfg(feature = "fetch")]
 mod fetch;
 #[cfg(feature = "axum")]
@@ -112,6 +123,12 @@ pub use crate::testing::TestIssuer;
 pub use crate::token::{TEST_TOKEN_CLAIM, VerifiedToken};
 
 /// Compiles the README examples as doctests (they need every feature).
-#[cfg(all(doctest, feature = "axum", feature = "fetch", feature = "testing"))]
+#[cfg(all(
+    doctest,
+    feature = "axum",
+    feature = "fetch",
+    feature = "testing",
+    feature = "exchange"
+))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;

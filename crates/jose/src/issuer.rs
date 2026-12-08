@@ -179,8 +179,8 @@ fn owned_claim_message(name: &str) -> Option<String> {
         ),
         "aud" => format!(
             "claim \"{name_shown}\" is set by the issuer (AccessTokenIssuerBuilder::audience); \
-             remove it from the claims, or build another AccessTokenIssuer for that audience (it \
-             can load the same private JWK)"
+             remove it from the claims; for another API, add it with .audience(..) and choose it \
+             per token with IssueOptions::audience"
         ),
         "iat" | "exp" | "nbf" => format!(
             "claim \"{name_shown}\" is set by the issuer: remove it from the claims. Tokens are \
@@ -224,7 +224,8 @@ fn config<T>(message: &str) -> Result<T, Error> {
 /// `createIssuer` in the `latticegate/issuer` npm module.
 ///
 /// Every token has the header `typ` [`ACCESS_TOKEN_TYPE`] (`"at+jwt"`) and
-/// the claims `iss` (this issuer), `aud` (its one audience), `iat` (now),
+/// the claims `iss` (this issuer), `aud` (one of its audiences: see
+/// [`AccessTokenIssuerBuilder::audience`]), `iat` (now),
 /// `exp` (`iat` plus the lifetime: 300 seconds by default, at most
 /// [`MAX_LIFETIME_SECS`]) and a random 128-bit `jti`, plus the
 /// [`AccessClaims`] you pass. The issuer owns those claims: you cannot set
@@ -267,7 +268,8 @@ fn config<T>(message: &str) -> Result<T, Error> {
 ///    verifiers' leeway): `.key(next)`, and delete the old private key.
 pub struct AccessTokenIssuer {
     issuer: String,
-    audience: String,
+    /// One or more, each once; a token carries one of them.
+    audiences: Vec<String>,
     key: SigningKey,
     next: Vec<VerifyingKey>,
     previous: Vec<VerifyingKey>,
@@ -282,7 +284,7 @@ impl fmt::Debug for AccessTokenIssuer {
         };
         f.debug_struct("AccessTokenIssuer")
             .field("issuer", &self.issuer)
-            .field("audience", &self.audience)
+            .field("audiences", &self.audiences)
             .field("key", &self.key)
             .field("next", &kids(&self.next))
             .field("previous", &kids(&self.previous))
@@ -321,8 +323,10 @@ impl AccessTokenIssuer {
     /// is not space-delimited scopes, if the claims nest deeper than a
     /// verifier reads, if the token would be longer than a verifier accepts
     /// by default ([`jws::DEFAULT_MAX_TOKEN_LEN`], 16 KiB; the message names
-    /// the largest claim), or if the clock reads a time before 1970 or one
-    /// whose expiry falls after 9999-12-31; [`Error::Random`] if the random
+    /// the largest claim), if the clock reads a time before 1970 or one
+    /// whose expiry falls after 9999-12-31, or if the issuer has several
+    /// audiences (each token must then name its own, with
+    /// [`sign_with`](Self::sign_with)); [`Error::Random`] if the random
     /// source fails. Nothing is signed in any of these cases.
     pub fn sign(&self, claims: &AccessClaims) -> Result<String, Error> {
         self.sign_with_rng(claims, &mut SystemRandom)
@@ -340,7 +344,7 @@ impl AccessTokenIssuer {
         claims: &AccessClaims,
         rng: &mut R,
     ) -> Result<String, Error> {
-        self.sign_inner(claims, rng, false)
+        self.sign_inner(claims, rng, false, &IssueOptions::new())
     }
 
     /// Signs a token marked as a test token: as [`sign`](Self::sign), plus
@@ -352,7 +356,49 @@ impl AccessTokenIssuer {
     ///
     /// As [`sign`](Self::sign).
     pub fn sign_test_token(&self, claims: &AccessClaims) -> Result<String, Error> {
-        self.sign_inner(claims, &mut SystemRandom, true)
+        self.sign_inner(claims, &mut SystemRandom, true, &IssueOptions::new())
+    }
+
+    /// As [`sign`](Self::sign), with an audience, a lifetime or a time of
+    /// issue for this one token: the counterpart of the TypeScript
+    /// `issuer.sign(claims, { expiresIn, currentDate })`, and the way to
+    /// choose among several audiences. The token exchange of
+    /// `latticegate-tower` uses it so that a minted token is for the
+    /// requested service and never outlives the provider token it was
+    /// exchanged for.
+    ///
+    /// ```
+    /// use latticegate_jose::{AccessClaims, AccessTokenIssuer, Algorithm, IssueOptions, SigningKey};
+    ///
+    /// let issuer = AccessTokenIssuer::builder()
+    ///     .issuer("https://id.example.com")
+    ///     .audience("orders-api")
+    ///     .audience("billing-api")
+    ///     .key(SigningKey::generate(Algorithm::MlDsa65)?)
+    ///     .build()?;
+    /// let options = IssueOptions::new()
+    ///     .audience("billing-api")
+    ///     .expires_in(60)
+    ///     .issued_at(1_767_225_600);
+    /// let token = issuer.sign_with(&AccessClaims::new("user-123"), &options)?;
+    /// // With several audiences, a token that names none is not signed.
+    /// assert!(issuer.sign(&AccessClaims::new("user-123")).is_err());
+    /// # assert!(!token.is_empty());
+    /// # Ok::<(), latticegate_jose::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`sign`](Self::sign), and [`Error::Configuration`] if
+    /// `options.expires_in` is outside 1 to [`MAX_LIFETIME_SECS`] seconds,
+    /// or `options.audience` is not one of the issuer's audiences (or is
+    /// missing while the issuer has several).
+    pub fn sign_with(
+        &self,
+        claims: &AccessClaims,
+        options: &IssueOptions,
+    ) -> Result<String, Error> {
+        self.sign_inner(claims, &mut SystemRandom, false, options)
     }
 
     fn sign_inner<R: SecureRandom + ?Sized>(
@@ -360,16 +406,18 @@ impl AccessTokenIssuer {
         claims: &AccessClaims,
         rng: &mut R,
         test_token: bool,
+        options: &IssueOptions,
     ) -> Result<String, Error> {
         let mut claims = claims.checked()?;
         if test_token {
             claims.insert(TEST_TOKEN_CLAIM.into(), true.into());
         }
-        let (iat, exp) = self.times()?;
+        let audience = self.audience_for(options)?;
+        let (iat, exp) = self.times(options)?;
         let mut jti = [0u8; JTI_BYTES];
         rng.fill(&mut jti).map_err(|_| Error::Random)?;
         claims.insert("iss".into(), self.issuer.clone().into());
-        claims.insert("aud".into(), self.audience.clone().into());
+        claims.insert("aud".into(), audience.to_owned().into());
         claims.insert("iat".into(), iat.into());
         claims.insert("exp".into(), exp.into());
         claims.insert("jti".into(), b64::encode(&jti).into());
@@ -380,11 +428,55 @@ impl AccessTokenIssuer {
         jws::sign_with_rng(&self.key, &header, &payload, rng)
     }
 
+    /// The `aud` of one token: the audience `options` names, which must be
+    /// one of the issuer's, or the issuer's only one. With several and none
+    /// named, nothing is signed: a default could mint a token for the
+    /// wrong API.
+    fn audience_for(&self, options: &IssueOptions) -> Result<&str, Error> {
+        let listed = || {
+            self.audiences
+                .iter()
+                .map(|audience| format!("\"{}\"", crate::error::sanitize(audience)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match (&options.audience, self.audiences.as_slice()) {
+            (Some(chosen), _) => self
+                .audiences
+                .iter()
+                .find(|audience| *audience == chosen)
+                .map(String::as_str)
+                .ok_or_else(|| {
+                    Error::Configuration(format!(
+                        "IssueOptions::audience names \"{}\", which is not one of this issuer's \
+                         audiences ({}); name one of them, or add it with \
+                         AccessTokenIssuerBuilder::audience",
+                        crate::error::sanitize(chosen),
+                        listed()
+                    ))
+                }),
+            (None, [only]) => Ok(only.as_str()),
+            (None, _) => Err(Error::Configuration(format!(
+                "this issuer has several audiences ({}), so each token must name its own: sign \
+                 with sign_with(&claims, &IssueOptions::new().audience(\"orders-api\")); nothing \
+                 was signed",
+                listed()
+            ))),
+        }
+    }
+
     /// `iat` and `exp` from the clock: refused unless both lie between
     /// 1970-01-01 and 9999-12-31, so that a broken clock can neither issue
     /// a token that never expires nor one dated before the epoch.
-    fn times(&self) -> Result<(i64, i64), Error> {
-        let now = self.clock.now();
+    fn times(&self, options: &IssueOptions) -> Result<(i64, i64), Error> {
+        let lifetime = options.expires_in.unwrap_or(self.expires_in);
+        if !(1..=MAX_LIFETIME_SECS).contains(&lifetime) {
+            return Err(Error::Configuration(format!(
+                "IssueOptions::expires_in is {lifetime} seconds; a token lifetime must be from 1 to \
+                 {MAX_LIFETIME_SECS} seconds (one day), in seconds, not milliseconds"
+            )));
+        }
+        let now = options.issued_at.unwrap_or_else(|| self.clock.now());
         if !(0..=LATEST_TIME).contains(&now) {
             return Err(Error::Configuration(format!(
                 "the issuer's clock reads {now} seconds since 1970-01-01T00:00:00Z, outside 0 to \
@@ -393,7 +485,7 @@ impl AccessTokenIssuer {
             )));
         }
         let exp = now
-            .checked_add(self.expires_in)
+            .checked_add(lifetime)
             .filter(|exp| *exp <= LATEST_TIME)
             .ok_or_else(|| {
                 Error::Configuration(format!(
@@ -454,10 +546,19 @@ impl AccessTokenIssuer {
         &self.issuer
     }
 
-    /// The `aud` of every token.
+    /// The `aud` of the tokens: the first audience of the builder (the only
+    /// one, unless several were configured: see
+    /// [`audiences`](Self::audiences)).
     #[must_use]
     pub fn audience(&self) -> &str {
-        &self.audience
+        self.audiences.first().map_or("", String::as_str)
+    }
+
+    /// Every audience a token may be signed for, in the order of the
+    /// builder.
+    #[must_use]
+    pub fn audiences(&self) -> &[String] {
+        &self.audiences
     }
 
     /// The `kid` of the signing key, in the header of every token.
@@ -482,6 +583,54 @@ impl AccessTokenIssuer {
     #[must_use]
     pub fn expires_in(&self) -> i64 {
         self.expires_in
+    }
+}
+
+/// The audience, lifetime or time of issue of one token, for
+/// [`AccessTokenIssuer::sign_with`]: the TypeScript issuer's
+/// `sign(claims, { expiresIn, currentDate })` options, and the audience
+/// among an issuer's several. Unset fields take the issuer's only audience,
+/// its lifetime and its clock.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct IssueOptions {
+    /// The `aud` of this token: one of the issuer's audiences. Required
+    /// when the issuer has several.
+    pub audience: Option<String>,
+    /// The lifetime of this token in seconds, from 1 to
+    /// [`MAX_LIFETIME_SECS`], instead of the issuer's.
+    pub expires_in: Option<i64>,
+    /// The `iat` of this token, in seconds since 1970, instead of the
+    /// issuer's clock.
+    pub issued_at: Option<i64>,
+}
+
+impl IssueOptions {
+    /// No override: the issuer's lifetime and clock.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`audience`](Self::audience).
+    #[must_use]
+    pub fn audience(mut self, audience: impl Into<String>) -> Self {
+        self.audience = Some(audience.into());
+        self
+    }
+
+    /// Sets [`expires_in`](Self::expires_in).
+    #[must_use]
+    pub fn expires_in(mut self, seconds: i64) -> Self {
+        self.expires_in = Some(seconds);
+        self
+    }
+
+    /// Sets [`issued_at`](Self::issued_at).
+    #[must_use]
+    pub fn issued_at(mut self, seconds: i64) -> Self {
+        self.issued_at = Some(seconds);
+        self
     }
 }
 
@@ -519,9 +668,12 @@ impl AccessTokenIssuerBuilder {
         self
     }
 
-    /// The `aud` of every token: the one API the tokens are for, such as
-    /// `"orders-api"`. Required, once: for several APIs, build one issuer
-    /// per API (they can load the same private JWK).
+    /// An `aud` of the tokens: the API they are for, such as
+    /// `"orders-api"`. Required. Call it again for each further API: every
+    /// token then names its own with
+    /// [`IssueOptions::audience`](crate::IssueOptions::audience), and
+    /// [`sign`](AccessTokenIssuer::sign) without one refuses to sign rather
+    /// than pick one. Each token carries exactly one audience.
     #[must_use]
     pub fn audience(mut self, audience: impl Into<String>) -> Self {
         self.audiences.push(audience.into());
@@ -603,27 +755,26 @@ impl AccessTokenIssuerBuilder {
                 );
             }
         };
-        let audience = match self.audiences.as_slice() {
-            [] => {
-                return config(
-                    "no audience: add .audience(\"orders-api\"), the API the tokens are for; \
-                     verifiers refuse tokens issued for other APIs (RFC 8725, Section 3.9)",
-                );
+        if self.audiences.is_empty() {
+            return config(
+                "no audience: add .audience(\"orders-api\"), the API the tokens are for; \
+                 verifiers refuse tokens issued for other APIs (RFC 8725, Section 3.9)",
+            );
+        }
+        if self.audiences.iter().any(String::is_empty) {
+            return config(
+                "the audience is empty: pass the API the tokens are for, such as \
+                 \"orders-api\", to .audience(..)",
+            );
+        }
+        for (index, audience) in self.audiences.iter().enumerate() {
+            if self.audiences[..index].contains(audience) {
+                return Err(Error::Configuration(format!(
+                    "the audience \"{}\" is given twice to .audience(..); name each API once",
+                    crate::error::sanitize(audience)
+                )));
             }
-            [one] if one.is_empty() => {
-                return config(
-                    "the audience is empty: pass the API the tokens are for, such as \
-                     \"orders-api\", to .audience(..)",
-                );
-            }
-            [one] => one.clone(),
-            [..] => {
-                return config(
-                    ".audience(..) was called more than once: an AccessTokenIssuer issues tokens \
-                     for one API; build one issuer per API (each can load the same private JWK)",
-                );
-            }
-        };
+        }
         if self.keys.len() > 1 {
             return config(
                 ".key(..) was called more than once: an issuer signs with one key; publish the \
@@ -663,7 +814,7 @@ impl AccessTokenIssuerBuilder {
         }
         Ok(AccessTokenIssuer {
             issuer,
-            audience,
+            audiences: self.audiences,
             key,
             next: self.next,
             previous: self.previous,

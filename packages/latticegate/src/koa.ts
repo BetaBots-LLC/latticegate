@@ -10,6 +10,9 @@
  * app.use((ctx) => { ctx.body = { user: ctx.state.auth.claims.sub }; });
  * ```
  *
+ * Use it before any body parser, so that a request without a token is
+ * refused before its body is read.
+ *
  * Options and answers are those of `createAuthenticator` (`latticegate/auth`).
  * Imports only types from `koa` (`@types/koa`). The verified token is
  * `ctx.state.auth`, typed in the middleware chained after it

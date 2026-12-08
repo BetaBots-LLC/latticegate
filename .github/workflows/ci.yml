@@ -7,7 +7,8 @@ name: ci
 #                          rust / ...        the Rust workspace
 #                          assurance / ...   constant-time, interop, vectors: the primitives
 #                          js / ...          npm packages (the command-line launcher on
-#                                            Linux, macOS and Windows), example, recipes
+#                                            Linux, macOS and Windows), example, recipes,
+#                                            token-exchange parity with Rust
 #                          site              the website and the files it is built from
 #   Push to main,        everything, including the slow known-answer runs.
 #   weekly, by hand
@@ -84,6 +85,7 @@ jobs:
         run: |
           python3 scripts/check-error-docs.py
           python3 scripts/build-llms.py --check
+          python3 scripts/build-exchange-presets.py --check
           python3 scripts/check-assistant-rules.py
       - name: Version numbers agree
         run: python3 scripts/check-release-version.py
@@ -415,6 +417,30 @@ jobs:
       - run: pnpm --filter tanstack-start-auth typecheck
       - run: pnpm --filter tanstack-start-auth lint
 
+  # The token exchange in both languages: the same requests (the shared
+  # cases of crates/tower/tests/exchange-cases/cases.json and seeded
+  # mutations of them) must get the same answers from latticegate-tower and
+  # from the built npm package.
+  js-exchange-parity:
+    name: js / exchange parity
+    needs: js-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-js
+        with:
+          download-build: "true"
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          save-if: false
+      - name: Rust and TypeScript answer the same token-exchange requests alike
+        env:
+          LATTICEGATE_EXCHANGE_DIFFERENTIAL: require
+        run: cargo test -p latticegate-tower --features exchange --locked --test exchange_differential -- --nocapture
+
   js-recipes-mcp:
     name: js / recipes and mcp
     needs: js-build
@@ -479,6 +505,7 @@ jobs:
       - js-cli
       - js-planted-bugs
       - js-example
+      - js-exchange-parity
       - js-recipes-mcp
       - site
     runs-on: ubuntu-24.04

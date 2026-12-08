@@ -17,18 +17,18 @@ export const docHead = (meta: DocMeta | undefined) => {
   if (!meta) return {};
   const crumbs = [
     { name: "Documentation", path: "/docs" },
-    ...(meta.slug ? [{ name: meta.title, path: meta.href }] : []),
+    ...(meta.slug ? [{ name: meta.pageTitle, path: meta.href }] : []),
   ];
   return pageHead({
-    title: docTitle(meta.title),
+    title: docTitle(meta.pageTitle),
     description: meta.description,
     path: meta.href,
     markdown: `${meta.href}.md`,
     type: "article",
-    imageAlt: `${meta.title}: latticegate documentation`,
+    imageAlt: `${meta.pageTitle}: latticegate documentation`,
     jsonLd: [
       techArticleLd({
-        title: meta.title,
+        title: meta.pageTitle,
         description: meta.description,
         path: meta.href,
         dateModified: meta.lastUpdated,

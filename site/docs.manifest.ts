@@ -8,9 +8,22 @@
 // `slug` is the path under /docs ("" is /docs itself). `title` is the
 // sidebar label and the page's heading; without it the document's own title
 // (front matter `title`, else its first heading) is used. `section` groups
-// consecutive entries under a sub-heading inside their group.
+// consecutive entries under a sub-heading inside their group. `pageTitle`
+// is the page's heading when it differs from the sidebar label. A
+// `generated` entry has no file: plugins/start-pages.ts writes it at build
+// time (the quick starts, start.manifest.ts), and `source` only says where
+// it would be.
 
-export type DocsEntry = { source: string; slug: string; title?: string; section?: string };
+import { startEntries } from "./start.manifest.ts";
+
+export type DocsEntry = {
+  source: string;
+  slug: string;
+  title?: string;
+  section?: string;
+  pageTitle?: string;
+  generated?: boolean;
+};
 export type DocsGroup = { title: string; entries: DocsEntry[] };
 
 const recipe = (name: string): DocsEntry => ({ source: `docs/recipes/${name}.md`, slug: `recipes/${name}` });
@@ -33,6 +46,7 @@ export const docsManifest: DocsGroup[] = [
       },
     ],
   },
+  { title: "Quick start", entries: startEntries },
   {
     title: "Guides",
     entries: [

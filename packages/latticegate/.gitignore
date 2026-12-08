@@ -3,3 +3,8 @@ dist/
 LICENSE-MIT
 LICENSE-APACHE
 *.tgz
+# What the minimal apps of the adapter tests (test/apps/) build and generate.
+test/apps/sveltekit/.svelte-kit/
+test/apps/astro/.astro/
+test/apps/react-router/build/
+test/apps/react-router/.react-router/

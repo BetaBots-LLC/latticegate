@@ -63,8 +63,14 @@ package that did not have it.
   exchange does not make the provider's login post-quantum: a forged
   provider token (forged with a quantum computer or a stolen provider key)
   is still exchanged. The threat model has a section on this trust root.
-- The exchange exists in TypeScript only; `latticegate-tower` has no
-  equivalent yet (CONTRIBUTING.md, rule 5, applies when it does).
+- The exchange existed in TypeScript only at first; `latticegate-tower`
+  now has it too, behind its off-by-default `exchange` feature (issue 33),
+  within the same limits: its `exchange` module is the crate's one place
+  that accepts a classical signature, verification only (the `classical`
+  feature of `latticegate-jose`), with the same presets read from one data
+  file, and the provider's keys never reach an `AuthLayer` or a `Verifier`.
+  CONTRIBUTING.md, rule 5, applies: shared cases and a differential test
+  hold the two to the same behaviour (`docs/parity.md`).
 - Classical verification has its own tests: algorithm confusion, token
   kinds per provider, a differential test against panva's `jose`, a
   randomized test and mutants. It is the one place a classical signature is
