@@ -6,7 +6,10 @@ JWT ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964)) against the
 issuer's published keys, and lets the request through only if every check
 passes. For axum, tonic-style stacks and plain hyper services. The token
 checks are those of [`latticegate-jose`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose); this crate adds the HTTP
-side and a remote JWK Set cache.
+side and a remote JWK Set cache, and (feature `exchange`) the RFC 8693 token
+exchange: it verifies an identity provider's classical (quantum-vulnerable)
+token and mints a new, short-lived ML-DSA token in exchange; the provider's
+sign-in stays classical.
 
 > [!warning] Status: experimental and unaudited
 > Token verification is done by [`latticegate-jose`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose) on top of
@@ -270,8 +273,10 @@ default settings: `typ: "at+jwt"`, its own `iss` and `aud`, `iat`, `exp`
 for both), `scope` and claims of its own (`AccessClaims`); a claims set that
 names `iss`, `aud`, `iat`, `exp`, `nbf` or `jti` is refused, never merged.
 A token longer than a verifier accepts by default (16 KiB) is not signed:
-the error names its largest claim. One issuer serves one audience; for
-another API, build another issuer with the same private JWK.
+the error names its largest claim. An issuer may serve several APIs (call
+`.audience(..)` once for each); every token then names the one it is for
+with `sign_with(&claims, &IssueOptions::new().audience(..))`, and carries
+exactly that one.
 
 `ServeJwks::new(&issuer.jwk_set())?` is the route for its public keys, with
 the headers of the npm package's `jwksResponse()`: `Content-Type:
@@ -289,6 +294,101 @@ a new `ServeJwks`. The
 [`latticegate-jose` README](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose#issue-access-tokens)
 has the three steps as code, and [the next section](#key-rotation-and-what-happens-during-it)
 what this layer does meanwhile.
+
+## Exchange a provider's token (feature `exchange`)
+
+Hosted identity providers (Clerk, Auth0, Supabase Auth, Okta, Entra) sign
+their tokens with the classical, quantum-vulnerable algorithms RS256 or
+ES256, and their customers cannot change that. `TokenExchange` verifies the
+provider's classical token once, at your edge, and mints a new, short-lived
+ML-DSA access token for one of your services in exchange (an OAuth 2.0 token
+exchange, RFC 8693); every service behind it then uses an `AuthLayer` and
+accepts ML-DSA tokens only. The provider's sign-in and its token stay
+classical. It is the Rust counterpart of the npm
+package's `latticegate/exchange`, built from the same preset data
+(`src/exchange/presets.json`), with the same checks in the same order, the
+same error codes (`ErrorCode::as_str` is the npm code) and the same HTTP
+answers; both pass the same shared cases, and a differential test sends the
+same requests to both
+([Rust and TypeScript: the same behaviour](https://latticegate.dev/docs/concepts/parity)).
+
+```toml
+[dependencies]
+latticegate-tower = { version = "0.1", features = ["exchange", "fetch", "axum"] }
+```
+
+```rust
+use axum::Router;
+use latticegate_tower::ServeJwks;
+use latticegate_tower::exchange::{ExchangeOptions, TokenExchange, Upstream};
+use latticegate_tower::jose::{Algorithm, SigningKey};
+
+# async fn edge(clerk_session_token: &str) -> Result<(), Box<dyn std::error::Error>> {
+let exchange = TokenExchange::builder()
+    .upstream(
+        Upstream::preset("clerk") // or "auth0", "supabase", "oidc"
+            .option("frontendApi", "https://clerk.example.com")
+            .option("authorizedParties", ["https://app.example.com"])
+            .build()?,
+    )
+    .issuer("https://edge.example.com") // what your services trust
+    .key(SigningKey::generate(Algorithm::MlDsa65)?) // SigningKey::from_jwk(..) from your secret store
+    .audience("orders-api")
+    .on_error(|error, _request| eprintln!("exchange refused: {}", error.code())) // your log only
+    .build()?;
+
+// In-process: verify the provider's token and mint one for a service.
+let minted = exchange
+    .exchange(clerk_session_token, &ExchangeOptions::new().audience("orders-api"))
+    .await?;
+# let _ = minted;
+
+// Or as the RFC 8693 token endpoint, with the minted tokens' keys next to it.
+let keys = ServeJwks::new(&exchange.jwk_set())?;
+let app: Router = Router::new()
+    .route_service("/oauth/token", exchange.into_endpoint())
+    .route_service("/.well-known/jwks.json", keys);
+# let _ = app;
+# Ok(())
+# }
+```
+
+**What stays classical.** The provider's login and its token are still
+signed with a classical, quantum-vulnerable algorithm (RS256, ES256 or
+EdDSA): whoever can forge the provider's signature, with a quantum computer
+or the provider's key, gets a token the exchange will exchange. Every minted token says where it came from
+in its `latticegate_upstream` claim (`{"iss": <provider>, "alg": "RS256"}`).
+This feature is the one place in the crate where a classical signature is
+accepted ([ADR 0006](https://latticegate.dev/docs/project/decisions/0006-token-exchange-accepts-classical-signatures)),
+through the verification-only `classical` feature of `latticegate-jose`;
+nothing signs with one, and the provider's keys never reach an `AuthLayer`
+or a `Verifier`.
+
+| Preset | Options (as the npm package names them) | Accepts |
+| --- | --- | --- |
+| `clerk` | `frontendApi`, `authorizedParties` | Clerk session tokens (RS256, classical) with an active session, `azp` one of `authorizedParties` |
+| `auth0` | `domain`, `audience`, `allowClientCredentials` | Auth0 access tokens of signed-in users for your API (RS256, classical; `typ` `JWT` or `at+jwt`) |
+| `supabase` | `projectUrl`, `allowAnonymous` | Supabase Auth access tokens of signed-in users (ES256 or RS256, classical) |
+| `oidc` | `issuer`, `jwksUri`, `algorithms`, `audience`, `typ`, `allowUntypedTokens` | JWT access tokens of any other provider (RS256, ES256 or EdDSA, all classical) |
+
+Every algorithm in this table is classical and quantum-vulnerable; the
+exchange only verifies them, and only here.
+
+The builder takes what `createTokenExchange` takes: `expires_in` (300 s by
+default, never past the provider token's `exp`), `scopes` or `scopes_with`,
+`map_claims`, `clock_tolerance`, `actors` (`Actors::Carry` or `Refuse`),
+`on_exchange` (an async hook with a stable identifier of the provider's
+token, for a replay check), `on_error`, `previous_key`/`next_key`, and for
+tests `fetcher`, `timer` and `clock`. Every mistake fails at `build()`. The
+token endpoint (`TokenExchange::handle`, or `into_endpoint()` as a Tower
+service) answers as the npm package's `handler`: `POST`,
+`application/x-www-form-urlencoded`, at most 32 KiB arriving within 10 s,
+RFC 6749 errors with a generic description and `Cache-Control: no-store`,
+503 with `Retry-After` when the provider's keys cannot be had; the reason
+goes to `on_error`, never to the client. The tables of checks, of the
+claims that restrict a token and of the HTTP answers are in the
+[npm package README](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/latticegate#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens);
+they apply here unchanged.
 
 ## Test your routes (feature `testing`)
 
@@ -489,6 +589,7 @@ fn jwks() -> Result<RemoteJwks, ConfigError> {
 | `fetch` | off | `HttpsFetcher` and `RemoteJwks::new`: hyper 1 (HTTP/1.1 client), rustls 0.23.48 with aws-lc-rs, tokio-rustls, rustls-native-certs. Without it the crate pulls in no HTTP client and no TLS library; give `RemoteJwks` a `JwksFetcher`, or use static keys. |
 | `axum` | off | The `Auth` extractor and the `ServeJwks` route, through axum-core 0.5 (axum 0.8). |
 | `testing` | off | `TestIssuer`, for testing protected routes. No dependency; for `[dev-dependencies]` only. |
+| `exchange` | off | The RFC 8693 token exchange (module `exchange`): `latticegate-jose`'s verification-only `classical` feature (RustCrypto `rsa` and `p256`, `ed25519-dalek`), `sha2` (the identifier `on_exchange` receives) and `http-body` (the endpoint's bounded body read), all already in the tree. Needs Rust 1.87. |
 
 Always present: `latticegate-jose`, `http`, `tower-layer`/`tower-service`,
 `serde_json`, `futures-util` (one shared fetch), `arc-swap` (the current
@@ -500,8 +601,10 @@ request waiting for it is dropped; on another executor, with your own
 
 ## Minimum Rust version
 
-1.85, with every feature (`cargo +1.85.0 check -p latticegate-tower --lib`
-with no feature, `fetch`, `axum`, `testing`, and all of them). The default `Timer`
+1.85, with every feature but `exchange` (`cargo +1.85.0 check -p
+latticegate-tower --lib` with no feature, `fetch`, `axum`, `testing`, and
+all of these); 1.87 with `exchange`, as with `latticegate-jose`'s
+`classical` feature it enables. The default `Timer`
 needs a Tokio runtime with its timer enabled, as `#[tokio::main]` sets up;
 without one, see [Key rotation](#key-rotation-and-what-happens-during-it).
 
@@ -519,6 +622,9 @@ without one, see [Key rotation](#key-rotation-and-what-happens-during-it).
 | `tests/testing.rs`, `tests/example_testing.rs` (features `testing`, `axum`) | Every `TestIssuer` helper gets the status and rejection it documents; every token is marked; expired tokens stay expired at the largest leeway; tokens of another `TestIssuer` are refused; the README example runs, and its copy above matches the file |
 | `tests/axum.rs` (features `axum`, `fetch`) | `examples/axum_api.rs` through its router; the extractor without the layer (500, empty body, the explanation in the response extensions); typed claims |
 | Unit tests | Header syntax, URL rules and redaction, same-origin redirects, the locked cache decision against a fetch that completes in between, scope challenges that cannot be injected |
+| `tests/exchange_cases.rs` (feature `exchange`) | The token-exchange cases shared with the npm package, `tests/exchange-cases/cases.json` (98 cases, 655 requests, the preset descriptions, 30 configuration mistakes and the table of restricting claims), made by `tests/exchange-cases/generate.mjs` from the TypeScript tests: algorithm confusion (HMAC keyed with the provider's public key in every encoding, `none`, other algorithms), the JOSE envelope, every provider's token kinds, claims and times, the exp cap, scopes, audiences, `map_claims` limits, restricting claims, actors, replay identifiers, key-set rules (weak, lying, private, small-order and off-curve keys), outages, and every way an HTTP request can be wrong |
+| `tests/exchange.rs` (features `exchange`, `axum`) | The endpoint and `ServeJwks` mounted in axum, with an `AuthLayer` behind them; an endless body stopped near the limit; a body that never arrives; hooks that read the provider's claims; `on_error` with the request head; the provider's keys usable by no post-quantum verifier; seeded mutations of provider tokens |
+| `tests/exchange_differential.rs` (feature `exchange`) | The shared cases plus seeded mutations (about 3,300 requests) answered by this crate and by the built npm package (`packages/latticegate/test/exchange-cases.ts`, run with Node.js): the outcomes must be equal. Skipped, with a note, without Node.js 23.6+ or the build, unless `LATTICEGATE_EXCHANGE_DIFFERENTIAL=require` (CI) |
 | README | Every Rust block above is compiled as a doctest (with every feature), except the `TestIssuer` example, which runs as `tests/example_testing.rs` |
 
 ```sh
@@ -539,6 +645,10 @@ For this crate:
   `on_reject` as usual.
 - Bodies: refusals here have an empty body; the kit's carry a short JSON
   problem.
+- The token exchange: the differences are listed in the parity page (hooks
+  `scopes_with` and `map_claims` are synchronous here, the HTTP endpoint is a
+  Tower service rather than Fetch and Node.js handlers, and a few inputs that
+  JavaScript and Rust read differently).
 - `ServeJwks` answers 405 to methods other than `GET` and `HEAD`; the kit's
   `jwksResponse()` is a `Response` you return from the route you choose.
   The issuer's own differences from `createIssuer` are listed in the
@@ -551,8 +661,10 @@ For this crate:
 - DPoP (RFC 9449) sender-constrained tokens, mutual-TLS-bound tokens
   (RFC 8705), token introspection (RFC 7662).
 - `Cache-Control` from the JWK Set response; the cache lifetime is fixed.
-- Classical tokens, even during a migration: use `latticegate-jose`'s
-  migration verifier directly for that.
+- Classical tokens in `AuthLayer`, even during a migration: use
+  `latticegate-jose`'s migration verifier directly for that. (The token
+  exchange accepts a provider's classical token only to mint a new ML-DSA
+  token in exchange.)
 
 ## Licence
 

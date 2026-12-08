@@ -1163,24 +1163,30 @@ there is no direct equivalent.
 | [`ERR_JWT_CLAIMS_REJECTED`](#err_jwt_claims_rejected) | policy | — | — | — (npm package only) | no |
 | [`ERR_JWT_TEST_TOKEN`](#err_jwt_test_token) | policy | — | — (`latticegate_tower::Rejection::TestToken`) | — | no |
 | [`ERR_INSUFFICIENT_SCOPE`](#err_insufficient_scope) | policy | — | — (`latticegate_tower::Rejection::InsufficientScope`) | — | no |
-| [`ERR_EXCHANGE_TARGET`](#err_exchange_target) | policy | — | — | — (npm package only) | no |
-| [`ERR_EXCHANGE_SCOPE`](#err_exchange_scope) | policy | — | — | — (npm package only) | no |
-| [`ERR_EXCHANGE_TOKEN_KIND`](#err_exchange_token_kind) | policy | — | — | — (npm package only) | no |
-| [`ERR_EXCHANGE_DENIED`](#err_exchange_denied) | policy | — | — | — (npm package only) | no |
+| [`ERR_EXCHANGE_TARGET`](#err_exchange_target) | policy | — | — (`latticegate_tower::exchange::ErrorCode::ExchangeTarget`) | — | no |
+| [`ERR_EXCHANGE_SCOPE`](#err_exchange_scope) | policy | — | — (`latticegate_tower::exchange::ErrorCode::ExchangeScope`) | — | no |
+| [`ERR_EXCHANGE_TOKEN_KIND`](#err_exchange_token_kind) | policy | — | — (`latticegate_tower::exchange::ErrorCode::ExchangeTokenKind`) | — | no |
+| [`ERR_EXCHANGE_DENIED`](#err_exchange_denied) | policy | — | — (`latticegate_tower::exchange::ErrorCode::ExchangeDenied`) | — | no |
 | [`ERR_SESSION_GONE`](#err_session_gone) | policy | — | — | — (npm package only) | no |
 | [`ERR_JWT_SIGNATURE_INVALID`](#err_jwt_signature_invalid) | signature | `InvalidSignature` | — | 1 (`token-rejected`, kind `signature`) | **yes** |
 | [`ERR_SIGNATURE_INVALID`](#err_signature_invalid) | signature | — | `InvalidSignature` | 1 (`invalid-signature`) | **yes** |
 | [`ERR_BEARER_MISSING`](#err_bearer_missing) | request | — | — (`latticegate_tower::Rejection::MissingCredentials`, `OtherScheme`) | — | no |
 | [`ERR_BEARER_MALFORMED`](#err_bearer_malformed) | request | — | — (`latticegate_tower::Rejection::MalformedCredentials`) | — | no |
 | [`ERR_BEARER_MULTIPLE`](#err_bearer_multiple) | request | — | — (`latticegate_tower::MalformedCredentials::MultipleAuthorizationHeaders`) | — | no |
-| [`ERR_EXCHANGE_REQUEST`](#err_exchange_request) | request | — | — | — (npm package only) | no |
-| [`ERR_EXCHANGE_GRANT_TYPE`](#err_exchange_grant_type) | request | — | — | — (npm package only) | no |
+| [`ERR_EXCHANGE_REQUEST`](#err_exchange_request) | request | — | — (`latticegate_tower::exchange::ErrorCode::ExchangeRequest`) | — | no |
+| [`ERR_EXCHANGE_GRANT_TYPE`](#err_exchange_grant_type) | request | — | — (`latticegate_tower::exchange::ErrorCode::ExchangeGrantType`) | — | no |
 | [`ERR_JWKS_UNAVAILABLE`](#err_jwks_unavailable) | unavailable | — | — (`latticegate_tower::Rejection::KeysUnavailable`) | — (the CLI reads JWK Sets from files) | no |
 | [`ERR_JWKS_INVALID`](#err_jwks_invalid) | unavailable | — | — (`latticegate_tower::Rejection::KeysUnavailable`) | 3 (`no-usable-keys`) for a JWK Set file | no |
 | [`ERR_RANDOM_SOURCE`](#err_random_source) | random | `Random` | `RandomSource` | 5 (`random-source`) | no |
 | [`ERR_WASM_LOAD`](#err_wasm_load) | runtime | — | — | — (npm package only) | no |
 | [`ERR_PAIRWISE_CONSISTENCY`](#err_pairwise_consistency) | internal | — | `PairwiseConsistency` | 5 (`random-source`) | no |
 | [`ERR_INTERNAL`](#err_internal) | internal | — | — | 5 (`internal`) | no |
+
+The token exchange of `latticegate-tower` (feature `exchange`) returns an
+`ExchangeError` whose `code()` is an `ErrorCode` with the npm code as
+`as_str()` (`ERR_JWT_*`, `ERR_JWKS_*`, `ERR_EXCHANGE_*`, `ERR_CONFIGURATION`,
+`ERR_INTERNAL`), and `kind()` its kind: the two implementations refuse the
+same provider tokens and requests with the same codes.
 
 `latticegate_jose::Error::kind()` returns the same kinds for the token
 errors (`Malformed`, `Key`, `Policy`, `Signature`, `Configuration`,

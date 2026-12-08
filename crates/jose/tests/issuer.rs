@@ -10,8 +10,8 @@ use common::{AUDIENCE, ISSUER, NOW, key};
 use latticegate_jose::jws::{DEFAULT_MAX_TOKEN_LEN, Header};
 use latticegate_jose::{
     AccessClaims, AccessTokenIssuer, AccessTokenIssuerBuilder, Algorithm, Claims, Error, ErrorKind,
-    FixedClock, ISSUER_CLAIMS, Issuer, JwkSet, MAX_LIFETIME_SECS, MigrationPhase, RandomError,
-    SecureRandom, TEST_TOKEN_CLAIM, Verifier, profile,
+    FixedClock, ISSUER_CLAIMS, IssueOptions, Issuer, JwkSet, MAX_LIFETIME_SECS, MigrationPhase,
+    RandomError, SecureRandom, TEST_TOKEN_CLAIM, Verifier, profile,
 };
 use serde_json::{Map, Value, json};
 
@@ -289,7 +289,7 @@ fn configurations_that_contradict_themselves_do_not_build() {
             AccessTokenIssuer::builder().issuer(ISSUER).key(key1()),
             "no audience",
         ),
-        (builder().audience("billing-api"), "one issuer per API"),
+        (builder().audience(AUDIENCE), "given twice"),
         (
             AccessTokenIssuer::builder()
                 .issuer(ISSUER)
@@ -739,9 +739,82 @@ fn configuration_errors_put_the_safe_fix_first() {
     }
     for outcome in [
         builder().expires_in(0).build(),
-        builder().audience("other").build(),
+        builder().audience(AUDIENCE).build(),
         AccessTokenIssuer::builder().issuer(ISSUER).build(),
     ] {
         assert_safe_advice(&configuration_error(outcome));
     }
+    let several = builder().audience("other").build().expect("two audiences");
+    for outcome in [
+        several.sign(&AccessClaims::new("user-123")),
+        several.sign_with(
+            &AccessClaims::new("user-123"),
+            &IssueOptions::new().audience("payments-api"),
+        ),
+    ] {
+        match outcome {
+            Err(error @ Error::Configuration(_)) => assert_safe_advice(&error.to_string()),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+#[test]
+fn several_audiences_one_per_token_chosen_by_the_caller() {
+    let issuer = builder()
+        .audience("billing-api")
+        .build()
+        .expect("two audiences");
+    assert_eq!(issuer.audiences(), [AUDIENCE, "billing-api"]);
+    // Without a choice, nothing is signed: a default could pick the wrong API.
+    let error = issuer
+        .sign(&AccessClaims::new("user-123"))
+        .expect_err("no audience named");
+    assert!(
+        error.to_string().contains("IssueOptions::new().audience"),
+        "{error}"
+    );
+    let error = issuer
+        .sign_with(
+            &AccessClaims::new("user-123"),
+            &IssueOptions::new().audience("payments-api"),
+        )
+        .expect_err("not configured");
+    assert!(
+        error
+            .to_string()
+            .contains("not one of this issuer's audiences"),
+        "{error}"
+    );
+    for audience in [AUDIENCE, "billing-api"] {
+        let token = issuer
+            .sign_with(
+                &AccessClaims::new("user-123"),
+                &IssueOptions::new().audience(audience),
+            )
+            .expect("signed");
+        let verified = Verifier::builder()
+            .allow(profile::PQ_WEB)
+            .issuer(Issuer::new(ISSUER).key_set(issuer.jwk_set()))
+            .audience(audience)
+            .require_type("at+jwt")
+            .clock(FixedClock(NOW))
+            .build()
+            .expect("verifier")
+            .verify(&token)
+            .expect("verified");
+        assert_eq!(
+            verified.claims.aud,
+            Some(latticegate_jose::Audience::One(audience.to_owned()))
+        );
+    }
+    // One audience: sign() keeps signing for it, and naming it works too.
+    let single = builder().build().expect("one audience");
+    single.sign(&AccessClaims::new("user-123")).expect("signed");
+    single
+        .sign_with(
+            &AccessClaims::new("user-123"),
+            &IssueOptions::new().audience(AUDIENCE),
+        )
+        .expect("signed");
 }

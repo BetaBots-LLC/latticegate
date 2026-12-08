@@ -15,7 +15,8 @@ Areas:
   primitives  what the assurance jobs check: constant-time, no_std, interop,
               vendored vectors
   long        the slow known-answer runs (SHA-3 large data, a million ML-KEM cases)
-  js          the npm packages, the example, the recipes
+  js          the npm packages, the example, the recipes, and the parity of
+              the token exchange with latticegate-tower
   site        the website (site/) and everything it is built from: every
               Markdown file, llms.txt, the version, and the examples and
               profiles the landing page quotes
@@ -55,6 +56,7 @@ RULES = {
         r"^pnpm-(lock|workspace)\.yaml$",
         r"^docs/recipes/",
         r"^scripts/check-recipes\.mjs$",
+        r"^scripts/build-exchange-presets\.py$",
     ],
     "site": [
         r"^site/",

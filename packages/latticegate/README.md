@@ -1347,9 +1347,10 @@ tokens.ready()` at start-up. It fetches nothing until the first exchange.
 | `ready()` | Resolves once the key works (and, for EdDSA, once WebCrypto here has Ed25519). |
 
 Presets: each accepts one kind of token and refuses the others it can tell
-apart. The facts behind each are cited in the source (`src/exchange.ts`)
-next to the constant they justify, from the provider's documentation as of
-2026-12-05.
+apart. They are data, shared with the Rust crate `latticegate-tower`
+(feature `exchange`): `crates/tower/src/exchange/presets.json` in the
+repository, where the facts behind each are cited next to the value they
+justify, from the provider's documentation as of 2026-12-05.
 
 | Preset | Accepts | Refuses | Keys from |
 | --- | --- | --- | --- |
@@ -1782,10 +1783,13 @@ still differs:
 - An `Authorization` value over 16,448 characters is refused here before
   any parsing (`ERR_JWT_TOO_LARGE`, 401); the Rust layer has its own header
   limits.
-- `latticegate/exchange`, `latticegate/better-auth`, `claims` schemas and
-  the `docs` link of errors exist in TypeScript only. `latticegate/testing`
-  has its Rust counterpart in `TestIssuer` (feature `testing`); the Rust
-  issuer is `AccessTokenIssuer`.
+- `latticegate/better-auth`, `claims` schemas and the `docs` link of
+  errors exist in TypeScript only. `latticegate/testing` has its Rust
+  counterpart in `TestIssuer` (feature `testing`); the Rust issuer is
+  `AccessTokenIssuer`; `latticegate/exchange` has its counterpart in the
+  `exchange` feature (`TokenExchange`, the same presets from the same data,
+  the same codes and HTTP answers, checked by shared cases and a
+  differential test).
 
 ## Where it runs
 

@@ -159,12 +159,17 @@ under two key IDs) does not build.
 
 It follows the same rules as the TypeScript `createIssuer` (claims it sets
 itself and refuses from the caller, a required `sub`, RFC 6749 scopes, the
-`at+jwt` type, the lifetime limits, the 16 KiB size limit). What still
-differs: exactly one audience (TypeScript also takes a list); the lifetime
-is set per issuer, not per token (the TypeScript token exchange needs a
-per-token lifetime); the time comes from a `Clock` set on the builder
-rather than a `currentDate` per call, and a time before 1970 or an expiry
-after 9999-12-31 is refused. Every shared rule and every difference:
+`at+jwt` type, the lifetime limits, the 16 KiB size limit), and
+`sign_with(&claims, &IssueOptions::new().expires_in(60).issued_at(now))`
+is its `sign(claims, { expiresIn, currentDate })` (the token exchange of
+`latticegate-tower` mints with it). An issuer may serve several APIs:
+`.audience("orders-api").audience("billing-api")` on the builder, and each
+token names its own with `IssueOptions::new().audience("billing-api")`;
+`sign` without one then refuses to sign rather than guess. What still
+differs: a TypeScript issuer given a list of audiences puts the whole list
+in every token, where a Rust token always carries exactly one; and a time
+before 1970 or an expiry after 9999-12-31 is refused.
+Every shared rule and every difference:
 [Rust and TypeScript: the same behaviour](https://latticegate.dev/docs/concepts/parity).
 
 Every token is typed `at+jwt` as RFC 9068 defines and carries `iss`,

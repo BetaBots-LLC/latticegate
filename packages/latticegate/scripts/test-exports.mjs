@@ -93,6 +93,8 @@ const expected = [
     "elysia",
     "errors",
     "exchange",
+    "exchange-preset",
+    "exchange-presets",
     "express",
     "fastify",
     "hono",
@@ -210,7 +212,7 @@ for (const subpath of KIT) {
     );
   }
 }
-for (const internal of ["http", "keycache", "classical"]) {
+for (const internal of ["http", "keycache", "classical", "exchange-preset", "exchange-presets"]) {
   check(
     resolveWith(`latticegate/${internal}`, []).includes("ERR_PACKAGE_PATH_NOT_EXPORTED"),
     `the internal module ${internal} is not exported`,
@@ -233,7 +235,7 @@ const walk = (file) => {
 };
 for (const entry of ["node.js", "browser.js", "workerd.js"]) walk(entry);
 const loadedKit = [...reachable].filter((f) =>
-  [...KIT, "http", "keycache", "classical"].includes(f.replace(/\.js$/, "")),
+  [...KIT, "http", "keycache", "classical", "exchange-preset", "exchange-presets"].includes(f.replace(/\.js$/, "")),
 );
 check(
   loadedKit.length === 0,
