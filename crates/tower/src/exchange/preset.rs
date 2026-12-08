@@ -15,32 +15,52 @@
 //!   non-empty list of exact origins; messages `missing` and `invalid`,
 //!   with `{index}`), `host` (a domain, as `example.us.auth0.com`), `string`
 //!   (non-empty), `strings` (one non-empty string or a non-empty list of
-//!   them), `url` (an https URL, or http on a loopback host), `algorithms`
-//!   (some of `RS256`, `ES256`, `EdDSA`), `mediaType` (a `typ` value,
-//!   lower-cased, `application/` removed; `default` when absent), `flag`
-//!   (true or false, default false). `invalid` is the message for a value
-//!   of the wrong form. `hints` say what to do for option names other
-//!   libraries use.
+//!   them), `url` (an https URL, or http on a loopback host), `baseUrl` (an
+//!   https URL, or http on a loopback host, whose path is made of segments
+//!   of RFC 3986 unreserved characters, without a query; it becomes the
+//!   origin and the path without a trailing slash), `name` (one or more RFC
+//!   3986 unreserved characters, `A-Z a-z 0-9 - . _ ~`, other than `.` and
+//!   `..`, so that it can stand in a URL as it is; `default` when absent),
+//!   `uuid` (a UUID in its 8-4-4-4-12 hexadecimal form, lower-cased),
+//!   `algorithms` (some of `RS256`, `ES256`, `EdDSA`), `mediaType` (a `typ`
+//!   value, lower-cased, `application/` removed; `default` when absent),
+//!   `flag` (true or false, default false). `invalid` is the message for a
+//!   value of the wrong form; `refuse` maps values that have the right form
+//!   but are refused (a `string`, `strings` or `uuid` value) to the message
+//!   that says why. `hints` say what to do for option names other libraries
+//!   use.
 //! * `issuer`, `jwksUri`, `accepts`: templates. `{name}` is an option's
 //!   value (a list joined with `, `), `{name|json}` its JSON (a list's
 //!   entries joined with ` or `), `{name|list}` a list joined with `, `,
 //!   and `{flag?text}` the text when the flag is set.
+//! * `issuerHints`: other issuers of the provider (templates), each with a
+//!   `message` added to the refusal of a token whose `iss` is exactly that
+//!   issuer (a provider's other token formats or servers, for example).
+//! * `pastTimes`: time claims the provider's tokens must carry, checked
+//!   after `iat` as `iat` is: each `claim` must be present
+//!   (`ERR_JWT_MISSING_CLAIM`, with the message `missing`), a NumericDate
+//!   (`ERR_JWT_INVALID_CLAIM`), and not later than now plus the clock
+//!   tolerance (`ERR_JWT_ISSUED_IN_FUTURE`); Firebase's `auth_time`.
 //! * `algorithms`: a list, or `"{name}"` of an `algorithms` option.
 //!   `types` (templates) and `typeOptional`: the accepted `typ` values and
 //!   whether a token may have none; `untypedOption` names a flag that adds
-//!   `jwt` and makes `typ` optional. `audience`: `claim` (`aud` or `azp`)
-//!   and `values` (a list of templates, or `"{name}"` of a list option).
-//!   `emptyHint` (added when the provider's set has no usable key) and
-//!   `hmacHint` (added when a token is signed with a shared secret).
+//!   `jwt` and makes `typ` optional. `audience`: `claim` (`aud`, `azp` or
+//!   `client_id`), `values` (a list of templates, or `"{name}"` of a list
+//!   option), and `missingHint` and `mismatchHint`, added to the refusal of
+//!   a token without the claim or with another value. `emptyHint` (added
+//!   when the provider's set has no usable key) and `hmacHint` (added when
+//!   a token is signed with a shared secret).
 //! * `rules`: each refuses a token of another kind than the preset accepts
 //!   (`ERR_EXCHANGE_TOKEN_KIND`) when its condition `refuse` holds, unless
-//!   the flag `unless` is set. A condition names a `claim` and tests it
-//!   (all tests must hold): `present` (true or false), `isNot` (`string` or
-//!   `nonEmptyString`; an absent claim is neither), `equals`, `notEqual`
-//!   (JavaScript's `===` on a string, number, boolean or null), `endsWith`,
-//!   `in` (a list); or it is `{ "any": [conditions] }`. In `message`,
-//!   `{claim:name}` shows the claim's value as error messages show token
-//!   values.
+//!   the flag `unless` is set. A condition names a `claim` (a name, or a
+//!   path of names into nested objects, as `["firebase", "tenant"]`) and
+//!   tests it (all tests must hold): `present` (true or false), `isNot`
+//!   (`string` or `nonEmptyString`; an absent claim is neither), `equals`,
+//!   `notEqual` (JavaScript's `===` on a string, number, boolean or null),
+//!   `endsWith`, `in` (a list); or it is `{ "any": [conditions] }` (one
+//!   holds) or `{ "all": [conditions] }` (every one holds). In `message`,
+//!   `{claim:name}` shows a top-level claim's value as error messages show
+//!   token values.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -49,7 +69,7 @@ use latticegate_jose::Algorithm;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
-use super::classical::{AudienceClaim, AudienceRule, Policy, media_type};
+use super::classical::{AudienceClaim, AudienceRule, PastTime, Policy, media_type};
 use super::decimal::Decimal;
 use super::error::{ErrorCode, ExchangeError, refuse};
 use super::json::{json_string, quote};
@@ -83,6 +103,10 @@ struct PresetData {
     issuer: String,
     #[serde(default, rename = "issuerSource")]
     _issuer_source: Option<String>,
+    #[serde(default)]
+    issuer_hints: Vec<IssuerHintData>,
+    #[serde(default)]
+    past_times: Vec<PastTimeData>,
     jwks_uri: String,
     #[serde(default, rename = "jwksUriSource")]
     _jwks_uri_source: Option<String>,
@@ -113,10 +137,32 @@ enum ListSpec {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct AudienceData {
     claim: AudienceClaim,
     values: ListSpec,
+    #[serde(default)]
+    missing_hint: Option<String>,
+    #[serde(default)]
+    mismatch_hint: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IssuerHintData {
+    issuer: String,
+    message: String,
+    #[serde(default, rename = "source")]
+    _source: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PastTimeData {
+    claim: String,
+    missing: String,
+    #[serde(default, rename = "source")]
+    _source: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -128,6 +174,9 @@ enum Kind {
     String,
     Strings,
     Url,
+    BaseUrl,
+    Name,
+    Uuid,
     Algorithms,
     MediaType,
     Flag,
@@ -146,6 +195,8 @@ struct OptionData {
     missing: Option<String>,
     #[serde(default)]
     invalid: Option<String>,
+    #[serde(default)]
+    refuse: BTreeMap<String, String>,
     #[serde(rename = "doc")]
     _doc: Vec<String>,
     #[serde(default, rename = "source")]
@@ -170,13 +221,41 @@ enum TypeTest {
     NonEmptyString,
 }
 
+/// The claim a condition tests: a top-level name, or a path into nested
+/// objects.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+enum ClaimPath {
+    Name(String),
+    Path(Vec<String>),
+}
+
+impl ClaimPath {
+    /// The claim's value, if every step of the path is an object member.
+    fn find<'a>(&self, claims: &'a Map<String, Value>) -> Option<&'a Value> {
+        match self {
+            Self::Name(name) => claims.get(name),
+            Self::Path(path) => {
+                let (first, rest) = path.split_first()?;
+                let mut value = claims.get(first)?;
+                for step in rest {
+                    value = value.as_object()?.get(step)?;
+                }
+                Some(value)
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Condition {
     #[serde(default)]
-    claim: Option<String>,
+    claim: Option<ClaimPath>,
     #[serde(default)]
     any: Option<Vec<Condition>>,
+    #[serde(default)]
+    all: Option<Vec<Condition>>,
     #[serde(default)]
     present: Option<bool>,
     #[serde(default)]
@@ -217,7 +296,8 @@ fn presets() -> Result<&'static [PresetData], ConfigError> {
 }
 
 /// The names of the built-in presets, in the order of `presets.json`:
-/// `clerk`, `auth0`, `supabase`, `oidc`, and any added since.
+/// `clerk`, `auth0`, `supabase`, `workos`, `firebase`, `cognito`, `entra`,
+/// `okta`, `keycloak`, `oidc`, and any added since.
 #[must_use]
 pub fn preset_names() -> Vec<&'static str> {
     presets()
@@ -227,17 +307,22 @@ pub fn preset_names() -> Vec<&'static str> {
 
 /// An identity provider whose tokens a [`TokenExchange`](super::TokenExchange)
 /// accepts, made from a preset: [`Upstream::preset`]. The counterpart of the
-/// npm package's `clerk(...)`, `auth0(...)`, `supabase(...)` and `oidc(...)`,
-/// from the same data, with the same options, checks and messages. A
-/// description cannot be written by hand, so that no provider rule can be
-/// left out.
+/// npm package's `clerk(...)`, `auth0(...)`, ..., `oidc(...)`, from the
+/// same data, with the same options, checks and messages. A description
+/// cannot be written by hand, so that no provider rule can be left out.
 ///
 /// | Preset | Options | Accepts |
 /// | --- | --- | --- |
 /// | `clerk` | `frontendApi`, `authorizedParties` | Clerk session tokens (RS256, classical): `azp` one of `authorizedParties`, an active session (`sid`, `sts`) |
 /// | `auth0` | `domain`, `audience`, `allowClientCredentials` | Auth0 access tokens of signed-in users for your API (RS256, classical; `typ` `JWT` or `at+jwt`) |
 /// | `supabase` | `projectUrl`, `allowAnonymous` | Supabase Auth access tokens of signed-in users (ES256 or RS256, classical; `aud` `authenticated`, a `session_id`) |
-/// | `oidc` | `issuer`, `jwksUri`, `algorithms`, `audience`, `typ`, `allowUntypedTokens` | JWT access tokens of any other provider (Okta, Microsoft Entra, Keycloak, ...; RS256, ES256 or EdDSA, all classical) |
+/// | `workos` | `clientId`, `issuer`, `algorithms` | WorkOS AuthKit session access tokens (classical): `client_id` equal to `clientId`, a session (`sid`) |
+/// | `firebase` | `projectId`, `allowAnonymous` | Firebase Authentication ID tokens of the project's users (RS256, classical; `aud` the project ID, `auth_time` not in the future) |
+/// | `cognito` | `region`, `userPoolId`, `clientId`, `updatedIssuer`, `allowClientCredentials` | Amazon Cognito access tokens of signed-in users (RS256, classical; `token_use` `access`, `client_id` one of `clientId`) |
+/// | `entra` | `tenantId`, `audience`, `allowClientCredentials` | Microsoft Entra ID v2.0 access tokens of signed-in users for your API in one tenant (RS256, classical) |
+/// | `okta` | `domain`, `authorizationServerId`, `audience`, `allowClientCredentials` | Okta access tokens of signed-in users from a custom authorization server (RS256, classical) |
+/// | `keycloak` | `url`, `realm`, `audience`, `algorithms` | Keycloak access tokens of one realm with your service in `aud` (classical) |
+/// | `oidc` | `issuer`, `jwksUri`, `algorithms`, `audience`, `typ`, `allowUntypedTokens` | JWT access tokens of any other provider (RS256, ES256 or EdDSA, all classical) |
 ///
 /// Every algorithm a provider may use here (RS256, ES256, EdDSA) is
 /// classical and quantum-vulnerable: see the [module](super) documentation
@@ -434,9 +519,25 @@ impl UpstreamBuilder {
             audience: AudienceRule {
                 claim: data.audience.claim,
                 values: list(&data.audience.values),
+                missing_hint: data.audience.missing_hint.clone(),
+                mismatch_hint: data.audience.mismatch_hint.clone(),
             },
             clock_tolerance: 60,
             hmac_hint: data.hmac_hint.clone(),
+            issuer_hints: data
+                .issuer_hints
+                .iter()
+                .map(|hint| (expand(&hint.issuer, &values), hint.message.clone()))
+                .filter(|(other, _)| *other != issuer)
+                .collect(),
+            past_times: data
+                .past_times
+                .iter()
+                .map(|past| PastTime {
+                    claim: past.claim.clone(),
+                    missing: past.missing.clone(),
+                })
+                .collect(),
             provider: data.provider.clone(),
         };
         Ok(Upstream {
@@ -534,7 +635,66 @@ fn type_of(value: Option<&Value>) -> &'static str {
     }
 }
 
+/// Checks one option's value by its kind, then against the values the
+/// preset refuses.
 fn check_option(option: &OptionData, given: Option<&Value>) -> Result<OptionValue, ConfigError> {
+    let value = check_kind(option, given)?;
+    let items: Vec<&String> = match &value {
+        OptionValue::Text(text) => vec![text],
+        OptionValue::List(items) => items.iter().collect(),
+        OptionValue::Flag(_) => Vec::new(),
+    };
+    for item in items {
+        if let Some(message) = option.refuse.get(item.as_str()) {
+            return invalid(message.clone());
+        }
+    }
+    Ok(value)
+}
+
+/// Whether `text` is one or more RFC 3986 unreserved characters, and not
+/// `.` or `..` (the `name` kind, and each path segment of `baseUrl`).
+fn is_name(text: &str) -> bool {
+    !text.is_empty()
+        && text != "."
+        && text != ".."
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~'))
+}
+
+/// Whether `text` is a UUID in its 8-4-4-4-12 hexadecimal form.
+fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.char_indices().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+}
+
+/// The path of a `baseUrl` as written (after the authority): empty, or
+/// `/` and segments that are names, with at most one trailing slash, which
+/// is dropped. `None` for anything else, a query or fragment included.
+fn base_path(text: &str) -> Option<String> {
+    let rest = &text[text.find("://")? + 3..];
+    let tail = &rest[rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len())..];
+    if tail.contains(['?', '#', '\\']) {
+        return None;
+    }
+    let path = tail.strip_suffix('/').unwrap_or(tail);
+    if path.is_empty() {
+        return Some(String::new());
+    }
+    path.strip_prefix('/')?
+        .split('/')
+        .all(is_name)
+        .then(|| path.to_owned())
+}
+
+fn check_kind(option: &OptionData, given: Option<&Value>) -> Result<OptionValue, ConfigError> {
     let name = option.name.as_str();
     let wrong = || -> Result<OptionValue, ConfigError> {
         invalid(
@@ -631,6 +791,28 @@ fn check_option(option: &OptionData, given: Option<&Value>) -> Result<OptionValu
         Kind::Url => Ok(OptionValue::Text(
             check_url(given, &format!("options.{name}"))?.href(),
         )),
+        Kind::BaseUrl => {
+            let Some(text) = given.and_then(Value::as_str) else {
+                return wrong();
+            };
+            let url = check_url(given, &format!("options.{name}"))?;
+            match base_path(text) {
+                Some(path) => Ok(OptionValue::Text(format!("{}{path}", url.origin()))),
+                None => wrong(),
+            }
+        }
+        Kind::Name => match given {
+            None => match &option.default {
+                Some(default) => Ok(OptionValue::Text(default.clone())),
+                None => wrong(),
+            },
+            Some(Value::String(text)) if is_name(text) => Ok(OptionValue::Text(text.clone())),
+            Some(_) => wrong(),
+        },
+        Kind::Uuid => match given.and_then(Value::as_str) {
+            Some(text) if is_uuid(text) => Ok(OptionValue::Text(text.to_ascii_lowercase())),
+            _ => wrong(),
+        },
         Kind::Algorithms => {
             let Some(Value::Array(items)) = given else {
                 return wrong();
@@ -746,7 +928,13 @@ fn holds(condition: &Condition, claims: &Map<String, Value>) -> bool {
     if let Some(any) = &condition.any {
         return any.iter().any(|each| holds(each, claims));
     }
-    let value = condition.claim.as_deref().and_then(|name| claims.get(name));
+    if let Some(all) = &condition.all {
+        return all.iter().all(|each| holds(each, claims));
+    }
+    let value = condition
+        .claim
+        .as_ref()
+        .and_then(|claim| claim.find(claims));
     if condition
         .present
         .is_some_and(|present| present != value.is_some())
@@ -976,7 +1164,13 @@ mod tests {
 
     #[test]
     fn the_embedded_data_is_read_and_every_preset_has_a_name() {
-        assert_eq!(preset_names(), ["clerk", "auth0", "supabase", "oidc"]);
+        assert_eq!(
+            preset_names(),
+            [
+                "clerk", "auth0", "supabase", "workos", "firebase", "cognito", "entra", "okta",
+                "keycloak", "oidc"
+            ]
+        );
     }
 
     #[test]

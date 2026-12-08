@@ -127,11 +127,23 @@ export {
   type Auth0Options,
   auth0,
   type ClerkOptions,
+  type CognitoOptions,
   clerk,
+  cognito,
+  type EntraOptions,
+  entra,
+  type FirebaseOptions,
+  firebase,
+  type KeycloakOptions,
+  keycloak,
   type OidcOptions,
+  type OktaOptions,
   oidc,
+  okta,
   type SupabaseOptions,
   supabase,
+  type WorkosOptions,
+  workos,
 } from "./exchange-presets.js";
 
 /** The claims of a verified provider token, as {@link TokenExchangeOptions.mapClaims} and `scopes` receive them. */
@@ -146,7 +158,10 @@ export interface UpstreamClaims {
 
 /** Options for {@link createTokenExchange}. */
 export interface TokenExchangeOptions {
-  /** The identity provider whose tokens are exchanged: `clerk(...)`, `auth0(...)`, `supabase(...)` or `oidc(...)`. */
+  /**
+   * The identity provider whose tokens are exchanged: `clerk(...)`, `auth0(...)`, `supabase(...)`, `workos(...)`,
+   * `firebase(...)`, `cognito(...)`, `entra(...)`, `okta(...)`, `keycloak(...)` or `oidc(...)`.
+   */
   readonly upstream: Upstream;
   /**
    * The `iss` of the tokens the exchange mints, such as
@@ -376,7 +391,7 @@ const HINTS: Readonly<Record<string, string>> = {
   audience: "did you mean audiences (the services a caller may request a token for, an array)?",
   aud: "did you mean audiences?",
   iss: "did you mean issuer?",
-  provider: "did you mean upstream (clerk(...), auth0(...), supabase(...) or oidc(...))?",
+  provider: "did you mean upstream (a preset of latticegate/exchange, such as clerk(...), auth0(...) or oidc(...))?",
   algorithms:
     "the provider's algorithms are part of the upstream preset (oidc() takes algorithms); minted tokens are ML-DSA, from the key",
   jwksUri: "the provider's JWK Set URL comes from the upstream preset",
@@ -448,7 +463,7 @@ export function createTokenExchange(options: TokenExchangeOptions): TokenExchang
   const upstreamRules = rulesOf(provider);
   if (upstreamRules === undefined) {
     configurationError(
-      "options.upstream must be made by clerk(...), auth0(...), supabase(...) or oidc(...) from latticegate/exchange; a hand-written description is refused, so that no provider rule can be left out",
+      "options.upstream must be made by clerk(...), auth0(...), supabase(...), workos(...), firebase(...), cognito(...), entra(...), okta(...), keycloak(...) or oidc(...) from latticegate/exchange; a hand-written description is refused, so that no provider rule can be left out",
     );
   }
   if (typeof options.issuer !== "string" || options.issuer === "") {
@@ -1071,7 +1086,7 @@ async function readForm(input: HttpInput): Promise<Map<string, string>> {
   if (subjectType !== ACCESS_TOKEN_TYPE && subjectType !== JWT_TOKEN_TYPE) {
     throw exchangeError(
       "ERR_EXCHANGE_REQUEST",
-      `subject_token_type ${quote(subjectType)} is not accepted; send ${ACCESS_TOKEN_TYPE} (or ${JWT_TOKEN_TYPE}). ID tokens are never exchanged`,
+      `subject_token_type ${quote(subjectType)} is not accepted; send ${ACCESS_TOKEN_TYPE} (or ${JWT_TOKEN_TYPE}, which a Firebase ID token is). ID tokens for a client are never exchanged`,
     );
   }
   const requestedType = params.get("requested_token_type");

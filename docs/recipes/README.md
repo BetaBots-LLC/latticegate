@@ -31,6 +31,12 @@ production secrets yet ([compliance.md](../compliance.md)). Install it with
 | [Exchange a Clerk session token](exchange-clerk-token.md) | Keep Clerk; verify its RS256 session token once at your edge and mint an ML-DSA token for your services (`createTokenExchange`, `clerk`, RFC 8693). |
 | [Exchange an Auth0 access token](exchange-auth0-token.md) | The same for Auth0 access tokens (`auth0`), with scopes passed through from Auth0. |
 | [Exchange a Supabase access token](exchange-supabase-token.md) | The same for Supabase Auth (`supabase`); projects still on the HS256 secret are refused. |
+| [Exchange a WorkOS access token](exchange-workos-token.md) | The same for WorkOS AuthKit session access tokens (`workos`), matched by `client_id`. |
+| [Exchange a Firebase ID token](exchange-firebase-token.md) | The same for Firebase Authentication ID tokens (`firebase`); session cookies, tenant users and, by default, anonymous users are refused. |
+| [Exchange an Amazon Cognito access token](exchange-cognito-token.md) | The same for Amazon Cognito user pool access tokens (`cognito`), matched by `client_id` and `token_use`; ID tokens are refused. |
+| [Exchange a Microsoft Entra ID access token](exchange-entra-token.md) | The same for Microsoft Entra ID v2.0 access tokens for your API (`entra`), one tenant; v1.0 and Microsoft Graph tokens are refused. |
+| [Exchange an Okta access token](exchange-okta-token.md) | The same for Okta custom authorization servers (`okta`); the org authorization server's tokens are refused. |
+| [Exchange a Keycloak access token](exchange-keycloak-token.md) | The same for Keycloak (`keycloak`), with your service in `aud` through an Audience mapper. |
 | [Issue post-quantum tokens from Better Auth](better-auth.md) | A Better Auth plugin that issues ML-DSA tokens for the signed-in user (`postQuantumTokens`). |
 | [Keep the token on the server](server-side-session.md) | Give browsers an opaque session cookie (`createSessionManager`) and keep the token server-side. |
 | [Publish a JWK Set](publish-jwks.md) | Serve the issuer's public keys and let verifiers fetch and cache them (`jwksUri`, `createRemoteJwkSet`). |
@@ -54,10 +60,13 @@ and run in its place, so that a recipe can show a module and the test that
 imports it ([Write an adapter](write-an-adapter.md)). Each block runs as a
 deployment would provide it: `ISSUER_PRIVATE_JWK` holds a private JWK, `SESSION_SECRET` 32 random
 bytes, and `https://id.example.com/.well-known/jwks.json` answers with that
-key's public JWK Set; fake Clerk, Auth0 and Supabase instances (keys made
-with WebCrypto) serve their JWK Sets at the URLs those providers document and
-put one fresh token each in `CLERK_SESSION_TOKEN`, `AUTH0_ACCESS_TOKEN` and
-`SUPABASE_ACCESS_TOKEN`; no other network is reachable. The frameworks
+key's public JWK Set; fake Clerk, Auth0, Supabase, WorkOS, Firebase, Amazon
+Cognito, Microsoft Entra ID, Okta and Keycloak instances (keys made with
+WebCrypto) serve their JWK Sets at the URLs those providers document and put
+one fresh token each in `CLERK_SESSION_TOKEN`, `AUTH0_ACCESS_TOKEN`,
+`SUPABASE_ACCESS_TOKEN`, `WORKOS_ACCESS_TOKEN`, `FIREBASE_ID_TOKEN`,
+`COGNITO_ACCESS_TOKEN`, `ENTRA_ACCESS_TOKEN`, `OKTA_ACCESS_TOKEN` and
+`KEYCLOAK_ACCESS_TOKEN`; no other network is reachable. The frameworks
 (Hono, Express, Fastify, TanStack Start, Koa, Elysia, Better Auth), zod and jose are the
 versions the package is tested with. `node
 scripts/check-recipes.mjs --rust` compiles and runs the Rust blocks.

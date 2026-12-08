@@ -24,6 +24,130 @@ const here = dirname(fileURLToPath(import.meta.url));
 /** The shared case file. */
 export const CASES_PATH = join(here, "../../../crates/tower/tests/exchange-cases/cases.json");
 
+// ------------------------------------------------------------------ provider tokens stored in parts
+//
+// The case file holds no compact JWS: secret scanners (GitHub's push
+// protection, and those of anyone who vendors the crate) read a token whose
+// iss is a real identity provider's as a leaked credential. Each token is
+// stored once, in the file's `tokens` table, as its header and payload JSON
+// texts and its signature; the strings that held it hold `{{jws:<index>}}`
+// instead. The Rust loader (crates/tower/tests/exchange_support) does the
+// same as resolveTokens.
+
+/** One token of the table: each of its first two segments as the JSON text it encodes, or, when the segment is not the canonical base64url of UTF-8 text (a deliberately malformed one), as the hex of the segment's characters. */
+export interface StoredToken {
+  readonly header?: string;
+  readonly headerSegmentHex?: string;
+  readonly payload?: string;
+  readonly payloadSegmentHex?: string;
+  readonly signature: string;
+}
+
+/** The placeholder of the token at `index` of the table; no string of the cases contains one otherwise. */
+export const placeholder = (index: number): string => `{{jws:${index}}}`;
+
+const PLACEHOLDER = /\{\{jws:(\d+)\}\}/g;
+
+function segment(text: string | undefined, hex: string | undefined): string {
+  if (text !== undefined) return Buffer.from(text, "utf8").toString("base64url");
+  if (hex !== undefined) return Buffer.from(hex, "hex").toString("latin1");
+  throw new Error("a stored token has neither the JSON text nor the hex of a segment");
+}
+
+/** The compact JWS a stored token stands for, byte for byte. */
+export function rebuildToken(token: StoredToken): string {
+  return `${segment(token.header, token.headerSegmentHex)}.${segment(token.payload, token.payloadSegmentHex)}.${token.signature}`;
+}
+
+/** `value` with every placeholder in every string replaced by its token (a deep copy). */
+export function resolveTokens<T>(value: T, tokens: readonly StoredToken[]): T {
+  const rebuilt = tokens.map(rebuildToken);
+  const walk = (item: unknown): unknown => {
+    if (typeof item === "string") {
+      return item.replace(PLACEHOLDER, (_, index: string) => {
+        const token = rebuilt[Number(index)];
+        if (token === undefined) throw new Error(`cases.json: no token ${index} in the table`);
+        return token;
+      });
+    }
+    if (Array.isArray(item)) return item.map(walk);
+    if (typeof item === "object" && item !== null) {
+      return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]));
+    }
+    return item;
+  };
+  return walk(value) as T;
+}
+
+/** A parsed case file with its placeholders resolved and its `tokens` table removed: what every reader runs. */
+export function resolveCaseFile<T extends object>(raw: T & { readonly tokens?: readonly StoredToken[] }): T {
+  const { tokens = [], ...rest } = raw;
+  return resolveTokens(rest as T, tokens);
+}
+
+/** The shared case file, resolved. */
+export function loadCaseFile<T extends object>(path: string = CASES_PATH): T {
+  return resolveCaseFile(JSON.parse(readFileSync(path, "utf8")) as T);
+}
+
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/**
+ * Whether a segment looks like an encoded JSON object to a token scanner:
+ * it begins with `eyJ` (base64url of `{"`), or it is base64url (leniently:
+ * unused bits ignored) of UTF-8 text that parses as a JSON object, after a
+ * byte order mark if there is one.
+ */
+function objectSegment(text: string): boolean {
+  if (text.startsWith("eyJ")) return true;
+  if (text === "" || text.length % 4 === 1) return false;
+  try {
+    const value: unknown = JSON.parse(decoder.decode(Buffer.from(text, "base64url")).replace(/^\uFEFF/, ""));
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The first compact JWS in `text` and where it is: in a run of base64url
+ * characters and dots, three consecutive dot-separated segments whose
+ * second looks like an encoded JSON object, and whose first does too, or
+ * from one of its four-character boundaries on (a scanner finds the token
+ * that starts there: a header after a byte order mark, for example). The
+ * rule the case file keeps (no string may contain one), which both
+ * languages' tests check; it covers more than a valid JWS, so that nothing
+ * a secret scanner reads as a token stays inline.
+ */
+export function findCompactJws(text: string): { readonly start: number; readonly end: number } | undefined {
+  for (const run of text.matchAll(/[A-Za-z0-9_.-]+/g)) {
+    const segments = run[0].split(".");
+    let offset = run.index;
+    for (let i = 0; i + 2 < segments.length; i++) {
+      const [first = "", second = "", third = ""] = segments.slice(i, i + 3);
+      let firstLooks = false;
+      for (let from = 0; from < first.length && !firstLooks; from += 4) firstLooks = objectSegment(first.slice(from));
+      if (firstLooks && objectSegment(second)) {
+        return { start: offset, end: offset + first.length + second.length + third.length + 2 };
+      }
+      offset += first.length + 1;
+    }
+  }
+  return undefined;
+}
+
+/** Every string of `value`, object member names included. */
+export function* stringsOf(value: unknown): Generator<string> {
+  if (typeof value === "string") yield value;
+  else if (Array.isArray(value)) for (const item of value) yield* stringsOf(item);
+  else if (typeof value === "object" && value !== null) {
+    for (const [key, inner] of Object.entries(value)) {
+      yield key;
+      yield* stringsOf(inner);
+    }
+  }
+}
+
 /** What the provider's JWK Set URL answers. */
 export type Answer =
   | readonly string[]
@@ -307,10 +431,14 @@ async function main(args: readonly string[]): Promise<number> {
     console.error("usage: node exchange-cases.ts differential <requests.json> <outcomes.json>");
     return 2;
   }
-  const input = JSON.parse(readFileSync(args[1] as string, "utf8")) as {
-    readonly file: CaseFile;
-    readonly runs: readonly { readonly setup: Setup; readonly steps: readonly Step[] }[];
-  };
+  // The Rust test writes resolved requests; resolving again keeps any stored token working.
+  const input = resolveCaseFile(
+    JSON.parse(readFileSync(args[1] as string, "utf8")) as {
+      readonly file: CaseFile;
+      readonly runs: readonly { readonly setup: Setup; readonly steps: readonly Step[] }[];
+      readonly tokens?: readonly StoredToken[];
+    },
+  );
   const runs: (Record<string, unknown> | null)[][] = [];
   for (const run of input.runs) {
     const built = await build(input.file, run.setup);

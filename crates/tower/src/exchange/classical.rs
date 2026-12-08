@@ -46,12 +46,17 @@ pub(crate) const MAX_JWKS_KEYS: usize = 32;
 /// Members whose presence marks a JWK as private or symmetric.
 const PRIVATE_MEMBERS: [&str; 9] = ["priv", "d", "p", "q", "dp", "dq", "qi", "oth", "k"];
 
-/// The claim a preset's audience rule reads.
+/// The claim a preset's audience rule reads: `aud`, `azp` (Clerk), or
+/// `client_id` (Amazon Cognito and WorkOS access tokens, which have no
+/// `aud`).
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
 pub(crate) enum AudienceClaim {
+    #[serde(rename = "aud")]
     Aud,
+    #[serde(rename = "azp")]
     Azp,
+    #[serde(rename = "client_id")]
+    ClientId,
 }
 
 impl AudienceClaim {
@@ -59,6 +64,7 @@ impl AudienceClaim {
         match self {
             Self::Aud => "aud",
             Self::Azp => "azp",
+            Self::ClientId => "client_id",
         }
     }
 }
@@ -68,6 +74,10 @@ impl AudienceClaim {
 pub(crate) struct AudienceRule {
     pub(crate) claim: AudienceClaim,
     pub(crate) values: Vec<String>,
+    /// Added to the message that refuses a token without the claim.
+    pub(crate) missing_hint: Option<String>,
+    /// Added to the message that refuses a token for another audience.
+    pub(crate) mismatch_hint: Option<String>,
 }
 
 /// The rules a provider token is verified against.
@@ -85,8 +95,31 @@ pub(crate) struct Policy {
     pub(crate) clock_tolerance: i64,
     /// Added to the message that refuses an HMAC (`HS*`) token.
     pub(crate) hmac_hint: Option<String>,
+    /// Other issuers of the same provider, each with what to add to the
+    /// message that refuses a token whose `iss` is exactly that issuer.
+    pub(crate) issuer_hints: Vec<(String, String)>,
+    /// Time claims the provider's tokens must carry, each a NumericDate not
+    /// later than now plus the clock tolerance (Firebase's `auth_time`).
+    pub(crate) past_times: Vec<PastTime>,
     /// What the provider is called in messages ("Clerk", "OIDC").
     pub(crate) provider: String,
+}
+
+/// A time claim a preset requires to be present and not in the future.
+#[derive(Clone, Debug)]
+pub(crate) struct PastTime {
+    /// The claim, such as `auth_time`.
+    pub(crate) claim: String,
+    /// The message that refuses a token without it.
+    pub(crate) missing: String,
+}
+
+/// `message`, with `. hint` after it when there is a hint.
+fn hinted(message: String, hint: Option<&String>) -> String {
+    match hint {
+        Some(hint) => format!("{message}. {hint}"),
+        None => message,
+    }
 }
 
 /// One usable key of a provider's set.
@@ -734,7 +767,8 @@ pub(crate) fn key_set_error(error: &KeySetError, shown: &str) -> ExchangeError {
 /// `now`. Checks, in the order of the npm package: length; compact form;
 /// header (`alg` in the allow-list, `crit`, `b64`, `typ`, `kid`); claims
 /// JSON; `iss`; key selection among the provider's keys (one rate-limited
-/// refetch for an unknown key); signature; `exp` (required), `nbf`, `iat`;
+/// refetch for an unknown key); signature; `exp` (required), `nbf`, `iat`,
+/// the preset's required past times (Firebase's `auth_time`);
 /// the audience rule (`aud`, or `azp` for Clerk); `sub` (required); the
 /// claims that restrict a token; `act`. Refuses with the code of the first
 /// check that failed.
@@ -757,15 +791,23 @@ pub(crate) async fn verify(
         }
         Some(iss) if iss.as_str() == Some(policy.issuer.as_str()) => {}
         Some(iss) => {
+            let hint = policy
+                .issuer_hints
+                .iter()
+                .find(|(other, _)| iss.as_str() == Some(other.as_str()))
+                .map(|(_, hint)| hint);
             return refuse(
                 ErrorCode::JwtUnknownIssuer,
-                format!(
-                    "the token's iss is {}, not {}: it was issued by another issuer, not the \
-                     configured {provider} instance, and is not exchanged. Change the preset's \
-                     options only if this service's configuration is the mistake (the comparison \
-                     is exact, trailing slash included)",
-                    quote(Some(iss)),
-                    json_string(&policy.issuer)
+                hinted(
+                    format!(
+                        "the token's iss is {}, not {}: it was issued by another issuer, not the \
+                         configured {provider} instance, and is not exchanged. Change the \
+                         preset's options only if this service's configuration is the mistake \
+                         (the comparison is exact, trailing slash included)",
+                        quote(Some(iss)),
+                        json_string(&policy.issuer)
+                    ),
+                    hint,
                 ),
             );
         }
@@ -885,6 +927,21 @@ pub(crate) async fn verify(
             );
         }
     }
+    for past in &policy.past_times {
+        let Some(at) = time(claims, &past.claim, provider)? else {
+            return refuse(ErrorCode::JwtMissingClaim, past.missing.clone());
+        };
+        if now.saturating_add(leeway) < at.ceil {
+            return refuse(
+                ErrorCode::JwtIssuedInFuture,
+                format!(
+                    "the {provider} token's {} is {}, in the future (now {now}, tolerance {leeway} \
+                     s); check the clocks",
+                    past.claim, at.floor
+                ),
+            );
+        }
+    }
     check_audience(&claims.map, policy)?;
     let subject = match claims.map.get("sub") {
         None => {
@@ -984,16 +1041,24 @@ fn check_audience(claims: &Map<String, Value>, policy: &Policy) -> Result<(), Ex
     let Some(value) = claims.get(claim) else {
         return refuse(
             ErrorCode::JwtMissingClaim,
-            if rule.claim == AudienceClaim::Azp {
-                format!(
-                    "the {provider} token has no azp claim (the origin that requested it), so it \
-                     cannot be matched against authorizedParties; tokens without one are refused"
-                )
-            } else {
-                format!(
-                    "the {provider} token has no aud claim; it is not an access token for an API"
-                )
-            },
+            hinted(
+                match rule.claim {
+                    AudienceClaim::Azp => format!(
+                        "the {provider} token has no azp claim (the origin that requested it), so \
+                         it cannot be matched against authorizedParties; tokens without one are \
+                         refused"
+                    ),
+                    AudienceClaim::ClientId => format!(
+                        "the {provider} token has no client_id claim (the client it was issued \
+                         to), so it cannot be matched against the configured client IDs"
+                    ),
+                    AudienceClaim::Aud => format!(
+                        "the {provider} token has no aud claim; it is not an access token for an \
+                         API"
+                    ),
+                },
+                rule.missing_hint.as_ref(),
+            ),
         );
     };
     let values: Vec<&str> = match value {
@@ -1024,33 +1089,45 @@ fn check_audience(claims: &Map<String, Value>, policy: &Policy) -> Result<(), Ex
         return Ok(());
     }
     let show = |v: &&str| quote(Some(&Value::String((*v).to_owned())));
+    let configured = || {
+        rule.values
+            .iter()
+            .map(|v| json_string(v))
+            .collect::<Vec<_>>()
+            .join(" or ")
+    };
     refuse(
         ErrorCode::JwtAudienceMismatch,
-        if rule.claim == AudienceClaim::Azp {
-            format!(
-                "the {provider} token's azp {} is not in authorizedParties: it was requested by \
-                 another origin",
-                values.first().map(show).unwrap_or_default()
-            )
-        } else {
-            format!(
-                "the {provider} token is for {}, not {}: it was issued for another API (or it is \
-                 an ID token, whose aud is a client ID); the client must send a token for your \
-                 API. Change the preset's audience only if this service's configuration is the \
-                 mistake",
-                values
-                    .iter()
-                    .take(3)
-                    .map(show)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                rule.values
-                    .iter()
-                    .map(|v| json_string(v))
-                    .collect::<Vec<_>>()
-                    .join(" or ")
-            )
-        },
+        hinted(
+            match rule.claim {
+                AudienceClaim::Azp => format!(
+                    "the {provider} token's azp {} is not in authorizedParties: it was requested \
+                     by another origin",
+                    values.first().map(show).unwrap_or_default()
+                ),
+                AudienceClaim::ClientId => format!(
+                    "the {provider} token was issued to the client {}, not {}: it belongs to \
+                     another app; the client must send a token issued to yours. Change the \
+                     preset's client ID only if this service's configuration is the mistake",
+                    values.first().map(show).unwrap_or_default(),
+                    configured()
+                ),
+                AudienceClaim::Aud => format!(
+                    "the {provider} token is for {}, not {}: it was issued for another API (or it \
+                     is an ID token, whose aud is a client ID); the client must send a token for \
+                     your API. Change the preset's audience only if this service's configuration \
+                     is the mistake",
+                    values
+                        .iter()
+                        .take(3)
+                        .map(show)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    configured()
+                ),
+            },
+            rule.mismatch_hint.as_ref(),
+        ),
     )
 }
 

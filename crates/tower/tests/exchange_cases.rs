@@ -6,7 +6,9 @@
 
 mod exchange_support;
 
-use exchange_support::{build, file, matches, step, upstream};
+use exchange_support::{
+    build, file, find_compact_jws, matches, raw_file, rebuild_token, step, strings_of, upstream,
+};
 use latticegate_tower::exchange::RESTRICTING_CLAIMS;
 use serde_json::{Map, Value, json};
 
@@ -242,6 +244,38 @@ async fn every_shared_case_gets_the_answer_both_languages_give() {
         }
     }
     assert!(steps > 600, "{steps}");
+}
+
+#[test]
+fn the_case_file_holds_no_compact_jws_and_every_token_is_put_back() {
+    // Secret scanners read a provider-shaped token as a leaked credential, so
+    // the file stores each token in parts (exchange_support::resolve_case_file).
+    let raw = raw_file();
+    let mut strings = Vec::new();
+    strings_of(&raw, &mut strings);
+    for text in &strings {
+        assert!(
+            find_compact_jws(text).is_none(),
+            "cases.json holds a compact JWS in {:?}: store it in the tokens table (generate.mjs)",
+            text.chars().take(80).collect::<String>()
+        );
+    }
+    let tokens = raw["tokens"].as_array().expect("tokens");
+    assert!(tokens.len() > 1000, "{}", tokens.len());
+    for token in tokens {
+        let rebuilt = rebuild_token(token);
+        assert!(find_compact_jws(&rebuilt).is_some(), "{rebuilt}");
+    }
+    let resolved = file();
+    assert!(resolved.get("tokens").is_none());
+    let mut resolved_strings = Vec::new();
+    strings_of(&resolved, &mut resolved_strings);
+    assert!(
+        resolved_strings
+            .iter()
+            .all(|text| !text.contains("{{jws:") || text.contains("{{jws:<index>}}")),
+        "a placeholder is left after resolution"
+    );
 }
 
 #[test]

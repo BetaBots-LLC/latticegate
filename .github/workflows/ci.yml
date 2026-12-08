@@ -90,6 +90,8 @@ jobs:
           python3 scripts/check-assistant-rules.py
       - name: Version numbers agree
         run: python3 scripts/check-release-version.py
+      - name: No tracked file holds a token shaped like a real identity provider's (secret scanners would block it)
+        run: python3 scripts/check-no-token-fixtures.py
 
   sign-off:
     name: contributors / sign-off

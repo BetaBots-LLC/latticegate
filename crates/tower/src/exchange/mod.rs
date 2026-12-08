@@ -203,7 +203,7 @@ const fn rule(
 /// exchanging such a token for a plain bearer token would remove it. The
 /// npm package's `RESTRICTING_CLAIMS`; the shared test cases check that
 /// both say the same.
-pub const RESTRICTING_CLAIMS: [ClaimRule; 16] = [
+pub const RESTRICTING_CLAIMS: [ClaimRule; 17] = [
     rule(
         "iss",
         "RFC 7519, Section 4.1.1",
@@ -214,7 +214,7 @@ pub const RESTRICTING_CLAIMS: [ClaimRule; 16] = [
         "aud",
         "RFC 7519, Section 4.1.3",
         ClaimAction::Checked,
-        "must contain the preset's audience (Clerk: azp instead)",
+        "must contain the preset's audience (Clerk: azp instead; Amazon Cognito and WorkOS: client_id instead)",
     ),
     rule(
         "azp",
@@ -279,14 +279,14 @@ pub const RESTRICTING_CLAIMS: [ClaimRule; 16] = [
     rule(
         "client_id",
         "RFC 9068, Section 2.2",
-        ClaimAction::Ignored,
-        "not copied (Supabase: a token with it is refused)",
+        ClaimAction::Checked,
+        "Amazon Cognito and WorkOS: must be one of the preset's client IDs; Supabase: a token with it is refused; other presets ignore it. Never copied",
     ),
     rule(
         "nonce, at_hash, c_hash, s_hash",
         "OpenID Connect Core (nonce, at_hash, c_hash); FAPI 1.0 Advanced (s_hash)",
         ClaimAction::Refused,
-        "only ID tokens carry them, and ID tokens are never exchanged",
+        "only ID tokens carry them, and ID tokens for a client are never exchanged (Firebase ID tokens, which the firebase preset accepts, carry none of them)",
     ),
     rule(
         "jti",
@@ -295,7 +295,13 @@ pub const RESTRICTING_CLAIMS: [ClaimRule; 16] = [
         "not copied (minted tokens get their own); it identifies the token to onExchange",
     ),
     rule(
-        "auth_time, acr, amr",
+        "auth_time",
+        "OpenID Connect Core, Section 2; RFC 9470",
+        ClaimAction::Checked,
+        "Firebase: required, and not later than now plus the clock tolerance; other presets ignore it. Not copied; map it with mapClaims if services need it",
+    ),
+    rule(
+        "acr, amr",
         "OpenID Connect Core, Section 2; RFC 9470",
         ClaimAction::Ignored,
         "not copied; map them with mapClaims if services need them",

@@ -28,7 +28,7 @@ This file is for AI assistants writing code that uses latticegate. If you are ch
 - Private keys are seeds: 32 bytes for ML-DSA, 64 for ML-KEM. A private JWK has `kty: "AKP"` and a `priv` member. Keep it in a secret manager or an environment variable; never in client-side code, never in the repository.
 - ML-DSA tokens are large: about 3.5 KB (ML-DSA-44), 4.7 KB (ML-DSA-65), 6.5 KB (ML-DSA-87). Browsers only guarantee 4096 bytes per cookie. Never put the token in a cookie. Keep it on the server behind a small opaque session cookie, or send it in an `Authorization: Bearer` header. Check with `policy.tokenBudget` or `latticegate doctor`.
 - Classical algorithms (RS256, ES256, EdDSA) are accepted only to verify existing tokens during a migration (Rust feature `classical`), and by `latticegate/exchange` to verify an identity provider's token. Never sign new tokens with them.
-- To keep a hosted identity provider (Clerk, Auth0, Supabase Auth, or any OpenID Connect provider through `oidc`) and make services post-quantum, use `createTokenExchange` from `latticegate/exchange` with its preset (`clerk({ frontendApi, authorizedParties })`, `auth0({ domain, audience })`, `supabase({ projectUrl })`, `oidc({ issuer, jwksUri, algorithms, audience })`): it verifies the provider's token once at the edge and mints a short-lived ML-DSA token for one service, which the services verify with `requireAuth`. Never verify the provider's token in the services, never write the provider description by hand, and never claim the provider's login becomes post-quantum: it stays classical, and a forged provider token would still be exchanged. For Better Auth, use the `postQuantumTokens` plugin from `latticegate/better-auth`.
+- To keep a hosted identity provider (Clerk, Auth0, Supabase Auth, WorkOS, Firebase Authentication, Amazon Cognito, Microsoft Entra ID, Okta, Keycloak, or any other OpenID Connect provider through `oidc`) and make services post-quantum, use `createTokenExchange` from `latticegate/exchange` with its preset (`clerk({ frontendApi, authorizedParties })`, `auth0({ domain, audience })`, `supabase({ projectUrl })`, `workos({ clientId, issuer, algorithms })`, `firebase({ projectId })`, `cognito({ region, userPoolId, clientId })`, `entra({ tenantId, audience })`, `okta({ domain, audience })`, `keycloak({ url, realm, audience, algorithms })`, `oidc({ issuer, jwksUri, algorithms, audience })`): it verifies the provider's token once at the edge and mints a short-lived ML-DSA token for one service, which the services verify with `requireAuth`. Never verify the provider's token in the services, never write the provider description by hand, and never claim the provider's login becomes post-quantum: it stays classical, and a forged provider token would still be exchanged. For Better Auth, use the `postQuantumTokens` plugin from `latticegate/better-auth`.
 - The browser rarely needs this library: sign and verify on the server. Use it in a browser only for client-side signing or end-to-end encryption.
 - Do not invent APIs. If something is not in the documents below, it does not exist; say so.
 - Copy code from the recipes instead of writing it from memory; their code is run in CI. If the latticegate MCP server is connected, use its tools (`get_recipe`, `policy_check`, `token_budget`, `jwt_inspect`, `jwt_verify`, `explain_error`) for computed answers.
@@ -146,7 +146,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Issue tokens and publish keys, with rotation: `createIssuer` from `latticegate/issuer` (`sign`, `jwks`, `jwksResponse`, `previousKeys`, `nextKeys`).
 - Verify against an issuer's published keys: `createRemoteJwkSet(url)` from `latticegate/jwks`, passed to `jwt.verify` where a JWK Set goes; it caches, shares one fetch, rate-limits refetches and fails closed.
 - Browser sessions: `createSessionManager` from `latticegate/session`: an opaque `HttpOnly` cookie; the ML-DSA token stays on the server.
-- Keep Clerk, Auth0, Supabase Auth or another OpenID Connect provider: `createTokenExchange` from `latticegate/exchange` at the edge (`exchange(token, { audience })`, or `handler` as an RFC 8693 token endpoint); Better Auth: `postQuantumTokens` from `latticegate/better-auth`.
+- Keep Clerk, Auth0, Supabase Auth, WorkOS, Firebase Authentication, Amazon Cognito, Microsoft Entra ID, Okta, Keycloak or another OpenID Connect provider: `createTokenExchange` from `latticegate/exchange` at the edge (`exchange(token, { audience })`, or `handler` as an RFC 8693 token endpoint); Better Auth: `postQuantumTokens` from `latticegate/better-auth`.
 - Issue and verify single tokens yourself: `jwt` (TypeScript) or `latticegate-jose` (Rust).
 - Protect a Rust HTTP service (axum, Tower, hyper): `latticegate-tower`: `AuthLayer::builder().issuer(..).audience(..).jwks(RemoteJwks::new(url)?).build()?`, then `.layer(auth)` and the `Auth` extractor in handlers.
 - Issue tokens in Rust: `AccessTokenIssuer::builder().issuer(..).audience(..).key(SigningKey::from_jwk(&jwk)?).build()?`, then `issuer.sign(&AccessClaims::new(user_id))` (add `.client_id(..)` when the token is for an OAuth client); it sets `iss`, `aud`, `iat`, `exp` and `jti` itself and refuses claims that name them. Serve `issuer.jwk_set()` with `ServeJwks::new(&set)?` (`latticegate-tower`, feature `axum`). Do not hand-build access tokens with `sign_jwt_with_header`: it checks nothing. Test protected routes with `TestIssuer` (`latticegate-tower`, feature `testing`, dev-dependencies only); real layers refuse its tokens.
@@ -182,6 +182,12 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Recipe: Exchange a Clerk session token for a post-quantum token: `docs/recipes/exchange-clerk-token.md`
 - Recipe: Exchange an Auth0 access token for a post-quantum token: `docs/recipes/exchange-auth0-token.md`
 - Recipe: Exchange a Supabase access token for a post-quantum token: `docs/recipes/exchange-supabase-token.md`
+- Recipe: Exchange a WorkOS access token for a post-quantum token: `docs/recipes/exchange-workos-token.md`
+- Recipe: Exchange a Firebase ID token for a post-quantum token: `docs/recipes/exchange-firebase-token.md`
+- Recipe: Exchange an Amazon Cognito access token for a post-quantum token: `docs/recipes/exchange-cognito-token.md`
+- Recipe: Exchange a Microsoft Entra ID access token for a post-quantum token: `docs/recipes/exchange-entra-token.md`
+- Recipe: Exchange an Okta access token for a post-quantum token: `docs/recipes/exchange-okta-token.md`
+- Recipe: Exchange a Keycloak access token for a post-quantum token: `docs/recipes/exchange-keycloak-token.md`
 - Recipe: Issue post-quantum tokens from Better Auth: `docs/recipes/better-auth.md`
 - Recipe: Keep the token on the server: `docs/recipes/server-side-session.md`
 - Recipe: Publish a JWK Set: `docs/recipes/publish-jwks.md`
@@ -665,17 +671,18 @@ previous section.
 
 No option turns a signature, issuer, audience or time check off: the
 provider's algorithm, issuer, key set and audience rule come from a preset
-(`clerk`, `auth0`, `supabase`, or `oidc` for any other provider), never from
-the token; `none`, HMAC and keys named in the token are refused, and RSA keys
+(`clerk`, `auth0`, `supabase`, `workos`, `firebase`, `cognito`, `entra`,
+`okta`, `keycloak`, or `oidc` for any other provider), never from the token; `none`, HMAC and keys named in the token are refused, and RSA keys
 under 2048 bits are never used; tokens their provider restricted
-(sender-constrained, ID tokens) are refused rather than unbound; when someone
+(sender-constrained, ID tokens for a client) are refused rather than unbound; when someone
 acts for the user (an impersonation), the minted token says so (`act`); a
 minted token lives five minutes (at most a day, with `expiresIn`) and never
 outlives the provider's token; it carries the provider token's `sub` and
 nothing else unless you map more, is for exactly one of your services, and
 grants no scope unless you allow it. Three options admit kinds of tokens
-refused by default, and their names say so: `allowClientCredentials` (Auth0
-machine tokens), `allowAnonymous` (Supabase anonymous users) and
+refused by default, and their names say so: `allowClientCredentials`
+(machine tokens of Auth0, Amazon Cognito, Microsoft Entra ID and Okta),
+`allowAnonymous` (anonymous users of Supabase and Firebase) and
 `allowUntypedTokens` (`oidc` providers whose access tokens have no `typ`).
 
 **1. Make the exchange's signing key** with the command of step 1 above, and
@@ -1608,7 +1615,7 @@ tokens.ready()` at start-up. It fetches nothing until the first exchange.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `upstream` | required | The provider: `clerk(...)`, `auth0(...)`, `supabase(...)` or `oidc(...)`. A description written by hand is refused, so that no provider rule can be left out. |
+| `upstream` | required | The provider: `clerk(...)`, `auth0(...)`, `supabase(...)`, `workos(...)`, `firebase(...)`, `cognito(...)`, `entra(...)`, `okta(...)`, `keycloak(...)` or `oidc(...)`. A description written by hand is refused, so that no provider rule can be left out. |
 | `issuer` | required | The `iss` of the tokens it mints, which your services name in `requireAuth`. Must differ from the provider's issuer. |
 | `key` | required | The ML-DSA private JWK that signs minted tokens (an object or its JSON text). |
 | `audiences` | required | The services a caller may request a token for. Each minted token is for exactly one of them. |
@@ -1635,14 +1642,27 @@ Presets: each accepts one kind of token and refuses the others it can tell
 apart. They are data, shared with the Rust crate `latticegate-tower`
 (feature `exchange`): `crates/tower/src/exchange/presets.json` in the
 repository, where the facts behind each are cited next to the value they
-justify, from the provider's documentation as of 2026-12-05.
+justify, from the provider's documentation as of 2026-12-05 (Clerk, Auth0,
+Supabase) and 2026-12-08 (the six added since). Each provider's recipe
+states its quirks with the citations: [WorkOS](https://latticegate.dev/docs/recipes/exchange-workos-token),
+[Firebase](https://latticegate.dev/docs/recipes/exchange-firebase-token),
+[Amazon Cognito](https://latticegate.dev/docs/recipes/exchange-cognito-token),
+[Microsoft Entra ID](https://latticegate.dev/docs/recipes/exchange-entra-token),
+[Okta](https://latticegate.dev/docs/recipes/exchange-okta-token),
+[Keycloak](https://latticegate.dev/docs/recipes/exchange-keycloak-token).
 
 | Preset | Accepts | Refuses | Keys from |
 | --- | --- | --- | --- |
 | `clerk({ frontendApi, authorizedParties })` | Clerk session tokens: RS256, `iss` equal to `frontendApi`, `azp` one of `authorizedParties` (origins, compared exactly), `sid` present, `sts` absent or `"active"`, `typ` absent or `JWT` | Tokens without `azp` (Clerk's own SDK lets them through; here they are refused), JWT-template tokens (no `sid`), pending sessions | `<frontendApi>/.well-known/jwks.json` |
 | `auth0({ domain, audience, allowClientCredentials? })` | Auth0 access tokens of signed-in users for your API: RS256, `iss` `https://<domain>/` (trailing slash included), `aud` containing `audience` (your API Identifier, exact), `typ` `JWT` (Auth0 profile) or `at+jwt` (RFC 9068 profile). Machine-to-machine tokens only with `allowClientCredentials: true` (default `false`: a machine is another kind of subject, which a service may take for a user) | ID tokens (their `aud` is a client ID), tokens for other APIs, APIs signing with HS256 or PS256, client-credentials tokens (`gty` `client-credentials` or a `sub` ending in `@clients`; Auth0's RFC 9068 profile has no `gty`, so some cannot be told apart) | `https://<domain>/.well-known/jwks.json` |
 | `supabase({ projectUrl, allowAnonymous? })` | Supabase Auth access tokens of users with a session: ES256 or RS256 from the project's asymmetric signing keys, `iss` `<projectUrl>/auth/v1`, `aud` `"authenticated"`, a `session_id`, `typ` absent or `JWT`. Anonymous users (`is_anonymous`) only with `allowAnonymous: true` (default `false`: anyone can start an anonymous session where the project allows them, so a service would get a subject nobody vouched for) | Projects still on the shared HS256 secret (the error says to switch to asymmetric JWT signing keys), API keys (`anon`, `service_role`), tokens of Supabase's OAuth server for third-party clients (`client_id`), anonymous users by default, EdDSA (which Supabase lists as coming soon) | `<projectUrl>/auth/v1/.well-known/jwks.json` |
-| `oidc({ issuer, jwksUri, algorithms, audience, typ?, allowUntypedTokens? })` | JWT access tokens of any other provider (Okta, Microsoft Entra, Keycloak, ...): `iss` equal to `issuer`, `algorithms` some of RS256, ES256, EdDSA (required), `aud` containing `audience`, `typ` `at+jwt` (or the `typ` you name). Providers whose access tokens are untyped (Entra, Keycloak) need `allowUntypedTokens: true`, which also accepts no `typ` or `JWT`; their ID tokens are untyped too, so `audience` must then be your API's identifier, never a client ID | Tokens whose `typ` names another kind (`logout+jwt`, `secevent+jwt`, ...), untyped tokens by default, HMAC, `none`, PS256. Google cannot be used: its access tokens are opaque, not JWTs, and its JWTs are ID tokens | `jwksUri` (https; http only for a loopback host) |
+| `workos({ clientId, issuer, algorithms })` | WorkOS AuthKit session access tokens: `iss` equal to `issuer` (required: WorkOS has several issuer modes), `algorithms` (required: WorkOS does not document it), `client_id` equal to `clientId` (AuthKit access tokens have no `aud`), a session (`sid`), `typ` absent, `JWT` or `at+jwt` | Tokens issued to another application or environment, tokens without `sid` (WorkOS Connect and machine-to-machine tokens), tokens with an `aud` (from a JWT template; the preset cannot check it) | `https://api.workos.com/sso/jwks/<clientId>` |
+| `firebase({ projectId, allowAnonymous? })` | Firebase Authentication ID tokens, the tokens Firebase tells servers to verify: RS256, `iss` `https://securetoken.google.com/<projectId>`, `aud` the project ID, `auth_time` present, a number and not later than now plus the clock tolerance, `typ` absent or `JWT`. Anonymous users (`firebase.sign_in_provider` `"anonymous"`) only with `allowAnonymous: true` | Other projects, session cookies (`iss` `https://session.firebase.google.com/<projectId>`, with advice to send an ID token), custom tokens, tokens without `auth_time` or with one in the future, users of Identity Platform tenants (`firebase.tenant`), anonymous users by default | `https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com` |
+| `cognito({ region, userPoolId, clientId, updatedIssuer?, allowClientCredentials? })` | Amazon Cognito access tokens of signed-in users: RS256, `iss` `https://cognito-idp.<region>.amazonaws.com/<userPoolId>` (`https://issuer-cognito-idp...` with `updatedIssuer: true`), `client_id` one of `clientId` (access tokens have no `aud`), `token_use` `"access"`, `typ` absent or `JWT`. Machine-to-machine tokens (no `username`) only with `allowClientCredentials: true` | ID tokens (`token_use` `"id"`, `aud` instead of `client_id`), other user pools and app clients, tokens bound to a resource server (`aud`), the other issuer form (with advice to set or leave out `updatedIssuer`) | `<issuer>/.well-known/jwks.json` |
+| `entra({ tenantId, audience, allowClientCredentials? })` | Microsoft Entra ID v2.0 access tokens for your API: RS256, `typ` `JWT`, `iss` `https://login.microsoftonline.com/<tenantId>/v2.0` (`tenantId` a GUID: `common`, `organizations` and `consumers` are refused), `aud` your API's Application (client) ID, `scp` present. Application tokens (`roles` without `scp`) only with `allowClientCredentials: true` | Other tenants, v1.0 tokens (`iss` `https://sts.windows.net/<tenantId>/`, with advice to set `requestedAccessTokenVersion` to 2), tokens for Microsoft Graph or other APIs, tokens with neither `scp` nor `roles` (ID tokens) | `https://login.microsoftonline.com/<tenantId>/discovery/v2.0/keys` (keys without `alg`) |
+| `okta({ domain, audience, authorizationServerId?, allowClientCredentials? })` | Okta access tokens of a custom authorization server (`authorizationServerId`, default `"default"`): RS256, `iss` `https://<domain>/oauth2/<authorizationServerId>`, `aud` containing `audience`, `cid` present, `typ` absent, `JWT` or `at+jwt`. Tokens with no user (no `uid`: client credentials) only with `allowClientCredentials: true` | The org authorization server's tokens (`iss` `https://<domain>`: only Okta may validate them), other authorization servers and audiences, ID tokens (no `cid`) | `https://<domain>/oauth2/<authorizationServerId>/v1/keys` |
+| `keycloak({ url, realm, audience, algorithms })` | Keycloak access tokens of one realm: `iss` `<url>/realms/<realm>` (`url` may have a path, such as `/auth`), `algorithms` (required: a realm setting), `aud` containing `audience` (your service's client ID, added by an Audience mapper), `typ` absent, `JWT` or `at+jwt` | `audience: "account"` (at start-up: nearly every user's token names the Account Console), tokens without your service in `aud` (lightweight tokens included), other realms, HMAC | `<url>/realms/<realm>/protocol/openid-connect/certs` (encryption keys skipped) |
+| `oidc({ issuer, jwksUri, algorithms, audience, typ?, allowUntypedTokens? })` | JWT access tokens of any other provider: `iss` equal to `issuer`, `algorithms` some of RS256, ES256, EdDSA (required), `aud` containing `audience`, `typ` `at+jwt` (or the `typ` you name). Providers whose access tokens are untyped need `allowUntypedTokens: true`, which also accepts no `typ` or `JWT`; their ID tokens are untyped too, so `audience` must then be your API's identifier, never a client ID | Tokens whose `typ` names another kind (`logout+jwt`, `secevent+jwt`, ...), untyped tokens by default, HMAC, `none`, PS256. Google sign-in cannot be used: its access tokens are opaque, not JWTs, and its JWTs are ID tokens for a client (Firebase Authentication has its own preset) | `jwksUri` (https; http only for a loopback host) |
 
 What is checked, in order, before a token is minted: the provider token's
 length (16 KiB at most); exactly three canonical base64url parts; a UTF-8
@@ -1656,7 +1676,7 @@ refetch at most per 30-second cool-down); the signature, with WebCrypto
 Ed25519); `exp` (required), `nbf`, `iat`; the audience rule; `sub`
 (required); the claims that restrict a token (below); `act`; the preset's
 kind rules; the requested audience and scope against your policy;
-`mapClaims` and `onExchange`. The provider's JWK Set is fetched, cached and refreshed
+`mapClaims` and `onExchange`. (The `firebase` preset also checks `auth_time`, right after `iat`: present, a number, not in the future.) The provider's JWK Set is fetched, cached and refreshed
 by the same code as [`createRemoteJwkSet`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegatejwks-remote-jwk-sets),
 with the same limits, and validated for classical keys: an entry is used only
 if its `kty`, `crv`, `alg`, `use` and `key_ops` agree with an algorithm the
@@ -1678,7 +1698,7 @@ issuer required.
 | Claim | Registered in | What the exchange does |
 | --- | --- | --- |
 | `iss` | RFC 7519, Section 4.1.1 | **checked**: compared exactly with the preset's issuer |
-| `aud` | RFC 7519, Section 4.1.3 | **checked**: must contain the preset's audience (Clerk: azp instead) |
+| `aud` | RFC 7519, Section 4.1.3 | **checked**: must contain the preset's audience (Clerk: azp instead; Amazon Cognito and WorkOS: client_id instead) |
 | `azp` | OpenID Connect Core, Section 2 | **checked**: Clerk: must be one of `authorizedParties`; other presets ignore it |
 | `exp` | RFC 7519, Section 4.1.4 | **checked**: required; a minted token never outlives it |
 | `nbf` | RFC 7519, Section 4.1.5 | **checked**: not before, with the clock tolerance |
@@ -1689,10 +1709,11 @@ issuer required.
 | `act` | RFC 8693, Section 4.1 | **carried**: someone acts for the subject (impersonation, an agent): the minted token says so with `act.sub`, or the exchange refuses it (`actors: "refuse"`) |
 | `may_act` | RFC 8693, Section 4.4 | **ignored**: it authorizes a delegation the exchange never performs (`actor_token` is refused); it is not copied |
 | `scope` | RFC 8693, Section 4.2; RFC 9068 | **ignored**: not copied: the exchange's scopes policy decides (a scopes function can pass the provider's through) |
-| `client_id` | RFC 9068, Section 2.2 | **ignored**: not copied (Supabase: a token with it is refused) |
-| `nonce`, `at_hash`, `c_hash`, `s_hash` | OpenID Connect Core (nonce, at_hash, c_hash); FAPI 1.0 Advanced (s_hash) | **refused**: only ID tokens carry them, and ID tokens are never exchanged |
+| `client_id` | RFC 9068, Section 2.2 | **checked**: Amazon Cognito and WorkOS: must be one of the preset's client IDs; Supabase: a token with it is refused; other presets ignore it. Never copied |
+| `nonce`, `at_hash`, `c_hash`, `s_hash` | OpenID Connect Core (nonce, at_hash, c_hash); FAPI 1.0 Advanced (s_hash) | **refused**: only ID tokens carry them, and ID tokens for a client are never exchanged (Firebase ID tokens, which the firebase preset accepts, carry none of them) |
 | `jti` | RFC 7519, Section 4.1.7 | **ignored**: not copied (minted tokens get their own); it identifies the token to `onExchange` |
-| `auth_time`, `acr`, `amr` | OpenID Connect Core, Section 2; RFC 9470 | **ignored**: not copied; map them with `mapClaims` if services need them |
+| `auth_time` | OpenID Connect Core, Section 2; RFC 9470 | **checked**: Firebase: required, and not later than now plus the clock tolerance; other presets ignore it. Not copied; map it with `mapClaims` if services need it |
+| `acr`, `amr` | OpenID Connect Core, Section 2; RFC 9470 | **ignored**: not copied; map them with `mapClaims` if services need them |
 
 **Not supported: DPoP- and mutual-TLS-bound subject tokens.** A token with
 `cnf` can only be used by whoever proves possession of the bound key (a DPoP
@@ -3164,7 +3185,7 @@ use latticegate_tower::jose::{Algorithm, SigningKey};
 # async fn edge(clerk_session_token: &str) -> Result<(), Box<dyn std::error::Error>> {
 let exchange = TokenExchange::builder()
     .upstream(
-        Upstream::preset("clerk") // or "auth0", "supabase", "oidc"
+        Upstream::preset("clerk") // or "auth0", "supabase", "workos", "firebase", "cognito", "entra", "okta", "keycloak", "oidc"
             .option("frontendApi", "https://clerk.example.com")
             .option("authorizedParties", ["https://app.example.com"])
             .build()?,
@@ -3207,6 +3228,12 @@ or a `Verifier`.
 | `clerk` | `frontendApi`, `authorizedParties` | Clerk session tokens (RS256, classical) with an active session, `azp` one of `authorizedParties` |
 | `auth0` | `domain`, `audience`, `allowClientCredentials` | Auth0 access tokens of signed-in users for your API (RS256, classical; `typ` `JWT` or `at+jwt`) |
 | `supabase` | `projectUrl`, `allowAnonymous` | Supabase Auth access tokens of signed-in users (ES256 or RS256, classical) |
+| `workos` | `clientId`, `issuer`, `algorithms` | WorkOS AuthKit session access tokens (classical; `algorithms` required, WorkOS does not document it), `client_id` equal to `clientId`, a session (`sid`) |
+| `firebase` | `projectId`, `allowAnonymous` | Firebase Authentication ID tokens of the project's users (RS256, classical; `auth_time` present and not in the future); not session cookies, tenant users or, by default, anonymous users |
+| `cognito` | `region`, `userPoolId`, `clientId`, `updatedIssuer`, `allowClientCredentials` | Amazon Cognito access tokens of signed-in users (RS256, classical; `token_use` `access`, `client_id` one of `clientId`) |
+| `entra` | `tenantId`, `audience`, `allowClientCredentials` | Microsoft Entra ID v2.0 access tokens of signed-in users for your API, one tenant (RS256, classical) |
+| `okta` | `domain`, `authorizationServerId`, `audience`, `allowClientCredentials` | Okta access tokens of signed-in users from a custom authorization server (RS256, classical) |
+| `keycloak` | `url`, `realm`, `audience`, `algorithms` | Keycloak access tokens of one realm with your service in `aud` (RS256, ES256 or EdDSA, all classical) |
 | `oidc` | `issuer`, `jwksUri`, `algorithms`, `audience`, `typ`, `allowUntypedTokens` | JWT access tokens of any other provider (RS256, ES256 or EdDSA, all classical) |
 
 Every algorithm in this table is classical and quantum-vulnerable; the
@@ -3460,7 +3487,7 @@ without one, see [Key rotation](https://raw.githubusercontent.com/BetaBots-LLC/l
 | `tests/testing.rs`, `tests/example_testing.rs` (features `testing`, `axum`) | Every `TestIssuer` helper gets the status and rejection it documents; every token is marked; expired tokens stay expired at the largest leeway; tokens of another `TestIssuer` are refused; the README example runs, and its copy above matches the file |
 | `tests/axum.rs` (features `axum`, `fetch`) | `examples/axum_api.rs` through its router; the extractor without the layer (500, empty body, the explanation in the response extensions); typed claims |
 | Unit tests | Header syntax, URL rules and redaction, same-origin redirects, the locked cache decision against a fetch that completes in between, scope challenges that cannot be injected |
-| `tests/exchange_cases.rs` (feature `exchange`) | The token-exchange cases shared with the npm package, `tests/exchange-cases/cases.json` (98 cases, 655 requests, the preset descriptions, 30 configuration mistakes and the table of restricting claims), made by `tests/exchange-cases/generate.mjs` from the TypeScript tests: algorithm confusion (HMAC keyed with the provider's public key in every encoding, `none`, other algorithms), the JOSE envelope, every provider's token kinds, claims and times, the exp cap, scopes, audiences, `map_claims` limits, restricting claims, actors, replay identifiers, key-set rules (weak, lying, private, small-order and off-curve keys), outages, and every way an HTTP request can be wrong |
+| `tests/exchange_cases.rs` (feature `exchange`) | The token-exchange cases shared with the npm package, `tests/exchange-cases/cases.json` (145 cases, 1,222 steps of which 1,220 are requests, the preset descriptions, 74 configuration mistakes and the table of restricting claims), made by `tests/exchange-cases/generate.mjs` from the TypeScript tests. The file holds no compact JWS: secret scanners, GitHub's and those of anyone who vendors this crate, would read a token whose `iss` is a real provider's as a leaked credential, so each token is stored in parts (its header and payload JSON texts and its signature, in the table `tokens`) and put back by the tests before a case runs. The cases cover algorithm confusion (HMAC keyed with the provider's public key in every encoding, `none`, other algorithms), the JOSE envelope, every provider's token kinds, claims and times, the exp cap, scopes, audiences, `map_claims` limits, restricting claims, actors, replay identifiers, key-set rules (weak, lying, private, small-order and off-curve keys), outages, and every way an HTTP request can be wrong |
 | `tests/exchange.rs` (features `exchange`, `axum`) | The endpoint and `ServeJwks` mounted in axum, with an `AuthLayer` behind them; an endless body stopped near the limit; a body that never arrives; hooks that read the provider's claims; `on_error` with the request head; the provider's keys usable by no post-quantum verifier; seeded mutations of provider tokens |
 | `tests/exchange_differential.rs` (feature `exchange`) | The shared cases plus seeded mutations (about 3,300 requests) answered by this crate and by the built npm package (`packages/latticegate/test/exchange-cases.ts`, run with Node.js): the outcomes must be equal. Skipped, with a note, without Node.js 23.6+ or the build, unless `LATTICEGATE_EXCHANGE_DIFFERENTIAL=require` (CI) |
 | README | Every Rust block above is compiled as a doctest (with every feature), except the `TestIssuer` example, which runs as `tests/example_testing.rs` |
@@ -5333,10 +5360,11 @@ covers ordinary skew.
 
 ### ERR_JWT_ISSUED_IN_FUTURE
 
-Raised by: `jwt.verify`.
+Raised by: `jwt.verify`; `latticegate/exchange` for a provider token.
 
 **What it means:** the token's `iat` is later than the current time plus
-`clockTolerance`.
+`clockTolerance`. With the `firebase` preset of `latticegate/exchange`, also
+a Firebase ID token whose `auth_time` (when the user signed in) is.
 
 **Most likely cause:** the issuer's clock is ahead of the verifier's, or
 `iat` was written in milliseconds by another issuer.
@@ -5491,7 +5519,15 @@ machine-to-machine token (`gty` `client-credentials`, a `sub` ending in
 `@clients`) unless `allowClientCredentials`; a Supabase token without a
 `session_id` (an API key), with the `anon` or `service_role` role, with a
 `client_id` (Supabase's OAuth server, for a third-party client), or of an
-anonymous user unless `allowAnonymous`. The token endpoint answers 400
+anonymous user unless `allowAnonymous`; a WorkOS token without a session
+(`sid`) or with an `aud` (from a JWT template); a Firebase ID token of an Identity Platform tenant's user
+(`firebase.tenant`), or of an anonymous user unless `allowAnonymous`; an
+Amazon Cognito token whose `token_use` is not `access`, that is bound to a
+resource server (`aud`), or without `username` (machine-to-machine) unless
+`allowClientCredentials`; a Microsoft Entra ID token with neither `scp` nor
+`roles`, or without `scp` (an application's token) unless
+`allowClientCredentials`; an Okta token without `cid` (an ID token), or
+without `uid` (no user) unless `allowClientCredentials`. The token endpoint answers 400
 `invalid_request`, as RFC 8693, Section 2.2.2 requires for a subject token
 "unacceptable based on policy".
 
@@ -5502,7 +5538,9 @@ signed in anonymously, or not a user at all (a machine client).
 
 **What to change:** exchange the user's access or session token: Clerk's
 `getToken()` without a template, Supabase's `session.access_token`, an
-Auth0 access token for your API. Sender-constrained tokens are not
+Auth0, Amazon Cognito, Microsoft Entra ID or Okta access token for your API,
+a WorkOS session's access token, a Firebase user's ID token
+(`getIdToken()`). Sender-constrained tokens are not
 supported: send an unbound access token to the exchange, or keep the bound
 token for the API it was issued for. If services should receive machine or
 anonymous subjects, set `allowClientCredentials` or `allowAnonymous` in the
@@ -5930,6 +5968,12 @@ production secrets yet ([compliance.md](https://raw.githubusercontent.com/BetaBo
 | [Exchange a Clerk session token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-clerk-token.md) | Keep Clerk; verify its RS256 session token once at your edge and mint an ML-DSA token for your services (`createTokenExchange`, `clerk`, RFC 8693). |
 | [Exchange an Auth0 access token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-auth0-token.md) | The same for Auth0 access tokens (`auth0`), with scopes passed through from Auth0. |
 | [Exchange a Supabase access token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-supabase-token.md) | The same for Supabase Auth (`supabase`); projects still on the HS256 secret are refused. |
+| [Exchange a WorkOS access token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-workos-token.md) | The same for WorkOS AuthKit session access tokens (`workos`), matched by `client_id`. |
+| [Exchange a Firebase ID token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-firebase-token.md) | The same for Firebase Authentication ID tokens (`firebase`); session cookies, tenant users and, by default, anonymous users are refused. |
+| [Exchange an Amazon Cognito access token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-cognito-token.md) | The same for Amazon Cognito user pool access tokens (`cognito`), matched by `client_id` and `token_use`; ID tokens are refused. |
+| [Exchange a Microsoft Entra ID access token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-entra-token.md) | The same for Microsoft Entra ID v2.0 access tokens for your API (`entra`), one tenant; v1.0 and Microsoft Graph tokens are refused. |
+| [Exchange an Okta access token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-okta-token.md) | The same for Okta custom authorization servers (`okta`); the org authorization server's tokens are refused. |
+| [Exchange a Keycloak access token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-keycloak-token.md) | The same for Keycloak (`keycloak`), with your service in `aud` through an Audience mapper. |
 | [Issue post-quantum tokens from Better Auth](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/better-auth.md) | A Better Auth plugin that issues ML-DSA tokens for the signed-in user (`postQuantumTokens`). |
 | [Keep the token on the server](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/server-side-session.md) | Give browsers an opaque session cookie (`createSessionManager`) and keep the token server-side. |
 | [Publish a JWK Set](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/publish-jwks.md) | Serve the issuer's public keys and let verifiers fetch and cache them (`jwksUri`, `createRemoteJwkSet`). |
@@ -5953,10 +5997,13 @@ and run in its place, so that a recipe can show a module and the test that
 imports it ([Write an adapter](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/write-an-adapter.md)). Each block runs as a
 deployment would provide it: `ISSUER_PRIVATE_JWK` holds a private JWK, `SESSION_SECRET` 32 random
 bytes, and `https://id.example.com/.well-known/jwks.json` answers with that
-key's public JWK Set; fake Clerk, Auth0 and Supabase instances (keys made
-with WebCrypto) serve their JWK Sets at the URLs those providers document and
-put one fresh token each in `CLERK_SESSION_TOKEN`, `AUTH0_ACCESS_TOKEN` and
-`SUPABASE_ACCESS_TOKEN`; no other network is reachable. The frameworks
+key's public JWK Set; fake Clerk, Auth0, Supabase, WorkOS, Firebase, Amazon
+Cognito, Microsoft Entra ID, Okta and Keycloak instances (keys made with
+WebCrypto) serve their JWK Sets at the URLs those providers document and put
+one fresh token each in `CLERK_SESSION_TOKEN`, `AUTH0_ACCESS_TOKEN`,
+`SUPABASE_ACCESS_TOKEN`, `WORKOS_ACCESS_TOKEN`, `FIREBASE_ID_TOKEN`,
+`COGNITO_ACCESS_TOKEN`, `ENTRA_ACCESS_TOKEN`, `OKTA_ACCESS_TOKEN` and
+`KEYCLOAK_ACCESS_TOKEN`; no other network is reachable. The frameworks
 (Hono, Express, Fastify, TanStack Start, Koa, Elysia, Better Auth), zod and jose are the
 versions the package is tested with. `node
 scripts/check-recipes.mjs --rust` compiles and runs the Rust blocks.
@@ -8003,6 +8050,804 @@ console.log(classical.status); // 401
 | 503 for every exchange | [`ERR_JWKS_UNAVAILABLE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwks_unavailable) | The exchange cannot reach `<projectUrl>/auth/v1/.well-known/jwks.json`. |
 
 <!-- END docs/recipes/exchange-supabase-token.md -->
+
+<!-- BEGIN docs/recipes/exchange-workos-token.md -->
+<!-- Recipe: Exchange a WorkOS access token for a post-quantum token; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-workos-token.md -->
+
+# Exchange a WorkOS access token for a post-quantum token
+
+**Use it when** your users sign in with [WorkOS AuthKit](https://workos.com/docs/authkit)
+and the services behind your app should accept post-quantum tokens only.
+WorkOS signs its access tokens with a classical, quantum-vulnerable
+algorithm, and you cannot change that. Verify the WorkOS token once, at your
+edge, with `createTokenExchange` and the `workos` preset, and exchange it for
+a short-lived ML-DSA access token for one service (RFC 8693 token exchange).
+The services use `requireAuth` as in [Protect an API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md).
+
+> **What stays classical.** WorkOS's sign-in and its access tokens stay
+> classical. Anyone who can forge WorkOS's signature (with a large quantum
+> computer, or with the environment's private key) gets a token the exchange
+> will exchange. The exchange moves every hop behind it to ML-DSA today and
+> is the one place to change when WorkOS signs with a post-quantum
+> algorithm. Each minted token records `latticegate_upstream`:
+> `{"iss": "https://api.workos.com/user_management/client_123456789", "alg": "RS256"}`.
+
+What the `workos` preset accepts, from WorkOS's documentation
+([sessions](https://workos.com/docs/authkit/sessions),
+[the JWKS endpoint](https://workos.com/docs/reference/authkit/session-tokens/jwks),
+checked 2026-12-08): AuthKit session access tokens whose `iss` is `issuer`,
+signed with a key from `https://api.workos.com/sso/jwks/<clientId>`, whose
+`client_id` is `clientId`, with a session (`sid`). Refused: tokens issued to
+another application, tokens of another environment, tokens without a session
+(WorkOS Connect or machine-to-machine tokens, for example), tokens with an
+`aud`.
+
+**WorkOS's quirks, and what the preset does about them:**
+
+- *No `aud`.* "AuthKit access tokens do not include an `aud` claim by
+  default"; WorkOS says to "compare `client_id` with that application's
+  client ID" ([sessions](https://workos.com/docs/authkit/sessions)). The
+  preset matches `client_id` against `clientId` instead of `aud`. A token
+  with an `aud` you added with a JWT template is refused: that `aud` limits
+  the token to one audience, which this preset neither checks nor carries.
+  Remove it from the template, or use the `oidc` preset, whose `audience`
+  checks it.
+- *Several issuer forms.* With the default issuer mode the issuer is the
+  `issuer` of `https://api.workos.com/user_management/<clientId>/.well-known/openid-configuration`
+  (an example token has `https://api.workos.com/user_management/client_123456789`);
+  legacy and alternate issuer modes and custom authentication domains change
+  it, and discovery does not show them
+  ([sessions](https://workos.com/docs/authkit/sessions)). So `issuer` is a
+  required option, with no default: copy your environment's.
+- *The signing algorithm is not documented* for access tokens (checked
+  2026-12-08), so `algorithms` is required too: read `alg` in the header of
+  one of your tokens, or the keys at `https://api.workos.com/sso/jwks/<clientId>`.
+- *Impersonation.* A token whose `act` names an impersonator
+  ([the JWKS reference's example](https://workos.com/docs/reference/authkit/session-tokens/jwks))
+  is exchanged for one with `act: { sub: <the impersonator> }`; set
+  `actors: "refuse"` to refuse it instead.
+- *The session cookie is not the token.* Send the session's access token,
+  not the sealed cookie.
+
+The block below runs as written in this project's checks, against a fake
+WorkOS environment whose client ID is `client_123456789` and whose user's
+access token is in `WORKOS_ACCESS_TOKEN`.
+
+## TypeScript
+
+```ts
+import { Hono } from "hono";
+import { createTokenExchange, workos } from "latticegate/exchange";
+import { requireAuth } from "latticegate/hono";
+
+const tokens = createTokenExchange({
+  upstream: workos({
+    clientId: "client_123456789", // WorkOS Dashboard, API Keys
+    issuer: "https://api.workos.com/user_management/client_123456789", // your environment's issuer
+    algorithms: ["RS256"], // the alg of your environment's access tokens
+  }),
+  issuer: "https://id.example.com",
+  key: process.env.ISSUER_PRIVATE_JWK,
+  audiences: ["orders-api"],
+  // Carry the organization along; nothing else of WorkOS's claims is copied.
+  mapClaims: (claims) => (typeof claims.org_id === "string" ? { org: claims.org_id } : {}),
+  onError: (error) => console.warn(`exchange refused: ${error.code}`),
+});
+await tokens.ready();
+
+const orders = new Hono()
+  .use(
+    "/api/*",
+    requireAuth({
+      issuer: "https://id.example.com",
+      audience: "orders-api",
+      jwksUri: "https://id.example.com/.well-known/jwks.json",
+    }),
+  )
+  .get("/api/orders", (c) => {
+    const { claims } = c.get("auth");
+    return c.json({ user: claims.sub, org: claims.org, orders: [] });
+  });
+
+// Your backend receives the user's WorkOS access token.
+const workosToken = process.env.WORKOS_ACCESS_TOKEN ?? "";
+const { accessToken } = await tokens.exchange(workosToken, { audience: "orders-api" });
+const ok = await orders.request("/api/orders", { headers: { authorization: `Bearer ${accessToken}` } });
+console.log(ok.status, await ok.json()); // 200 { user: "user_01HRECIPE", org: "org_01HRECIPE", orders: [] }
+
+// The WorkOS token itself is never accepted behind the edge.
+const classical = await orders.request("/api/orders", { headers: { authorization: `Bearer ${workosToken}` } });
+console.log(classical.status); // 401
+```
+
+In Rust, the same preset is `Upstream::preset("workos")` with the same
+option names (`latticegate-tower`, feature `exchange`; see its
+[README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/tower/README.md)). The token endpoint, for an edge in
+its own process, is `tokens.handler(request)`: see
+[Exchange a Clerk session token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-clerk-token.md#as-an-rfc-8693-token-endpoint).
+
+## What can go wrong
+
+| Symptom | Code in `onError` | Fix |
+| --- | --- | --- |
+| Every token is refused | [`ERR_JWT_UNKNOWN_ISSUER`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_unknown_issuer) | `issuer` is not your environment's: copy `issuer` from `https://api.workos.com/user_management/<clientId>/.well-known/openid-configuration`, or the issuer of your legacy or alternate issuer mode or custom authentication domain. The comparison is exact, trailing slash included. |
+| Every token is refused | [`ERR_JWT_ALGORITHM_NOT_ALLOWED`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_algorithm_not_allowed) | `algorithms` does not name the `alg` of your tokens. |
+| Every token is refused | [`ERR_JWT_AUDIENCE_MISMATCH`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_audience_mismatch) | The tokens' `client_id` is another application's: `clientId` must be the application the tokens were issued to. |
+| A token is refused for having no session | [`ERR_EXCHANGE_TOKEN_KIND`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_exchange_token_kind) | Working as intended: only AuthKit session access tokens (with `sid`) are exchanged. |
+| Every token is refused, the message names a JWT template | [`ERR_EXCHANGE_TOKEN_KIND`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_exchange_token_kind) | A JWT template adds `aud`: remove it, or use `oidc` with that `audience`. |
+| 503 for every exchange | [`ERR_JWKS_UNAVAILABLE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwks_unavailable), [`ERR_JWKS_INVALID`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwks_invalid) | The exchange cannot use `https://api.workos.com/sso/jwks/<clientId>`: check `clientId`, and that `algorithms` matches the keys there. |
+| A minted token has `act` | (accepted) | An impersonation: the minted token says who is acting. To refuse such sessions instead, set `actors: "refuse"`. |
+
+<!-- END docs/recipes/exchange-workos-token.md -->
+
+<!-- BEGIN docs/recipes/exchange-firebase-token.md -->
+<!-- Recipe: Exchange a Firebase ID token for a post-quantum token; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-firebase-token.md -->
+
+# Exchange a Firebase ID token for a post-quantum token
+
+**Use it when** your users sign in with
+[Firebase Authentication](https://firebase.google.com/docs/auth) and your
+own backend services should accept post-quantum tokens only. Firebase signs
+its ID tokens with RS256, and you cannot change that. Verify the Firebase ID
+token once, at your edge, with `createTokenExchange` and the `firebase`
+preset, and exchange it for a short-lived ML-DSA access token for one
+service (RFC 8693 token exchange). The services use `requireAuth` as in
+[Protect an API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md).
+
+> **What stays classical.** Firebase's sign-in and its ID tokens are still
+> RS256. Anyone who can forge Google's signature (with a large quantum
+> computer, or with the private key) gets a token the exchange will
+> exchange. The exchange moves every hop behind it to ML-DSA today and is the
+> one place to change when Firebase signs with a post-quantum algorithm.
+> Each minted token records `latticegate_upstream`:
+> `{"iss": "https://securetoken.google.com/<projectId>", "alg": "RS256"}`.
+
+What the `firebase` preset accepts, from Firebase's documentation
+([verify ID tokens](https://firebase.google.com/docs/auth/admin/verify-id-tokens),
+checked 2026-12-08): ID tokens signed RS256, `iss`
+`https://securetoken.google.com/<projectId>`, `aud` your project ID, with a
+non-empty `sub` (the user's UID) and an `auth_time` in the past. Refused: tokens of another project, session
+cookies, custom tokens, users of Identity Platform tenants, and anonymous
+users unless you set `allowAnonymous: true`.
+
+**Firebase's quirks, and what the preset does about them:**
+
+- *It is an ID token, and that is right here.* Firebase tells you to "send
+  the user's ID token to your server" and to verify it there
+  ([verify ID tokens](https://firebase.google.com/docs/auth/admin/verify-id-tokens));
+  its `aud` is your project, not a client. So the `firebase` preset is the one
+  preset that accepts ID tokens: the other presets refuse ID tokens, whose
+  `aud` names a client. Send it to the token endpoint with
+  `subject_token_type=urn:ietf:params:oauth:token-type:jwt` (or
+  `…:access_token`; `…:id_token` is refused for every preset).
+- *The keys.* Firebase names the keys of the service account
+  `securetoken@system.gserviceaccount.com`, published as X.509 certificates;
+  Google publishes every service account's public keys as a JWK Set too, at
+  `https://www.googleapis.com/service_accounts/v1/jwk/<email>`
+  ([service account credentials](https://docs.cloud.google.com/iam/docs/service-account-creds)).
+  The preset fetches
+  `https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`.
+- *`auth_time` "must be in the past"* ([verify ID tokens](https://firebase.google.com/docs/auth/admin/verify-id-tokens)):
+  the time the user signed in. The preset requires it, a number, and not
+  later than now plus the exchange's clock tolerance (`clockTolerance`, 60
+  seconds by default), checked right after `iat`; a token without it is not
+  a Firebase ID token.
+- *Keys rotate, and `Cache-Control` says when.* Firebase says to refresh the
+  keys by the `max-age` of the response. The exchange does not read
+  `Cache-Control`: it uses a fetched set for five minutes at most, and
+  refetches it at once (once per 30-second cool-down) when a token names a
+  key it does not have, so a rotation is picked up without a restart.
+- *Session cookies* (`iss` `https://session.firebase.google.com/<projectId>`,
+  up to two weeks long, [manage cookies](https://firebase.google.com/docs/auth/admin/manage-cookies))
+  and *custom tokens* (their `iss` is a service account) are refused by
+  issuer, the session cookie with a message that says to send the user's
+  current ID token instead.
+- *Anonymous users* (`firebase.sign_in_provider` `"anonymous"`) are refused
+  unless `allowAnonymous: true`: anyone can start an anonymous session where
+  the project allows them.
+- *Identity Platform tenants.* A tenant user's token carries
+  `firebase.tenant` and the project's own issuer
+  ([Security Rules and Firebase Authentication](https://firebase.google.com/docs/rules/rules-and-auth)).
+  The preset cannot tell one tenant's users from another's, so it refuses
+  every token with `firebase.tenant`.
+
+The block below runs as written in this project's checks, against a fake
+Firebase project `my-project-1234` whose user's ID token is in
+`FIREBASE_ID_TOKEN`.
+
+## TypeScript
+
+```ts
+import { Hono } from "hono";
+import { createTokenExchange, firebase } from "latticegate/exchange";
+import { requireAuth } from "latticegate/hono";
+
+const tokens = createTokenExchange({
+  upstream: firebase({ projectId: "my-project-1234" }), // Firebase console, Project settings
+  issuer: "https://id.example.com",
+  key: process.env.ISSUER_PRIVATE_JWK,
+  audiences: ["orders-api"],
+  // The services may want to know whether the email address is verified.
+  mapClaims: (claims) => ({ email_verified: claims.email_verified === true }),
+  onError: (error) => console.warn(`exchange refused: ${error.code}`),
+});
+await tokens.ready();
+
+const orders = new Hono()
+  .use(
+    "/api/*",
+    requireAuth({
+      issuer: "https://id.example.com",
+      audience: "orders-api",
+      jwksUri: "https://id.example.com/.well-known/jwks.json",
+    }),
+  )
+  .get("/api/orders", (c) => {
+    const { claims } = c.get("auth");
+    return c.json({ user: claims.sub, verified: claims.email_verified, orders: [] });
+  });
+
+// Your backend receives the user's ID token (await user.getIdToken() in the Firebase client SDK).
+const idToken = process.env.FIREBASE_ID_TOKEN ?? "";
+const { accessToken } = await tokens.exchange(idToken, { audience: "orders-api" });
+const ok = await orders.request("/api/orders", { headers: { authorization: `Bearer ${accessToken}` } });
+console.log(ok.status, await ok.json()); // 200 { user: "Kq9T2bV8yXcQ1fW3", verified: true, orders: [] }
+
+// The Firebase token itself is never accepted behind the edge.
+const classical = await orders.request("/api/orders", { headers: { authorization: `Bearer ${idToken}` } });
+console.log(classical.status); // 401
+```
+
+In Rust, the same preset is `Upstream::preset("firebase")` with the same
+option names (`latticegate-tower`, feature `exchange`; see its
+[README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/tower/README.md)). The token endpoint, for an edge in
+its own process, is `tokens.handler(request)`: see
+[Exchange a Clerk session token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-clerk-token.md#as-an-rfc-8693-token-endpoint).
+
+## What can go wrong
+
+| Symptom | Code in `onError` | Fix |
+| --- | --- | --- |
+| Every token is refused | [`ERR_JWT_UNKNOWN_ISSUER`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_unknown_issuer) | `projectId` is another project's: it is the ID in the Firebase console's URL and Project settings, not the project's name or number. |
+| A token is refused, the message names session cookies | [`ERR_JWT_UNKNOWN_ISSUER`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_unknown_issuer) | A session cookie was sent: send the user's current ID token instead. |
+| An anonymous user's token is refused | [`ERR_EXCHANGE_TOKEN_KIND`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_exchange_token_kind) | Refused by default. If your services may receive anonymous subjects, set `firebase({ projectId, allowAnonymous: true })` and map `firebase.sign_in_provider` with `mapClaims` so they can tell them apart. |
+| A tenant user's token is refused | [`ERR_EXCHANGE_TOKEN_KIND`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_exchange_token_kind) | Identity Platform tenants are not supported by this preset. |
+| A token is refused naming `auth_time` | [`ERR_JWT_ISSUED_IN_FUTURE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_issued_in_future), [`ERR_JWT_MISSING_CLAIM`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_missing_claim) | In the future: the clocks of Google and of the exchange disagree by more than `clockTolerance`; synchronize the exchange's clock. Missing: it is not a Firebase ID token; send the user's ID token. |
+| Refused once the token is old | [`ERR_JWT_EXPIRED`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_expired) | Firebase ID tokens are short-lived: get a current one with `getIdToken()` (it refreshes an expired one) before exchanging. |
+| `invalid_request` from the token endpoint at once | [`ERR_EXCHANGE_REQUEST`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_exchange_request) | `subject_token_type` was `…:id_token`: send `urn:ietf:params:oauth:token-type:jwt`. |
+| 503 for every exchange | [`ERR_JWKS_UNAVAILABLE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwks_unavailable) | The exchange cannot reach `https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`. |
+
+<!-- END docs/recipes/exchange-firebase-token.md -->
+
+<!-- BEGIN docs/recipes/exchange-cognito-token.md -->
+<!-- Recipe: Exchange an Amazon Cognito access token for a post-quantum token; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-cognito-token.md -->
+
+# Exchange an Amazon Cognito access token for a post-quantum token
+
+**Use it when** your users sign in with an
+[Amazon Cognito](https://docs.aws.amazon.com/cognito/) user pool and the
+services behind your API should accept post-quantum tokens only. Cognito
+signs its tokens with RS256, and you cannot change that. Verify the Cognito
+access token once, at your edge, with `createTokenExchange` and the
+`cognito` preset, and exchange it for a short-lived ML-DSA access token for
+one service (RFC 8693 token exchange). The services use `requireAuth` as in
+[Protect an API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md).
+
+> **What stays classical.** Cognito's sign-in and its access tokens are still
+> RS256. Anyone who can forge the user pool's signature (with a large quantum
+> computer, or with its private key) gets a token the exchange will exchange.
+> The exchange moves every hop behind it to ML-DSA today and is the one place
+> to change when Cognito signs with a post-quantum algorithm. Each minted
+> token records `latticegate_upstream`:
+> `{"iss": "https://cognito-idp.<region>.amazonaws.com/<userPoolId>", "alg": "RS256"}`.
+
+What the `cognito` preset accepts, from AWS's documentation
+([verifying JSON web tokens](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-tokens-verifying-a-jwt.html),
+[the access token](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-access-token.html),
+checked 2026-12-08): user pool access tokens signed RS256 with a key from
+`<issuer>/.well-known/jwks.json`, `iss`
+`https://cognito-idp.<region>.amazonaws.com/<userPoolId>`, `token_use`
+`"access"`, `client_id` one of your app clients. Refused: ID tokens, other
+user pools and app clients, tokens bound to a resource server, and
+machine-to-machine tokens unless you set `allowClientCredentials: true`.
+
+**Cognito's quirks, and what the preset does about them:**
+
+- *`client_id`, not `aud`.* "The `aud` claim in an ID token and the
+  `client_id` claim in an access token must match the app client ID"; access
+  tokens carry "`client_id` and no `aud` unless the request includes a
+  resource-server binding" ([verifying JSON web tokens](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-tokens-verifying-a-jwt.html)).
+  The preset matches `client_id` against `clientId` (one app client ID, or a
+  list).
+- *`token_use`.* "If you are only accepting the access token in your web API
+  operations, its value must be `access`." An ID token (`token_use` `"id"`,
+  with `aud` and no `client_id`) is refused, with a message that says to send
+  the access token.
+- *Resource binding.* An access token with `aud` was bound to one resource
+  server, "the URL of the API that the access token is intended to
+  authorize" ([the access token](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-access-token.html)).
+  The exchange cannot carry that limit to the token it mints, so it refuses
+  such tokens: request the access token without a resource binding.
+- *Machine-to-machine tokens* have no `username`, and their `sub` is the app
+  client ([the access token](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-access-token.html)).
+  They are refused unless `allowClientCredentials: true`, because a machine
+  is another kind of subject than the users the exchange is for.
+- *Two issuer forms.* User pools have an original issuer,
+  `https://cognito-idp.<region>.amazonaws.com/<userPoolId>`, and an updated
+  one, `https://issuer-cognito-idp.<region>.amazonaws.com/<userPoolId>`
+  ([OIDC issuer](https://docs.aws.amazon.com/cognito/latest/developerguide/federation-endpoints.html#user-pool-oidc-issuer)).
+  Set `updatedIssuer: true` for the second; a token with the other form is
+  refused with a message that says which to set.
+
+The block below runs as written in this project's checks, against a fake
+user pool `us-east-1_EXAMPLE` whose user's access token, for the app client
+`1example23456789`, is in `COGNITO_ACCESS_TOKEN`.
+
+## TypeScript
+
+```ts
+import { Hono } from "hono";
+import { cognito, createTokenExchange } from "latticegate/exchange";
+import { requireAuth } from "latticegate/hono";
+
+const tokens = createTokenExchange({
+  upstream: cognito({
+    region: "us-east-1", // the part of the user pool ID before the underscore
+    userPoolId: "us-east-1_EXAMPLE", // Amazon Cognito console, User pools
+    clientId: "1example23456789", // your app client (or a list of them)
+  }),
+  issuer: "https://id.example.com",
+  key: process.env.ISSUER_PRIVATE_JWK,
+  audiences: ["orders-api"],
+  // Grant only scopes Cognito granted: the minted token never has more than the Cognito token.
+  scopes: (claims) => (typeof claims.scope === "string" ? claims.scope.split(" ") : []),
+  onError: (error) => console.warn(`exchange refused: ${error.code}`),
+});
+await tokens.ready();
+
+const orders = new Hono()
+  .use(
+    "/api/*",
+    requireAuth({
+      issuer: "https://id.example.com",
+      audience: "orders-api",
+      jwksUri: "https://id.example.com/.well-known/jwks.json",
+      scopes: ["orders/read"],
+    }),
+  )
+  .get("/api/orders", (c) => c.json({ user: c.get("auth").claims.sub, orders: [] }));
+
+// Your backend receives the user's Cognito access token (not the ID token).
+const cognitoToken = process.env.COGNITO_ACCESS_TOKEN ?? "";
+const { accessToken } = await tokens.exchange(cognitoToken, { audience: "orders-api", scope: "orders/read" });
+const ok = await orders.request("/api/orders", { headers: { authorization: `Bearer ${accessToken}` } });
+console.log(ok.status, await ok.json()); // 200 { user: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", orders: [] }
+
+// A scope Cognito did not grant is refused, not silently dropped.
+await tokens.exchange(cognitoToken, { audience: "orders-api", scope: "orders/write" }).catch((error) => {
+  console.log(tokens.failure(error).body); // { error: "invalid_scope", ... }
+});
+```
+
+In Rust, the same preset is `Upstream::preset("cognito")` with the same
+option names (`latticegate-tower`, feature `exchange`; see its
+[README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/tower/README.md)). The token endpoint, for an edge in
+its own process, is `tokens.handler(request)`: see
+[Exchange a Clerk session token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-clerk-token.md#as-an-rfc-8693-token-endpoint).
+
+## What can go wrong
+
+| Symptom | Code in `onError` | Fix |
+| --- | --- | --- |
+| Every token is refused | [`ERR_JWT_UNKNOWN_ISSUER`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_unknown_issuer) | `region` or `userPoolId` is not the pool's; or the pool uses the other issuer form, which the message names: set or leave out `updatedIssuer`. |
+| Every token is refused, the message says to send the access token | [`ERR_JWT_MISSING_CLAIM`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_missing_claim) | The client sends its ID token: send the access token. |
+| Every token is refused | [`ERR_JWT_AUDIENCE_MISMATCH`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_audience_mismatch) | `clientId` does not name the app client the tokens were issued to. |
+| Tokens bound to a resource server are refused | [`ERR_EXCHANGE_TOKEN_KIND`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_exchange_token_kind) | Request the access token without a resource binding. |
+| A machine-to-machine token is refused | [`ERR_EXCHANGE_TOKEN_KIND`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_exchange_token_kind) | Working as intended by default; set `cognito({ ..., allowClientCredentials: true })` if services may receive machine subjects. |
+| `invalid_scope` | [`ERR_EXCHANGE_SCOPE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_exchange_scope) | The requested scope is not one the `scopes` policy allows for this token. |
+| 503 for every exchange | [`ERR_JWKS_UNAVAILABLE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwks_unavailable) | The exchange cannot reach `<issuer>/.well-known/jwks.json`. |
+
+<!-- END docs/recipes/exchange-cognito-token.md -->
+
+<!-- BEGIN docs/recipes/exchange-entra-token.md -->
+<!-- Recipe: Exchange a Microsoft Entra ID access token for a post-quantum token; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-entra-token.md -->
+
+# Exchange a Microsoft Entra ID access token for a post-quantum token
+
+**Use it when** your users sign in with
+[Microsoft Entra ID](https://learn.microsoft.com/en-us/entra/identity-platform/)
+and the services behind your API should accept post-quantum tokens only.
+Entra ID signs its access tokens with RS256, and you cannot change that.
+Verify the Entra access token for your API once, at your edge, with
+`createTokenExchange` and the `entra` preset, and exchange it for a
+short-lived ML-DSA access token for one service (RFC 8693 token exchange).
+The services use `requireAuth` as in [Protect an API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md).
+
+> **What stays classical.** Entra ID's sign-in and its access tokens are still
+> RS256. Anyone who can forge Microsoft's signature (with a large quantum
+> computer, or with the private key) gets a token the exchange will exchange.
+> The exchange moves every hop behind it to ML-DSA today and is the one place
+> to change when Entra ID signs with a post-quantum algorithm. Each minted
+> token records `latticegate_upstream`:
+> `{"iss": "https://login.microsoftonline.com/<tenantId>/v2.0", "alg": "RS256"}`.
+
+What the `entra` preset accepts, from Microsoft's documentation
+([access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens),
+[access token claims](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference),
+checked 2026-12-08): v2.0 access tokens for your API, RS256, `typ` `JWT`,
+`iss` `https://login.microsoftonline.com/<tenantId>/v2.0`, `aud` your API's
+Application (client) ID, signed with a key from
+`https://login.microsoftonline.com/<tenantId>/discovery/v2.0/keys`, issued to
+a signed-in user (`scp`). Refused: other tenants, v1.0 tokens, tokens for
+Microsoft Graph or any other API, ID tokens, and application tokens (the
+client credentials flow) unless you set `allowClientCredentials: true`.
+
+**Entra ID's quirks, and what the preset does about them:**
+
+- *One tenant.* `tenantId` is your Directory (tenant) ID, a GUID. `common`,
+  `organizations` and `consumers` are refused at start-up: the
+  tenant-independent endpoints return "an issuer value, which is a template
+  parametrized by the `tenantid`", and their tokens carry the issuer of the
+  tenant the user signed in to ([access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)).
+  An exchange accepts the tokens of one tenant; for personal Microsoft
+  accounts, that tenant is `9188040d-6c67-4c5b-b112-36a304b66dad`. A
+  multi-tenant API needs one exchange per tenant it accepts.
+- *v1.0 is the default for many APIs.* "Web APIs have one of the following
+  versions selected as a default during registration: v1.0 for Microsoft
+  Entra-only applications"; "the values of `null` and `1` result in v1.0
+  tokens, and the value of `2` results in v2.0 tokens" for
+  `requestedAccessTokenVersion` in the app manifest. A v1.0 token's issuer is
+  `https://sts.windows.net/<tenantId>/`; the preset refuses it with a message
+  that says to set `requestedAccessTokenVersion` to 2 (Microsoft Entra admin
+  center, App registrations, your API, Manifest).
+- *`aud` is the API's client ID.* "In v2.0 tokens, this value is always the
+  client ID of the API" ([claims](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)).
+  Pass that GUID as `audience`, not an Application ID URI.
+- *Tokens for Microsoft Graph are not for you.* "You can't validate tokens
+  for Microsoft Graph according to these rules due to their proprietary
+  format" ([access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)).
+  A Graph token is refused (its `aud` is Graph's, not your API's; a v1.0
+  token's issuer is refused before that) with a message that says to request
+  a token for your API's scope.
+- *Key sets without `alg`.* Entra's key documents give `kty`, `use`, `kid`,
+  `x5t`, `x5c` and `issuer` but no `alg`; the exchange takes an RSA key
+  without `alg` as an RS256 key. The tenant's own key document scopes every
+  key to the tenant's issuer, so the per-key `issuer` check Microsoft asks of
+  multi-tenant validators has nothing left to do.
+- *Application tokens* (client credentials) carry `roles` and no `scp`;
+  "`scp` ... Only included for user tokens"
+  ([claims](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)).
+  They are refused unless `allowClientCredentials: true`. A token with
+  neither `scp` nor `roles` (an ID token, for example) is always refused.
+
+The block below runs as written in this project's checks, against a fake
+tenant `aaaabbbb-0000-cccc-1111-dddd2222eeee` whose user's access token for
+the API `11112222-bbbb-3333-cccc-4444dddd5555` is in `ENTRA_ACCESS_TOKEN`.
+
+## TypeScript
+
+```ts
+import { Hono } from "hono";
+import { createTokenExchange, entra } from "latticegate/exchange";
+import { requireAuth } from "latticegate/hono";
+
+const tokens = createTokenExchange({
+  upstream: entra({
+    tenantId: "aaaabbbb-0000-cccc-1111-dddd2222eeee", // Directory (tenant) ID
+    audience: "11112222-bbbb-3333-cccc-4444dddd5555", // your API's Application (client) ID
+  }),
+  issuer: "https://id.example.com",
+  key: process.env.ISSUER_PRIVATE_JWK,
+  audiences: ["orders-api"],
+  // Entra's scp is the delegated permissions, space-separated: grant only those.
+  scopes: (claims) => (typeof claims.scp === "string" ? claims.scp.split(" ") : []),
+  onError: (error) => console.warn(`exchange refused: ${error.code}`),
+});
+await tokens.ready();
+
+const orders = new Hono()
+  .use(
+    "/api/*",
+    requireAuth({
+      issuer: "https://id.example.com",
+      audience: "orders-api",
+      jwksUri: "https://id.example.com/.well-known/jwks.json",
+      scopes: ["Orders.Read"],
+    }),
+  )
+  .get("/api/orders", (c) => c.json({ user: c.get("auth").claims.sub, orders: [] }));
+
+// Your backend receives the user's access token for your API (scope api://<your API's client ID>/Orders.Read).
+const entraToken = process.env.ENTRA_ACCESS_TOKEN ?? "";
+const { accessToken } = await tokens.exchange(entraToken, { audience: "orders-api", scope: "Orders.Read" });
+const ok = await orders.request("/api/orders", { headers: { authorization: `Bearer ${accessToken}` } });
+console.log(ok.status, await ok.json()); // 200 { user: "HKZpfaHyWadeOouYlitjrI-KffTm222X5rrV3xDqfKQ", orders: [] }
+
+// The Entra token itself is never accepted behind the edge.
+const classical = await orders.request("/api/orders", { headers: { authorization: `Bearer ${entraToken}` } });
+console.log(classical.status); // 401
+```
+
+In Rust, the same preset is `Upstream::preset("entra")` with the same
+option names (`latticegate-tower`, feature `exchange`; see its
+[README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/tower/README.md)). The token endpoint, for an edge in
+its own process, is `tokens.handler(request)`: see
+[Exchange a Clerk session token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-clerk-token.md#as-an-rfc-8693-token-endpoint).
+
+## What can go wrong
+
+| Symptom | Code in `onError` | Fix |
+| --- | --- | --- |
+| Every token is refused, the message names `requestedAccessTokenVersion` | [`ERR_JWT_UNKNOWN_ISSUER`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_unknown_issuer) | Your API issues v1.0 tokens: set `requestedAccessTokenVersion` to 2 in its manifest. Or the client sent a token for Microsoft Graph: it must request a token for your API's scope. |
+| Every token is refused | [`ERR_JWT_UNKNOWN_ISSUER`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_unknown_issuer) | `tenantId` is another tenant's, or the user signed in to another tenant (a guest's home tenant, a personal account). |
+| Every token is refused | [`ERR_JWT_AUDIENCE_MISMATCH`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_audience_mismatch) | `audience` must be your API's Application (client) ID; the client must request a scope of your API, not of Microsoft Graph. |
+| Start-up fails naming `common` | [`ERR_CONFIGURATION`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_configuration) | Pass your tenant's GUID; one exchange accepts one tenant. |
+| An application's token is refused | [`ERR_EXCHANGE_TOKEN_KIND`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_exchange_token_kind) | Working as intended by default; set `entra({ ..., allowClientCredentials: true })` if services may receive application subjects. |
+| An ID token is refused | [`ERR_EXCHANGE_TOKEN_KIND`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_exchange_token_kind) | Working as intended: send the access token for your API. |
+| 503 for every exchange | [`ERR_JWKS_UNAVAILABLE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwks_unavailable), [`ERR_JWKS_INVALID`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwks_invalid) | The exchange cannot use `https://login.microsoftonline.com/<tenantId>/discovery/v2.0/keys`. An app with custom signing keys (claims mapping) publishes its keys elsewhere: use `oidc` (with `allowUntypedTokens: true`) and the `jwks_uri` of its metadata with `?appid=`. |
+
+<!-- END docs/recipes/exchange-entra-token.md -->
+
+<!-- BEGIN docs/recipes/exchange-okta-token.md -->
+<!-- Recipe: Exchange an Okta access token for a post-quantum token; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-okta-token.md -->
+
+# Exchange an Okta access token for a post-quantum token
+
+**Use it when** your users sign in with [Okta](https://developer.okta.com)
+and the services behind your API should accept post-quantum tokens only.
+Okta signs its access tokens with RS256, and you cannot change that. Verify
+the Okta access token for your API once, at your edge, with
+`createTokenExchange` and the `okta` preset, and exchange it for a
+short-lived ML-DSA access token for one service (RFC 8693 token exchange).
+The services use `requireAuth` as in [Protect an API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md).
+
+> **What stays classical.** Okta's sign-in and its access tokens are still
+> RS256. Anyone who can forge the authorization server's signature (with a
+> large quantum computer, or with its private key) gets a token the exchange
+> will exchange. The exchange moves every hop behind it to ML-DSA today and
+> is the one place to change when Okta signs with a post-quantum algorithm.
+> Each minted token records `latticegate_upstream`:
+> `{"iss": "https://<domain>/oauth2/default", "alg": "RS256"}`.
+
+What the `okta` preset accepts, from Okta's documentation
+([authorization servers](https://developer.okta.com/docs/concepts/auth-servers/),
+[the OAuth 2.0 API](https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview/),
+[validating access tokens](https://developer.okta.com/docs/guides/validate-access-tokens/dotnet/main/),
+checked 2026-12-08): access tokens of a custom authorization server, RS256
+("This is always `RS256`"), `iss`
+`https://<domain>/oauth2/<authorizationServerId>`, `aud` the authorization
+server's audience, signed with a key from
+`https://<domain>/oauth2/<authorizationServerId>/v1/keys`
+([the keys endpoint](https://developer.okta.com/docs/api/openapi/okta-oauth/oauth/tag/CustomAS/)),
+with a client (`cid`) and a user (`uid`). Refused: the org authorization
+server's tokens, other authorization servers and audiences, ID tokens, and
+tokens with no user unless you set `allowClientCredentials: true`.
+
+**Okta's quirks, and what the preset does about them:**
+
+- *The org authorization server is Okta's.* "Access tokens issued by the org
+  authorization server are consumable and verifiable by Okta. They aren't
+  intended for validation or use by your own apps or resource servers"; "a
+  custom authorization server is necessary when you're building and
+  protecting your own APIs" ([authorization servers](https://developer.okta.com/docs/concepts/auth-servers/)).
+  The preset cannot be pointed at it, and a token whose issuer is the org
+  server's (`https://<domain>`) is refused with a message that says to use a
+  custom authorization server.
+- *`default` is a custom authorization server.* "The default custom
+  authorization server also has `default` as its authorization server ID";
+  `authorizationServerId` defaults to it.
+- *`aud` is the authorization server's audience*, such as `api://default`
+  ("verify that the `aud` (audience) claim equals the audience that is
+  configured for your authorization server"), never a client ID: an ID
+  token's `aud` is the client, and an ID token has no `cid`, so both refuse
+  it.
+- *Tokens without a user.* "`uid` ... isn't included in the access token if
+  there is no user bound to it" ([OAuth 2.0 API](https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview/)).
+  Such tokens (the client credentials grant) are refused unless
+  `allowClientCredentials: true`.
+- *`typ` is not documented* for access tokens; none, `JWT` and `at+jwt` are
+  accepted, and no other.
+
+The block below runs as written in this project's checks, against a fake
+Okta org `example.okta.com` whose user's access token from the `default`
+authorization server is in `OKTA_ACCESS_TOKEN`.
+
+## TypeScript
+
+```ts
+import { Hono } from "hono";
+import { createTokenExchange, okta } from "latticegate/exchange";
+import { requireAuth } from "latticegate/hono";
+
+const tokens = createTokenExchange({
+  upstream: okta({
+    domain: "example.okta.com", // your Okta domain, or your custom URL domain
+    audience: "api://default", // the authorization server's Audience (Security > API > Authorization Servers)
+    // authorizationServerId: "default", // the default; name another custom authorization server here
+  }),
+  issuer: "https://id.example.com",
+  key: process.env.ISSUER_PRIVATE_JWK,
+  audiences: ["orders-api"],
+  // Okta's scp is an array of granted scopes: grant only those.
+  scopes: (claims) => (Array.isArray(claims.scp) ? claims.scp.filter((s) => typeof s === "string") : []),
+  onError: (error) => console.warn(`exchange refused: ${error.code}`),
+});
+await tokens.ready();
+
+const orders = new Hono()
+  .use(
+    "/api/*",
+    requireAuth({
+      issuer: "https://id.example.com",
+      audience: "orders-api",
+      jwksUri: "https://id.example.com/.well-known/jwks.json",
+      scopes: ["orders:read"],
+    }),
+  )
+  .get("/api/orders", (c) => c.json({ user: c.get("auth").claims.sub, orders: [] }));
+
+// Your backend receives the user's access token from the custom authorization server.
+const oktaToken = process.env.OKTA_ACCESS_TOKEN ?? "";
+const { accessToken } = await tokens.exchange(oktaToken, { audience: "orders-api", scope: "orders:read" });
+const ok = await orders.request("/api/orders", { headers: { authorization: `Bearer ${accessToken}` } });
+console.log(ok.status, await ok.json()); // 200 { user: "user@example.com", orders: [] }
+
+// The Okta token itself is never accepted behind the edge.
+const classical = await orders.request("/api/orders", { headers: { authorization: `Bearer ${oktaToken}` } });
+console.log(classical.status); // 401
+```
+
+In Rust, the same preset is `Upstream::preset("okta")` with the same option
+names (`latticegate-tower`, feature `exchange`; see its
+[README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/tower/README.md)). The token endpoint, for an edge in
+its own process, is `tokens.handler(request)`: see
+[Exchange a Clerk session token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-clerk-token.md#as-an-rfc-8693-token-endpoint).
+
+## What can go wrong
+
+| Symptom | Code in `onError` | Fix |
+| --- | --- | --- |
+| Every token is refused, the message names the org authorization server | [`ERR_JWT_UNKNOWN_ISSUER`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_unknown_issuer) | The client gets its tokens from the org authorization server (`https://<domain>/oauth2/v1/...`): have it use your custom authorization server (`https://<domain>/oauth2/default/v1/...`). |
+| Every token is refused | [`ERR_JWT_UNKNOWN_ISSUER`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_unknown_issuer) | `domain` or `authorizationServerId` is not the one the tokens come from. |
+| Every token is refused | [`ERR_JWT_AUDIENCE_MISMATCH`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_audience_mismatch) | `audience` must be the authorization server's Audience exactly. An ID token (its `aud` is a client ID) is refused here on purpose. |
+| A token without a user is refused | [`ERR_EXCHANGE_TOKEN_KIND`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_exchange_token_kind) | Working as intended by default; set `okta({ ..., allowClientCredentials: true })` if services may receive machine subjects. |
+| `invalid_scope` | [`ERR_EXCHANGE_SCOPE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_exchange_scope) | The requested scope is not one the `scopes` policy allows for this token. |
+| 503 for every exchange | [`ERR_JWKS_UNAVAILABLE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwks_unavailable) | The exchange cannot reach `https://<domain>/oauth2/<authorizationServerId>/v1/keys`. |
+
+<!-- END docs/recipes/exchange-okta-token.md -->
+
+<!-- BEGIN docs/recipes/exchange-keycloak-token.md -->
+<!-- Recipe: Exchange a Keycloak access token for a post-quantum token; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-keycloak-token.md -->
+
+# Exchange a Keycloak access token for a post-quantum token
+
+**Use it when** your users sign in with [Keycloak](https://www.keycloak.org)
+and the services behind your API should accept post-quantum tokens only.
+Keycloak signs access tokens with the algorithm its realm is set to, a
+classical one such as RS256 or ES256 in this preset. Verify the Keycloak
+access token once, at your
+edge, with `createTokenExchange` and the `keycloak` preset, and exchange it
+for a short-lived ML-DSA access token for one service (RFC 8693 token
+exchange). The services use `requireAuth` as in
+[Protect an API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md).
+
+> **What stays classical.** Keycloak's sign-in and its access tokens stay
+> classical (RS256, ES256 or EdDSA here). Anyone who can forge the realm's
+> signature (with a large quantum computer, or with its private key) gets a
+> token the exchange will exchange. The exchange moves every hop behind it to
+> ML-DSA today. Each minted token records `latticegate_upstream`:
+> `{"iss": "https://<host>/realms/<realm>", "alg": "ES256"}`.
+
+What the `keycloak` preset accepts, from Keycloak's
+[Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html)
+(Keycloak 26.8, checked 2026-12-08): access tokens of one realm, `iss`
+`<url>/realms/<realm>`, signed with a key from
+`<url>/realms/<realm>/protocol/openid-connect/certs`
+([OIDC URI endpoints](https://www.keycloak.org/docs/latest/server_admin/index.html#con-server-oidc-uri-endpoints_server_administration_guide))
+with one of `algorithms`, `aud` containing `audience`, the client ID of your
+service. Refused: other realms, tokens without your service in `aud`, and
+the configuration `audience: "account"`.
+
+**Keycloak's quirks, and what the preset does about them:**
+
+- *`aud` is often just `account`; the app is in `azp`.* Keycloak adds
+  services to `aud` through the Audience Resolve mapper (every client the
+  user has a client role of, such as the `account` client's
+  `manage-account`) and the Audience mapper; "the frontend client itself is
+  not automatically added to the access token audience"
+  ([audience support](https://www.keycloak.org/docs/latest/server_admin/index.html#audience-support),
+  [role protocol mappers](https://www.keycloak.org/docs/latest/server_admin/index.html#role-protocol-mappers)).
+  So the preset checks `aud` for your service's client ID, which you add with
+  an Audience mapper on the client scopes of the app users sign in to, and it
+  refuses `audience: "account"` at start-up: that would accept tokens meant
+  for any app of the realm. The refusal messages say to add the mapper.
+- *Lightweight access tokens* may carry no `aud` ("the audience claim may
+  only be present in the introspection response",
+  [upgrading guide](https://www.keycloak.org/docs/latest/upgrading/index.html));
+  they are refused, with a message that says so.
+- *The algorithm is a realm setting* ("Default Signature Algorithm", Realm
+  settings, Tokens), so `algorithms` is required. HMAC is refused with a
+  message that says to set an asymmetric one.
+- *A server under a path.* Keycloak's URLs are relative to a root that
+  "consists of the HTTP(S) protocol, hostname, and optionally the path", so
+  `url` may have one, such as `https://example.com/auth`.
+- *Encryption keys in the set.* A realm's key set also lists its encryption
+  key (`use: "enc"`, `RSA-OAEP`); the exchange skips it and never verifies a
+  signature with it.
+
+The block below runs as written in this project's checks, against a fake
+Keycloak server at `https://keycloak.example.com` whose realm `myrealm` signs
+with ES256, and whose user's access token for the service `orders-service` is
+in `KEYCLOAK_ACCESS_TOKEN`.
+
+## TypeScript
+
+```ts
+import { Hono } from "hono";
+import { createTokenExchange, keycloak } from "latticegate/exchange";
+import { requireAuth } from "latticegate/hono";
+
+const tokens = createTokenExchange({
+  upstream: keycloak({
+    url: "https://keycloak.example.com", // with its path if it has one, such as https://example.com/auth
+    realm: "myrealm",
+    audience: "orders-service", // your service's client ID, added to aud by an Audience mapper
+    algorithms: ["ES256"], // the realm's Default Signature Algorithm
+  }),
+  issuer: "https://id.example.com",
+  key: process.env.ISSUER_PRIVATE_JWK,
+  audiences: ["orders-api"],
+  // Carry the realm roles along; nothing else of Keycloak's claims is copied.
+  mapClaims: (claims) => {
+    const access = claims.realm_access as { roles?: unknown } | undefined;
+    return Array.isArray(access?.roles) ? { roles: access.roles.filter((r) => typeof r === "string") } : {};
+  },
+  onError: (error) => console.warn(`exchange refused: ${error.code}`),
+});
+await tokens.ready();
+
+const orders = new Hono()
+  .use(
+    "/api/*",
+    requireAuth({
+      issuer: "https://id.example.com",
+      audience: "orders-api",
+      jwksUri: "https://id.example.com/.well-known/jwks.json",
+    }),
+  )
+  .get("/api/orders", (c) => {
+    const { claims } = c.get("auth");
+    return c.json({ user: claims.sub, roles: claims.roles, orders: [] });
+  });
+
+// Your backend receives the user's Keycloak access token.
+const keycloakToken = process.env.KEYCLOAK_ACCESS_TOKEN ?? "";
+const { accessToken } = await tokens.exchange(keycloakToken, { audience: "orders-api" });
+const ok = await orders.request("/api/orders", { headers: { authorization: `Bearer ${accessToken}` } });
+console.log(ok.status, await ok.json()); // 200 { user: "f1e2d3c4-…", roles: ["orders-reader"], orders: [] }
+
+// The Keycloak token itself is never accepted behind the edge.
+const classical = await orders.request("/api/orders", { headers: { authorization: `Bearer ${keycloakToken}` } });
+console.log(classical.status); // 401
+```
+
+In Rust, the same preset is `Upstream::preset("keycloak")` with the same
+option names (`latticegate-tower`, feature `exchange`; see its
+[README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/tower/README.md)). The token endpoint, for an edge in
+its own process, is `tokens.handler(request)`: see
+[Exchange a Clerk session token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/exchange-clerk-token.md#as-an-rfc-8693-token-endpoint).
+
+## What can go wrong
+
+| Symptom | Code in `onError` | Fix |
+| --- | --- | --- |
+| Every token is refused, the message names the Audience mapper | [`ERR_JWT_AUDIENCE_MISMATCH`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_audience_mismatch), [`ERR_JWT_MISSING_CLAIM`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_missing_claim) | The tokens do not name your service in `aud`: add an Audience mapper for its client to the client scopes of the app users sign in to (Client scopes, Mappers, Audience). |
+| Start-up fails naming the Account Console | [`ERR_CONFIGURATION`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_configuration) | `audience` must be your service's client ID, never `account`. |
+| Every token is refused | [`ERR_JWT_UNKNOWN_ISSUER`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_unknown_issuer) | `url` or `realm` is not the one the tokens come from; a server under a path (such as `/auth`) needs it in `url`. |
+| Every token is refused | [`ERR_JWT_ALGORITHM_NOT_ALLOWED`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_algorithm_not_allowed) | `algorithms` does not name the realm's (or the client's) access token signature algorithm, or it is HMAC: set an asymmetric one in Realm settings, Tokens. |
+| 503 for every exchange | [`ERR_JWKS_UNAVAILABLE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwks_unavailable), [`ERR_JWKS_INVALID`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwks_invalid) | The exchange cannot use `<url>/realms/<realm>/protocol/openid-connect/certs`, or it has no key of `algorithms`. |
+
+<!-- END docs/recipes/exchange-keycloak-token.md -->
 
 <!-- BEGIN docs/recipes/better-auth.md -->
 <!-- Recipe: Issue post-quantum tokens from Better Auth; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/better-auth.md -->

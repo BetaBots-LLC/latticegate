@@ -21,11 +21,190 @@ use latticegate_tower::jose::{Algorithm, Clock, FixedClock, Issuer, SigningKey, 
 use latticegate_tower::{BoxFuture, FetchError, JwksFetcher, Timer};
 use serde_json::{Map, Value, json};
 
-/// The shared case file.
+/// The shared case file, as checked in: its provider tokens are stored in
+/// parts (see [`resolve_case_file`]).
 pub(crate) const CASES: &str = include_str!("../exchange-cases/cases.json");
 
-pub(crate) fn file() -> Value {
+/// The case file as checked in, placeholders and all.
+pub(crate) fn raw_file() -> Value {
     serde_json::from_str(CASES).expect("cases.json is JSON")
+}
+
+/// The case file every test runs: [`raw_file`] with its tokens put back.
+pub(crate) fn file() -> Value {
+    resolve_case_file(raw_file())
+}
+
+/// Puts the provider tokens back. The file holds no compact JWS, because
+/// secret scanners (GitHub's push protection, and those of anyone who
+/// vendors the crate) read a token whose `iss` is a real identity
+/// provider's as a leaked credential: each token is stored once, in the
+/// table `tokens`, as its header and payload JSON texts and its signature
+/// (a segment that is not canonical base64url as the hex of its
+/// characters), and the strings that held it hold `{{jws:<index>}}`. This is
+/// `resolveCaseFile` of `packages/latticegate/test/exchange-cases.ts`: the
+/// table is removed and every placeholder replaced, byte for byte.
+pub(crate) fn resolve_case_file(mut file: Value) -> Value {
+    let tokens: Vec<String> = file
+        .as_object_mut()
+        .and_then(|members| members.remove("tokens"))
+        .map(|table| {
+            table
+                .as_array()
+                .expect("tokens is an array")
+                .iter()
+                .map(rebuild_token)
+                .collect()
+        })
+        .unwrap_or_default();
+    resolve(&mut file, &tokens);
+    file
+}
+
+/// The compact JWS a stored token stands for.
+pub(crate) fn rebuild_token(token: &Value) -> String {
+    let segment = |name: &str| -> String {
+        if let Some(text) = token.get(name).and_then(Value::as_str) {
+            return b64url(text.as_bytes());
+        }
+        let hex = token
+            .get(format!("{name}SegmentHex"))
+            .and_then(Value::as_str)
+            .expect("a stored token has the JSON text or the hex of each segment");
+        (0..hex.len())
+            .step_by(2)
+            .map(|i| char::from(u8::from_str_radix(&hex[i..i + 2], 16).expect("hex")))
+            .collect()
+    };
+    format!(
+        "{}.{}.{}",
+        segment("header"),
+        segment("payload"),
+        token["signature"].as_str().expect("signature")
+    )
+}
+
+fn resolve(value: &mut Value, tokens: &[String]) {
+    match value {
+        Value::String(text) if text.contains("{{jws:") => *text = substitute(text, tokens),
+        Value::Array(items) => items.iter_mut().for_each(|item| resolve(item, tokens)),
+        Value::Object(members) => members.values_mut().for_each(|item| resolve(item, tokens)),
+        _ => {}
+    }
+}
+
+/// `text` with each `{{jws:<index>}}` replaced by that token.
+fn substitute(text: &str, tokens: &[String]) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("{{jws:") {
+        let after = &rest[at + "{{jws:".len()..];
+        let digits = after
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(after.len());
+        out.push_str(&rest[..at]);
+        if digits > 0 && after[digits..].starts_with("}}") {
+            let index: usize = after[..digits].parse().expect("index");
+            out.push_str(
+                tokens
+                    .get(index)
+                    .unwrap_or_else(|| panic!("cases.json: no token {index} in the table")),
+            );
+            rest = &after[digits + 2..];
+        } else {
+            out.push_str("{{jws:");
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Unpadded base64url.
+pub(crate) fn b64url(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..=chunk.len() {
+            out.push(char::from(TABLE[((n >> (18 - 6 * i)) & 0x3f) as usize]));
+        }
+    }
+    out
+}
+
+/// Whether a segment looks like an encoded JSON object to a token scanner:
+/// it begins with `eyJ`, or it is base64url (unused bits ignored) of UTF-8
+/// text that parses as a JSON object, after a byte order mark if there is
+/// one.
+fn object_segment(segment: &str) -> bool {
+    if segment.starts_with("eyJ") {
+        return true;
+    }
+    if segment.is_empty() || segment.len() % 4 == 1 {
+        return false;
+    }
+    try_unb64(segment)
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| {
+            serde_json::from_str::<Value>(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok()
+        })
+        .is_some_and(|value| value.is_object())
+}
+
+/// The first compact JWS in `text`, as `findCompactJws` of the TypeScript
+/// driver finds it: in a run of base64url characters and dots, three
+/// consecutive segments whose second looks like an encoded JSON object and
+/// whose first does too, or from one of its four-character boundaries on.
+/// No string of the checked-in case file may contain one.
+pub(crate) fn find_compact_jws(text: &str) -> Option<(usize, usize)> {
+    let is_run = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    let mut start = 0;
+    while start < text.len() {
+        let Some(begin) = text[start..].find(is_run).map(|i| start + i) else {
+            break;
+        };
+        let end = text[begin..]
+            .find(|c: char| !is_run(c))
+            .map_or(text.len(), |i| begin + i);
+        let segments: Vec<&str> = text[begin..end].split('.').collect();
+        let mut offset = begin;
+        for window in segments.windows(3) {
+            let (first, second, third) = (window[0], window[1], window[2]);
+            let first_looks = (0..first.len())
+                .step_by(4)
+                .any(|from| object_segment(&first[from..]));
+            if first_looks && object_segment(second) {
+                return Some((
+                    offset,
+                    offset + first.len() + second.len() + third.len() + 2,
+                ));
+            }
+            offset += first.len() + 1;
+        }
+        start = end;
+    }
+    None
+}
+
+/// Every string of `value`, object member names included.
+pub(crate) fn strings_of(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) => out.push(text.clone()),
+        Value::Array(items) => items.iter().for_each(|item| strings_of(item, out)),
+        Value::Object(members) => {
+            for (name, item) in members {
+                out.push(name.clone());
+                strings_of(item, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A clock both the exchange (seconds) and the key cache (a monotonic

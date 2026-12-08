@@ -37,6 +37,9 @@ KINDS = {
     "string": ("string", False),
     "strings": ("string | readonly string[]", False),
     "url": ("string", False),
+    "baseUrl": ("string", False),
+    "name": ("string", False),
+    "uuid": ("string", False),
     "algorithms": ("readonly ClassicalAlgorithm[]", False),
     "mediaType": ("string", True),
     "flag": ("boolean", True),
@@ -45,22 +48,32 @@ LISTS = {"origins", "strings", "algorithms"}
 ALGORITHMS = {"RS256", "ES256", "EdDSA"}
 PRESET_KEYS = {
     "name", "provider", "doc", "sources", "notObject", "options", "hints", "issuer", "issuerSource",
-    "jwksUri", "jwksUriSource", "algorithms", "algorithmsSource", "types", "typeOptional", "typesSource",
-    "untypedOption", "audience", "accepts", "emptyHint", "emptyHintSource", "hmacHint", "rules",
+    "issuerHints", "pastTimes", "jwksUri", "jwksUriSource", "algorithms", "algorithmsSource", "types", "typeOptional",
+    "typesSource", "untypedOption", "audience", "accepts", "emptyHint", "emptyHintSource", "hmacHint", "rules",
 }
 REQUIRED_PRESET_KEYS = {
     "name", "provider", "doc", "sources", "notObject", "options", "hints", "issuer", "jwksUri",
     "algorithms", "types", "typeOptional", "audience", "accepts", "emptyHint", "rules",
 }
-OPTION_KEYS = {"name", "kind", "example", "default", "missing", "invalid", "doc", "source"}
+OPTION_KEYS = {"name", "kind", "example", "default", "missing", "invalid", "refuse", "doc", "source"}
 RULE_KEYS = {"refuse", "unless", "message", "source"}
-CONDITION_KEYS = {"claim", "any", "present", "isNot", "equals", "notEqual", "endsWith", "in"}
+CONDITION_KEYS = {"claim", "any", "all", "present", "isNot", "equals", "notEqual", "endsWith", "in"}
+AUDIENCE_KEYS = {"claim", "values", "missingHint", "mismatchHint"}
+AUDIENCE_CLAIMS = ("aud", "azp", "client_id")
+ISSUER_HINT_KEYS = {"issuer", "message", "source"}
+PAST_TIME_KEYS = {"claim", "missing", "source"}
+# Time claims the verifier checks for every preset; pastTimes names others.
+CHECKED_TIMES = {"exp", "nbf", "iat"}
+# Kinds whose values `refuse` can name: one text, or a list of texts.
+REFUSABLE = {"string", "strings", "uuid", "name"}
 # What the interpreters keep at run time; documentation stays in the JSON.
 RUNTIME_PRESET_KEYS = [
-    "name", "provider", "notObject", "options", "hints", "issuer", "jwksUri", "algorithms", "types",
-    "typeOptional", "untypedOption", "audience", "accepts", "emptyHint", "hmacHint", "rules",
+    "name", "provider", "notObject", "options", "hints", "issuer", "issuerHints", "pastTimes", "jwksUri", "algorithms",
+    "types", "typeOptional", "untypedOption", "audience", "accepts", "emptyHint", "hmacHint", "rules",
 ]
-RUNTIME_OPTION_KEYS = ["name", "kind", "example", "default", "missing", "invalid"]
+RUNTIME_OPTION_KEYS = ["name", "kind", "example", "default", "missing", "invalid", "refuse"]
+NAME_CHARS = re.compile(r"[A-Za-z0-9._~-]+")
+UUID_FORM = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 FIELD = re.compile(r"\{([^{}]*)\}")
 
 
@@ -104,14 +117,20 @@ def check_condition(where, condition, top=True):
     unknown = set(condition) - CONDITION_KEYS
     if unknown:
         fail(where, f"unknown members {sorted(unknown)}")
-    if "any" in condition:
-        if set(condition) != {"any"} or not isinstance(condition["any"], list) or not condition["any"]:
-            fail(where, "any is a non-empty list of conditions, alone in its object")
-        for index, each in enumerate(condition["any"]):
-            check_condition(f"{where}.any[{index}]", each, False)
-        return
-    if not isinstance(condition.get("claim"), str) or not condition["claim"]:
-        fail(where, "claim is required")
+    for combinator in ("any", "all"):
+        if combinator in condition:
+            items = condition[combinator]
+            if set(condition) != {combinator} or not isinstance(items, list) or not items:
+                fail(where, f"{combinator} is a non-empty list of conditions, alone in its object")
+            for index, each in enumerate(items):
+                check_condition(f"{where}.{combinator}[{index}]", each, False)
+            return
+    claim = condition.get("claim")
+    if isinstance(claim, list):
+        if not claim or not all(isinstance(step, str) and step for step in claim):
+            fail(where, "a claim path is a non-empty list of non-empty names")
+    elif not isinstance(claim, str) or not claim:
+        fail(where, "claim is required: a name, or a path (a list of names)")
     if len(condition) == 1:
         fail(where, "a condition tests something besides naming its claim")
     if "present" in condition and not isinstance(condition["present"], bool):
@@ -168,15 +187,35 @@ def check(data):
                 fail(where, f"option {oname}: kind is one of {sorted(KINDS)}")
             if not strings(option.get("doc")) or not option["doc"]:
                 fail(where, f"option {oname}: doc is a non-empty list of lines")
-            if option["kind"] == "origin" and not isinstance(option.get("example"), str):
+            kind = option["kind"]
+            if kind == "origin" and not isinstance(option.get("example"), str):
                 fail(where, f"option {oname}: an origin option has an example")
-            if option["kind"] in ("host", "string", "strings", "algorithms", "mediaType") and not option.get("invalid"):
-                fail(where, f"option {oname}: a {option['kind']} option has an invalid message")
-            if option["kind"] == "origins" and not (option.get("missing") and option.get("invalid")):
+            needs_invalid = ("host", "string", "strings", "baseUrl", "name", "uuid", "algorithms", "mediaType")
+            if kind in needs_invalid and not option.get("invalid"):
+                fail(where, f"option {oname}: a {kind} option has an invalid message")
+            if kind == "origins" and not (option.get("missing") and option.get("invalid")):
                 fail(where, f"option {oname}: an origins option has missing and invalid messages")
-            if option["kind"] == "mediaType" and not isinstance(option.get("default"), str):
+            if kind == "mediaType" and not isinstance(option.get("default"), str):
                 fail(where, f"option {oname}: a mediaType option has a default")
-            options[oname] = option["kind"]
+            if "default" in option and kind not in ("mediaType", "name"):
+                fail(where, f"option {oname}: only mediaType and name options have a default")
+            if kind == "name" and "default" in option and not (
+                isinstance(option["default"], str)
+                and NAME_CHARS.fullmatch(option["default"])
+                and option["default"] not in (".", "..")
+            ):
+                fail(where, f"option {oname}: the default of a name option is a name")
+            if "refuse" in option:
+                refuse = option["refuse"]
+                if kind not in REFUSABLE:
+                    fail(where, f"option {oname}: refuse applies to {sorted(REFUSABLE)} options")
+                if not isinstance(refuse, dict) or not refuse or not all(
+                    isinstance(v, str) and v for v in refuse.values()
+                ):
+                    fail(where, f"option {oname}: refuse maps refused values to messages")
+                if kind == "uuid" and not all(UUID_FORM.fullmatch(value) for value in refuse):
+                    fail(where, f"option {oname}: a refused UUID is written in lower case")
+            options[oname] = kind
         if not isinstance(preset["hints"], dict) or not all(isinstance(v, str) for v in preset["hints"].values()):
             fail(where, "hints map option names to advice")
         for hinted in preset["hints"]:
@@ -198,9 +237,41 @@ def check(data):
             fail(where, "typeOptional is true or false")
         if "untypedOption" in preset and options.get(preset["untypedOption"]) != "flag":
             fail(where, "untypedOption names a flag option")
+        for hindex, hint in enumerate(preset.get("issuerHints", [])):
+            hwhere = f"{where}.issuerHints[{hindex}]"
+            if not isinstance(hint, dict) or set(hint) - ISSUER_HINT_KEYS or not {"issuer", "message"} <= set(hint):
+                fail(hwhere, "an issuer hint is { issuer, message, source? }")
+            check_template(f"{hwhere}.issuer", hint["issuer"], options)
+            if not isinstance(hint["message"], str) or not hint["message"] or "{" in hint["message"]:
+                fail(hwhere, "message is a non-empty string without placeholders")
+        if "issuerHints" in preset and (not isinstance(preset["issuerHints"], list) or not preset["issuerHints"]):
+            fail(where, "issuerHints is a non-empty list when present")
+        if "pastTimes" in preset:
+            past_times = preset["pastTimes"]
+            if not isinstance(past_times, list) or not past_times:
+                fail(where, "pastTimes is a non-empty list when present")
+            seen_times = set()
+            for pindex, past in enumerate(past_times):
+                pwhere = f"{where}.pastTimes[{pindex}]"
+                if not isinstance(past, dict) or set(past) - PAST_TIME_KEYS or not {"claim", "missing"} <= set(past):
+                    fail(pwhere, "a past time is { claim, missing, source? }")
+                claim = past["claim"]
+                if not isinstance(claim, str) or not claim or claim in CHECKED_TIMES or claim in seen_times:
+                    fail(pwhere, "claim is a time claim other than exp, nbf and iat (which every preset checks), once")
+                seen_times.add(claim)
+                if not isinstance(past["missing"], str) or not past["missing"] or "{" in past["missing"]:
+                    fail(pwhere, "missing is a non-empty message without placeholders")
         audience = preset["audience"]
-        if not isinstance(audience, dict) or set(audience) != {"claim", "values"} or audience["claim"] not in ("aud", "azp"):
-            fail(where, 'audience is { "claim": "aud" or "azp", "values": ... }')
+        if (
+            not isinstance(audience, dict)
+            or not {"claim", "values"} <= set(audience)
+            or set(audience) - AUDIENCE_KEYS
+            or audience["claim"] not in AUDIENCE_CLAIMS
+        ):
+            fail(where, 'audience is { "claim": "aud", "azp" or "client_id", "values": ..., "missingHint"?, "mismatchHint"? }')
+        for key in ("missingHint", "mismatchHint"):
+            if key in audience and (not isinstance(audience[key], str) or not audience[key] or "{" in audience[key]):
+                fail(where, f"audience.{key} is a non-empty string without placeholders")
         values = audience["values"]
         if isinstance(values, str):
             if FIELD.fullmatch(values) is None or options.get(values[1:-1]) not in LISTS:
@@ -244,6 +315,10 @@ def runtime(preset):
             kept[key] = [{k: o[k] for k in RUNTIME_OPTION_KEYS if k in o} for o in preset[key]]
         elif key == "rules":
             kept[key] = [{k: r[k] for k in ("refuse", "unless", "message") if k in r} for r in preset[key]]
+        elif key == "issuerHints":
+            kept[key] = [{k: h[k] for k in ("issuer", "message")} for h in preset[key]]
+        elif key == "pastTimes":
+            kept[key] = [{k: t[k] for k in ("claim", "missing")} for t in preset[key]]
         else:
             kept[key] = preset[key]
     return kept
@@ -280,6 +355,7 @@ def render(data, names):
         out.append(f"export interface {options} {{")
         for option in preset["options"]:
             ts_type, optional = KINDS[option["kind"]]
+            optional = optional or "default" in option
             out += comment(option["doc"], "  ")
             out.append(f"  readonly {option['name']}{'?' if optional else ''}: {ts_type};")
         out.append("}")

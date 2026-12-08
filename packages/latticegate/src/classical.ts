@@ -58,10 +58,18 @@ export interface ClassicalSnapshot {
   readonly keys: readonly ClassicalKey[];
 }
 
-/** What the rules of a provider say about a token's audience. */
-export type AudienceRule =
-  | { readonly claim: "aud"; readonly values: readonly string[] }
-  | { readonly claim: "azp"; readonly values: readonly string[] };
+/**
+ * What the rules of a provider say about a token's audience: the claim read
+ * (`aud`; `azp` for Clerk; `client_id` for Amazon Cognito and WorkOS access
+ * tokens, which have no `aud`), the accepted values, and what to add to the
+ * refusal of a token without the claim or with another value.
+ */
+export interface AudienceRule {
+  readonly claim: "aud" | "azp" | "client_id";
+  readonly values: readonly string[];
+  readonly missingHint?: string;
+  readonly mismatchHint?: string;
+}
 
 /** The rules a provider token is verified against. */
 export interface ClassicalPolicy {
@@ -77,8 +85,21 @@ export interface ClassicalPolicy {
   readonly clockTolerance: number;
   /** Added to the message that refuses an HMAC (`HS*`) token. */
   readonly hmacHint?: string;
+  /** Other issuers of the same provider, each with what to add to the refusal of a token whose `iss` is exactly it. */
+  readonly issuerHints?: readonly (readonly [issuer: string, hint: string])[];
+  /**
+   * Time claims the provider's tokens must carry, each a NumericDate not later
+   * than now plus the clock tolerance (Firebase's `auth_time`), with the
+   * message that refuses a token without it.
+   */
+  readonly pastTimes?: readonly { readonly claim: string; readonly missing: string }[];
   /** What the provider is called in messages ("Clerk", "the provider"). */
   readonly provider: string;
+}
+
+/** `message`, with `. hint` after it when there is a hint. */
+function hinted(message: string, hint: string | undefined): string {
+  return hint === undefined ? message : `${message}. ${hint}`;
 }
 
 /** A verified provider token. */
@@ -712,7 +733,8 @@ function time(claims: Record<string, unknown>, name: string, provider: string): 
  * Checks, in the order of `jwt.verify`: length; compact form; header (`alg`
  * in the allow-list, `crit`, `b64`, `typ`, `kid`); claims JSON; `iss`; key
  * selection among the provider's keys (one rate-limited refetch for an
- * unknown key); signature; `exp` (required), `nbf`, `iat`; the audience rule
+ * unknown key); signature; `exp` (required), `nbf`, `iat`, the preset's
+ * required past times (Firebase's `auth_time`); the audience rule
  * (`aud`, or `azp` for Clerk); `sub` (required). Rejects with a
  * `LatticegateError` whose code names the first check that failed.
  */
@@ -730,9 +752,13 @@ export async function verifyClassical(
   const iss = claims.iss;
   if (iss === undefined) fail("ERR_JWT_MISSING_CLAIM", `the ${policy.provider} token has no iss claim`);
   if (iss !== policy.issuer) {
+    const hint = policy.issuerHints?.find(([other]) => iss === other)?.[1];
     fail(
       "ERR_JWT_UNKNOWN_ISSUER",
-      `the token's iss is ${quote(iss)}, not ${JSON.stringify(policy.issuer)}: it was issued by another issuer, not the configured ${policy.provider} instance, and is not exchanged. Change the preset's options only if this service's configuration is the mistake (the comparison is exact, trailing slash included)`,
+      hinted(
+        `the token's iss is ${quote(iss)}, not ${JSON.stringify(policy.issuer)}: it was issued by another issuer, not the configured ${policy.provider} instance, and is not exchanged. Change the preset's options only if this service's configuration is the mistake (the comparison is exact, trailing slash included)`,
+        hint,
+      ),
     );
   }
   const snapshot = await keys.current();
@@ -793,6 +819,16 @@ export async function verifyClassical(
       `the ${policy.provider} token was issued at ${iat}, in the future (now ${nowSeconds}); check the clocks`,
     );
   }
+  for (const past of policy.pastTimes ?? []) {
+    const at = time(claims, past.claim, policy.provider);
+    if (at === undefined) fail("ERR_JWT_MISSING_CLAIM", past.missing);
+    if (at > nowSeconds + leeway) {
+      fail(
+        "ERR_JWT_ISSUED_IN_FUTURE",
+        `the ${policy.provider} token's ${past.claim} is ${at}, in the future (now ${nowSeconds}, tolerance ${leeway} s); check the clocks`,
+      );
+    }
+  }
   checkAudience(claims, policy);
   const sub = claims.sub;
   if (sub === undefined)
@@ -835,7 +871,12 @@ export interface ClaimRule {
 export const CLAIM_RULES: readonly ClaimRule[] = Object.freeze(
   [
     ["iss", "RFC 7519, Section 4.1.1", "checked", "compared exactly with the preset's issuer"],
-    ["aud", "RFC 7519, Section 4.1.3", "checked", "must contain the preset's audience (Clerk: azp instead)"],
+    [
+      "aud",
+      "RFC 7519, Section 4.1.3",
+      "checked",
+      "must contain the preset's audience (Clerk: azp instead; Amazon Cognito and WorkOS: client_id instead)",
+    ],
     [
       "azp",
       "OpenID Connect Core, Section 2",
@@ -876,12 +917,17 @@ export const CLAIM_RULES: readonly ClaimRule[] = Object.freeze(
       "ignored",
       "not copied: the exchange's scopes policy decides (a scopes function can pass the provider's through)",
     ],
-    ["client_id", "RFC 9068, Section 2.2", "ignored", "not copied (Supabase: a token with it is refused)"],
+    [
+      "client_id",
+      "RFC 9068, Section 2.2",
+      "checked",
+      "Amazon Cognito and WorkOS: must be one of the preset's client IDs; Supabase: a token with it is refused; other presets ignore it. Never copied",
+    ],
     [
       "nonce, at_hash, c_hash, s_hash",
       "OpenID Connect Core (nonce, at_hash, c_hash); FAPI 1.0 Advanced (s_hash)",
       "refused",
-      "only ID tokens carry them, and ID tokens are never exchanged",
+      "only ID tokens carry them, and ID tokens for a client are never exchanged (Firebase ID tokens, which the firebase preset accepts, carry none of them)",
     ],
     [
       "jti",
@@ -890,7 +936,13 @@ export const CLAIM_RULES: readonly ClaimRule[] = Object.freeze(
       "not copied (minted tokens get their own); it identifies the token to onExchange",
     ],
     [
-      "auth_time, acr, amr",
+      "auth_time",
+      "OpenID Connect Core, Section 2; RFC 9470",
+      "checked",
+      "Firebase: required, and not later than now plus the clock tolerance; other presets ignore it. Not copied; map it with mapClaims if services need it",
+    ],
+    [
+      "acr, amr",
       "OpenID Connect Core, Section 2; RFC 9470",
       "ignored",
       "not copied; map them with mapClaims if services need them",
@@ -944,9 +996,14 @@ function checkAudience(claims: Record<string, unknown>, policy: ClassicalPolicy)
   if (value === undefined) {
     fail(
       "ERR_JWT_MISSING_CLAIM",
-      rule.claim === "azp"
-        ? `the ${policy.provider} token has no azp claim (the origin that requested it), so it cannot be matched against authorizedParties; tokens without one are refused`
-        : `the ${policy.provider} token has no aud claim; it is not an access token for an API`,
+      hinted(
+        rule.claim === "azp"
+          ? `the ${policy.provider} token has no azp claim (the origin that requested it), so it cannot be matched against authorizedParties; tokens without one are refused`
+          : rule.claim === "client_id"
+            ? `the ${policy.provider} token has no client_id claim (the client it was issued to), so it cannot be matched against the configured client IDs`
+            : `the ${policy.provider} token has no aud claim; it is not an access token for an API`,
+        rule.missingHint,
+      ),
     );
   }
   let values: readonly string[];
@@ -967,11 +1024,17 @@ function checkAudience(claims: Record<string, unknown>, policy: ClassicalPolicy)
     );
   }
   if (!values.some((v) => rule.values.includes(v))) {
+    const configured = rule.values.map((v) => JSON.stringify(v)).join(" or ");
     fail(
       "ERR_JWT_AUDIENCE_MISMATCH",
-      rule.claim === "azp"
-        ? `the ${policy.provider} token's azp ${quote(values[0])} is not in authorizedParties: it was requested by another origin`
-        : `the ${policy.provider} token is for ${values.slice(0, 3).map(quote).join(", ")}, not ${rule.values.map((v) => JSON.stringify(v)).join(" or ")}: it was issued for another API (or it is an ID token, whose aud is a client ID); the client must send a token for your API. Change the preset's audience only if this service's configuration is the mistake`,
+      hinted(
+        rule.claim === "azp"
+          ? `the ${policy.provider} token's azp ${quote(values[0])} is not in authorizedParties: it was requested by another origin`
+          : rule.claim === "client_id"
+            ? `the ${policy.provider} token was issued to the client ${quote(values[0])}, not ${configured}: it belongs to another app; the client must send a token issued to yours. Change the preset's client ID only if this service's configuration is the mistake`
+            : `the ${policy.provider} token is for ${values.slice(0, 3).map(quote).join(", ")}, not ${configured}: it was issued for another API (or it is an ID token, whose aud is a client ID); the client must send a token for your API. Change the preset's audience only if this service's configuration is the mistake`,
+        rule.mismatchHint,
+      ),
     );
   }
 }

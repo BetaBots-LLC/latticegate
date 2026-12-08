@@ -29,11 +29,14 @@
 // target/check-recipes/ts/fixture.mjs, loaded with --import):
 // ISSUER_PRIVATE_JWK holds a fresh private JWK, SESSION_SECRET 32 random
 // bytes, and https://id.example.com/.well-known/jwks.json answers with that
-// key's public JWK Set. Three fake identity providers stand in for Clerk,
-// Auth0 and Supabase Auth in the exchange recipes: their keys are made with
-// WebCrypto, their JWK Sets are served at the URLs the providers document,
-// and CLERK_SESSION_TOKEN, AUTH0_ACCESS_TOKEN and SUPABASE_ACCESS_TOKEN each
-// hold a fresh token of one of them, as the provider would hand it to an app.
+// key's public JWK Set. Fake identity providers stand in for Clerk, Auth0,
+// Supabase Auth, WorkOS, Firebase Authentication, Amazon Cognito, Microsoft
+// Entra ID, Okta and Keycloak in the exchange recipes: their keys are made
+// with WebCrypto, their JWK Sets are served at the URLs the providers
+// document, and CLERK_SESSION_TOKEN, AUTH0_ACCESS_TOKEN, SUPABASE_ACCESS_TOKEN,
+// WORKOS_ACCESS_TOKEN, FIREBASE_ID_TOKEN, COGNITO_ACCESS_TOKEN,
+// ENTRA_ACCESS_TOKEN, OKTA_ACCESS_TOKEN and KEYCLOAK_ACCESS_TOKEN each hold a
+// fresh token of one of them, as the provider would hand it to an app.
 // Every other network request is refused, except to loopback addresses, so a
 // block cannot depend on the internet.
 //
@@ -101,7 +104,7 @@ const JWKS_URL = "https://id.example.com/.well-known/jwks.json";
 // Fake identity providers for docs/recipes/exchange-*.md (no network): a key pair each, the JWK Set
 // at the documented URL, and one fresh token each, signed with WebCrypto.
 const enc = (value) => Buffer.from(typeof value === "string" ? value : JSON.stringify(value)).toString("base64url");
-async function fakeProvider(alg, kid) {
+async function fakeProvider(alg, kid, publishAlg = true) {
   const pair = await crypto.subtle.generateKey(
     alg === "RS256"
       ? { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }
@@ -110,7 +113,9 @@ async function fakeProvider(alg, kid) {
     ["sign", "verify"],
   );
   const { kty, n, e, crv, x, y } = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  const key = Object.fromEntries(Object.entries({ kty, n, e, crv, x, y, kid, alg, use: "sig" }).filter(([, v]) => v !== undefined));
+  const key = Object.fromEntries(
+    Object.entries({ kty, n, e, crv, x, y, kid, alg: publishAlg ? alg : undefined, use: "sig" }).filter(([, v]) => v !== undefined),
+  );
   const sign = async (claims) => {
     const input = enc({ alg, kid, typ: "JWT" }) + "." + enc(claims);
     const algorithm = alg === "RS256" ? { name: "RSASSA-PKCS1-v1_5" } : { name: "ECDSA", hash: "SHA-256" };
@@ -123,10 +128,23 @@ const now = Math.floor(Date.now() / 1000);
 const clerk = await fakeProvider("RS256", "ins_2recipe");
 const auth0 = await fakeProvider("RS256", "auth0-recipe-key");
 const supabase = await fakeProvider("ES256", "supabase-recipe-key");
+const workos = await fakeProvider("RS256", "sso_oidc_key_pair_recipe");
+const firebase = await fakeProvider("RS256", "firebase-recipe-key");
+const cognito = await fakeProvider("RS256", "cognito-recipe-key=");
+const entra = await fakeProvider("RS256", "entra-recipe-key", false); // Entra's key documents have no alg
+const okta = await fakeProvider("RS256", "okta-recipe-key");
+const keycloak = await fakeProvider("ES256", "keycloak-recipe-key");
+const ENTRA_TENANT = "aaaabbbb-0000-cccc-1111-dddd2222eeee";
 const PROVIDER_JWKS = new Map([
   ["https://clerk.example.com/.well-known/jwks.json", clerk.jwks],
   ["https://example.us.auth0.com/.well-known/jwks.json", auth0.jwks],
   ["https://abcdefghijklmnopqrst.supabase.co/auth/v1/.well-known/jwks.json", supabase.jwks],
+  ["https://api.workos.com/sso/jwks/client_123456789", workos.jwks],
+  ["https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com", firebase.jwks],
+  ["https://cognito-idp.us-east-1.amazonaws.com/us-east-1_EXAMPLE/.well-known/jwks.json", cognito.jwks],
+  ["https://login.microsoftonline.com/" + ENTRA_TENANT + "/discovery/v2.0/keys", entra.jwks],
+  ["https://example.okta.com/oauth2/default/v1/keys", okta.jwks],
+  ["https://keycloak.example.com/realms/myrealm/protocol/openid-connect/certs", keycloak.jwks],
 ]);
 // Claims as each provider documents them (see the presets' sources in packages/latticegate/src/exchange.ts).
 process.env.CLERK_SESSION_TOKEN ??= await clerk.sign({
@@ -142,6 +160,39 @@ process.env.SUPABASE_ACCESS_TOKEN ??= await supabase.sign({
   aud: "authenticated", email: "user@example.com", exp: now + 3600, iat: now, is_anonymous: false,
   iss: "https://abcdefghijklmnopqrst.supabase.co/auth/v1", phone: "", role: "authenticated",
   session_id: "4f6c1f0e-2f5e-4a1e-9c1d-1a2b3c4d5e6f", sub: "8d7c6b5a-4e3f-4a2b-9c1d-0e1f2a3b4c5d", user_metadata: {},
+});
+process.env.WORKOS_ACCESS_TOKEN ??= await workos.sign({
+  iss: "https://api.workos.com/user_management/client_123456789", sub: "user_01HRECIPE", client_id: "client_123456789",
+  org_id: "org_01HRECIPE", role: "member", permissions: ["orders:read"], sid: "session_01HRECIPE", jti: "01HRECIPE",
+  exp: now + 300, iat: now, auth_time: now,
+});
+process.env.FIREBASE_ID_TOKEN ??= await firebase.sign({
+  iss: "https://securetoken.google.com/my-project-1234", aud: "my-project-1234", auth_time: now, user_id: "Kq9T2bV8yXcQ1fW3",
+  sub: "Kq9T2bV8yXcQ1fW3", iat: now, exp: now + 3600, email: "user@example.com", email_verified: true,
+  firebase: { identities: { email: ["user@example.com"] }, sign_in_provider: "password" },
+});
+process.env.COGNITO_ACCESS_TOKEN ??= await cognito.sign({
+  sub: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "cognito:groups": ["orders-readers"],
+  iss: "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_EXAMPLE", version: 2, client_id: "1example23456789",
+  origin_jti: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee1", token_use: "access", scope: "openid orders/read", auth_time: now,
+  exp: now + 3600, iat: now, jti: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee2", username: "my-test-user",
+});
+process.env.ENTRA_ACCESS_TOKEN ??= await entra.sign({
+  aud: "11112222-bbbb-3333-cccc-4444dddd5555", iss: "https://login.microsoftonline.com/" + ENTRA_TENANT + "/v2.0",
+  iat: now, nbf: now, exp: now + 3600, azp: "6e74172b-be56-4843-9ff4-e66a39bb12e3", azpacr: "0", name: "Abe Lincoln",
+  oid: "690222be-ff1a-4d56-abd1-7e4f7d38e474", preferred_username: "abeli@example.com", scp: "Orders.Read",
+  sub: "HKZpfaHyWadeOouYlitjrI-KffTm222X5rrV3xDqfKQ", tid: ENTRA_TENANT, uti: "fqiBqXLPj0eQa82S-IYFAA", ver: "2.0",
+});
+process.env.OKTA_ACCESS_TOKEN ??= await okta.sign({
+  ver: 1, jti: "AT.recipe", iss: "https://example.okta.com/oauth2/default", aud: "api://default", iat: now,
+  exp: now + 3600, cid: "0oacqf8qaJw56czJi0g4", uid: "00ujmkLgOxD0LYK5y0g4", scp: ["openid", "orders:read"],
+  auth_time: now, sub: "user@example.com",
+});
+process.env.KEYCLOAK_ACCESS_TOKEN ??= await keycloak.sign({
+  exp: now + 300, iat: now, auth_time: now, jti: "onrtac:recipe", iss: "https://keycloak.example.com/realms/myrealm",
+  aud: ["orders-service", "account"], sub: "f1e2d3c4-b5a6-4789-9abc-def012345678", typ: "Bearer", azp: "frontend-client",
+  sid: "3c2b1a09-8f7e-4d6c-b5a4-938271605f4e", realm_access: { roles: ["orders-reader"] },
+  resource_access: { account: { roles: ["manage-account"] } }, scope: "openid profile email", preferred_username: "john",
 });
 
 const realFetch = globalThis.fetch;

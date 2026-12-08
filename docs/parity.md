@@ -95,14 +95,17 @@ Deliberate differences:
 
 The same:
 
-- The presets (`clerk`, `auth0`, `supabase`, `oidc`) are data, in one file:
+- The presets (`clerk`, `auth0`, `supabase`, `workos`, `firebase`,
+  `cognito`, `entra`, `okta`, `keycloak`, `oidc`) are data, in one file:
   `crates/tower/src/exchange/presets.json`. The Rust crate embeds it; the npm
   package reads a copy that `scripts/build-exchange-presets.py` generates
   (with the `clerk()`, `auth0()`, ... factories and their option types), and
   CI fails when the copy is out of date (`--check`). Both read it with the
   same interpreter rules (options and their checks, templates, token-kind
   rules), so a preset added to the file works in both without new code. The
-  option names, their checks and the messages are the same.
+  option names, their checks and the messages are the same; a `baseUrl`
+  option's path is read from the text as written in both, not from a parsed
+  URL, which would resolve `..` and percent-encode in TypeScript only.
 - The provider token is checked in the same order with the same codes:
   size, the compact form and canonical base64url, a strict JSON header and
   payload (no duplicate member names, 32 levels deep at most, no byte order
@@ -129,10 +132,13 @@ The same:
   no-store`, `Pragma: no-cache`, `Retry-After` on 503, `Allow: POST` on 405)
   for every request.
 - Evidence: the cases of `test/exchange*.test.ts` that are a request and an
-  answer live in one file, `crates/tower/tests/exchange-cases/cases.json`,
+  answer live in one file, `crates/tower/tests/exchange-cases/cases.json`
+  (its provider tokens stored in parts, header and payload JSON texts and
+  signature, which both loaders put back alike, so that secret scanners do
+  not read them as leaked credentials),
   run by both test suites, and a differential test
   (`crates/tower/tests/exchange_differential.rs`, CI job `js / exchange
-  parity`) sends every case and seeded mutations of it (about 3,300
+  parity`) sends every case and seeded mutations of it (about 6,000
   requests) to both implementations and requires equal answers.
 
 Deliberate differences:
@@ -149,7 +155,7 @@ Deliberate differences:
 | A host outside ASCII in a preset's URL options | converted to its `xn--` form by the URL parser | refused at `build()`: write the `xn--` form | the crate has no IDNA tables |
 | `ExchangeEvent.expiresAt` of a provider token with a fractional `exp` | the number as given | whole seconds, rounded down | Rust has no floating point in its public types; the token is refused from that second anyway |
 | Numbers in the provider token | read as doubles by `JSON.parse` (beyond about 1.8e308: `Infinity`) | read as exact decimal text, with no floating point; a number of 10^308 or more counts as not finite (a time claim: `ERR_JWT_INVALID_CLAIM`; for the hooks and the kind rules: `null`) | Rust does no floating-point arithmetic on untrusted input; between 1e308 and 1.8e308 Rust is the stricter |
-| A time claim (`exp`, `nbf`, `iat`) with a fraction | compared as the double it rounds to | accepted when it has at most six decimal places and is below 2^32 seconds (where the double cannot round to another second), refused (`ERR_JWT_INVALID_CLAIM`) otherwise, `1e-400` included | without floating point Rust cannot reproduce the rounding, so it refuses where the two could disagree; issuers send whole seconds |
+| A time claim (`exp`, `nbf`, `iat`; Firebase's `auth_time`) with a fraction | compared as the double it rounds to | accepted when it has at most six decimal places and is below 2^32 seconds (where the double cannot round to another second), refused (`ERR_JWT_INVALID_CLAIM`) otherwise, `1e-400` included | without floating point Rust cannot reproduce the rounding, so it refuses where the two could disagree; issuers send whole seconds |
 | Integers above 2^53 in time claims | rounded to a double | exact | the same outcome either way (the far past or future); `ExchangeEvent.expiresAt` may differ by the rounding |
 | Numbers in a preset's kind rules (`equals`, `in`, ...) | JavaScript's `===` on doubles | exact decimal comparison (`-0` equals `0`) | the same for every number of at most 15 significant digits; no preset compares numbers today |
 | A clock that goes back, a refetch that fails while the set is current | as `createRemoteJwkSet` | as `RemoteJwks` (see above) | the provider's keys are cached by each language's remote key set |

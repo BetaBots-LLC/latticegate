@@ -304,7 +304,8 @@ impl TokenExchange {
         if subject_type != ACCESS_TOKEN_TYPE && subject_type != JWT_TOKEN_TYPE {
             return Err(request_error(format!(
                 "subject_token_type {} is not accepted; send {ACCESS_TOKEN_TYPE} (or \
-                 {JWT_TOKEN_TYPE}). ID tokens are never exchanged",
+                 {JWT_TOKEN_TYPE}, which a Firebase ID token is). ID tokens for a client are \
+                 never exchanged",
                 quote(Some(&serde_json::Value::String(subject_type.clone())))
             )));
         }
