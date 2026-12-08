@@ -48,6 +48,28 @@ sha256sum --check --ignore-missing SHA256SUMS   # or: shasum -a 256 --check --ig
 From a checkout of this repository:
 `cargo install --locked --path crates/cli`.
 
+> [!note] Not in 0.1.1
+> From the next release, three more ways, all with the release's binaries:
+>
+> - **npm**, for JavaScript projects, nothing compiled:
+>   `npx latticegate-cli doctor`, or `npm install --save-dev latticegate-cli`
+>   and then `npx latticegate`. Linux (x86-64, arm64), macOS (arm64,
+>   x86-64) and Windows (x86-64), Node.js 20 or later. The package holds a
+>   launcher; npm installs the binary for your platform as an optional
+>   dependency, and nothing runs at install time
+>   ([how it works](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/cli)).
+> - **cargo-binstall**: `cargo binstall latticegate-cli` downloads the
+>   release archive for your machine instead of compiling.
+> - **Homebrew** (macOS, Linux): each GitHub release carries the formula
+>   `latticegate.rb`.
+>
+> The Linux archives then hold static (musl) binaries that run on any
+> distribution, Alpine included, and are named
+> `latticegate-<version>-x86_64-unknown-linux-musl.tar.gz` and
+> `latticegate-<version>-aarch64-unknown-linux-musl.tar.gz`. Those of 0.1.x
+> are `-unknown-linux-gnu`, linked against the system's glibc. Why:
+> [ADR 0008](https://latticegate.dev/docs/project/decisions/0008-command-line-tool-on-npm-and-binstall).
+
 ## Five-minute tour
 
 Every output below is real, from one run of the commands as written.

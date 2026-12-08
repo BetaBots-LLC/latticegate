@@ -1,10 +1,13 @@
 name: release
 
 # Publishes a tagged version: crates to crates.io, packages to npm, command-line
-# binaries to a GitHub release. No registry token is stored anywhere: both
-# registries accept this workflow's short-lived identity ("trusted
-# publishing"), and each publishing job waits for a maintainer's approval in
-# the `release` environment. The steps a person does are in docs/releasing.md.
+# binaries to a GitHub release, and the same binaries to npm as the packages
+# of the command-line tool (latticegate-cli and one package per platform,
+# decision record 0008), with a Homebrew formula on the GitHub release. No
+# registry token is stored anywhere: both registries accept this workflow's
+# short-lived identity ("trusted publishing"), and each publishing job waits
+# for a maintainer's approval in the `release` environment. The steps a
+# person does are in docs/releasing.md.
 #
 # Every publishing step skips what is already published, so a failed run can
 # be re-run, and the first release of a new package (which both registries
@@ -117,8 +120,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, archive: tar.gz }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, archive: tar.gz }
+          # Linux binaries are static (musl): they need no C library from the
+          # system, so one binary runs on every distribution, Alpine and old
+          # glibc included. Nothing in the tool's dependency tree is written
+          # in C, so the runner's own compiler links them with the C library
+          # that comes with Rust's musl target; no other toolchain is needed.
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl, archive: tar.gz }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, archive: tar.gz }
           - { os: macos-15, target: aarch64-apple-darwin, archive: tar.gz }
           - { os: macos-15, target: x86_64-apple-darwin, archive: tar.gz }
           - { os: windows-2025, target: x86_64-pc-windows-msvc, archive: zip }
@@ -137,6 +145,15 @@ jobs:
       - name: Build the command-line tool
         shell: bash
         run: cargo build --release --locked -p latticegate-cli --features hybrid,classical --target "${{ matrix.target }}"
+      - name: The Linux binary is statically linked
+        if: runner.os == 'Linux'
+        run: |
+          binary="target/${{ matrix.target }}/release/latticegate"
+          file "$binary"
+          if readelf --program-headers --wide "$binary" | grep -q 'Requesting program interpreter'; then
+            echo "::error::$binary needs a dynamic loader and a C library from the system; it must be static (decision record 0008)"
+            exit 1
+          fi
       - name: Archive
         id: archive
         shell: bash
@@ -167,13 +184,88 @@ jobs:
           subject-path: ${{ steps.archive.outputs.file }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.target }}
+          name: archive-${{ matrix.target }}
           path: ${{ steps.archive.outputs.file }}
           if-no-files-found: error
 
+  # Everything made from the five archives, in a job without credentials: the
+  # npm packages of the command-line tool (the binaries byte for byte), tried
+  # in clean containers, and the Homebrew formula. A rehearsal makes all of it
+  # and keeps it as artifacts of the run.
+  cli-packages:
+    needs: binaries
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-*
+          path: archives
+          merge-multiple: true
+      - name: The six npm packages, assembled from the archives
+        run: |
+          # A rehearsal's archives are named latticegate-dev-<target>.
+          python3 scripts/assemble-npm-cli.py ${{ env.DRY_RUN == '1' && '--allow-dev' || '' }} archives npm-cli
+      - name: They install and run with npx in clean Node.js containers (Debian and Alpine)
+        run: scripts/test-npm-cli.sh npm-cli
+      - name: The Homebrew formula, from the same archives
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [ "$GITHUB_EVENT_NAME" = "push" ] || version="$(node -p "require('./packages/cli/package.json').version")"
+          python3 scripts/homebrew-formula.py ${{ env.DRY_RUN == '1' && '--allow-dev' || '' }} archives "$version" >latticegate.rb
+          ruby -c latticegate.rb
+          cat latticegate.rb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-cli-packages
+          path: npm-cli/*.tgz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: homebrew-formula
+          path: latticegate.rb
+          if-no-files-found: error
+
+  # The platform packages first, then latticegate-cli. A package that has
+  # never been on npm has no trusted publisher yet: its first version is
+  # published by hand from the GitHub release's archives (docs/releasing.md),
+  # and this job leaves it alone.
+  npm-cli:
+    needs: [check, cli-packages]
+    runs-on: ubuntu-24.04
+    environment: ${{ github.event_name == 'push' && 'release' || '' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: npm new enough for trusted publishing (11.5.1 or later)
+        run: |
+          npm install --global npm@^11.5.1
+          npm --version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-cli-packages
+          path: npm-cli
+      - name: Dry run
+        if: env.DRY_RUN == '1'
+        run: scripts/publish-npm-cli.sh npm-cli --dry-run
+      - name: Publish to npm (provenance is attached automatically)
+        if: env.DRY_RUN == '0'
+        run: scripts/publish-npm-cli.sh npm-cli --execute --skip-new
+
+  # Does not wait for npm-cli: the first release of those packages is made by
+  # hand from this release's archives.
   github-release:
     if: github.event_name == 'push'
-    needs: [crates, npm, binaries]
+    needs: [crates, npm, binaries, cli-packages]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -181,8 +273,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: archive-*
           path: artifacts
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: homebrew-formula
+          path: formula
       - name: Checksums and release notes from the changelog
         run: |
           version="${GITHUB_REF_NAME#v}"
@@ -197,9 +294,11 @@ jobs:
             echo "**Experimental and unaudited.** Not FIPS 140-3 validated. See [docs/compliance.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/compliance.md)."
             echo
             echo "Verify a download: \`gh attestation verify <file> --repo ${GITHUB_REPOSITORY}\`, and compare with \`SHA256SUMS\`."
+            echo
+            echo "The same binaries without a Rust toolchain: \`npx latticegate-cli\` (npm), \`cargo binstall latticegate-cli\`, or Homebrew with \`latticegate.rb\` below."
           } >>notes.md
           test -s notes.md
       - name: Create the release
-        run: gh release create "$GITHUB_REF_NAME" artifacts/* --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" artifacts/* formula/latticegate.rb --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}

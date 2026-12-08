@@ -144,6 +144,15 @@ Prebuilt `latticegate` binaries for Linux, macOS and Windows are on
 [GitHub Releases](https://github.com/BetaBots-LLC/latticegate/releases).
 Each package's guide (linked in the table) has the details.
 
+> [!note] Not in 0.1.1
+> From the next release, the same binaries install without a Rust toolchain:
+> `npx latticegate-cli doctor` runs the command-line tool from npm (or
+> `npm install --save-dev latticegate-cli`, then `npx latticegate`; the
+> library `latticegate` does not contain it), `cargo binstall latticegate-cli`
+> downloads the release archive, and each GitHub release carries a Homebrew
+> formula, `latticegate.rb`. The Linux binaries become static (musl), for any
+> distribution, Alpine included. See [packages/cli](packages/cli/README.md).
+
 ## Using latticegate with an AI assistant
 
 The project is written to be used correctly by coding assistants as well as

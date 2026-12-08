@@ -2,7 +2,8 @@
 // Packs the package as npm would publish it, installs the tarball into a
 // temporary project, and checks that:
 //   1. the tarball holds exactly the files "files" promises (the .wasm as a
-//      separate asset, never inlined as base64; no sources, tests or maps);
+//      separate asset, never inlined as base64; no sources, tests or maps),
+//      and its one bin only points to the command-line tool's package;
 //   2. every "exports" condition resolves to the promised file, every auth
 //      kit subpath (latticegate/jwks, /issuer, /session, /auth, /hono,
 //      /express, /fastify, /tanstack-start, /koa, /elysia, /nestjs,
@@ -78,6 +79,7 @@ const listing = execFileSync("tar", ["-tzf", tarball], { encoding: "utf8" })
   .map((f) => f.replace(/^package\//, ""))
   .sort();
 const expected = [
+  "bin/cli-hint.js",
   "LICENSE-APACHE",
   "LICENSE-MIT",
   "README.md",
@@ -148,6 +150,16 @@ for (const file of readdirSync(join(installed, "dist")).filter((f) => f.endsWith
 }
 const wasmHeader = readFileSync(join(installed, "dist/wasm/latticegate_bg.wasm")).subarray(0, 4);
 check(wasmHeader.toString("latin1") === "\0asm", "dist/wasm/latticegate_bg.wasm is a WebAssembly module");
+
+// `npx latticegate doctor` runs the package's one bin, which names the
+// command-line tool's package (decision record 0008): no binary, under 1 kB.
+const hint = join(installed, "bin/cli-hint.js");
+check(readFileSync(hint).length < 1024, "bin/cli-hint.js is under 1 kB");
+const pointer = run("node", [hint, "doctor", "--json"], { cwd: project });
+check(
+  pointer.status === 2 && pointer.stdout === "" && pointer.stderr.includes("`npx latticegate-cli doctor --json`"),
+  "bin/cli-hint.js points to npx latticegate-cli and exits 2",
+);
 
 // 2. Export conditions, resolved by Node.js itself.
 console.log("> exports map");

@@ -130,11 +130,12 @@ latticegate <command> --json  # every command can print exactly one JSON object 
 
 ## Installing
 
-Every crate and both npm packages share one version number (0.1.0 is the first).
+Every crate and every npm package share one version number (0.1.0 is the first).
 
 - TypeScript and JavaScript: `npm install latticegate` (or `pnpm add latticegate`, `yarn add latticegate`, `bun add latticegate`, `deno add npm:latticegate`). Node.js 20 or later.
 - Rust: `cargo add latticegate-jose` (tokens); likewise `latticegate-tower` (axum and Tower middleware, features `axum`, `fetch` and, for `[dev-dependencies]`, `testing`), `latticegate` (core), `latticegate-policy` (profiles). In `Cargo.toml`: `latticegate-jose = "0.1"`, or with features `latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }`. API documentation: `https://docs.rs/<crate>`, for example https://docs.rs/latticegate-jose.
 - Command line: `cargo install latticegate-cli --locked` (the binary is `latticegate`), or a prebuilt archive for Linux, macOS or Windows from https://github.com/BetaBots-LLC/latticegate/releases.
+- Command line without a Rust toolchain (not in 0.1.1; from the next release): `npx latticegate-cli doctor`, or `npm install --save-dev latticegate-cli` and then `npx latticegate …` (the npm package `latticegate` is the library and does not contain the tool); `cargo binstall latticegate-cli`; Homebrew with the formula `latticegate.rb` attached to each GitHub release. Linux binaries are static (musl): any distribution, Alpine included.
 - MCP server for assistants: `npx -y latticegate-mcp`.
 
 ## Choosing what to use
@@ -3593,6 +3594,28 @@ sha256sum --check --ignore-missing SHA256SUMS   # or: shasum -a 256 --check --ig
 
 From a checkout of this repository:
 `cargo install --locked --path crates/cli`.
+
+> [!note] Not in 0.1.1
+> From the next release, three more ways, all with the release's binaries:
+>
+> - **npm**, for JavaScript projects, nothing compiled:
+>   `npx latticegate-cli doctor`, or `npm install --save-dev latticegate-cli`
+>   and then `npx latticegate`. Linux (x86-64, arm64), macOS (arm64,
+>   x86-64) and Windows (x86-64), Node.js 20 or later. The package holds a
+>   launcher; npm installs the binary for your platform as an optional
+>   dependency, and nothing runs at install time
+>   ([how it works](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/cli)).
+> - **cargo-binstall**: `cargo binstall latticegate-cli` downloads the
+>   release archive for your machine instead of compiling.
+> - **Homebrew** (macOS, Linux): each GitHub release carries the formula
+>   `latticegate.rb`.
+>
+> The Linux archives then hold static (musl) binaries that run on any
+> distribution, Alpine included, and are named
+> `latticegate-<version>-x86_64-unknown-linux-musl.tar.gz` and
+> `latticegate-<version>-aarch64-unknown-linux-musl.tar.gz`. Those of 0.1.x
+> are `-unknown-linux-gnu`, linked against the system's glibc. Why:
+> [ADR 0008](https://latticegate.dev/docs/project/decisions/0008-command-line-tool-on-npm-and-binstall).
 
 ## Five-minute tour
 

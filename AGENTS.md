@@ -56,6 +56,7 @@ task with the same API shape in Rust, the CLI and TypeScript.
 | `crates/policy` | Profiles as data (`profiles/*.toml`), decision engine, size budgets |
 | `crates/cli` | The `latticegate` binary |
 | `bindings/wasm`, `packages/latticegate` | WebAssembly bindings and the npm package |
+| `packages/cli` | The npm package `latticegate-cli`: a launcher without dependencies for the prebuilt binaries, which `scripts/assemble-npm-cli.py` packs into one package per platform (ADR 0008); outside the pnpm workspace |
 | `examples/tanstack-start-auth` | A complete sign-in flow (port 3030) |
 | `site/` | The website, latticegate.dev (TanStack Start, prerendered; port 3050). Its documentation pages are built from the repository's Markdown; `site/docs.manifest.ts` says which file is published where |
 | `interop/` | Differential tests against other implementations; `mutants.sh` |
@@ -78,6 +79,7 @@ scripts/check-no-division.sh              # no division instructions in the prim
 scripts/interop.sh                        # agreement with other implementations; needs Go and Node.js 26
 scripts/publish-crates.sh --dry-run       # packaging rehearsal; never run --execute unless asked to release
 scripts/publish-npm.sh --dry-run
+node --test packages/cli/test/launcher.test.mjs   # the launcher of latticegate-cli; Node.js 20 or later
 
 pnpm install
 pnpm --filter latticegate build           # needs the wasm32-unknown-unknown Rust target

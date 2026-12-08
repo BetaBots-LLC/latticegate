@@ -10,9 +10,11 @@ What a version number of latticegate promises, and what it does not.
 
 ## One version for everything
 
-All crates and both npm packages share one version number and are released
+All crates and all npm packages share one version number and are released
 together ([releasing.md](releasing.md)). A given version of the npm package
-is built from the crates of the same version.
+is built from the crates of the same version, and so is the binary in each
+package of the command-line tool (`latticegate-cli` and its platform
+packages).
 
 Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 

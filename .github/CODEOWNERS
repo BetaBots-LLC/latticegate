@@ -14,4 +14,6 @@
 # Release and CI definitions decide what gets published and what "green" means.
 /.github/                           @ashaller2017
 /scripts/publish-*.sh               @ashaller2017
+/scripts/assemble-npm-cli.py        @ashaller2017
+/scripts/homebrew-formula.py        @ashaller2017
 /deny.toml                          @ashaller2017
