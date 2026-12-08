@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { listDocs } from "~/content/docs-server";
-import { contactPage, privacyPage, termsPage } from "~/meta/pages";
+import { contactPage, playgroundPage, privacyPage, termsPage } from "~/meta/pages";
 import { BUILD_DATE, siteUrl } from "~/site";
 
 const escapeXml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -16,7 +16,10 @@ const sitemap = () => {
   const urls = [
     { loc: siteUrl("/"), lastmod: newestDoc },
     ...docs.map((doc) => ({ loc: siteUrl(doc.href), lastmod: doc.lastUpdated ?? BUILD_DATE })),
-    ...[contactPage, privacyPage, termsPage].map((page) => ({ loc: siteUrl(page.path), lastmod: BUILD_DATE })),
+    ...[playgroundPage, contactPage, privacyPage, termsPage].map((page) => ({
+      loc: siteUrl(page.path),
+      lastmod: BUILD_DATE,
+    })),
   ];
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',

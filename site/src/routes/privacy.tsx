@@ -34,11 +34,22 @@ function Privacy() {
       <p>
         The site sets no cookies. It runs no analytics, no advertising and no tracking of any kind; in particular,
         Vercel Analytics and Vercel Speed Insights are not used. It loads nothing from other websites: its fonts,
-        scripts and images all come from latticegate.dev. There are no accounts, no forms and no comments.
+        scripts and images all come from latticegate.dev. The one request to another website it can make is one you ask
+        for in the token playground, described below. There are no accounts, no forms that send what you type, and no
+        comments.
       </p>
       <p>
         Search runs in your browser. When you open it, your browser downloads the search index from this site, and what
         you type is not sent anywhere.
+      </p>
+      <p>
+        The <a href="/playground">token playground</a> runs in your browser too. What you paste or type into it (tokens,
+        public keys, addresses) stays in the page: it is not sent to this site or anywhere else, not stored and not
+        logged, and it is gone when you leave the page. There is one exception, and only when you ask for it: if you
+        type the address of a JWK Set and press Fetch, your browser sends one request to that address to read the public
+        keys there. That request goes to the server you named, not to this site. It carries no cookies and nothing you
+        pasted, but like any request it shows that server your IP address, your browser’s details and that the request
+        comes from latticegate.dev, and that server’s own privacy policy applies to it.
       </p>
       <p>
         When you choose a framework or an identity provider (in the stack picker or the tabs above code), your browser

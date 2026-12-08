@@ -11,33 +11,51 @@
 //    response, prerendered or served by Nitro.
 //
 // A browser enforces both policies: a resource must satisfy each.
+//
+// One page allows more, in both layers: /playground runs the npm package's
+// WebAssembly module, which needs 'wasm-unsafe-eval' in script-src (it
+// allows compiling WebAssembly, not eval() of JavaScript), and fetches a JWK
+// Set from an https:// address the reader types, when they press a button,
+// which needs https: in connect-src. Every other page keeps the policy
+// below; scripts/check-build.ts checks that no other page gets either.
 
-/** The header: identical for every response. */
-export const headerPolicy = [
-  "base-uri 'none'",
-  "object-src 'none'",
-  "form-action 'none'",
-  "frame-ancestors 'none'",
-  "frame-src 'none'",
-  "worker-src 'none'",
-  "media-src 'none'",
-  "img-src 'self' data:",
-  "font-src 'self'",
-  "style-src 'self' 'unsafe-inline'",
-  "connect-src 'self'",
-  "manifest-src 'self'",
-  "upgrade-insecure-requests",
-].join("; ");
+/** What a page's policy allows beyond the default, by path. */
+export const pageAllowances: Readonly<Record<string, { scriptSrc: string[]; connectSrc: string[] }>> = {
+  "/playground": { scriptSrc: ["'wasm-unsafe-eval'"], connectSrc: ["https:"] },
+};
 
-/** The per-page policy, given the hashes of the page's inline scripts. */
-export const pagePolicy = (scriptHashes: string[]) =>
+const connectSources = (path?: string) => ["'self'", ...(path ? (pageAllowances[path]?.connectSrc ?? []) : [])];
+
+/** The header of a path; every path but those in pageAllowances gets the same one. */
+export const headerPolicyFor = (path?: string) =>
+  [
+    "base-uri 'none'",
+    "object-src 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+    "frame-src 'none'",
+    "worker-src 'none'",
+    "media-src 'none'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    `connect-src ${connectSources(path).join(" ")}`,
+    "manifest-src 'self'",
+    "upgrade-insecure-requests",
+  ].join("; ");
+
+/** The header of every response except those of the paths in pageAllowances. */
+export const headerPolicy = headerPolicyFor();
+
+/** The per-page policy, given the hashes of the page's inline scripts and the page's path. */
+export const pagePolicy = (scriptHashes: string[], path?: string) =>
   [
     "default-src 'self'",
-    `script-src 'self'${scriptHashes.map((hash) => ` '${hash}'`).join("")}`,
+    `script-src ${["'self'", ...(path ? (pageAllowances[path]?.scriptSrc ?? []) : []), ...scriptHashes.map((hash) => `'${hash}'`)].join(" ")}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     "font-src 'self'",
-    "connect-src 'self'",
+    `connect-src ${connectSources(path).join(" ")}`,
     "manifest-src 'self'",
     "object-src 'none'",
     "base-uri 'none'",
@@ -60,9 +78,9 @@ export const sha256 = async (text: string) => {
   return `sha256-${btoa(String.fromCharCode(...new Uint8Array(digest)))}`;
 };
 
-/** The page with its policy, directly after <meta charset> and before any script. */
-export const withContentSecurityPolicy = async (html: string) => {
+/** The page at `path` with its policy, directly after <meta charset> and before any script. */
+export const withContentSecurityPolicy = async (html: string, path?: string) => {
   const hashes = [...new Set(await Promise.all(inlineScripts(html).map(sha256)))];
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${pagePolicy(hashes)}"/>`;
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${pagePolicy(hashes, path)}"/>`;
   return html.replace(/(<meta charSet="utf-8"\/>)/i, `$1${meta}`);
 };

@@ -51,6 +51,8 @@ import { languageOf, shownText, testedBy } from "./tested-sources.ts";
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const REPOSITORY = "https://github.com/BetaBots-LLC/latticegate";
 const SERVED_HERE: Record<string, string> = { "llms.txt": "/llms.txt", "llms-full.txt": "/llms-full.txt" };
+/** Pages of this site that are not documents, which generated Markdown may link to by their path. */
+const SITE_ROUTES = new Set(["/playground"]);
 const CALLOUT_KINDS = ["note", "tip", "info", "important", "warning", "caution", "danger"] as const;
 
 export type TocEntry = { depth: 2 | 3; id: string; text: string };
@@ -124,6 +126,7 @@ const buildResolver = (sources: Map<string, DocsEntry>) => {
   return (target: string, from: string): Resolved => {
     if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("//")) return { kind: "url", url: target };
     const [pathPart = "", fragment] = target.split("#");
+    if (SITE_ROUTES.has(pathPart)) return { kind: "url", url: target };
     if (pathPart === "") {
       const self = sources.get(from);
       return self ? { kind: "doc", slug: self.slug, fragment } : fail(from, `cannot resolve "${target}"`);
@@ -205,6 +208,42 @@ const unlinkLocalhost = (tree: MdastRoot) => {
   });
 };
 
+/** An error code's heading in the error reference (docs/errors.md): `### ERR_JWT_EXPIRED`. */
+const ERROR_CODE_HEADING = /^ERR_[A-Z0-9_]+$/;
+
+/**
+ * Ends the section of every error code (a `###` heading that is an `ERR_*`
+ * code) with a line that leads to the playground, where a reader can paste
+ * a token and see which code it gets. Added here, for every code, rather
+ * than written into docs/errors.md once per code.
+ */
+const linkErrorCodesToPlayground = (tree: MdastRoot) => {
+  const out: RootContent[] = [];
+  let open = false;
+  const close = () => {
+    if (!open) return;
+    out.push({
+      type: "paragraph",
+      data: { hProperties: { className: ["playground-link"] } },
+      children: [
+        { type: "text", value: "Check a token of your own in the " },
+        { type: "link", url: "/playground", children: [{ type: "text", value: "playground" }] },
+        { type: "text", value: ": it reads, verifies and sizes a token in your browser." },
+      ],
+    } as Paragraph);
+    open = false;
+  };
+  for (const node of tree.children) {
+    if (node.type === "heading" && node.depth <= 3) {
+      close();
+      open = node.depth === 3 && ERROR_CODE_HEADING.test(mdastToString(node));
+    }
+    out.push(node);
+  }
+  close();
+  tree.children = out;
+};
+
 /** Mermaid stays a labelled code block; GitHub renders it on the source page. */
 const markDiagrams = () => (tree: HastRoot) => {
   visit(tree, "element", (node: Element) => {
@@ -270,7 +309,9 @@ const searchDocumentsOf = (tree: HastRoot, page: NavEntry): SearchDocument[] => 
       });
       continue;
     }
-    if (node.tagName === "pre") continue;
+    if (node.tagName === "pre" || (node.properties.className as string[] | undefined)?.includes("playground-link")) {
+      continue;
+    }
     const current = docs.at(-1);
     if (current) current.text += ` ${node.tagName === "choice-tabs" ? proseOf(node) : hastToString(node)}`;
   }
@@ -533,6 +574,7 @@ export const buildDocs = (siteUrl: string): Built => {
       if (node.depth === 1) node.depth = 2;
     });
     const description = descriptionOf(tree, entry);
+    linkErrorCodesToPlayground(tree);
 
     const twinTree = structuredClone(tree);
     rewriteLinks(twinTree, entry.source, resolve, "twin", siteUrl);

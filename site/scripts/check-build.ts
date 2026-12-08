@@ -15,7 +15,7 @@ import { docsManifest } from "../docs.manifest.ts";
 import { resolveSiteUrl } from "../plugins/site-env.ts";
 import { installCommand } from "../plugins/start-pages.ts";
 import { shownText, testedBy } from "../plugins/tested-sources.ts";
-import { headerPolicy, inlineScripts, sha256 } from "../src/lib/csp.ts";
+import { headerPolicy, headerPolicyFor, inlineScripts, pageAllowances, sha256 } from "../src/lib/csp.ts";
 import { frameworks, languages, providers } from "../start.manifest.ts";
 import { sourceToRegExp } from "./lib/vercel-source.ts";
 import { vercelJson } from "./vercel-json.ts";
@@ -125,7 +125,8 @@ const docsPaths = docsManifest.flatMap((group) =>
   group.entries.map((entry) => (entry.slug ? `/docs/${entry.slug}` : "/docs")),
 );
 const sitePages = ["/", "/privacy", "/terms", "/contact"];
-const authored = new Set([...sitePages, "/404"]);
+const PLAYGROUND = "/playground";
+const authored = new Set([...sitePages, PLAYGROUND, "/404"]);
 
 // ------------------------------------------------------- every page ---
 
@@ -323,7 +324,7 @@ for (const id of [
   check(ids.get("/")?.has(id), `/: the section #${id} is missing`);
 }
 
-for (const path of ["/", "/privacy", "/terms", "/contact", "/404", ...docsPaths]) {
+for (const path of ["/", "/privacy", "/terms", "/contact", PLAYGROUND, "/404", ...docsPaths]) {
   check(pages.has(path), `${path} was not prerendered`);
 }
 for (const path of docsPaths) check(exists(`${path}.md`), `${path} has no Markdown twin ${path}.md`);
@@ -547,6 +548,17 @@ for (const [path, document] of pages) {
     !scriptSources.includes("'unsafe-inline'") && !scriptSources.includes("'unsafe-eval'"),
     `${path}: script-src allows unsafe-inline or unsafe-eval`,
   );
+  // Only the pages of src/lib/csp.ts's pageAllowances (the playground) may compile WebAssembly or connect elsewhere.
+  const allowed = pageAllowances[path];
+  const extraScript = scriptSources.filter((source) => source !== "'self'" && !source.startsWith("'sha256-"));
+  check(
+    JSON.stringify(extraScript) === JSON.stringify(allowed?.scriptSrc ?? []),
+    `${path}: script-src allows ${extraScript.join(" ") || "nothing"} beyond 'self' and hashes, expected ${allowed?.scriptSrc.join(" ") || "nothing"}`,
+  );
+  check(
+    (policy.get("connect-src") ?? []).join(" ") === ["'self'", ...(allowed?.connectSrc ?? [])].join(" "),
+    `${path}: connect-src is ${(policy.get("connect-src") ?? []).join(" ")}, expected ${["'self'", ...(allowed?.connectSrc ?? [])].join(" ")}`,
+  );
   const head = html.indexOf('http-equiv="Content-Security-Policy"');
   check(head >= 0 && head < html.search(/<script\b/i), `${path}: the policy <meta> comes after a script`);
   for (const script of inlineScripts(html)) {
@@ -599,9 +611,104 @@ for (const rule of committed.headers as { source: string }[]) {
     `vercel.json header rule ${rule.source} matches no file`,
   );
 }
-for (const rule of committed.headers as { source: string; headers: { key: string; value: string }[] }[]) {
-  const csp = rule.headers.find((h) => h.key === "Content-Security-Policy");
-  if (csp) check(csp.value === headerPolicy, "vercel.json Content-Security-Policy differs from src/lib/csp.ts");
+const cspRules = (committed.headers as { source: string; headers: { key: string; value: string }[] }[])
+  .map((rule) => ({
+    source: rule.source,
+    pattern: sourceToRegExp(rule.source),
+    value: rule.headers.find((h) => h.key === "Content-Security-Policy")?.value,
+  }))
+  .filter((rule) => rule.value !== undefined);
+for (const rule of cspRules) {
+  const expected = rule.source in pageAllowances ? headerPolicyFor(rule.source) : headerPolicy;
+  check(rule.value === expected, `vercel.json Content-Security-Policy for ${rule.source} differs from src/lib/csp.ts`);
+}
+// Every response gets exactly one policy header (two would both be enforced), and only the
+// paths of pageAllowances get a wider one.
+for (const path of servedPaths) {
+  const matching = cspRules.filter((rule) => rule.pattern.test(path));
+  check(
+    matching.length === 1,
+    `vercel.json gives ${path} ${matching.length} Content-Security-Policy headers, expected 1`,
+  );
+  const expected = path in pageAllowances ? headerPolicyFor(path) : headerPolicy;
+  if (matching.length === 1) check(matching[0]?.value === expected, `vercel.json gives ${path} the wrong policy`);
+}
+
+// ------------------------------------------------------ playground ---
+
+// The WebAssembly module, and the npm package's code that loads it, belong to
+// /playground alone: no other page may reference the .wasm file from its
+// HTML or from any script it loads at start (its scripts, its modulepreloads
+// and everything they import statically).
+const wasmFiles = files.filter((file) => file.endsWith(".wasm"));
+check(wasmFiles.length === 1, `expected one WebAssembly file, found ${wasmFiles.length}: ${wasmFiles.join(", ")}`);
+const wasmNames = wasmFiles.map((file) => file.split("/").at(-1) ?? file);
+const referencesWasm = (path: string) => wasmNames.some((name) => read(path).includes(name));
+const staticImports = new Map<string, string[]>();
+const importsOf = (script: string): string[] => {
+  let found = staticImports.get(script);
+  if (!found) {
+    const directory = script.slice(0, script.lastIndexOf("/") + 1);
+    found = [...read(script).matchAll(/\b(?:import|export)\s*(?:[^"'`;()]*?\bfrom\s*)?["'`](\.\/[^"'`]+\.js)["'`]/g)]
+      .map((match) => `${directory}${(match[1] ?? "").slice(2)}`)
+      .filter(exists);
+    staticImports.set(script, found);
+  }
+  return found;
+};
+const scriptsAtStart = (document: Document): Set<string> => {
+  const start = [...document.querySelectorAll('script[src], link[rel="modulepreload"]')]
+    .map((element) => element.getAttribute("src") ?? element.getAttribute("href") ?? "")
+    .filter((url) => url.startsWith("/") && exists(url));
+  const seen = new Set<string>();
+  const visit = (script: string) => {
+    if (seen.has(script)) return;
+    seen.add(script);
+    for (const next of importsOf(script)) visit(next);
+  };
+  for (const script of start) visit(script);
+  return seen;
+};
+for (const [path, document] of pages) {
+  const html = read(fileFor(path) ?? "");
+  const loaded = [...scriptsAtStart(document as unknown as Document)];
+  const withWasm = loaded.filter(referencesWasm);
+  if (path === PLAYGROUND) {
+    check(withWasm.length > 0, `${PLAYGROUND}: none of its scripts loads the WebAssembly module`);
+  } else {
+    check(
+      withWasm.length === 0 && !wasmNames.some((name) => html.includes(name)),
+      `${path}: references the WebAssembly module (${[...withWasm, ...wasmNames.filter((name) => html.includes(name))].join(", ")}), which only ${PLAYGROUND} may load`,
+    );
+  }
+}
+const playground = pages.get(PLAYGROUND);
+if (playground) {
+  check(
+    playground.querySelector(".playground-no-js") && playground.querySelectorAll(".playground-needs-js").length > 0,
+    `${PLAYGROUND}: the page must say that its tools need JavaScript, and hide them without it`,
+  );
+  const links = new Set([...playground.querySelectorAll("main a[href]")].map((a) => a.getAttribute("href")));
+  for (const href of ["/docs/start", "/docs/start/what-changes"]) {
+    check(links.has(href), `${PLAYGROUND}: no link to ${href}`);
+  }
+  check(siteLlms.includes(`${PLAYGROUND}.md)`), `llms.txt does not list ${PLAYGROUND}.md`);
+}
+// Every quick start and every error code of the error reference leads to the playground.
+for (const path of startPaths) {
+  check(pages.get(path)?.querySelector(`main a[href="${PLAYGROUND}"]`), `${path}: no link to ${PLAYGROUND}`);
+}
+const errorsPage = pages.get("/docs/reference/errors");
+const codeHeadings = [...(errorsPage?.querySelectorAll("main h3[id^='err_']") ?? [])];
+check(codeHeadings.length > 0, "/docs/reference/errors: no ERR_* sections");
+for (const heading of codeHeadings) {
+  let node = heading.nextElementSibling;
+  let linked = false;
+  while (node && !/^H[1-3]$/.test(node.tagName)) {
+    if (node.querySelector(`a[href="${PLAYGROUND}"]`)) linked = true;
+    node = node.nextElementSibling;
+  }
+  check(linked, `/docs/reference/errors#${heading.getAttribute("id")}: no link to ${PLAYGROUND}`);
 }
 
 // ------------------------------------------------ restricted words ---
@@ -714,8 +821,12 @@ for (const path of [
   "/docs/guides/javascript",
   "/contact",
   "/privacy",
+  PLAYGROUND,
 ]) {
   if (pages.has(path)) console.log(`  ${sample(path)}`);
+}
+for (const wasm of wasmFiles) {
+  console.log(`  ${wasm} ${kb(sizeOf(wasm))} (gzip ${kb(gz(wasm))}), loaded by ${PLAYGROUND} only`);
 }
 const searchJs = files.filter((f) => f.includes("minisearch") || f.includes("/es-"));
 console.log(

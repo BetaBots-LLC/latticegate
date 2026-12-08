@@ -36,6 +36,14 @@ export const contactPage: StaticPage = {
   ogTitle: "Contact",
 };
 
+export const playgroundPage: StaticPage = {
+  path: "/playground",
+  title: "Token playground · latticegate",
+  description:
+    "Read, verify and size a post-quantum token in your browser, with the WebAssembly build of the npm package. Nothing you paste leaves the page.",
+  ogTitle: "Read, verify and size a token in your browser.",
+};
+
 export const notFoundPage: StaticPage = {
   path: "/404",
   title: "Page not found · latticegate",
@@ -43,7 +51,7 @@ export const notFoundPage: StaticPage = {
   ogTitle: "Page not found",
 };
 
-export const staticPages = [landingPage, privacyPage, termsPage, contactPage, notFoundPage];
+export const staticPages = [landingPage, privacyPage, termsPage, contactPage, playgroundPage, notFoundPage];
 
 /** Where a page's generated Open Graph image is served. */
 export const ogImagePath = (path: string) => `/og${path === "/" ? "/index" : path}.png`;
