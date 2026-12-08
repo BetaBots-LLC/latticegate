@@ -3,7 +3,7 @@
 Notable changes to latticegate. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). All crates and
-both npm packages share one version number.
+all npm packages share one version number.
 
 Before 1.0, a minor version may change public APIs
 ([docs/versioning.md](docs/versioning.md) says what counts as a change).
@@ -12,6 +12,62 @@ otherwise; see [docs/compliance.md](docs/compliance.md) for what each
 maturity label means.
 
 ## [Unreleased]
+
+### Added
+
+- `latticegate-cli` on npm: `npx latticegate-cli doctor` runs the
+  command-line tool with nothing compiled, on Linux (x86-64, arm64), macOS
+  (arm64, x86-64) and Windows (x86-64), with Node.js 20 or later. npm
+  installs one `latticegate-cli-<platform>` package that holds the release
+  binary; the launcher checks that package's version and passes arguments,
+  streams, exit status and signals through. Nothing is downloaded and
+  nothing runs at install time. If the launcher cannot run the binary it
+  exits with status 5 and one of `unsupported-platform`,
+  `binary-not-installed`, `binary-version-mismatch` or `binary-not-started`,
+  and says what to do next
+  ([ADR 0008](docs/decisions/0008-command-line-tool-on-npm-and-binstall.md),
+  [#24](https://github.com/BetaBots-LLC/latticegate/issues/24)).
+- `cargo binstall latticegate-cli` downloads the release archive instead of
+  compiling.
+- Each GitHub release carries a Homebrew formula, `latticegate.rb`.
+- `npx latticegate …` now says that the tool is `npx latticegate-cli …`,
+  through a 592-byte `bin` in the library package. The library has no binary
+  and no install script.
+- `latticegate/testing`: the adapter kit. `createAdapterFixture`,
+  `adapterCases(fixture)` and `checkAdapter({ fixture, send })` publish the
+  46 requests every adapter must answer correctly, so that an adapter for
+  any framework can be held to the same bar. The requests cover header
+  spellings and malformations, two `Authorization` fields, a token in the
+  URL, bad tokens, scopes, every method, a value planted before the adapter,
+  and a JWK Set outage. The runner works with any test runner: it resolves
+  to a report and asserts nothing itself
+  ([#31](https://github.com/BetaBots-LLC/latticegate/issues/31)).
+- The recipe [Write an adapter](docs/recipes/write-an-adapter.md): an
+  adapter for Node.js `http` in about thirty lines, tested with the kit, and
+  a list of adapters maintained elsewhere that pass it (empty for now).
+  Adding a kit case is a minor release
+  ([docs/versioning.md](docs/versioning.md#the-adapter-kit)).
+- Migration guides for code that signs and verifies tokens with another
+  library today: [`jsonwebtoken` on npm](docs/recipes/migrate-from-jsonwebtoken.md),
+  [`jose`](docs/recipes/migrate-from-jose.md) and the
+  [Rust `jsonwebtoken` crate](docs/recipes/migrate-from-jsonwebtoken-rust.md).
+  Each maps the calls people use to their replacement, says what does not
+  carry over (HS256 shared-secret tokens, reading a token without verifying
+  it, PEM key files), shows how to accept both kinds of token during the
+  change, and how much tokens grow. Every "after" block runs in CI
+  ([#28](https://github.com/BetaBots-LLC/latticegate/issues/28)).
+
+### Changed
+
+- The Linux binaries of the command-line tool are static (musl) and run on
+  any distribution, Alpine included. The release archives are named
+  `…-x86_64-unknown-linux-musl.tar.gz` and
+  `…-aarch64-unknown-linux-musl.tar.gz` instead of `-unknown-linux-gnu`: a
+  script that downloads an archive by name must change.
+- This package's own adapters (Hono, Express, Fastify, TanStack Start, Koa,
+  Elysia, NestJS) are tested through the published adapter kit, which adds
+  every method, the planted value and Hono on `@hono/node-server` to every
+  run.
 
 ## [0.1.1] - 2026-12-07
 
@@ -218,5 +274,6 @@ it to protect production secrets yet.
   Node.js; Valgrind taint checks and a division-instruction scan on compiled
   binaries; mutation checks of the auth kit's security-relevant lines.
 
-[Unreleased]: https://github.com/BetaBots-LLC/latticegate/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/BetaBots-LLC/latticegate/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/BetaBots-LLC/latticegate/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/BetaBots-LLC/latticegate/releases/tag/v0.1.0
