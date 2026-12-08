@@ -102,14 +102,17 @@ Four rules hold for every piece, and decide what gets built next:
 ### 1. Start in one command
 
 - **A starter.** `npm create latticegate` adds a key, an issuer, the JWK Set
-  route, a protected route and its test to an existing app or an empty folder
-  ([#25](https://github.com/BetaBots-LLC/latticegate/issues/25)).
+  route, a protected route and its test to an existing app or an empty
+  folder. Done on `main`
+  ([#25](https://github.com/BetaBots-LLC/latticegate/issues/25),
+  [ADR 0009](decisions/0009-starter-create-latticegate.md)).
 - **The command-line tool without a Rust toolchain**: `npx latticegate-cli`,
   `cargo binstall`, Homebrew. Done on `main`
   ([#24](https://github.com/BetaBots-LLC/latticegate/issues/24),
   [ADR 0008](decisions/0008-command-line-tool-on-npm-and-binstall.md)).
-- **One small runnable example per framework**
-  ([#26](https://github.com/BetaBots-LLC/latticegate/issues/26)), a quick
+- **One small runnable example per framework** (done on `main`:
+  [`examples/`](https://github.com/BetaBots-LLC/latticegate/tree/main/examples);
+  [#26](https://github.com/BetaBots-LLC/latticegate/issues/26)), a quick
   start per framework behind a "pick your stack" front door (done on
   `main`: [quick starts](https://latticegate.dev/docs/start);
   [#27](https://github.com/BetaBots-LLC/latticegate/issues/27)), and
@@ -137,8 +140,8 @@ Four rules hold for every piece, and decide what gets built next:
 ### 3. Every identity provider
 
 - Presets for WorkOS, Firebase Auth, Amazon Cognito, Microsoft Entra ID, Okta
-  and Keycloak
-  ([#32](https://github.com/BetaBots-LLC/latticegate/issues/32)), and the
+  and Keycloak (done on `main`;
+  [#32](https://github.com/BetaBots-LLC/latticegate/issues/32)), and the
   exchange in Rust (done on `main`: the `exchange` feature of
   `latticegate-tower`;
   [#33](https://github.com/BetaBots-LLC/latticegate/issues/33)). The
@@ -147,8 +150,8 @@ Four rules hold for every piece, and decide what gets built next:
 ### 4. See what is happening
 
 - **A playground** on latticegate.dev: paste a token, see what is in it,
-  verify it and check its size, without a request leaving the page
-  ([#34](https://github.com/BetaBots-LLC/latticegate/issues/34)).
+  verify it and check its size, without a request leaving the page. Done on
+  `main` ([#34](https://github.com/BetaBots-LLC/latticegate/issues/34)).
 - **Telemetry.** OpenTelemetry spans and metrics for every verification, so a
   migration can be watched: which algorithms the tokens you accept really use
   ([#35](https://github.com/BetaBots-LLC/latticegate/issues/35)).
@@ -221,11 +224,13 @@ place to change when the provider catches up.
 In 0.1.0: the exchange as a library, `latticegate/exchange`, with presets
 for Clerk, Auth0, Supabase Auth and any OpenID Connect provider, an
 RFC 8693 token endpoint for Hono, Express, Fastify and TanStack Start, and a
-Better Auth plugin, `latticegate/better-auth`. Still to come: more provider
-presets ([#32](https://github.com/BetaBots-LLC/latticegate/issues/32)),
-plugins for Keycloak and Ory, and the gateway that runs it without
-application code. The same exchange in Rust is on `main`
-([#33](https://github.com/BetaBots-LLC/latticegate/issues/33)).
+Better Auth plugin, `latticegate/better-auth`. On `main`: presets for
+WorkOS, Firebase Auth, Amazon Cognito, Microsoft Entra ID, Okta and Keycloak
+([#32](https://github.com/BetaBots-LLC/latticegate/issues/32)), and the
+same exchange in Rust
+([#33](https://github.com/BetaBots-LLC/latticegate/issues/33)). Still to
+come: plugins for Keycloak and Ory, and the gateway that runs it without
+application code.
 
 ## 0.3 — The gateway
 

@@ -203,6 +203,10 @@ tags.
    print it; `npm create latticegate@x.y.z -- --dry-run` in an empty folder
    names the new version; docs.rs has built the crates. Update the Homebrew tap
    ([below](#homebrew-tap)).
+7. The website's playground runs the npm package from the registry (the
+   site's build cannot compile the WebAssembly): set `latticegate` in
+   `site/package.json` to the new version, run `pnpm install`, and merge
+   that, so that the playground runs the version the site names.
 
 If a job fails, fix the cause and re-run the failed jobs: nothing is
 published twice.
