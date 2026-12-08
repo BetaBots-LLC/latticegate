@@ -5,15 +5,16 @@ name: ci
 #   Every pull request   docs, the sign-off check, and the groups whose files
 #                        changed (scripts/ci-areas.py decides):
 #                          rust / ...        the Rust workspace
-#                          assurance / ...   constant-time, interop, vectors: the primitives
+#                          assurance / ...   constant-time, interop, vectors: the primitives;
+#                                            fuzzing: the targets whose code changed
 #                          js / ...          npm packages (the command-line launcher on
 #                                            Linux, macOS and Windows), example, recipes,
 #                                            token-exchange parity with Rust, the starter
 #                                            (an app per framework, run end to end) and
 #                                            the examples it makes (examples/<framework>)
 #                          site              the website and the files it is built from
-#   Push to main,        everything, including the slow known-answer runs.
-#   weekly, by hand
+#   Push to main,        everything, including the slow known-answer runs
+#   weekly, by hand      and a longer run of every fuzz target.
 #
 # The last job, `ci`, passes only if every job passed or was skipped on
 # purpose. It is the one check that branch protection requires.
@@ -46,6 +47,11 @@ env:
   # The optional `classical` feature (RS256, ES256 and EdDSA verification for
   # migrations) depends on the `rsa` crate, which needs a newer compiler.
   MSRV_CLASSICAL: "1.87.0"
+  # The fuzz targets (fuzz/) need a nightly compiler (for the sanitizer);
+  # this one is pinned by date, cargo-fuzz by version. Change them
+  # deliberately, and run fuzz/planted-panics.sh when you do.
+  FUZZ_TOOLCHAIN: "nightly-2026-12-01"
+  CARGO_FUZZ_VERSION: "0.13.2"
 
 jobs:
   changes:
@@ -58,6 +64,8 @@ jobs:
       long: ${{ steps.areas.outputs.long }}
       js: ${{ steps.areas.outputs.js }}
       site: ${{ steps.areas.outputs.site }}
+      fuzz: ${{ steps.areas.outputs.fuzz }}
+      fuzz_targets: ${{ steps.areas.outputs.fuzz_targets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -317,6 +325,94 @@ jobs:
       - name: ML-KEM stack use stays within its budget
         run: cargo test -p latticegate-mlkem --release --locked --test stack_usage -- --ignored stack_use_is_within_budget
 
+  # Fuzzing (docs/fuzzing.md): cargo-fuzz and libFuzzer, with AddressSanitizer
+  # and debug assertions. A pull request fuzzes the targets whose code it
+  # changed (scripts/ci-areas.py), 60 s each, four at a time on the runner's
+  # four cores: at most nine targets in three rounds, about 3 minutes after a
+  # build of 3 to 6 minutes, beside the rust jobs, which take longer. Pushes
+  # to main, the weekly run and manual runs fuzz every target for 10 minutes
+  # (about 30 minutes) and keep the corpus they grow in the cache, which pull
+  # requests start from (read only, like the build caches). The inputs a
+  # target fails on are uploaded as an artifact.
+  fuzz:
+    name: assurance / fuzz
+    needs: changes
+    if: needs.changes.outputs.fuzz == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: fuzz
+          workspaces: fuzz -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: cargo-fuzz
+        run: cargo "+$FUZZ_TOOLCHAIN" install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked
+      - name: Every fuzz target is mapped to the paths that run it
+        run: |
+          diff <(find fuzz/fuzz_targets -name '*.rs' -exec basename {} .rs \; | sort) \
+            <(python3 scripts/ci-areas.py --all | sed -n 's/^fuzz_targets=//p' | tr ' ' '\n' | sort)
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - name: Fuzz (60 s per target on a pull request, 600 s on main)
+        env:
+          TARGETS: ${{ needs.changes.outputs.fuzz_targets }}
+          SECONDS_EACH: ${{ github.event_name == 'pull_request' && '60' || '600' }}
+        run: |
+          read -ra targets <<<"$TARGETS"
+          fuzz/run.sh --seconds "$SECONDS_EACH" --jobs 4 "${targets[@]}"
+      - name: Inputs a target failed on
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-findings
+          path: |
+            fuzz/artifacts/
+            fuzz/logs/
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Keep the corpus for later runs (main only)
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+
+  # The fuzz targets themselves: a panic planted in each parser (an
+  # unchecked index or slice, or an `expect`, on attacker input) must be
+  # found by its target, from the seed corpus alone, within the 60 s a pull
+  # request gives it (fuzz/planted-panics.sh). A pull request checks the
+  # targets it fuzzes (which also shows that each planted change still
+  # applies); main checks all nine: a build, then a rebuild and a few
+  # seconds of fuzzing for each.
+  fuzz-planted:
+    name: assurance / fuzzing finds planted panics
+    needs: changes
+    if: needs.changes.outputs.fuzz == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: fuzz
+          workspaces: fuzz -> target
+          save-if: false
+      - name: cargo-fuzz
+        run: cargo "+$FUZZ_TOOLCHAIN" install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked
+      - name: Each planted panic is found within 60 s
+        env:
+          TARGETS: ${{ needs.changes.outputs.fuzz_targets }}
+        run: |
+          read -ra targets <<<"$TARGETS"
+          fuzz/planted-panics.sh --seconds 60 "${targets[@]}"
+
   # -------------------------------------------------------------------- js
 
   # Builds the WebAssembly module and the package once; the other js jobs
@@ -540,6 +636,8 @@ jobs:
       - constant-time
       - interop
       - long-vectors
+      - fuzz
+      - fuzz-planted
       - js-build
       - js-package
       - js-cli

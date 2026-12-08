@@ -1,0 +1,60 @@
+name: scorecard
+
+# OpenSSF Scorecard (https://scorecard.dev): checks this repository's
+# supply-chain practices (pinned dependencies, token permissions, branch
+# protection, code review, a security policy, fuzzing and more), publishes
+# the result to api.scorecard.dev, which the link in README.md shows, and
+# uploads it to code scanning. Scorecard reads the default branch only, so
+# the job runs there: on a push to main, weekly, and when branch protection
+# changes. Nothing here builds or runs the project's code.
+#
+# Publishing the result puts rules on this file (scorecard-action README,
+# "Workflow restrictions"): no workflow-level env, defaults or write
+# permissions; `id-token: write` only in the Scorecard job; in that job, no
+# env, defaults, containers or services, an Ubuntu hosted runner, and only
+# the approved actions below. Actions are pinned by commit SHA.
+
+on:
+  branch_protection_rule:
+  schedule:
+    - cron: "36 5 * * 1" # Mondays 05:36 UTC: keeps the Maintained check current
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: scorecard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analysis:
+    name: scorecard
+    if: github.event.repository.default_branch == github.ref_name
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      security-events: write # upload the result to code scanning
+      id-token: write # sign the result published to api.scorecard.dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+          # A result the Scorecard API refuses fails the run instead of
+          # passing with a warning.
+          fail_on_publish_error: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 5
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: ${{ always() }}
+        with:
+          sarif_file: results.sarif

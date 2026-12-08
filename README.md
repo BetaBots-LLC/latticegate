@@ -205,6 +205,15 @@ codes whose messages say what to change.
   ([ADR 0003](docs/decisions/0003-constant-time-strategy.md)). These are
   targeted checks, not a guarantee.
 - **No `unsafe`** in any primitive.
+- **Fuzzing:** [cargo-fuzz targets](docs/fuzzing.md) for the parsers an
+  attacker reaches first (tokens, JWKs, key and signature encodings,
+  PKCS#8 and PEM, the `Authorization` header, the token exchange) check
+  properties beyond "no panic"; pull requests fuzz the targets whose code
+  changed, and a planted panic in each parser must be found within that
+  budget. Fuzzing finds bugs; a run that finds none does not show there are
+  none.
+- **Supply chain:** the [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/BetaBots-LLC/latticegate)
+  of this repository, published by a weekly run.
 
 How it fits together: [docs/architecture.md](docs/architecture.md). What it
 defends against and what it doesn't: [docs/threat-model.md](docs/threat-model.md).

@@ -1,0 +1,26 @@
+# libFuzzer dictionary of the exchange target: the token endpoint's form
+# parameters and values (RFC 6749, RFC 8693), percent escapes, and the
+# JWT header values a provider token carries. Generic tokens only: nothing
+# here is aimed at a particular bug.
+"&"
+"="
+"+"
+"%"
+"%20"
+"%3A"
+"%2F"
+"grant_type="
+"subject_token="
+"subject_token_type="
+"requested_token_type="
+"audience="
+"scope="
+"resource="
+"actor_token="
+"client_secret="
+"urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange"
+"urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token"
+"urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Ajwt"
+"orders-api"
+"."
+"eyJ"

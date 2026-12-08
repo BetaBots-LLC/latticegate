@@ -155,6 +155,15 @@ The `release` environment in this repository's settings requires a
 maintainer's approval before a publishing job runs and accepts only version
 tags.
 
+### OpenSSF Scorecard and OSS-Fuzz
+
+`.github/workflows/scorecard.yml` publishes the repository's
+[OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/BetaBots-LLC/latticegate)
+from `main`, weekly and on every push; README.md links to it. Some of what
+Scorecard checks only repository settings or practice can change; the list,
+and the steps that submit the fuzz targets to OSS-Fuzz, are in
+[fuzzing.md](fuzzing.md#for-the-maintainer).
+
 ## Every later release
 
 1. On a branch: set the new version in `Cargo.toml` (`[workspace.package]`
@@ -185,7 +194,9 @@ tags.
    block. `npm create latticegate` goes first, so that the home page and the
    README lead with it (and the README's "Five minutes" loses its note).
 2. Run `scripts/deep-vectors.sh` (hours) on that commit and record the result
-   in `crates/mldsa/CONFORMANCE.md`.
+   in `crates/mldsa/CONFORMANCE.md`. Run every fuzz target on it for at least
+   five minutes (`fuzz/run.sh --seconds 300`) and record what it printed in
+   [fuzzing.md](fuzzing.md#recorded-runs).
 3. Merge the branch. When CI is green on `main`, rehearse: Actions → release →
    Run workflow. A run started by hand publishes nothing.
 4. Tag and push: `git tag vx.y.z && git push origin vx.y.z`.

@@ -4,7 +4,8 @@
     python3 scripts/ci-areas.py            # reads changed paths, one per line, from standard input
     python3 scripts/ci-areas.py --all      # every area (pushes to main, the weekly run, manual runs)
 
-Prints `area=true` or `area=false` lines (the format of $GITHUB_OUTPUT). A
+Prints `area=true` or `area=false` lines (the format of $GITHUB_OUTPUT), and
+`fuzz_targets=` followed by the fuzz targets to run, separated by spaces. A
 path that matches no rule turns on nothing, so a change to documentation
 alone runs only the documentation checks. A change to the CI definition
 itself, or to .gitattributes (which decides the bytes of every file a
@@ -24,6 +25,9 @@ Areas:
               Markdown file, llms.txt, the version, the examples and profiles
               the landing page quotes, and examples/axum, which the axum
               quick start shows
+  fuzz        at least one fuzz target (fuzz/fuzz_targets/) is to run: the
+              ones whose code changed (FUZZ_TARGETS below), every one when
+              the fuzz crate, the lockfiles or the CI definition change
 """
 
 import re
@@ -80,6 +84,40 @@ RULES = {
 }
 
 
+# Each fuzz target and the paths whose change runs it: the crates it drives
+# (their sources and manifests), the crates those link, and the test data
+# its fixtures and seed corpus are made from. A change to the fuzz crate
+# itself or to a lockfile runs every target.
+_ALL = [r"^fuzz/", r"^Cargo\.(toml|lock)$"]
+_CORE = r"^crates/(keccak|ct|rng)/(src/|Cargo\.toml$)"
+_MLDSA = r"^crates/mldsa/(src/|Cargo\.toml$)"
+_MLKEM = r"^crates/mlkem/(src/|Cargo\.toml$)"
+_LATTICEGATE = r"^crates/latticegate/(src/|Cargo\.toml$|tests/data/)"
+_JOSE = r"^crates/jose/(src/|Cargo\.toml$|tests/vectors/)"
+_TOWER = r"^crates/tower/(src/|Cargo\.toml$|tests/exchange-cases/)"
+_WYCHEPROOF = r"^vectors/wycheproof/"
+FUZZ_TARGETS = {
+    "jws": [*_ALL, _CORE, _MLDSA, _JOSE],
+    "jwk": [*_ALL, _CORE, _MLDSA, _JOSE, r"^crates/tower/tests/exchange-cases/"],
+    "json_parity": [*_ALL, _CORE, _MLDSA, _JOSE, _TOWER],
+    "mldsa": [*_ALL, _CORE, _MLDSA, _LATTICEGATE, _WYCHEPROOF],
+    "mlkem": [*_ALL, _CORE, _MLKEM, _LATTICEGATE, _WYCHEPROOF],
+    "pkix": [*_ALL, _CORE, _MLDSA, _MLKEM, _LATTICEGATE, _WYCHEPROOF],
+    "bearer": [*_ALL, _CORE, _MLDSA, _JOSE, _TOWER],
+    "exchange": [*_ALL, _CORE, _MLDSA, _JOSE, _TOWER],
+    "policy": [*_ALL, r"^crates/policy/(src/|Cargo\.toml$|profiles/|data/|tests/common/)"],
+}
+
+
+def fuzz_targets(paths: list[str]) -> list[str]:
+    everything = any(re.search(EVERYTHING, path) for path in paths)
+    return [
+        target
+        for target, rules in FUZZ_TARGETS.items()
+        if everything or any(re.search(rule, path) for rule in rules for path in paths)
+    ]
+
+
 def areas(paths: list[str]) -> dict[str, bool]:
     everything = any(re.search(EVERYTHING, path) for path in paths)
     return {
@@ -91,13 +129,18 @@ def areas(paths: list[str]) -> dict[str, bool]:
 def main() -> int:
     if sys.argv[1:] == ["--all"]:
         result = {area: True for area in RULES}
+        targets = list(FUZZ_TARGETS)
     elif not sys.argv[1:]:
-        result = areas([line.strip() for line in sys.stdin if line.strip()])
+        paths = [line.strip() for line in sys.stdin if line.strip()]
+        result = areas(paths)
+        targets = fuzz_targets(paths)
     else:
         print(__doc__, file=sys.stderr)
         return 2
+    result["fuzz"] = bool(targets)
     for area, needed in result.items():
         print(f"{area}={'true' if needed else 'false'}")
+    print(f"fuzz_targets={' '.join(targets)}")
     return 0
 
 

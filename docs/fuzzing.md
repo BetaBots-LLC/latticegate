@@ -1,0 +1,274 @@
+---
+title: Fuzzing
+status: living document
+date: 2026-12-08
+---
+
+# Fuzzing
+
+The parsers an attacker reaches first (tokens, JWKs, key and signature
+encodings, PKCS#8 and PEM, the `Authorization` header, the token exchange)
+are fuzzed with [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz)
+(libFuzzer, AddressSanitizer, debug assertions and overflow checks on).
+This page says what each target drives and checks, how CI runs them, what
+the recorded runs found, and how to submit the targets to OSS-Fuzz.
+
+> [!note] What a run shows
+> Fuzzing finds inputs that make a parser panic or break a stated property.
+> A run that finds nothing shows only that nothing was found in that time,
+> from that corpus, with that build; it does not show that there is nothing
+> to find.
+
+## The targets
+
+They live in [`fuzz/`](../fuzz/README.md), a crate outside the workspace
+with its own lockfile, so that `libfuzzer-sys` never enters the
+workspace's `Cargo.lock` or a published crate. Every target drives public
+APIs only, and checks a property beyond "no panic" where one exists. Fixed
+keys, tokens, verifiers and token exchanges come from
+[`fuzz/fixtures`](../fuzz/fixtures/src/lib.rs), deterministically.
+
+| Target | Drives | Checks beyond "no panic" |
+| --- | --- | --- |
+| `jws` | latticegate-jose: compact JWS and JWT parsing and verification, the post-quantum `Verifier`, the migration verifier (feature `classical`: RS256, PS256, ES256, EdDSA, Ed25519 keys), `jws::verify`; tokens as they are, or claims or a header signed by the target | A token that verifies is a known one (ML-DSA signatures are not malleable; for classical tokens, the signing input is a known one); accepted claims meet the policy (`iss`, `aud`, integer `exp`, `nbf`, `iat`, string `sub` and `jti`), re-checked independently; an accepted header names the key's algorithm, lists only `b64` in `crit`, has type `at+jwt` and the key's `kid` or none |
+| `jwk` | latticegate-jose: public and private `AKP` JWKs, JWK Sets (with and without a default algorithm), classical JWKs | Every key that parses survives a round trip through its own JWK and its raw bytes (same key, `kid`, RFC 7638 thumbprint); a set survives a round trip through its own JSON |
+| `json_parity` | The strict JSON reader of latticegate-jose (through a JWS header) and the token exchange's own reader (through a provider token's payload) | The two agree on what is a JSON object, except where their documented rules differ (the exchange stops at 32 levels; it keeps numbers of 10^308 or more, as JavaScript does); duplicate member names, invalid UTF-8, unpaired surrogates and syntax errors are refused by both |
+| `mldsa` | latticegate-mldsa and `latticegate`, ML-DSA-44, -65 and -87: verifying-key decoding, verification of arbitrary signatures, a fixed valid signature with changes, expanded signing-key import | Decode then encode is the identity; the primitive and `latticegate` accept the same keys; one-shot verification, verification through an external μ and `latticegate`'s verification agree; a changed signature never verifies; an imported key's signatures verify |
+| `mlkem` | latticegate-mlkem and `latticegate`, ML-KEM-512, -768 and -1024: encapsulation-key decoding (FIPS 203, Section 7.2), expanded decapsulation-key import (Section 7.3), decapsulation of arbitrary ciphertexts, a fixed valid ciphertext with changes | Decode then encode is the identity; the two APIs accept the same encapsulation keys and derive the same secrets; decapsulation is deterministic and fails exactly on a wrong length; a changed ciphertext never yields the encapsulated secret (implicit rejection) |
+| `pkix` | `latticegate`: PKCS#8 and SubjectPublicKeyInfo, DER and PEM, for ML-DSA, ML-KEM and X-Wing (feature `hybrid`) | An accepted SubjectPublicKeyInfo encodes back to the same DER; an accepted private key exports to PKCS#8 that imports to the same key, and exports again to the same bytes; only the importer for the key's own algorithm accepts it; an accepted PEM block holds DER that the DER importer accepts as the same key |
+| `bearer` | latticegate-tower: the `Authorization` header through `AuthLayer`, as a Tower service | An independent reading of RFC 6750 and RFC 9110 predicts the answer: no header (401), another scheme (401), a malformed credential (400), a well-formed token that reaches the service (200) exactly when it is a valid fixed token, and is otherwise refused (401) |
+| `exchange` | latticegate-tower (feature `exchange`): the token endpoint's form body, the exchange's JSON and base64url readers, each provider preset's claim checks, the classical verifier, with one exchange per preset configured as the shared exchange cases configure it | A provider token that is exchanged has the signing input of a token in the exchange cases (a new one would need a new signature from the case keys), and the minted ML-DSA token verifies; every refusal maps to an RFC 6749 error status |
+| `policy` | latticegate-policy: `Profile::from_toml_str` (public, so an application may load a profile it does not control), then every decision, schedule, check, comparison and table computed from the profile | Parsing is deterministic; a profile with a built-in name is the built-in text, byte for byte |
+
+Each target has a seed corpus, written by
+[`seed-corpus`](../fuzz/fixtures/src/bin/seed-corpus.rs) from the vendored
+vectors (Wycheproof ML-DSA and ML-KEM, the RFC 9881, 9935 and X-Wing keys,
+the RFC 9964, 7515 and 8037 examples, the token-exchange cases, the built-in
+policy profiles and the policy tests' custom profile) and from valid objects
+it makes with the fixed keys: 1,927 files, 2.3 MB, not committed. The JSON,
+JWK, JWS and form targets have libFuzzer dictionaries of generic tokens of
+their formats (`fuzz/dicts/`).
+
+## Running them
+
+```sh
+rustup toolchain install nightly-2026-12-01 --profile minimal
+cargo install cargo-fuzz --version 0.13.2 --locked
+export FUZZ_TOOLCHAIN=nightly-2026-12-01
+
+fuzz/run.sh --seconds 300                 # every target, 5 minutes each, 4 at a time (--jobs)
+fuzz/run.sh --seconds 60 jws bearer       # some targets
+fuzz/planted-panics.sh                    # each target finds a panic planted in its parser
+cargo +nightly-2026-12-01 fuzz run jws fuzz/artifacts/jws/<file>   # replay an input a target failed on
+```
+
+`fuzz/run.sh` builds the targets, writes the seed corpora into
+`fuzz/corpus/<target>/` (inputs the fuzzer added stay), and prints one
+line per target: seconds, executions, libFuzzer's coverage counters
+(`cov`: edges reached, `ft`: features) and corpus size. An input a target
+fails on goes to `fuzz/artifacts/<target>/`; turn it into a regression test
+in the crate's ordinary test suite with the fix.
+
+## In CI
+
+| When | What | Time |
+| --- | --- | --- |
+| Pull request | `assurance / fuzz`: the targets whose code changed (`scripts/ci-areas.py` maps each target to the crates it drives and links and the data its seeds come from; the fuzz crate, a lockfile or the CI definition runs all), 60 s each, four at a time | At most nine targets in three rounds: about 3 minutes after a build of 3 to 6 minutes, beside the `rust` jobs, which take longer |
+| Pull request | `assurance / fuzzing finds planted panics`: `fuzz/planted-panics.sh` for the same targets | One rebuild and at most 60 s per target |
+| Push to `main`, weekly, by hand | Every target for 10 minutes; the corpus they grow is saved to the cache, which pull requests restore (read only, like the build caches); every planted panic | About 30 minutes |
+
+Inputs a target fails on are uploaded as the `fuzz-findings` artifact. The
+nightly compiler is pinned by date and cargo-fuzz by version
+(`FUZZ_TOOLCHAIN`, `CARGO_FUZZ_VERSION` in `.github/workflows/ci.yml`);
+change them deliberately, and run the planted panics when you do.
+
+## Planted panics
+
+`fuzz/planted-panics.sh` checks the targets themselves, in the style of
+`interop/mutants.sh`: in a copy of the repository (never the repository
+itself), it plants one panic in each parser, the kind a parser must never
+have (an unchecked index or slice, an `expect` on attacker input, a bounds
+check after the access, a length check that lets a longer input through),
+rebuilds the target that covers it, runs it from its seed corpus for the
+60 seconds a pull request gives it, restores the file, and fails unless the
+target stopped on a panic in that crate.
+
+Run on 2026-12-08 on the tree of the recorded run below (same machine and
+toolchain), 60 seconds allowed for each:
+
+| Target | Planted panic | File | Found after | Executions | Found by |
+| --- | --- | --- | --- | --- | --- |
+| `jws` | `expect` instead of `?` on a token part that is not base64url | `crates/jose/src/b64.rs` | 0.7 s | 28 | fuzzing |
+| `jwk` | `pub` indexed before its length is checked | `crates/jose/src/jwk.rs` | 0.5 s | 108 | fuzzing |
+| `json_parity` | `\u` escape read past the end of the text | `crates/tower/src/exchange/json.rs` | 2.0 s | 16,647 | fuzzing |
+| `bearer` | first byte of an empty bearer token | `crates/tower/src/bearer.rs` | 1.8 s | 8,706 | fuzzing |
+| `exchange` | percent escape read past the end of the form body | `crates/tower/src/exchange/http_endpoint.rs` | 3.5 s | 38,574 | fuzzing |
+| `pkix` | DER element length not checked against the input | `crates/latticegate/src/pkix/der.rs` | 0.9 s | 123 | fuzzing |
+| `policy` | edit distance (suggestions for unknown algorithm names) indexes before the first column | `crates/policy/src/registry.rs` | 0.5 s | 33 | fuzzing |
+| `mldsa` | a verifying key longer than its parameter set is decoded | `crates/mldsa/src/api.rs` | 0.6 s | 0 | a seed (a Wycheproof key of the wrong length) |
+| `mlkem` | an encapsulation key longer than its parameter set is decoded | `crates/mlkem/src/kem.rs` | 0.7 s | 252 | fuzzing |
+
+"Found by a seed" means an input of the seed corpus already triggers it,
+which is what vendoring the Wycheproof vectors is for. Two deeper panics
+were tried and are not in the script, because 60 seconds is not enough to
+find them reliably:
+
+- `crit` read before its emptiness is checked (`crates/jose/src/jws.rs`):
+  the `jws` target found it once after 19 s and missed it twice in 60 s
+  (500,000 to 600,000 executions each): it needs `"crit":[]` exactly, in a
+  header that is otherwise valid.
+- the hint count of an ML-DSA signature not checked against ω
+  (`crates/mldsa/src/encode.rs`): reaching the out-of-bounds read needs more
+  than ω strictly increasing hint bytes, which the `mldsa` target did not
+  produce in 60 s.
+
+Longer runs (on `main`, and OSS-Fuzz) are where bugs of that depth can be
+found; a pull request's minute catches the shallow ones.
+
+## Recorded runs
+
+Each entry: the date, the tree, the machine and toolchain, and what
+`fuzz/run.sh` printed. `cov` and `ft` are libFuzzer's counters of edges and
+features reached, from the seed corpus at the start.
+
+### Found and fixed
+
+- 2026-12-08, the first five-minute run: the `jws` target (after 223 s,
+  1.8 million executions) and the `bearer` target (after 127 s, 3.8 million)
+  found that latticegate-jose's `Verifier` panicked on a token whose `typ`
+  header has a multi-byte character across its 13th byte, such as
+  `eyJhbGciOiJNTC1EU0EtNDQiLCJ0eXAiOiJhYWFhYWFhYWFhYcOpIn0.e30.AA` (header
+  `{"alg":"ML-DSA-44","typ":"aaaaaaaaaaaé"}`): the check for an
+  `application/` prefix sliced the string at byte 12. The type is checked
+  before the signature, so an unsigned token in an `Authorization` header
+  reached it through latticegate-tower's `AuthLayer`, which requires a type
+  by default. Fixed in `same_media_type` (`crates/jose/src/verifier.rs`);
+  regression tests in `crates/jose/tests/verifier.rs` and
+  `crates/tower/tests/verify.rs`. The token exchange's own type comparison
+  uses `strip_prefix` and was not affected.
+
+### 2026-12-08, five minutes per target
+
+Tree: commit `c2addbe` with the changes of the fuzzing branch, the fix above
+included (not a release commit: run again on the release commit, as
+[releasing.md](releasing.md) says). Machine: Apple M2 Ultra (24 cores,
+64 GB), macOS 26.5.1, `aarch64-apple-darwin`. Toolchain: `rustc
+1.102.0-nightly (75a3786af 2026-11-30)` (`nightly-2026-12-01`), cargo-fuzz
+0.13.2, libfuzzer-sys 0.4.13; `cargo fuzz build -O --debug-assertions`
+(AddressSanitizer). The nine targets ran at once, one process each, from
+the seed corpus, with their dictionaries. Nothing was found in that time.
+
+| Target | Seconds | Executions | cov | ft | Corpus at the end | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| `bearer` | 301 | 9,218,174 | 5,361 | 8,000 | 888 | nothing found |
+| `exchange` | 302 | 3,532,934 | 8,185 | 14,232 | 1,058 | nothing found |
+| `json_parity` | 302 | 4,183,224 | 7,073 | 15,655 | 2,203 | nothing found |
+| `jwk` | 302 | 1,657,604 | 3,763 | 10,846 | 1,284 | nothing found |
+| `jws` | 303 | 3,038,609 | 6,985 | 14,584 | 1,774 | nothing found |
+| `mldsa` | 303 | 775,848 | 3,903 | 6,160 | 359 | nothing found |
+| `mlkem` | 303 | 2,337,598 | 2,698 | 4,539 | 95 | nothing found |
+| `pkix` | 304 | 3,944,655 | 5,187 | 10,276 | 646 | nothing found |
+| `policy` | 304 | 2,309,233 | 5,875 | 23,914 | 3,409 | nothing found |
+
+The run before the fix, on the same machine and toolchain, also ran the
+other seven targets for five minutes each without a finding.
+
+## For the maintainer
+
+### OSS-Fuzz
+
+[`fuzz/oss-fuzz/`](../fuzz/oss-fuzz/project.yaml) holds the three files an
+OSS-Fuzz project needs, written to OSS-Fuzz's guide for Rust projects
+(<https://google.github.io/oss-fuzz/getting-started/new-project-guide/rust-lang/>,
+read 2026-12-08): `project.yaml` (`language: rust`, sanitizer `address`,
+engine `libfuzzer`, `base_os_version: ubuntu-24-04`), a `Dockerfile` from
+`gcr.io/oss-fuzz-base/base-builder-rust:ubuntu-24-04` that clones this
+repository, and `build.sh`, which writes the seed corpora, runs
+`cargo fuzz build -O --debug-assertions`, and copies every target, its
+`<target>_seed_corpus.zip` and its dictionary to `$OUT`. New targets are
+picked up from `fuzz/fuzz_targets/` without changing these files.
+
+Tried here on 2026-12-08 the way OSS-Fuzz builds a project: the
+`base-builder-rust:ubuntu-24-04` image (linux/amd64, run under emulation on
+the machine above; its `rustc 1.91.0-nightly (af00ff2ce 2025-09-04)` and
+cargo-fuzz 0.13.2) ran its `compile` step with `SANITIZER=address`,
+`FUZZING_ENGINE=libfuzzer`, `FUZZING_LANGUAGE=rust` and `build.sh` over a
+copy of this tree, then `base-runner:ubuntu-24-04` ran `test_all.py` (what
+`helper.py check_build` runs). Both passed: nine targets in `$OUT`, each
+with its seed-corpus archive, and four dictionaries. The coverage build
+(`SANITIZER=coverage`) and a submission were not tried.
+
+Once, to submit:
+
+1. Replace the placeholder `primary_contact` in `fuzz/oss-fuzz/project.yaml`
+   with the address of an established committer of this repository that is
+   linked to a Google account (OSS-Fuzz gives it access to the crash
+   reports and asks it to verify itself if it differs from the commit
+   history). Add others to `auto_ccs` if wanted. Nobody else can supply
+   this address.
+2. Fork <https://github.com/google/oss-fuzz>, copy the three files into
+   `projects/latticegate/`, and check them there:
+   `python3 infra/helper.py build_image latticegate`,
+   `python3 infra/helper.py build_fuzzers --sanitizer address latticegate`,
+   `python3 infra/helper.py check_build latticegate`, and
+   `python3 infra/helper.py run_fuzzer latticegate jws`.
+3. Open a pull request to google/oss-fuzz. OSS-Fuzz accepts projects with a
+   significant user base or that are critical to global IT infrastructure;
+   acceptance is its decision, and a reviewer may ask questions.
+4. Once accepted, OSS-Fuzz builds and runs the targets daily and files what
+   it finds privately, at first visible only to the contacts. Handle those
+   reports as [SECURITY.md](../SECURITY.md) describes. OpenSSF Scorecard's
+   Fuzzing check passes only after this: it looks for the project in
+   OSS-Fuzz (or ClusterFuzzLite), not at `fuzz/`.
+
+### OpenSSF Scorecard
+
+`.github/workflows/scorecard.yml` runs `ossf/scorecard-action` on `main`
+(on every push, weekly and when branch protection changes), publishes the
+result to <https://scorecard.dev/viewer/?uri=github.com/BetaBots-LLC/latticegate>
+(linked from README.md; the website's pages load nothing from other
+origins, so the README links to the result instead of showing a badge
+image), and uploads it to code scanning. No score is known until it has
+run on GitHub.
+
+Fixed in files: actions pinned by commit SHA (all workflows already were),
+the tools/ct-valgrind base image pinned by digest, read-only or empty
+top-level token permissions, a direct link for private reports in
+SECURITY.md, Dependabot also for the fuzz crate's lockfile.
+
+Not fixed in files, and why:
+
+- `fuzz/oss-fuzz/Dockerfile` names its base image by tag: OSS-Fuzz requires
+  the tag and rebuilds against the current image. Pinned-Dependencies will
+  list it.
+- `npm install --global npm@^11.5.1` in `release.yml` (two jobs; trusted
+  publishing needs npm 11.5.1 or later) and the `npm install` of local
+  tarballs in `scripts/test-npm-cli.sh`: Scorecard counts every
+  `npm install` as unpinned. Pinning would mean shipping npm another way.
+- Signed-Releases looks for signature or provenance files among the release
+  assets (`*.sigstore.json`, `*.intoto.jsonl`, …). The release workflow
+  attests every archive with `actions/attest-build-provenance`, which
+  stores the attestation on GitHub rather than as an asset; attaching the
+  bundle it writes to the release would satisfy the check (a change to the
+  release workflow, not made here).
+- SAST looks for CodeQL or a similar analyser; none runs. Adding one is a
+  decision about CI time and alert handling.
+
+Only repository settings and practice can change these; their state as
+read from the GitHub API on 2026-12-08:
+
+- Branch-Protection: the `protect-main` ruleset forbids deletion and force
+  pushes and requires a pull request and the `ci` check, with 0 required
+  approvals, no code-owner review, stale approvals not dismissed and no
+  approval of the last push. Scorecard's higher tiers ask for at least one
+  (then two) approvals, code-owner review and dismissal of stale reviews.
+  Classic branch protection is off; rulesets are readable with the default
+  token, so Scorecard sees them.
+- Code-Review: counts merged changes approved by someone other than their
+  author. With one maintainer this stays low until there is a second.
+- CII-Best-Practices: the OpenSSF Best Practices badge
+  (<https://www.bestpractices.dev>) is earned by filling in its
+  questionnaire.
+- Maintained, Contributors: activity and contributors over time.
+- Webhooks: whether any repository webhook lacks a secret (not readable
+  without admin rights).

@@ -123,6 +123,7 @@ export const docsManifest: DocsGroup[] = [
       { source: "GOVERNANCE.md", slug: "project/governance", title: "Governance" },
       { source: "SECURITY.md", slug: "project/security", title: "Security policy" },
       { source: "docs/releasing.md", slug: "project/releasing", title: "Releasing" },
+      { source: "docs/fuzzing.md", slug: "project/fuzzing", title: "Fuzzing" },
       { source: "docs/ai-assistance.md", slug: "project/ai-assistance", title: "How AI is used here" },
       decision("0001-rust-as-the-implementation-language"),
       decision("0002-first-party-primitives-with-a-backend-seam"),
