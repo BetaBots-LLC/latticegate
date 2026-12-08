@@ -3,6 +3,6 @@
   "compilerOptions": {
     "skipLibCheck": true
   },
-  "include": ["elysia.test.ts", "../examples/kit/elysia.ts"],
+  "include": ["elysia.test.ts", "../examples/kit/elysia.ts", "../examples/kit/testing-elysia.ts"],
   "exclude": []
 }

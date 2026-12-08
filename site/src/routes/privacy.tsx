@@ -32,14 +32,19 @@ function Privacy() {
     >
       <h2>What this site does not do</h2>
       <p>
-        The site sets no cookies and does not use your browser’s storage. It runs no analytics, no advertising and no
-        tracking of any kind; in particular, Vercel Analytics and Vercel Speed Insights are not used. It loads nothing
-        from other websites: its fonts, scripts and images all come from latticegate.dev. There are no accounts, no
-        forms and no comments.
+        The site sets no cookies. It runs no analytics, no advertising and no tracking of any kind; in particular,
+        Vercel Analytics and Vercel Speed Insights are not used. It loads nothing from other websites: its fonts,
+        scripts and images all come from latticegate.dev. There are no accounts, no forms and no comments.
       </p>
       <p>
         Search runs in your browser. When you open it, your browser downloads the search index from this site, and what
         you type is not sent anywhere.
+      </p>
+      <p>
+        When you choose a framework or an identity provider (in the stack picker or the tabs above code), your browser
+        keeps that choice in its local storage, so that the next page shows the same one. It is the name of the
+        framework or provider and nothing else; it stays in your browser and is never sent to this site or anywhere
+        else. Clearing this site’s data in your browser removes it, and the site works the same without it.
       </p>
 
       <h2>What the hosting provider processes</h2>

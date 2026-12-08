@@ -4,7 +4,7 @@
 import { SITE_URL } from "~/site";
 import { faq } from "./faq";
 import type { Code } from "./highlight";
-import { adopt, assistants, checks, contributing, hero, pieces, quickstart, roadmap, why } from "./landing";
+import { adopt, assistants, checks, contributing, hero, pieces, quickstart, roadmap, stack, why } from "./landing";
 
 const absolute = (markdown: string) =>
   markdown.replace(/\]\((\/[^)\s]*)\)/g, (_m, path: string) => `](${SITE_URL}${path})`);
@@ -40,6 +40,20 @@ export const buildIndexMarkdown = () =>
       "```",
       "",
       hero.binaries,
+      "",
+      "## Choose your stack",
+      "",
+      stack.intro,
+      "",
+      ...stack.frameworks.map((framework) => `- [${framework.name} quick start](/docs/start/${framework.id})`),
+      "",
+      `Step 2 of each shows where the tokens come from: ${stack.providers
+        .map((provider) =>
+          provider.id === "none" ? "your own sign-in" : `${provider.name} (\`#with-${provider.id}\`)`,
+        )
+        .join(", ")}.`,
+      "",
+      stack.newcomers,
       "",
       "## Why now",
       "",

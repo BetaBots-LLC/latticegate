@@ -1,9 +1,11 @@
 import { createServerOnlyFn } from "@tanstack/react-start";
 import { ArrowRightIcon } from "lucide-react";
 import type { CSSProperties } from "react";
+import { ChoicePanel, ChoiceTabs } from "~/components/site/choice-tabs";
 import { CodeBlock } from "~/components/site/code-block";
 import { CopyButton } from "~/components/site/copy-button";
 import { Html } from "~/components/site/html";
+import { StackPicker } from "~/components/site/stack-picker";
 import { Badge } from "~/components/ui/badge";
 import { buttonVariants } from "~/components/ui/button";
 import { buildLandingView, type LandingView } from "~/content/landing-view";
@@ -44,7 +46,7 @@ export const Hero = () => {
           >
             {hero.heading}
           </h1>
-          <Html as="p" html={hero.lede} className="mt-6 max-w-[54ch] text-[1.25rem] leading-[1.5]" />
+          <Html as="p" html={hero.lede} className="prose mt-6 max-w-[54ch] text-[1.25rem] leading-[1.5]" />
           <Html
             as="p"
             html={hero.spec}
@@ -110,6 +112,34 @@ export const Hero = () => {
         </aside>
       </div>
     </section>
+  );
+};
+
+// ---------------------------------------------------------------- stack ---
+
+export const Stack = () => {
+  const { stack } = getView();
+  return (
+    <Frame id="stack" title="Choose your stack" intro={<Html as="p" html={stack.intro} />}>
+      <div className="max-w-[56rem] rounded-lg border border-border">
+        <StackPicker className="px-5 py-6 sm:px-6" />
+      </div>
+      <Html as="p" html={stack.newcomers} className="prose mt-5 text-muted-foreground" />
+    </Frame>
+  );
+};
+
+/** The quick start's API step in every framework (src/components/landing/quickstart.tsx). */
+export const ProtectTabs = () => {
+  const { protectTabs } = getView();
+  return (
+    <ChoiceTabs group="framework" label="Framework" options={protectTabs.map(({ value, label }) => ({ value, label }))}>
+      {protectTabs.map((tab) => (
+        <ChoicePanel key={tab.value} value={tab.value}>
+          <CodeBlock code={tab.code} />
+        </ChoicePanel>
+      ))}
+    </ChoiceTabs>
   );
 };
 

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { cn } from "~/lib/utils";
 
 export const landingSections = [
+  { id: "stack", label: "Your stack" },
   { id: "why-now", label: "Why now" },
   { id: "quickstart", label: "Quickstart" },
   { id: "what-you-get", label: "What you get" },

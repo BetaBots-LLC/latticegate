@@ -13,7 +13,10 @@ import { gzipSync } from "node:zlib";
 import { parseHTML } from "linkedom";
 import { docsManifest } from "../docs.manifest.ts";
 import { resolveSiteUrl } from "../plugins/site-env.ts";
+import { installCommand } from "../plugins/start-pages.ts";
+import { shownText, testedBy } from "../plugins/tested-sources.ts";
 import { headerPolicy, inlineScripts, sha256 } from "../src/lib/csp.ts";
+import { frameworks, languages, providers } from "../start.manifest.ts";
 import { sourceToRegExp } from "./lib/vercel-source.ts";
 import { vercelJson } from "./vercel-json.ts";
 
@@ -306,6 +309,7 @@ for (const file of htmlFiles) {
   );
 }
 for (const id of [
+  "stack",
   "why-now",
   "quickstart",
   "what-you-get",
@@ -323,6 +327,84 @@ for (const path of ["/", "/privacy", "/terms", "/contact", "/404", ...docsPaths]
   check(pages.has(path), `${path} was not prerendered`);
 }
 for (const path of docsPaths) check(exists(`${path}.md`), `${path} has no Markdown twin ${path}.md`);
+
+// ------------------------------------------ code from tested files ---
+
+// Every code block of a quick start, and every tab of framework or provider
+// tabs on any page, names its source (data-source) and shows exactly what
+// plugins/tested-sources.ts extracts from it, and that file is one a test
+// runs. The one exception is a quick start's install command, which must be
+// the command of the README section it names (`from`).
+const startPaths = docsManifest
+  .flatMap((group) => group.entries)
+  .filter((entry) => entry.generated)
+  .map((entry) => `/docs/${entry.slug}`);
+const codeOf = (figure: Element) => (figure.querySelector("pre code")?.textContent ?? "").replace(/\s+$/, "");
+const installs = new Map(
+  (Object.keys(languages) as (keyof typeof languages)[]).map((language) => {
+    const install = installCommand(ROOT, language);
+    return [install.from, install.command];
+  }),
+);
+let checkedBlocks = 0;
+const checkSource = (where: string, figure: Element, allowCommand: boolean) => {
+  const source = figure.getAttribute("data-source") ?? "";
+  const kind = figure.getAttribute("data-source-kind") ?? "tested";
+  if (source === "") {
+    fail(`${where} a code block has no source file (data-source): it must come from a tested file`);
+    return;
+  }
+  checkedBlocks++;
+  if (kind === "from") {
+    check(allowCommand && installs.has(source), `${where} a command from ${source}, which is not an install section`);
+    check(codeOf(figure) === installs.get(source), `${where} the command from ${source} is not the README's`);
+    return;
+  }
+  try {
+    testedBy(ROOT, source);
+    check(codeOf(figure) === shownText(ROOT, source), `${where} the block from ${source} differs from the file`);
+  } catch (error) {
+    fail(`${where} ${(error as Error).message}`);
+  }
+};
+for (const path of startPaths) {
+  const figures = [...(pages.get(path)?.querySelectorAll("main article figure.code-block") ?? [])];
+  check(path === "/docs/start" || figures.length >= 4, `${path}: expected the install, tokens, route and test blocks`);
+  for (const figure of figures) checkSource(`${path}:`, figure, true);
+}
+for (const [path, document] of pages) {
+  for (const tabs of document.querySelectorAll(".choice-tabs")) {
+    const panels = [...tabs.querySelectorAll(":scope > [data-choice-panel]")];
+    const buttons = [...tabs.querySelectorAll(':scope > [role="tablist"] [data-choice-tab]')];
+    check(
+      panels.map((panel) => panel.getAttribute("data-choice-panel")).join() ===
+        buttons.map((button) => button.getAttribute("data-choice-tab")).join(),
+      `${path}: a set of tabs whose tabs and panels differ`,
+    );
+    if (startPaths.includes(path)) continue;
+    for (const figure of tabs.querySelectorAll("figure.code-block")) checkSource(`${path} (tabs):`, figure, false);
+  }
+}
+const landingLinks = new Set(
+  [...(pages.get("/")?.querySelectorAll("a[href]") ?? [])].map((a) => a.getAttribute("href")),
+);
+const pickerLinks = (path: string) =>
+  new Set([...(pages.get(path)?.querySelectorAll(".stack-picker a[href]") ?? [])].map((a) => a.getAttribute("href")));
+for (const framework of frameworks) {
+  check(startPaths.includes(`/docs/start/${framework.id}`), `/docs/start/${framework.id} is not a page`);
+  check(
+    landingLinks.has(`/docs/start/${framework.id}`),
+    `/: no link to /docs/start/${framework.id} (each quick start is one click from the landing page)`,
+  );
+  for (const path of ["/", "/docs", "/docs/start"]) {
+    const links = pickerLinks(path);
+    for (const provider of providers) {
+      const href =
+        provider.id === "none" ? `/docs/start/${framework.id}` : `/docs/start/${framework.id}#with-${provider.id}`;
+      check(links.has(href), `${path}: the stack picker has no link to ${href}`);
+    }
+  }
+}
 
 // --------------------------------------------- companion files ---
 
@@ -383,6 +465,9 @@ for (const [heading, body] of repoSections) {
 for (const [, url] of siteLlms.matchAll(/\]\((https?:[^)\s]+)\)/g)) {
   if (url?.startsWith(SITE_URL))
     check(exists(url.slice(SITE_URL.length)), `llms.txt links to ${url}, which does not exist`);
+}
+for (const path of [...startPaths, "/docs/start/what-changes"]) {
+  check(siteLlms.includes(`](${SITE_URL}${path}.md)`), `llms.txt does not list ${path}.md`);
 }
 
 const security = read("/.well-known/security.txt");
@@ -625,6 +710,7 @@ for (const path of [
   "/docs",
   "/docs/recipes",
   "/docs/recipes/protect-an-api",
+  "/docs/start/hono",
   "/docs/guides/javascript",
   "/contact",
   "/privacy",
@@ -645,4 +731,6 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`  ✗ ${failure}`);
   process.exit(1);
 }
-console.log(`\nAll checks passed: ${pages.size} pages, ${files.length} files, origin ${SITE_URL}.`);
+console.log(
+  `\nAll checks passed: ${pages.size} pages, ${files.length} files, origin ${SITE_URL}; ${checkedBlocks} quick-start and tab code blocks match their tested files.`,
+);

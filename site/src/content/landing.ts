@@ -5,6 +5,7 @@
 // from the same strings.
 
 import { slug as githubSlug } from "github-slugger";
+import { frameworks as startFrameworks, providers as startProviders } from "../../start.manifest.ts";
 import { frameworks, license, migration, release, version } from "./facts";
 import { type Code, code } from "./highlight";
 import {
@@ -25,6 +26,58 @@ import { type RepoFile, repo } from "./repository";
 export type Md = string;
 
 const from = (file: RepoFile, markdown: string): Md => absolutize(markdown, file.path);
+
+// ------------------------------------------------------------ quick starts ---
+
+/**
+ * Every framework adapter the npm package exports (facts.ts) has a quick
+ * start (start.manifest.ts); the build stops here otherwise, so that a new
+ * adapter never ships without its page.
+ */
+const startOf = (label: string) => {
+  const found = startFrameworks.find((framework) => framework.name === label);
+  if (!found) {
+    throw new Error(
+      `packages/latticegate/package.json exports the ${label} adapter, which has no quick start: add an entry for it to site/start.manifest.ts (its protected route and its test, from tested files)`,
+    );
+  }
+  return found;
+};
+for (const label of frameworks) startOf(label);
+
+const startLink = (label: string) => `[${label}](/docs/start/${startOf(label).id})`;
+
+/** The repository's TypeScript examples, as text; a quick start's file must be one of them. */
+const kitFiles = import.meta.glob<string>("@repo/packages/latticegate/examples/kit/*.ts", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
+const kitRegion = (path: string) => {
+  const entry = Object.entries(kitFiles).find(([key]) => path.endsWith(key.split("/").slice(-4).join("/")));
+  if (!entry)
+    throw new Error(`site/start.manifest.ts names ${path}, which is not under packages/latticegate/examples/kit`);
+  return between({ path, text: entry[1] }, "readme:start", "readme:end");
+};
+
+/** Each npm framework's protected route, from the same tested files as its quick start (the order of start.manifest.ts). */
+export const protectTabs = startFrameworks
+  .filter((framework) => framework.language === "ts")
+  .map((framework) => ({
+    value: framework.id,
+    label: framework.name,
+    code: code("ts", kitRegion(framework.protect.file), framework.protect.file),
+  }));
+
+export const stack = {
+  intro:
+    "Pick your framework and how your users sign in. Its quick start has the install line, the route, its test, and what a refused request gets." as Md,
+  /** One link per framework, for /index.md (the picker's links on the HTML page). */
+  frameworks: startFrameworks.map((framework) => ({ id: framework.id, name: framework.name })),
+  providers: startProviders.map((provider) => ({ id: provider.id, name: provider.name })),
+  newcomers:
+    "New to post-quantum signatures? [What changes for you](/docs/start/what-changes): bigger tokens, bigger keys, and nothing else in your code." as Md,
+};
 
 const listJoin = (items: string[]) =>
   items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
@@ -51,7 +104,7 @@ export const hero = {
   /** The rest of that sentence. */
   spec: from(repo.readme, `${spec.charAt(0).toUpperCase()}${spec.slice(1)}`),
   /** Hand-written; the framework names come from the package's exports. */
-  lede: `One middleware call protects an API in ${listJoin([...frameworks, "axum"])}, and it accepts nothing but post-quantum access tokens.`,
+  lede: `One middleware call protects an API in ${listJoin([...frameworks, "axum"].map(startLink))}, and it accepts nothing but post-quantum access tokens.`,
   status: {
     version,
     released: release.date,
@@ -136,7 +189,8 @@ const towerCargoAdd = towerStart.text.match(/`(cargo add latticegate-tower[^`]*)
 if (!towerCargoAdd)
   throw new Error("crates/tower/README.md: the five-minute start no longer names its cargo add command");
 
-export type QuickstartStep = { title: string; text?: Md; code: Code };
+/** `tabs`: the step shows `code`, or, on the HTML page, the same example in every framework (protectTabs). */
+export type QuickstartStep = { title: string; text?: Md; code: Code; tabs?: "protect" };
 export type QuickstartTab = { id: string; label: string; steps: QuickstartStep[]; more: Md };
 
 export const quickstart = {
@@ -159,9 +213,10 @@ export const quickstart = {
         {
           title: "Accept nothing else at the API",
           code: code("ts", between(repo.honoTs, "readme:start", "readme:end"), repo.honoTs.path),
+          tabs: "protect",
         },
       ],
-      more: `The same \`requireAuth\` for ${listJoin(frameworks.filter((name) => name !== "Hono"))}: [the full guide](/docs/guides/javascript#protect-an-api-in-five-minutes).`,
+      more: `A quick start for each: ${listJoin(frameworks.map(startLink))}. Every option: [the full guide](/docs/guides/javascript#protect-an-api-in-five-minutes).`,
     },
     {
       id: "rust",
@@ -173,7 +228,7 @@ export const quickstart = {
           code: code("rust", repo.axumApiRs.text, repo.axumApiRs.path),
         },
       ],
-      more: "Defaults, refusals and key rotation: [Rust: Tower and axum](/docs/guides/axum).",
+      more: "The [axum quick start](/docs/start/axum) adds the test. Defaults, refusals and key rotation: [Rust: Tower and axum](/docs/guides/axum).",
     },
     {
       id: "cli",

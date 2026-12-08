@@ -6,7 +6,9 @@
  * latticegate.dev: ink on cool paper, one cobalt accent used sparingly
  * (focus, the lattice origin, the release status, link hover), Source Serif 4
  * for prose and headings, Source Code Pro for code and data. Light and dark
- * follow the reader's system setting; there is no toggle and nothing stored.
+ * follow the reader's system setting; there is no toggle. The one thing
+ * stored is the framework and identity provider a reader picks
+ * (src/lib/choice.ts), in localStorage.
  * The sRGB equivalents of these tokens are in src/brand/colours.ts.
  */
 
@@ -483,6 +485,94 @@
     }
   }
 
+  /* Tabs that follow the reader's choice (src/components/site/choice-tabs.tsx).
+     The first panel shows until a choice selects another: src/lib/choice.ts
+     writes those rules, for every value, outside the layers. */
+  .choice-tablist {
+    display: flex;
+    gap: 1.25rem;
+    overflow-x: auto;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--border);
+    scrollbar-width: none;
+  }
+  .choice-tablist [data-choice-tab] {
+    --on: 0;
+    flex: none;
+    height: 2.5rem;
+    padding: 0 0.125rem;
+    font-size: 0.9375rem;
+    white-space: nowrap;
+    cursor: pointer;
+    color: color-mix(in oklch, var(--foreground) calc(var(--on) * 100%), var(--muted-foreground));
+    font-weight: calc(400 + var(--on) * 200);
+    box-shadow: inset 0 -2px 0 color-mix(in oklch, var(--foreground) calc(var(--on) * 100%), transparent);
+    transition: color 120ms ease-out;
+  }
+  .choice-tablist [data-choice-tab]:hover {
+    color: var(--foreground);
+  }
+  .choice-tablist [data-choice-tab]:focus-visible {
+    outline-offset: -2px;
+  }
+  .choice-tablist [data-choice-tab]:first-child {
+    --on: 1;
+  }
+  /* A link to a panel (#with-clerk) shows the tab list above it too. */
+  .choice-tabs > [data-choice-panel] {
+    scroll-margin-top: 3.5rem;
+  }
+  .choice-tabs > [data-choice-panel] ~ [data-choice-panel] {
+    display: none;
+  }
+  .choice-tabs > .choice-panel > * + * {
+    margin-top: 1.1em;
+  }
+  .choice-tabs > .choice-panel > :is(p, ul, ol, h3, h4) {
+    max-width: 72ch;
+  }
+  .choice-tabs > .choice-panel > .code-block {
+    margin-block: 0;
+  }
+  .choice-tabs > .choice-panel > * + .code-block,
+  .choice-tabs > .choice-panel > .code-block + * {
+    margin-top: 1.1em;
+  }
+
+  /* The stack picker (src/components/site/stack-picker.tsx): radio buttons as
+     chips, and the link of the checked pair (its rules: src/lib/choice-css.ts). */
+  .stack-option {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.25rem;
+    padding: 0.3rem 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) * 0.8);
+    font-size: 0.9375rem;
+    line-height: 1.3;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    transition:
+      color 120ms ease-out,
+      border-color 120ms ease-out;
+  }
+  .stack-option:hover {
+    color: var(--foreground);
+    border-color: var(--input);
+  }
+  .stack-option:has(:checked) {
+    color: var(--foreground);
+    border-color: var(--foreground);
+    background: var(--accent);
+  }
+  .stack-option:has(:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  .stack-picker fieldset {
+    min-width: 0;
+  }
+
   /* Copy buttons are an enhancement: shown only once the script that runs them has loaded. */
   :root:not([data-enhanced]) [data-copy-button] {
     visibility: hidden;
@@ -492,6 +582,32 @@
 /* Outside the layers, so these win over utility classes without !important. */
 :root:not([data-enhanced]) [data-requires-js] {
   display: none;
+}
+
+/* The stack picker's links: only the checked pair's shows (src/lib/choice-css.ts). */
+.stack-picker [data-stack-framework],
+.stack-picker [data-stack-idp] {
+  display: none;
+}
+
+/* Tabs without JavaScript (the <head> script sets data-js before the first
+   paint): no tab list; the first panel, or every panel under its heading. */
+:root:not([data-js]) .choice-tabs > [role="tablist"] {
+  display: none;
+}
+:root:not([data-js]) .choice-tabs[data-nojs="all"] > [data-choice-panel] {
+  display: block;
+}
+:root[data-js] .choice-tabs [data-choice-heading] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 @media print {
