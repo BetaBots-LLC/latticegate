@@ -19,6 +19,13 @@ browsers, bundlers, Node.js, Deno, Bun and Cloudflare Workers.
 > gives **no timing guarantee**. Do not rely on this package to protect
 > production secrets yet. See [What this build does not protect against](#what-this-build-does-not-protect-against).
 
+**Coming from another library?** Side-by-side guides for
+[`jsonwebtoken`](https://latticegate.dev/docs/recipes/migrate-from-jsonwebtoken)
+and [`jose`](https://latticegate.dev/docs/recipes/migrate-from-jose) (and,
+in Rust, the [`jsonwebtoken` crate](https://latticegate.dev/docs/recipes/migrate-from-jsonwebtoken-rust)):
+each call and its replacement, what does not carry over, and how to accept
+both kinds of token during the change.
+
 ## Contents
 
 - [Install](#install)

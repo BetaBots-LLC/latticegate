@@ -104,6 +104,13 @@ signs ML-DSA tokens on the server, keeps a small session cookie in the
 browser, verifies at a separate service, and switches policy profile with one
 environment variable.
 
+**Coming from another library?** Side-by-side guides for
+[`jsonwebtoken` on npm](docs/recipes/migrate-from-jsonwebtoken.md),
+[`jose`](docs/recipes/migrate-from-jose.md) and the
+[`jsonwebtoken` crate](docs/recipes/migrate-from-jsonwebtoken-rust.md): each
+call and its replacement, what does not carry over, and how to accept both
+kinds of token during the change.
+
 > [!tip] Post-quantum tokens are big
 > An ML-DSA-65 JWT is about 4.7 KB — more than the 4,096 bytes a browser must
 > keep per cookie. Keep tokens on the server behind an opaque session cookie,

@@ -69,6 +69,9 @@ export const docsManifest: DocsGroup[] = [
       recipe("token-size"),
       recipe("sign-bytes"),
       recipe("shared-secret"),
+      { ...recipe("migrate-from-jsonwebtoken"), section: "Coming from another library" },
+      { ...recipe("migrate-from-jose"), section: "Coming from another library" },
+      { ...recipe("migrate-from-jsonwebtoken-rust"), section: "Coming from another library" },
     ],
   },
   {

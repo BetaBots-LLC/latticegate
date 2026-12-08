@@ -41,6 +41,9 @@ production secrets yet ([compliance.md](../compliance.md)). Install it with
 | [Check whether tokens fit](token-size.md) | Find out whether ML-DSA tokens fit your cookies, proxies and load balancers (`policy.tokenBudget`, `latticegate doctor`). |
 | [Sign and verify bytes](sign-bytes.md) | Sign webhooks, documents or any byte string with ML-DSA and a context string. |
 | [Establish a shared secret](shared-secret.md) | Agree on a key with ML-KEM and encrypt with it. |
+| [Migrate from jsonwebtoken (npm)](migrate-from-jsonwebtoken.md) | Replace `jwt.sign`, `jwt.verify` and `jwt.decode` of the `jsonwebtoken` package, and accept both kinds of token during the change. |
+| [Migrate from jose (npm)](migrate-from-jose.md) | Replace `SignJWT`, `jwtVerify` and `createRemoteJWKSet` of the `jose` package, and accept both kinds of token during the change. |
+| [Migrate from jsonwebtoken (Rust)](migrate-from-jsonwebtoken-rust.md) | Replace `encode`, `decode` and `Validation` of the `jsonwebtoken` crate with `latticegate-jose`, and accept both kinds of token with the migration verifier. |
 
 Every TypeScript block in these pages is type-checked and run by
 `node scripts/check-recipes.mjs` against the built package; blocks marked
@@ -51,7 +54,7 @@ key's public JWK Set; fake Clerk, Auth0 and Supabase instances (keys made
 with WebCrypto) serve their JWK Sets at the URLs those providers document and
 put one fresh token each in `CLERK_SESSION_TOKEN`, `AUTH0_ACCESS_TOKEN` and
 `SUPABASE_ACCESS_TOKEN`; no other network is reachable. The frameworks
-(Hono, Express, Fastify, TanStack Start, Koa, Elysia, Better Auth) and zod are the
+(Hono, Express, Fastify, TanStack Start, Koa, Elysia, Better Auth), zod and jose are the
 versions the package is tested with. `node
 scripts/check-recipes.mjs --rust` compiles and runs the Rust blocks.
 Command-line output is copied from real runs of the `latticegate` binary;
