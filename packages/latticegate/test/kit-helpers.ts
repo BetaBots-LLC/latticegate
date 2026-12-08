@@ -2,11 +2,22 @@
 // an issuer with a real ML-DSA key, a fake JWK Set endpoint with a call
 // counter and full control over its answers, a settable clock, and token
 // forgers. No test sleeps: time is the injected clock or vitest's fake timers.
+// At the end, the adapter kit of latticegate/testing as this repository's
+// adapter tests run it.
 
+import { request as httpRequest } from "node:http";
 import { expect } from "vitest";
+import type { AuthenticatorOptions } from "../dist/auth.js";
 import { createIssuer, type Issuer } from "../dist/issuer.js";
 import { createRemoteJwkSet, type RemoteJwkSetOptions } from "../dist/jwks.js";
 import { jwk, jwt, LatticegateError, type PrivateJwk } from "../dist/node.js";
+import {
+  type AdapterAnswer,
+  type AdapterReport,
+  type AdapterRequest,
+  checkAdapter,
+  createAdapterFixture,
+} from "../dist/testing.js";
 import { expectSafeAdvice } from "./advice.js";
 
 export const ISSUER = "https://id.example.com";
@@ -156,3 +167,138 @@ export function prng(seed: number) {
 }
 
 export const FUZZ_SEED = Number(process.env.FUZZ_SEED ?? Math.floor(Math.random() * 2 ** 31));
+
+// ------------------------------------------------------------ the adapter kit
+
+/** How many cases the adapter kit has: every adapter run here must be checked with all of them. */
+export const KIT_CASES = 46;
+
+/** The answer of a Fetch Response, as the kit takes it. */
+export const fetchAnswer = async (response: Response): Promise<AdapterAnswer> => ({
+  status: response.status,
+  headers: response.headers,
+  body: await response.text(),
+});
+
+/**
+ * Sends a request of the kit over a real socket: header fields exactly as
+ * given (a repeated name stays two fields), the method and path as given,
+ * and no body. A POST, PUT or PATCH says `Content-Length: 0`, as fetch and
+ * curl send it; without it Node.js would send an empty chunked body, which
+ * Fastify refuses (415) for want of a content type before any hook runs.
+ */
+export const overHttp = (port: number, request: Pick<AdapterRequest, "method" | "path" | "headers">) =>
+  new Promise<AdapterAnswer & { headers: Record<string, string>; body: unknown }>((resolve, reject) => {
+    const empty = ["POST", "PUT", "PATCH"].includes(request.method) ? ["content-length", "0"] : [];
+    const req = httpRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        path: request.path,
+        method: request.method,
+        // A raw header list (repeated names stay separate fields); Node.js then adds no Host header itself.
+        headers: ["host", `127.0.0.1:${port}`, ...empty, ...request.headers.flat()],
+      },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => {
+          text += chunk;
+        });
+        res.on("end", () => {
+          const headers: Record<string, string> = {};
+          for (const [name, value] of Object.entries(res.headers)) {
+            if (typeof value === "string") headers[name] = value;
+          }
+          resolve({
+            status: res.statusCode ?? 0,
+            headers,
+            body: text === "" ? null : text.startsWith("{") ? JSON.parse(text) : text,
+          });
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+
+/**
+ * The kit's planted cases, for an app under test: `planted` is what code
+ * before the adapter puts where the adapter keeps its result, and the app
+ * calls `record` with what is there once the answer has gone out, for every
+ * request. `send` wraps a sender so that it reports that value. It waits
+ * for the record of every request, so that a hook which runs after the
+ * answer (Node.js `finish`, Fastify `onResponse`) still counts and is never
+ * taken for the next request's; it fails if the record never comes.
+ */
+export function plantSlot() {
+  let planted: object | undefined;
+  let recorded: ((value: unknown) => void) | undefined;
+  let after: Promise<unknown> = Promise.resolve(undefined);
+  return {
+    get planted() {
+      return planted;
+    },
+    record(value: unknown) {
+      recorded?.(value);
+      recorded = undefined;
+    },
+    send(send: (request: AdapterRequest) => Promise<AdapterAnswer>) {
+      return async (request: AdapterRequest): Promise<AdapterAnswer> => {
+        planted = request.plant;
+        after = new Promise((resolve) => {
+          recorded = resolve;
+        });
+        const answer = await send(request);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const auth = await Promise.race([
+          after,
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error("the app never recorded auth after the answer")), 2000);
+          }),
+        ]).finally(() => clearTimeout(timer));
+        return request.plant === undefined ? answer : { ...answer, auth };
+      };
+    },
+  };
+}
+
+/**
+ * The kit's fixture, and the options to build the adapter under test from:
+ * the fixture's, with every message `onError` receives kept. `check` runs
+ * every case through `send` and expects all of them to pass, every message
+ * to say what to do (P8: never advice that weakens a check first), and the
+ * report to have every case.
+ */
+export async function adapterKit() {
+  const fixture = await createAdapterFixture();
+  const base = fixture.authenticatorOptions();
+  const messages: string[] = [];
+  const options: AuthenticatorOptions = {
+    ...base,
+    onError: (error, request) => {
+      messages.push(error.message);
+      base.onError(error, request);
+    },
+  };
+  const check = async (send: (request: AdapterRequest) => Promise<AdapterAnswer>): Promise<AdapterReport> => {
+    messages.length = 0;
+    const report = await checkAdapter({ fixture, send });
+    expect(report.ok, report.summary).toBe(true);
+    expect(report.results).toHaveLength(KIT_CASES);
+    expect(messages.length).toBeGreaterThan(0);
+    for (const message of messages) {
+      expect(message.length).toBeGreaterThan(20);
+      expectSafeAdvice(message);
+    }
+    return report;
+  };
+  return { fixture, options, check };
+}
+
+/** Over a real HTTP stack, a HEAD answer has no body: the HEAD cases of a report say so. */
+export function expectHeadWithoutBody(report: AdapterReport): void {
+  const heads = report.results.filter((result) => result.name.startsWith("HEAD "));
+  expect(heads.length).toBeGreaterThan(0);
+  for (const head of heads) expect(head.answer?.body, head.name).toBeNull();
+}

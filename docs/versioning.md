@@ -69,6 +69,26 @@ These are not API and may change in any release:
 - The MCP server's tool descriptions and text output; its tool names and
   input schemas are API.
 
+## The adapter kit
+
+The cases of the adapter kit (`adapterCases` and `checkAdapter` in
+`latticegate/testing`, [Write an adapter](recipes/write-an-adapter.md)) are
+API with a rule of their own, because a new case can make an adapter that
+passed fail:
+
+- **Adding a case is a minor release** (`0.1` → `0.2` now, `1.1` → `1.2`
+  after 1.0), never a patch, and the changelog lists the case under
+  "Added". The exception is a case that comes with a security fix, which
+  is released as that fix is (below).
+- **An adapter that passed must be run again.** Passing the kit means
+  passing the kit of one version: after a minor release, run the new
+  version's kit against the adapter before saying it passes that version.
+  The list of adapters maintained elsewhere names the version each passed.
+- **Removing a case, or accepting an answer a case refuses, is a breaking
+  change.**
+- The wording of case names, problems and the report's `summary` may
+  change in any release, like error messages; assert `report.ok`.
+
 ## Security fixes
 
 A fix for a vulnerability is released as a patch version even when it changes

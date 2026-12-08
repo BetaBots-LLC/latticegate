@@ -107,3 +107,4 @@ Deliberate differences:
 | A failure | the call rejects with a `LatticegateError` | the method panics, as test helpers do | each language's convention for test code |
 | Other cases | `classical` (a header naming RS256), `algorithm` (ML-DSA-44 or -87) | `token_without_scope` | each side covers what its users asked for; both are cheap to add to the other |
 | The keys | `fetch`, the JWK Set at `<issuer>/.well-known/jwks.json` | `jwk_set()` | the TypeScript verifier fetches keys through a remote set even in tests |
+| The adapter kit: the requests every adapter must answer correctly | `createAdapterFixture`, `adapterCases` and `checkAdapter`, for an adapter of any framework | none: the one Rust adapter is `AuthLayer`, which any Tower stack uses as it is | adapters for other frameworks are written in TypeScript; a Rust kit can follow the first Rust adapter that is not a Tower layer |

@@ -291,7 +291,7 @@ import { createRemoteJwkSet } from "latticegate/jwks";
 import { createMemorySessionStore, createSessionManager } from "latticegate/session";
 import * as start from "latticegate/tanstack-start";
 import { createTokenExchange, oidc } from "latticegate/exchange";
-import { createTestIssuer } from "latticegate/testing";
+import { checkAdapter, createAdapterFixture, createTestIssuer } from "latticegate/testing";
 const issuer = await createIssuer({ issuer: "https://id.example.com", key: await jwk.generate(), audience: "api" });
 const keys = createRemoteJwkSet("https://id.example.com/jwks", { fetch: async () => issuer.jwksResponse() });
 const auth = createAuthenticator({ issuer: "https://id.example.com", audience: "api", keys, scopes: ["read"] });
@@ -343,7 +343,15 @@ const typed = createAuthenticator({ ...testIssuer.authenticatorOptions(), claims
 const org = (await typed.authenticate({ authorization: "Bearer " + (await testIssuer.tokenFor({ sub: "u", org: "acme" })) })).claims.org;
 let refusedClaims = "accepted";
 try { await typed.authenticate({ authorization: "Bearer " + (await testIssuer.tokenFor({ sub: "u", org: 1 })) }); } catch (error) { refusedClaims = error.code; }
-console.log(JSON.stringify({ sub: ok.claims.sub, statuses, session: read?.data.n, adapters: [hono, express, fastify, start, koa, elysia, nestjs].map((m) => typeof m.requireAuth).join(","), plugin: typeof fastify.authPlugin, exchanged, smallOrder, org, refusedClaims, guard }));
+// The adapter kit: an adapter of three lines over createAuthenticator passes every case.
+const fixture = await createAdapterFixture({ dangerouslyAllowOutsideTests: true });
+const kitAuth = createAuthenticator(fixture.authenticatorOptions());
+const report = await checkAdapter({ fixture, send: async (request) => {
+  try { const result = await kitAuth.authenticate(new Headers(request.headers)); return { status: 200, headers: {}, body: { user: result.claims.sub }, auth: result }; }
+  catch (error) { return { ...kitAuth.failure(error), auth: undefined }; }
+} });
+const adapterKit = report.ok ? report.results.length : report.summary;
+console.log(JSON.stringify({ sub: ok.claims.sub, statuses, session: read?.data.n, adapters: [hono, express, fastify, start, koa, elysia, nestjs].map((m) => typeof m.requireAuth).join(","), plugin: typeof fastify.authPlugin, exchanged, smallOrder, org, refusedClaims, guard, adapterKit }));
 `,
 );
 const runtimes = [
@@ -392,8 +400,9 @@ for (const [runtime, args] of runtimes) {
       kit.smallOrder === "ERR_JWKS_INVALID" &&
       kit.org === "acme" &&
       kit.refusedClaims === "ERR_JWT_CLAIMS_REJECTED" &&
-      kit.guard === "ERR_CONFIGURATION",
-    `${runtime} imports every kit subpath without the frameworks and runs issuer, remote JWK Set, authenticator, sessions, a token exchange (a small-order Ed25519 key refused), the test issuer (refused outside a test run) and a claims schema`,
+      kit.guard === "ERR_CONFIGURATION" &&
+      kit.adapterKit === 46,
+    `${runtime} imports every kit subpath without the frameworks and runs issuer, remote JWK Set, authenticator, sessions, a token exchange (a small-order Ed25519 key refused), the test issuer (refused outside a test run), a claims schema and the adapter kit (${kit?.adapterKit ?? "?"})`,
   );
 }
 
@@ -462,7 +471,7 @@ import { requireAuth as honoAuth } from "latticegate/hono";
 import { requireAuth as koaAuth } from "latticegate/koa";
 import { requireAuth as nestAuth } from "latticegate/nestjs";
 import { runRequestMiddleware, requireAuth as startAuth } from "latticegate/tanstack-start";
-import { createTestIssuer } from "latticegate/testing";
+import { type AdapterAnswer, checkAdapter, createAdapterFixture, createTestIssuer } from "latticegate/testing";
 import type { StandardSchemaV1 } from "latticegate";
 const options = { issuer: "https://id.example.com", audience: "api", jwksUri: "https://id.example.com/jwks" };
 export const h = new Hono().use("/api/*", honoAuth(options)).get("/api/x", (c) => c.text(c.get("auth").claims.sub ?? ""));
@@ -511,6 +520,18 @@ export const tested = async () => {
     Response.json(context.auth.claims.org),
   );
   return [response.status, await issuer.tokenFor({ sub: "u", org: "acme" }, { expired: true })];
+};
+// The adapter kit, with an adapter built from the fixture's options.
+export const kitReport = async (): Promise<boolean> => {
+  const fixture = await createAdapterFixture();
+  const app = new Hono()
+    .use("/api/*", honoAuth(fixture.authenticatorOptions()))
+    .get("/api/orders", (c) => c.json({ user: c.get("auth").claims.sub }));
+  const send = async (request: { method: string; path: string; headers: [string, string][] }): Promise<AdapterAnswer> => {
+    const response = await app.request(request.path, { method: request.method, headers: new Headers(request.headers) });
+    return { status: response.status, headers: response.headers, body: await response.text() };
+  };
+  return (await checkAdapter({ fixture, send })).ok;
 };
 `,
 );

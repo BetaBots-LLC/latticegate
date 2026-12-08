@@ -1,6 +1,7 @@
-// latticegate/elysia, run in-process against the real framework with every
-// request of test/auth-cases.ts through app.handle (Fetch Requests, which
-// join repeated header fields with ", ", as on Bun and with @elysia/node).
+// latticegate/elysia, run in-process against the real framework through the
+// adapter kit of latticegate/testing (checkAdapter), with app.handle (Fetch
+// Requests, which join repeated header fields with ", ", as on Bun and with
+// @elysia/node).
 //
 // A file of its own, type-checked by test/tsconfig.elysia.json rather than
 // test/tsconfig.json: Elysia 1.4's declarations do not pass TypeScript 7's
@@ -14,8 +15,7 @@ import type { AuthenticatorOptions } from "../dist/auth.js";
 import { requireAuth as elysiaAuth } from "../dist/elysia.js";
 import { jwk, type LatticegateError } from "../dist/node.js";
 import { createTestIssuer } from "../dist/testing.js";
-import { type Answer, runCases, SCOPES } from "./auth-cases.js";
-import { AUDIENCE, fixture, ISSUER, throws } from "./kit-helpers.js";
+import { AUDIENCE, adapterKit, fetchAnswer, fixture, ISSUER, plantSlot, throws } from "./kit-helpers.js";
 
 type Pairs = readonly (readonly [string, string])[];
 
@@ -26,7 +26,7 @@ const setup = async () => {
     issuer: ISSUER,
     audience: AUDIENCE,
     keys: f.keys,
-    scopes: SCOPES,
+    scopes: ["orders:read"],
     onError: (error) => {
       errors.push(error);
     },
@@ -34,25 +34,34 @@ const setup = async () => {
   return { f, errors, options };
 };
 
-const fetchAnswer = async (response: Response): Promise<Answer> => ({
-  status: response.status,
-  headers: Object.fromEntries(response.headers),
-  body: await response.json(),
-});
-
 const request = (path: string, pairs: Pairs = [], init: RequestInit = {}) =>
   new Request(`http://localhost${path}`, { ...init, headers: new Headers(pairs.map(([k, v]) => [k, v])) });
 
 describe("latticegate/elysia", () => {
-  it("answers every case through app.handle", async () => {
-    const { f, errors, options } = await setup();
+  it("passes the adapter kit through app.handle", async () => {
+    const { options, check } = await adapterKit();
+    const slot = plantSlot();
     const app = new Elysia()
       .get("/public", () => ({ public: true }))
+      // An earlier derive plants the kit's value; afterResponse records what is there once the answer has gone out.
+      .derive(() => ({ auth: slot.planted as unknown }))
+      .onAfterResponse((context) => {
+        slot.record((context as { auth?: unknown }).auth);
+      })
       .derive(elysiaAuth(options))
-      .get("/api/orders", ({ auth }) => ({ user: auth.claims.sub ?? null }));
-    const send = async (pairs: Pairs, query: string) =>
-      fetchAnswer(await app.handle(request(`/api/orders${query}`, pairs)));
-    expect(await runCases(f, send, errors)).toBe(35);
+      .all("/api/orders", ({ auth }) => ({ user: auth.claims.sub ?? null }));
+    await check(
+      slot.send(async (request) =>
+        fetchAnswer(
+          await app.handle(
+            new Request(`http://localhost${request.path}`, {
+              method: request.method,
+              headers: new Headers(request.headers),
+            }),
+          ),
+        ),
+      ),
+    );
     expect((await app.handle(request("/public"))).status).toBe(200);
   });
 
@@ -123,48 +132,6 @@ describe("latticegate/elysia", () => {
       quantity: 2,
     });
     expect(ran).toEqual([{ quantity: 2 }]);
-  });
-
-  it("an auth value planted by an earlier derive never survives: replaced on success, removed on every refusal", async () => {
-    const { f, options } = await setup();
-    const PLANTED = Object.freeze({ claims: { sub: "mallory" }, scopes: ["admin"] });
-    const after: unknown[] = [];
-    const handled: unknown[] = [];
-    const app = new Elysia()
-      .derive(() => ({ auth: PLANTED as unknown }))
-      .onAfterResponse((context) => {
-        after.push((context as { auth?: unknown }).auth);
-      })
-      .derive(elysiaAuth(options))
-      .get("/", ({ auth }) => {
-        handled.push(auth.claims.sub);
-        return { sub: auth.claims.sub };
-      });
-    const settled = () => new Promise((resolve) => setTimeout(resolve, 10)); // afterResponse runs after the answer
-    const valid = `Bearer ${await f.issuer.sign({ sub: "alice", scope: "orders:read" })}`;
-    expect(await (await app.handle(request("/", [["authorization", valid]]))).json()).toEqual({ sub: "alice" });
-    await settled();
-    expect((after.pop() as { claims: { sub: string } }).claims.sub).toBe("alice");
-    for (const authorization of [undefined, "Bearer a b", `Bearer ${await f.issuer.sign({ sub: "alice" })}`]) {
-      const pairs: Pairs = authorization === undefined ? [] : [["authorization", authorization]];
-      expect((await app.handle(request("/", pairs))).status).toBeGreaterThanOrEqual(400);
-      await settled();
-      expect(after.pop()).toBeUndefined();
-    }
-    expect(handled).toEqual(["alice"]);
-  });
-
-  it("every method of a route behind it is refused without a token", async () => {
-    const { options } = await setup();
-    const app = new Elysia()
-      .derive(elysiaAuth(options))
-      .all("/api/orders", ({ auth }) => ({ user: auth.claims.sub ?? null }));
-    for (const method of ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]) {
-      const response = await app.handle(request("/api/orders", [], { method }));
-      expect(response.status, method).toBe(401);
-      expect(response.headers.get("www-authenticate"), method).toBe("Bearer");
-      expect(await response.text(), method).not.toContain("alice");
-    }
   });
 
   it("refuses bad options when created; ready() rejects a configuration that refuses every request", async () => {

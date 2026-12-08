@@ -1,29 +1,18 @@
-// latticegate/auth: the framework-neutral authenticator. The shared request
-// cases (test/auth-cases.ts) through every request shape it accepts, then
-// its defaults, options and failure mapping.
+// latticegate/auth: the framework-neutral authenticator. The adapter kit of
+// latticegate/testing (checkAdapter) through every request shape it
+// accepts, then its defaults, options and failure mapping.
 
 import { describe, expect, it, vi } from "vitest";
 import { type AuthenticatorOptions, createAuthenticator } from "../dist/auth.js";
 import { createRemoteJwkSet } from "../dist/jwks.js";
 import { jwk, jwt, LatticegateError, policy } from "../dist/node.js";
 import { createMemorySessionStore, createSessionManager } from "../dist/session.js";
-import { type Answer, runCases, SCOPES } from "./auth-cases.js";
-import { AUDIENCE, fixture, ISSUER, JWKS_URL, rejects } from "./kit-helpers.js";
+import type { AdapterAnswer, AdapterRequest } from "../dist/testing.js";
+import { AUDIENCE, adapterKit, fixture, ISSUER, JWKS_URL, rejects } from "./kit-helpers.js";
 
 type Pairs = readonly (readonly [string, string])[];
 
-const answerOf = async (
-  auth: ReturnType<typeof createAuthenticator>,
-  request: Parameters<typeof auth.authenticate>[0],
-): Promise<Answer> => {
-  try {
-    const { claims } = await auth.authenticate(request);
-    return { status: 200, headers: {}, body: { user: claims.sub } };
-  } catch (error) {
-    const { status, headers, body } = auth.failure(error);
-    return { status, headers, body };
-  }
-};
+const SCOPES = ["orders:read"] as const;
 
 const setup = async (extra: Partial<AuthenticatorOptions> = {}) => {
   const f = await fixture();
@@ -41,20 +30,20 @@ const setup = async (extra: Partial<AuthenticatorOptions> = {}) => {
   return { f, auth, errors };
 };
 
-describe("every request shape gets the same answers", () => {
+describe("every request shape gets the same answers: the adapter kit", () => {
   const shapes: [
     string,
-    (pairs: Pairs, query: string) => Parameters<ReturnType<typeof createAuthenticator>["authenticate"]>[0],
+    (request: AdapterRequest) => Parameters<ReturnType<typeof createAuthenticator>["authenticate"]>[0],
   ][] = [
     [
       "a Fetch Request",
-      (pairs, query) =>
-        new Request(`https://api.example/orders${query}`, { headers: new Headers(pairs.map(([k, v]) => [k, v])) }),
+      ({ method, path, headers }) =>
+        new Request(`https://api.example${path}`, { method, headers: new Headers(headers) }),
     ],
-    ["Fetch Headers", (pairs) => new Headers(pairs.map(([k, v]) => [k, v]))],
+    ["Fetch Headers", ({ headers }) => new Headers(headers)],
     [
       "a Node.js request (headersDistinct)",
-      (pairs) => {
+      ({ headers: pairs }: { headers: Pairs }) => {
         const distinct: Record<string, string[]> = {};
         for (const [k, v] of pairs) distinct[k] = [...(distinct[k] ?? []), v];
         // Node.js keeps only the first Authorization header in req.headers.
@@ -64,7 +53,7 @@ describe("every request shape gets the same answers", () => {
     ],
     [
       "a plain header object",
-      (pairs) => {
+      ({ headers: pairs }: { headers: Pairs }) => {
         const record: Record<string, string | string[]> = {};
         for (const [k, v] of pairs) {
           const name = k === "authorization" ? "Authorization" : k;
@@ -77,8 +66,18 @@ describe("every request shape gets the same answers", () => {
   ];
   for (const [name, make] of shapes) {
     it(name, async () => {
-      const { f, auth, errors } = await setup();
-      expect(await runCases(f, (pairs, query) => answerOf(auth, make(pairs, query)), errors)).toBe(35);
+      const { options, check } = await adapterKit();
+      const auth = createAuthenticator(options);
+      // The authenticator keeps its result nowhere: what a route would receive is what it resolves to.
+      await check(async (request): Promise<AdapterAnswer> => {
+        try {
+          const result = await auth.authenticate(make(request));
+          return { status: 200, headers: {}, body: { user: result.claims.sub }, auth: result };
+        } catch (error) {
+          const { status, headers, body } = auth.failure(error);
+          return { status, headers, body, auth: undefined };
+        }
+      });
     });
   }
 });

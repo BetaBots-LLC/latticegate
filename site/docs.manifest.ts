@@ -50,6 +50,7 @@ export const docsManifest: DocsGroup[] = [
       { source: "docs/recipes/README.md", slug: "recipes", title: "All recipes" },
       recipe("protect-an-api"),
       recipe("any-framework"),
+      recipe("write-an-adapter"),
       { ...recipe("typed-claims"), title: "Typed, validated claims" },
       recipe("test-protected-routes"),
       recipe("protect-an-axum-api"),
