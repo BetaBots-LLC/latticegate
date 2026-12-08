@@ -136,7 +136,9 @@ configured yourself (it must still be post-quantum only).
 
 `examples/axum_api.rs` is the same API as a runnable program, wired to the
 TanStack Start example of this repository as its issuer; `tests/axum.rs`
-runs it.
+runs it. The repository's [`examples/axum`](https://github.com/BetaBots-LLC/latticegate/tree/main/examples/axum)
+is a whole program with its own issuer, a test and a README: the
+[axum quick start](https://latticegate.dev/docs/start/axum).
 
 ### Common additions
 
@@ -326,7 +328,7 @@ use latticegate_tower::jose::{Algorithm, SigningKey};
 # async fn edge(clerk_session_token: &str) -> Result<(), Box<dyn std::error::Error>> {
 let exchange = TokenExchange::builder()
     .upstream(
-        Upstream::preset("clerk") // or "auth0", "supabase", "oidc"
+        Upstream::preset("clerk") // or "auth0", "supabase", "workos", "firebase", "cognito", "entra", "okta", "keycloak", "oidc"
             .option("frontendApi", "https://clerk.example.com")
             .option("authorizedParties", ["https://app.example.com"])
             .build()?,
@@ -369,6 +371,12 @@ or a `Verifier`.
 | `clerk` | `frontendApi`, `authorizedParties` | Clerk session tokens (RS256, classical) with an active session, `azp` one of `authorizedParties` |
 | `auth0` | `domain`, `audience`, `allowClientCredentials` | Auth0 access tokens of signed-in users for your API (RS256, classical; `typ` `JWT` or `at+jwt`) |
 | `supabase` | `projectUrl`, `allowAnonymous` | Supabase Auth access tokens of signed-in users (ES256 or RS256, classical) |
+| `workos` | `clientId`, `issuer`, `algorithms` | WorkOS AuthKit session access tokens (classical; `algorithms` required, WorkOS does not document it), `client_id` equal to `clientId`, a session (`sid`) |
+| `firebase` | `projectId`, `allowAnonymous` | Firebase Authentication ID tokens of the project's users (RS256, classical; `auth_time` present and not in the future); not session cookies, tenant users or, by default, anonymous users |
+| `cognito` | `region`, `userPoolId`, `clientId`, `updatedIssuer`, `allowClientCredentials` | Amazon Cognito access tokens of signed-in users (RS256, classical; `token_use` `access`, `client_id` one of `clientId`) |
+| `entra` | `tenantId`, `audience`, `allowClientCredentials` | Microsoft Entra ID v2.0 access tokens of signed-in users for your API, one tenant (RS256, classical) |
+| `okta` | `domain`, `authorizationServerId`, `audience`, `allowClientCredentials` | Okta access tokens of signed-in users from a custom authorization server (RS256, classical) |
+| `keycloak` | `url`, `realm`, `audience`, `algorithms` | Keycloak access tokens of one realm with your service in `aud` (RS256, ES256 or EdDSA, all classical) |
 | `oidc` | `issuer`, `jwksUri`, `algorithms`, `audience`, `typ`, `allowUntypedTokens` | JWT access tokens of any other provider (RS256, ES256 or EdDSA, all classical) |
 
 Every algorithm in this table is classical and quantum-vulnerable; the
@@ -622,7 +630,7 @@ without one, see [Key rotation](#key-rotation-and-what-happens-during-it).
 | `tests/testing.rs`, `tests/example_testing.rs` (features `testing`, `axum`) | Every `TestIssuer` helper gets the status and rejection it documents; every token is marked; expired tokens stay expired at the largest leeway; tokens of another `TestIssuer` are refused; the README example runs, and its copy above matches the file |
 | `tests/axum.rs` (features `axum`, `fetch`) | `examples/axum_api.rs` through its router; the extractor without the layer (500, empty body, the explanation in the response extensions); typed claims |
 | Unit tests | Header syntax, URL rules and redaction, same-origin redirects, the locked cache decision against a fetch that completes in between, scope challenges that cannot be injected |
-| `tests/exchange_cases.rs` (feature `exchange`) | The token-exchange cases shared with the npm package, `tests/exchange-cases/cases.json` (98 cases, 655 requests, the preset descriptions, 30 configuration mistakes and the table of restricting claims), made by `tests/exchange-cases/generate.mjs` from the TypeScript tests: algorithm confusion (HMAC keyed with the provider's public key in every encoding, `none`, other algorithms), the JOSE envelope, every provider's token kinds, claims and times, the exp cap, scopes, audiences, `map_claims` limits, restricting claims, actors, replay identifiers, key-set rules (weak, lying, private, small-order and off-curve keys), outages, and every way an HTTP request can be wrong |
+| `tests/exchange_cases.rs` (feature `exchange`) | The token-exchange cases shared with the npm package, `tests/exchange-cases/cases.json` (145 cases, 1,222 steps of which 1,220 are requests, the preset descriptions, 74 configuration mistakes and the table of restricting claims), made by `tests/exchange-cases/generate.mjs` from the TypeScript tests. The file holds no compact JWS: secret scanners, GitHub's and those of anyone who vendors this crate, would read a token whose `iss` is a real provider's as a leaked credential, so each token is stored in parts (its header and payload JSON texts and its signature, in the table `tokens`) and put back by the tests before a case runs. The cases cover algorithm confusion (HMAC keyed with the provider's public key in every encoding, `none`, other algorithms), the JOSE envelope, every provider's token kinds, claims and times, the exp cap, scopes, audiences, `map_claims` limits, restricting claims, actors, replay identifiers, key-set rules (weak, lying, private, small-order and off-curve keys), outages, and every way an HTTP request can be wrong |
 | `tests/exchange.rs` (features `exchange`, `axum`) | The endpoint and `ServeJwks` mounted in axum, with an `AuthLayer` behind them; an endless body stopped near the limit; a body that never arrives; hooks that read the provider's claims; `on_error` with the request head; the provider's keys usable by no post-quantum verifier; seeded mutations of provider tokens |
 | `tests/exchange_differential.rs` (feature `exchange`) | The shared cases plus seeded mutations (about 3,300 requests) answered by this crate and by the built npm package (`packages/latticegate/test/exchange-cases.ts`, run with Node.js): the outcomes must be equal. Skipped, with a note, without Node.js 23.6+ or the build, unless `LATTICEGATE_EXCHANGE_DIFFERENTIAL=require` (CI) |
 | README | Every Rust block above is compiled as a doctest (with every feature), except the `TestIssuer` example, which runs as `tests/example_testing.rs` |

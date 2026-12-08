@@ -20,6 +20,8 @@ const expected = [
   "privacy.html",
   "terms.html",
   "contact.html",
+  "playground.html",
+  "playground.md",
   "llms.txt",
   "llms-full.txt",
   "robots.txt",

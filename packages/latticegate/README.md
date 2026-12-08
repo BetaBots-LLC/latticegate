@@ -459,17 +459,18 @@ previous section.
 
 No option turns a signature, issuer, audience or time check off: the
 provider's algorithm, issuer, key set and audience rule come from a preset
-(`clerk`, `auth0`, `supabase`, or `oidc` for any other provider), never from
-the token; `none`, HMAC and keys named in the token are refused, and RSA keys
+(`clerk`, `auth0`, `supabase`, `workos`, `firebase`, `cognito`, `entra`,
+`okta`, `keycloak`, or `oidc` for any other provider), never from the token; `none`, HMAC and keys named in the token are refused, and RSA keys
 under 2048 bits are never used; tokens their provider restricted
-(sender-constrained, ID tokens) are refused rather than unbound; when someone
+(sender-constrained, ID tokens for a client) are refused rather than unbound; when someone
 acts for the user (an impersonation), the minted token says so (`act`); a
 minted token lives five minutes (at most a day, with `expiresIn`) and never
 outlives the provider's token; it carries the provider token's `sub` and
 nothing else unless you map more, is for exactly one of your services, and
 grants no scope unless you allow it. Three options admit kinds of tokens
-refused by default, and their names say so: `allowClientCredentials` (Auth0
-machine tokens), `allowAnonymous` (Supabase anonymous users) and
+refused by default, and their names say so: `allowClientCredentials`
+(machine tokens of Auth0, Amazon Cognito, Microsoft Entra ID and Okta),
+`allowAnonymous` (anonymous users of Supabase and Firebase) and
 `allowUntypedTokens` (`oidc` providers whose access tokens have no `typ`).
 
 **1. Make the exchange's signing key** with the command of step 1 above, and
@@ -1402,7 +1403,7 @@ tokens.ready()` at start-up. It fetches nothing until the first exchange.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `upstream` | required | The provider: `clerk(...)`, `auth0(...)`, `supabase(...)` or `oidc(...)`. A description written by hand is refused, so that no provider rule can be left out. |
+| `upstream` | required | The provider: `clerk(...)`, `auth0(...)`, `supabase(...)`, `workos(...)`, `firebase(...)`, `cognito(...)`, `entra(...)`, `okta(...)`, `keycloak(...)` or `oidc(...)`. A description written by hand is refused, so that no provider rule can be left out. |
 | `issuer` | required | The `iss` of the tokens it mints, which your services name in `requireAuth`. Must differ from the provider's issuer. |
 | `key` | required | The ML-DSA private JWK that signs minted tokens (an object or its JSON text). |
 | `audiences` | required | The services a caller may request a token for. Each minted token is for exactly one of them. |
@@ -1429,14 +1430,27 @@ Presets: each accepts one kind of token and refuses the others it can tell
 apart. They are data, shared with the Rust crate `latticegate-tower`
 (feature `exchange`): `crates/tower/src/exchange/presets.json` in the
 repository, where the facts behind each are cited next to the value they
-justify, from the provider's documentation as of 2026-12-05.
+justify, from the provider's documentation as of 2026-12-05 (Clerk, Auth0,
+Supabase) and 2026-12-08 (the six added since). Each provider's recipe
+states its quirks with the citations: [WorkOS](https://latticegate.dev/docs/recipes/exchange-workos-token),
+[Firebase](https://latticegate.dev/docs/recipes/exchange-firebase-token),
+[Amazon Cognito](https://latticegate.dev/docs/recipes/exchange-cognito-token),
+[Microsoft Entra ID](https://latticegate.dev/docs/recipes/exchange-entra-token),
+[Okta](https://latticegate.dev/docs/recipes/exchange-okta-token),
+[Keycloak](https://latticegate.dev/docs/recipes/exchange-keycloak-token).
 
 | Preset | Accepts | Refuses | Keys from |
 | --- | --- | --- | --- |
 | `clerk({ frontendApi, authorizedParties })` | Clerk session tokens: RS256, `iss` equal to `frontendApi`, `azp` one of `authorizedParties` (origins, compared exactly), `sid` present, `sts` absent or `"active"`, `typ` absent or `JWT` | Tokens without `azp` (Clerk's own SDK lets them through; here they are refused), JWT-template tokens (no `sid`), pending sessions | `<frontendApi>/.well-known/jwks.json` |
 | `auth0({ domain, audience, allowClientCredentials? })` | Auth0 access tokens of signed-in users for your API: RS256, `iss` `https://<domain>/` (trailing slash included), `aud` containing `audience` (your API Identifier, exact), `typ` `JWT` (Auth0 profile) or `at+jwt` (RFC 9068 profile). Machine-to-machine tokens only with `allowClientCredentials: true` (default `false`: a machine is another kind of subject, which a service may take for a user) | ID tokens (their `aud` is a client ID), tokens for other APIs, APIs signing with HS256 or PS256, client-credentials tokens (`gty` `client-credentials` or a `sub` ending in `@clients`; Auth0's RFC 9068 profile has no `gty`, so some cannot be told apart) | `https://<domain>/.well-known/jwks.json` |
 | `supabase({ projectUrl, allowAnonymous? })` | Supabase Auth access tokens of users with a session: ES256 or RS256 from the project's asymmetric signing keys, `iss` `<projectUrl>/auth/v1`, `aud` `"authenticated"`, a `session_id`, `typ` absent or `JWT`. Anonymous users (`is_anonymous`) only with `allowAnonymous: true` (default `false`: anyone can start an anonymous session where the project allows them, so a service would get a subject nobody vouched for) | Projects still on the shared HS256 secret (the error says to switch to asymmetric JWT signing keys), API keys (`anon`, `service_role`), tokens of Supabase's OAuth server for third-party clients (`client_id`), anonymous users by default, EdDSA (which Supabase lists as coming soon) | `<projectUrl>/auth/v1/.well-known/jwks.json` |
-| `oidc({ issuer, jwksUri, algorithms, audience, typ?, allowUntypedTokens? })` | JWT access tokens of any other provider (Okta, Microsoft Entra, Keycloak, ...): `iss` equal to `issuer`, `algorithms` some of RS256, ES256, EdDSA (required), `aud` containing `audience`, `typ` `at+jwt` (or the `typ` you name). Providers whose access tokens are untyped (Entra, Keycloak) need `allowUntypedTokens: true`, which also accepts no `typ` or `JWT`; their ID tokens are untyped too, so `audience` must then be your API's identifier, never a client ID | Tokens whose `typ` names another kind (`logout+jwt`, `secevent+jwt`, ...), untyped tokens by default, HMAC, `none`, PS256. Google cannot be used: its access tokens are opaque, not JWTs, and its JWTs are ID tokens | `jwksUri` (https; http only for a loopback host) |
+| `workos({ clientId, issuer, algorithms })` | WorkOS AuthKit session access tokens: `iss` equal to `issuer` (required: WorkOS has several issuer modes), `algorithms` (required: WorkOS does not document it), `client_id` equal to `clientId` (AuthKit access tokens have no `aud`), a session (`sid`), `typ` absent, `JWT` or `at+jwt` | Tokens issued to another application or environment, tokens without `sid` (WorkOS Connect and machine-to-machine tokens), tokens with an `aud` (from a JWT template; the preset cannot check it) | `https://api.workos.com/sso/jwks/<clientId>` |
+| `firebase({ projectId, allowAnonymous? })` | Firebase Authentication ID tokens, the tokens Firebase tells servers to verify: RS256, `iss` `https://securetoken.google.com/<projectId>`, `aud` the project ID, `auth_time` present, a number and not later than now plus the clock tolerance, `typ` absent or `JWT`. Anonymous users (`firebase.sign_in_provider` `"anonymous"`) only with `allowAnonymous: true` | Other projects, session cookies (`iss` `https://session.firebase.google.com/<projectId>`, with advice to send an ID token), custom tokens, tokens without `auth_time` or with one in the future, users of Identity Platform tenants (`firebase.tenant`), anonymous users by default | `https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com` |
+| `cognito({ region, userPoolId, clientId, updatedIssuer?, allowClientCredentials? })` | Amazon Cognito access tokens of signed-in users: RS256, `iss` `https://cognito-idp.<region>.amazonaws.com/<userPoolId>` (`https://issuer-cognito-idp...` with `updatedIssuer: true`), `client_id` one of `clientId` (access tokens have no `aud`), `token_use` `"access"`, `typ` absent or `JWT`. Machine-to-machine tokens (no `username`) only with `allowClientCredentials: true` | ID tokens (`token_use` `"id"`, `aud` instead of `client_id`), other user pools and app clients, tokens bound to a resource server (`aud`), the other issuer form (with advice to set or leave out `updatedIssuer`) | `<issuer>/.well-known/jwks.json` |
+| `entra({ tenantId, audience, allowClientCredentials? })` | Microsoft Entra ID v2.0 access tokens for your API: RS256, `typ` `JWT`, `iss` `https://login.microsoftonline.com/<tenantId>/v2.0` (`tenantId` a GUID: `common`, `organizations` and `consumers` are refused), `aud` your API's Application (client) ID, `scp` present. Application tokens (`roles` without `scp`) only with `allowClientCredentials: true` | Other tenants, v1.0 tokens (`iss` `https://sts.windows.net/<tenantId>/`, with advice to set `requestedAccessTokenVersion` to 2), tokens for Microsoft Graph or other APIs, tokens with neither `scp` nor `roles` (ID tokens) | `https://login.microsoftonline.com/<tenantId>/discovery/v2.0/keys` (keys without `alg`) |
+| `okta({ domain, audience, authorizationServerId?, allowClientCredentials? })` | Okta access tokens of a custom authorization server (`authorizationServerId`, default `"default"`): RS256, `iss` `https://<domain>/oauth2/<authorizationServerId>`, `aud` containing `audience`, `cid` present, `typ` absent, `JWT` or `at+jwt`. Tokens with no user (no `uid`: client credentials) only with `allowClientCredentials: true` | The org authorization server's tokens (`iss` `https://<domain>`: only Okta may validate them), other authorization servers and audiences, ID tokens (no `cid`) | `https://<domain>/oauth2/<authorizationServerId>/v1/keys` |
+| `keycloak({ url, realm, audience, algorithms })` | Keycloak access tokens of one realm: `iss` `<url>/realms/<realm>` (`url` may have a path, such as `/auth`), `algorithms` (required: a realm setting), `aud` containing `audience` (your service's client ID, added by an Audience mapper), `typ` absent, `JWT` or `at+jwt` | `audience: "account"` (at start-up: nearly every user's token names the Account Console), tokens without your service in `aud` (lightweight tokens included), other realms, HMAC | `<url>/realms/<realm>/protocol/openid-connect/certs` (encryption keys skipped) |
+| `oidc({ issuer, jwksUri, algorithms, audience, typ?, allowUntypedTokens? })` | JWT access tokens of any other provider: `iss` equal to `issuer`, `algorithms` some of RS256, ES256, EdDSA (required), `aud` containing `audience`, `typ` `at+jwt` (or the `typ` you name). Providers whose access tokens are untyped need `allowUntypedTokens: true`, which also accepts no `typ` or `JWT`; their ID tokens are untyped too, so `audience` must then be your API's identifier, never a client ID | Tokens whose `typ` names another kind (`logout+jwt`, `secevent+jwt`, ...), untyped tokens by default, HMAC, `none`, PS256. Google sign-in cannot be used: its access tokens are opaque, not JWTs, and its JWTs are ID tokens for a client (Firebase Authentication has its own preset) | `jwksUri` (https; http only for a loopback host) |
 
 What is checked, in order, before a token is minted: the provider token's
 length (16 KiB at most); exactly three canonical base64url parts; a UTF-8
@@ -1450,7 +1464,7 @@ refetch at most per 30-second cool-down); the signature, with WebCrypto
 Ed25519); `exp` (required), `nbf`, `iat`; the audience rule; `sub`
 (required); the claims that restrict a token (below); `act`; the preset's
 kind rules; the requested audience and scope against your policy;
-`mapClaims` and `onExchange`. The provider's JWK Set is fetched, cached and refreshed
+`mapClaims` and `onExchange`. (The `firebase` preset also checks `auth_time`, right after `iat`: present, a number, not in the future.) The provider's JWK Set is fetched, cached and refreshed
 by the same code as [`createRemoteJwkSet`](#latticegatejwks-remote-jwk-sets),
 with the same limits, and validated for classical keys: an entry is used only
 if its `kty`, `crv`, `alg`, `use` and `key_ops` agree with an algorithm the
@@ -1472,7 +1486,7 @@ issuer required.
 | Claim | Registered in | What the exchange does |
 | --- | --- | --- |
 | `iss` | RFC 7519, Section 4.1.1 | **checked**: compared exactly with the preset's issuer |
-| `aud` | RFC 7519, Section 4.1.3 | **checked**: must contain the preset's audience (Clerk: azp instead) |
+| `aud` | RFC 7519, Section 4.1.3 | **checked**: must contain the preset's audience (Clerk: azp instead; Amazon Cognito and WorkOS: client_id instead) |
 | `azp` | OpenID Connect Core, Section 2 | **checked**: Clerk: must be one of `authorizedParties`; other presets ignore it |
 | `exp` | RFC 7519, Section 4.1.4 | **checked**: required; a minted token never outlives it |
 | `nbf` | RFC 7519, Section 4.1.5 | **checked**: not before, with the clock tolerance |
@@ -1483,10 +1497,11 @@ issuer required.
 | `act` | RFC 8693, Section 4.1 | **carried**: someone acts for the subject (impersonation, an agent): the minted token says so with `act.sub`, or the exchange refuses it (`actors: "refuse"`) |
 | `may_act` | RFC 8693, Section 4.4 | **ignored**: it authorizes a delegation the exchange never performs (`actor_token` is refused); it is not copied |
 | `scope` | RFC 8693, Section 4.2; RFC 9068 | **ignored**: not copied: the exchange's scopes policy decides (a scopes function can pass the provider's through) |
-| `client_id` | RFC 9068, Section 2.2 | **ignored**: not copied (Supabase: a token with it is refused) |
-| `nonce`, `at_hash`, `c_hash`, `s_hash` | OpenID Connect Core (nonce, at_hash, c_hash); FAPI 1.0 Advanced (s_hash) | **refused**: only ID tokens carry them, and ID tokens are never exchanged |
+| `client_id` | RFC 9068, Section 2.2 | **checked**: Amazon Cognito and WorkOS: must be one of the preset's client IDs; Supabase: a token with it is refused; other presets ignore it. Never copied |
+| `nonce`, `at_hash`, `c_hash`, `s_hash` | OpenID Connect Core (nonce, at_hash, c_hash); FAPI 1.0 Advanced (s_hash) | **refused**: only ID tokens carry them, and ID tokens for a client are never exchanged (Firebase ID tokens, which the firebase preset accepts, carry none of them) |
 | `jti` | RFC 7519, Section 4.1.7 | **ignored**: not copied (minted tokens get their own); it identifies the token to `onExchange` |
-| `auth_time`, `acr`, `amr` | OpenID Connect Core, Section 2; RFC 9470 | **ignored**: not copied; map them with `mapClaims` if services need them |
+| `auth_time` | OpenID Connect Core, Section 2; RFC 9470 | **checked**: Firebase: required, and not later than now plus the clock tolerance; other presets ignore it. Not copied; map it with `mapClaims` if services need it |
+| `acr`, `amr` | OpenID Connect Core, Section 2; RFC 9470 | **ignored**: not copied; map them with `mapClaims` if services need them |
 
 **Not supported: DPoP- and mutual-TLS-bound subject tokens.** A token with
 `cnf` can only be used by whoever proves possession of the bound key (a DPoP

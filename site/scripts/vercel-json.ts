@@ -1,8 +1,8 @@
 // Prints the vercel.json this site needs; `node scripts/vercel-json.ts > vercel.json`.
 // scripts/check-build.ts compares the committed vercel.json with this output,
-// so the header policy cannot drift from scripts/csp.ts.
+// so the header policy cannot drift from src/lib/csp.ts.
 
-import { headerPolicy } from "../src/lib/csp.ts";
+import { headerPolicy, headerPolicyFor, pageAllowances } from "../src/lib/csp.ts";
 
 const permissionsPolicy = [
   "accelerometer=()",
@@ -34,6 +34,12 @@ const permissionsPolicy = [
 
 const header = (key: string, value: string) => ({ key, value });
 
+// The paths whose Content-Security-Policy header allows more (src/lib/csp.ts),
+// and a source for every other path. Each response gets exactly one policy
+// header: two would both be enforced, the stricter winning.
+const widerPolicyPaths = Object.keys(pageAllowances);
+const otherPaths = `/((?!${widerPolicyPaths.map((path) => `${path.slice(1)}$`).join("|")}).*)`;
+
 // Vercel chooses its pnpm from the package.json next to the lockfile. This
 // repository's root has none, so Vercel falls back to an old pnpm that
 // cannot read the lockfile. The commands therefore name the version
@@ -64,11 +70,15 @@ export const vercelJson = {
         header("X-Content-Type-Options", "nosniff"),
         header("Referrer-Policy", "strict-origin-when-cross-origin"),
         header("Permissions-Policy", permissionsPolicy),
-        header("Content-Security-Policy", headerPolicy),
         header("Cross-Origin-Opener-Policy", "same-origin"),
         header("X-Frame-Options", "DENY"),
       ],
     },
+    { source: otherPaths, headers: [header("Content-Security-Policy", headerPolicy)] },
+    ...widerPolicyPaths.map((path) => ({
+      source: path,
+      headers: [header("Content-Security-Policy", headerPolicyFor(path))],
+    })),
     {
       source: "/((?!assets/|og/).*)",
       headers: [header("Cache-Control", "public, max-age=0, must-revalidate")],

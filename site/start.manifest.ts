@@ -14,6 +14,12 @@
 // framework adapter that the npm package exports has no entry here
 // (src/content/stack.ts), or if a file named here is not run by a test.
 //
+// The starter, `npm create latticegate`, writes the same files into a
+// project (packages/create-latticegate, ADR 0009): an npm framework also names
+// its `dependency`, and after a change to an entry or to a file it names,
+// `node packages/create-latticegate/scripts/build-templates.mjs` updates the
+// starter's templates (CI fails until it is run).
+//
 // Text is Markdown; links are relative to docs/start/ (the pages' place in
 // the repository, though no file is written there).
 
@@ -26,10 +32,17 @@ export type Framework = {
   language: Language;
   /** What the reader installs and imports it from: `latticegate/<id>`, or the crate. */
   package: string;
+  /**
+   * npm frameworks: the dependency in a project's package.json that says the project uses this
+   * framework. `npm create latticegate` (packages/create-latticegate) detects the framework by it.
+   */
+  dependency?: string;
   /** The few lines that protect a route: a tested file, and what to know before reading it. */
   protect: { file: string; text: string };
   /** The test of that route: a tested file, and how to run it. */
   test: { file: string; text: string };
+  /** Where the page's code runs as a whole app: a sentence, with links to its folder under examples/. */
+  example?: string;
 };
 
 export type Provider = {
@@ -98,6 +111,18 @@ export const languages: Record<
 
 const kit = (name: string) => `packages/latticegate/examples/kit/${name}.ts`;
 
+const REPOSITORY = "https://github.com/BetaBots-LLC/latticegate";
+
+/**
+ * An npm example: examples/<id>, what `npm create latticegate` writes into an empty folder
+ * (packages/create-latticegate/scripts/build-examples.mjs), outside the pnpm workspace, so that it
+ * also opens in StackBlitz. The link follows StackBlitz's documented form for a folder of a
+ * GitHub repository: https://stackblitz.com/github/<owner>/<repo>/tree/<branch>/<path>. The note
+ * goes at the release that publishes what the examples need (docs/releasing.md).
+ */
+const runnable = (id: string) =>
+  `This page as a whole app, with your own sign-in as the issuer, its test and a README: [examples/${id}](${REPOSITORY}/tree/main/examples/${id}) on GitHub, or [open it in StackBlitz](https://stackblitz.com/github/BetaBots-LLC/latticegate/tree/main/examples/${id}), an editor in the browser, where \`npm create latticegate\` in the terminal makes the signing key that \`npm run dev\` needs. **Not in 0.1.1:** the example needs latticegate 0.2.0, which is not released yet; until then it runs in the repository's CI.`;
+
 const vitest =
   "`createTestIssuer` from `latticegate/testing` signs real ML-DSA tokens with a key that exists only in the test process, and gives the middleware under test its options: no identity provider, no network. Build the app from its auth options, as here, and run the file with [Vitest](https://vitest.dev).";
 
@@ -107,39 +132,46 @@ export const frameworks: Framework[] = [
     name: "Hono",
     language: "ts",
     package: "latticegate/hono",
+    dependency: "hono",
     protect: {
       file: kit("hono"),
       text: '`requireAuth` from `latticegate/hono` is middleware: put it in front of the routes it protects. The handler reads the verified token with `c.get("auth")`.',
     },
     test: { file: kit("testing-hono"), text: vitest },
+    example: runnable("hono"),
   },
   {
     id: "express",
     name: "Express",
     language: "ts",
     package: "latticegate/express",
+    dependency: "express",
     protect: {
       file: kit("express"),
       text: "`requireAuth` from `latticegate/express` is middleware for Express 5 or 4: mount it on the path it protects. The handler reads the verified token from `req.auth`.",
     },
     test: { file: kit("testing-express"), text: vitest },
+    example: runnable("express"),
   },
   {
     id: "fastify",
     name: "Fastify",
     language: "ts",
     package: "latticegate/fastify",
+    dependency: "fastify",
     protect: {
       file: kit("fastify"),
       text: "`requireAuth` from `latticegate/fastify` is an `onRequest` hook for Fastify 5: give it to each route it protects, or register `authPlugin` for a whole scope. It runs before Fastify parses the body, so a request without a token gets 401 whatever it sends. The handler reads the verified token from `request.auth`.",
     },
     test: { file: kit("testing-fastify"), text: vitest },
+    example: runnable("fastify"),
   },
   {
     id: "tanstack-start",
     name: "TanStack Start",
     language: "ts",
     package: "latticegate/tanstack-start",
+    dependency: "@tanstack/react-start",
     protect: {
       file: kit("tanstack-start"),
       text: "`requireAuth` from `latticegate/tanstack-start` is the server part of a request middleware. Put it in front of a server function, as here, or in a server route's `server.middleware`; the handler reads the verified token from `context.auth`, typed.",
@@ -148,45 +180,54 @@ export const frameworks: Framework[] = [
       file: kit("testing-tanstack-start"),
       text: `${vitest} \`runRequestMiddleware\` runs the middleware against a \`Request\` the way Start runs it, without a running app.`,
     },
+    example:
+      "A complete sign-in flow around this middleware, with sessions and tests: [examples/tanstack-start-auth](../../examples/tanstack-start-auth/README.md), which runs inside the repository.",
   },
   {
     id: "koa",
     name: "Koa",
     language: "ts",
     package: "latticegate/koa",
+    dependency: "koa",
     protect: {
       file: kit("koa"),
       text: "`requireAuth` from `latticegate/koa` is middleware for Koa 3 or 2: the middleware after it runs only for a verified request, and finds the token in `ctx.state.auth`.",
     },
     test: { file: kit("testing-koa"), text: vitest },
+    example: runnable("koa"),
   },
   {
     id: "elysia",
     name: "Elysia",
     language: "ts",
     package: "latticegate/elysia",
+    dependency: "elysia",
     protect: {
       file: kit("elysia"),
       text: "`requireAuth` from `latticegate/elysia` returns the function you give to `.derive()`: the handlers registered after it get `auth`, typed. Routes registered before it stay public.",
     },
     test: { file: kit("testing-elysia"), text: vitest },
+    example: runnable("elysia"),
   },
   {
     id: "nestjs",
     name: "NestJS",
     language: "ts",
     package: "latticegate/nestjs",
+    dependency: "@nestjs/core",
     protect: {
       file: kit("nestjs"),
       text: "`requireAuth` from `latticegate/nestjs` is a guard, on the Express or the Fastify platform: `@UseGuards(auth)` on a controller or a handler, or `app.useGlobalGuards(auth)` for every route. `auth.from(req)` returns the verified token.",
     },
     test: { file: kit("testing-nestjs"), text: vitest },
+    example: runnable("nestjs"),
   },
   {
     id: "sveltekit",
     name: "SvelteKit",
     language: "ts",
     package: "latticegate/sveltekit",
+    dependency: "@sveltejs/kit",
     protect: {
       file: kit("sveltekit"),
       text: "**Not in 0.1.1:** `latticegate/sveltekit` comes in 0.2.0; with 0.1.1, follow [Protect an API in any framework](../recipes/any-framework.md). `requireAuth` from `latticegate/sveltekit` is a `handle` hook for SvelteKit 3: export it from `src/hooks.server.ts`, or put it in SvelteKit's `sequence(...)`. A `+server.ts` handler, `load` function or form action reads the verified token from `event.locals.auth`. SvelteKit's own CSRF check answers a `POST` without a `Content-Type` from another origin before any hook: send `Content-Type: application/json` from API clients.",
@@ -195,23 +236,27 @@ export const frameworks: Framework[] = [
       file: kit("testing-sveltekit"),
       text: "`createTestIssuer` from `latticegate/testing` signs real ML-DSA tokens with a key that exists only in the test process, and gives the hook under test its options: no identity provider, no network. The test calls the hook as SvelteKit does, with the request, its `locals` and `resolve`; run the file with [Vitest](https://vitest.dev).",
     },
+    example: runnable("sveltekit"),
   },
   {
     id: "h3",
     name: "H3",
     language: "ts",
     package: "latticegate/h3",
+    dependency: "h3",
     protect: {
       file: kit("h3"),
       text: "**Not in 0.1.1:** `latticegate/h3` comes in 0.2.0; with 0.1.1, follow [Protect an API in any framework](../recipes/any-framework.md). `requireAuth` from `latticegate/h3` is middleware for H3 2 and H3 1: `app.use(auth)` for every route after it, or, in a Nitro or Nuxt server route, `export default defineEventHandler(auth.protect((event, token) => ...))`, where the handler receives the verified token. `auth.from(event)` gives it in a handler behind the middleware.",
     },
     test: { file: kit("testing-h3"), text: vitest },
+    example: runnable("h3"),
   },
   {
     id: "astro",
     name: "Astro",
     language: "ts",
     package: "latticegate/astro",
+    dependency: "astro",
     protect: {
       file: kit("astro"),
       text: "**Not in 0.1.1:** `latticegate/astro` comes in 0.2.0; with 0.1.1, follow [Protect an API in any framework](../recipes/any-framework.md). `requireAuth` from `latticegate/astro` is an `onRequest` middleware for Astro 7: export it from `src/middleware.ts`, or put it in Astro's `sequence(...)`. Endpoints and pages rendered on demand (`export const prerender = false`) read the verified token from `context.locals.auth`; a prerendered page is a file that no middleware protects.",
@@ -220,12 +265,14 @@ export const frameworks: Framework[] = [
       file: kit("testing-astro"),
       text: "`createTestIssuer` from `latticegate/testing` signs real ML-DSA tokens with a key that exists only in the test process, and gives the middleware under test its options: no identity provider, no network. The test calls the middleware as Astro does, with the request, its `locals` and `next`; run the file with [Vitest](https://vitest.dev).",
     },
+    example: runnable("astro"),
   },
   {
     id: "react-router",
     name: "React Router",
     language: "ts",
     package: "latticegate/react-router",
+    dependency: "@react-router/dev",
     protect: {
       file: kit("react-router"),
       text: "**Not in 0.1.1:** `latticegate/react-router` comes in 0.2.0; with 0.1.1, follow [Protect an API in any framework](../recipes/any-framework.md). `requireAuth` from `latticegate/react-router` wraps the loaders and actions of React Router 8 in framework mode: `auth.protect((args, token) => ...)` runs your function only with a verified token, its second argument. For a route and its children, `export const middleware = [auth.middleware]`, and `auth.from(context)` in their loaders and actions.",
@@ -234,6 +281,7 @@ export const frameworks: Framework[] = [
       file: kit("testing-react-router"),
       text: "`createTestIssuer` from `latticegate/testing` signs real ML-DSA tokens with a key that exists only in the test process, and gives the loader under test its options: no identity provider, no network. The test calls the loader as React Router does, with the request; a refused request makes it throw the answer. Run the file with [Vitest](https://vitest.dev).",
     },
+    example: runnable("react-router"),
   },
   {
     id: "axum",
@@ -241,13 +289,14 @@ export const frameworks: Framework[] = [
     language: "rust",
     package: "latticegate-tower",
     protect: {
-      file: "crates/tower/examples/axum_api.rs",
-      text: "`AuthLayer` from `latticegate-tower` is a Tower layer: put it in front of your routes with `.layer(auth)`. The `Auth` extractor hands each handler the verified token. This program takes its tokens from the [TanStack Start example](../../examples/tanstack-start-auth/README.md) on port 3030; yours names your issuer.",
+      file: "examples/axum/src/main.rs",
+      text: "`AuthLayer` from `latticegate-tower` is a Tower layer: put it in front of your routes with `.layer(auth)`, and every request it refuses is answered before your handler runs. The `Auth` extractor hands each handler the verified token. This program is also its own issuer, so that it runs alone: `AccessTokenIssuer` signs tokens with the key that `cargo run -- keygen` makes, and `ServeJwks` publishes its public key, where the layer fetches it. In production the issuer is your sign-in (step 2), and the layer names its URL.",
     },
     test: {
-      file: "crates/tower/tests/example_testing.rs",
-      text: "`TestIssuer` signs real ML-DSA tokens with a key that exists only in the test process. It needs the crate's `testing` feature: enable it in `[dev-dependencies]`, never in `[dependencies]` ([details](../../crates/tower/README.md#test-your-routes-feature-testing)). Run the file with `cargo test`.",
+      file: "examples/axum/tests/orders.rs",
+      text: "`TestIssuer` signs real ML-DSA tokens with a key that exists only in the test process, and gives the routes a layer that trusts that key alone. It needs the crate's `testing` feature: enable it in `[dev-dependencies]`, never in `[dependencies]` ([details](../../crates/tower/README.md#test-your-routes-feature-testing)). The test includes the program's routes from `src/main.rs`; in a crate with a library, import them instead. Run it with `cargo test`.",
     },
+    example: `This page as a program, with its own issuer, its test and a README: [examples/axum](${REPOSITORY}/tree/main/examples/axum) on GitHub (a member of the repository's Cargo workspace: \`cargo test -p latticegate-example-axum\`). A browser-based editor that runs Node.js cannot build it; clone the repository, or copy the folder.`,
   },
 ];
 
@@ -289,6 +338,58 @@ export const providers: Provider[] = [
     after: exchangeAfter("[Exchange a Supabase access token](../recipes/exchange-supabase-token.md) has the details."),
   },
   {
+    id: "workos",
+    name: "WorkOS",
+    title: "WorkOS",
+    file: kit("exchange-workos"),
+    text: "Keep WorkOS AuthKit. Your edge verifies the session's access token once and exchanges it for a five-minute ML-DSA token for your API (an OAuth 2.0 token exchange, RFC 8693). WorkOS documents several issuer modes and not the signing algorithm, so copy both from your environment.",
+    after: exchangeAfter("[Exchange a WorkOS access token](../recipes/exchange-workos-token.md) has the details."),
+  },
+  {
+    id: "firebase",
+    name: "Firebase",
+    title: "Firebase Authentication",
+    file: kit("exchange-firebase"),
+    text: "Keep Firebase Authentication. Your edge verifies the user's Firebase ID token, the token Firebase tells servers to verify, once and exchanges it for a five-minute ML-DSA token for your API (an OAuth 2.0 token exchange, RFC 8693).",
+    after: exchangeAfter("[Exchange a Firebase ID token](../recipes/exchange-firebase-token.md) has the details."),
+  },
+  {
+    id: "cognito",
+    name: "Amazon Cognito",
+    title: "Amazon Cognito",
+    file: kit("exchange-cognito"),
+    text: "Keep your Amazon Cognito user pool. Your edge verifies the user's access token (not the ID token) once and exchanges it for a five-minute ML-DSA token for your API (an OAuth 2.0 token exchange, RFC 8693).",
+    after: exchangeAfter(
+      "[Exchange an Amazon Cognito access token](../recipes/exchange-cognito-token.md) has the details.",
+    ),
+  },
+  {
+    id: "entra",
+    name: "Microsoft Entra ID",
+    title: "Microsoft Entra ID",
+    file: kit("exchange-entra"),
+    text: "Keep Microsoft Entra ID. Your edge verifies the v2.0 access token for your API once and exchanges it for a five-minute ML-DSA token for your API (an OAuth 2.0 token exchange, RFC 8693). Set `requestedAccessTokenVersion` to 2 in your API's app manifest if it still issues v1.0 tokens.",
+    after: exchangeAfter(
+      "[Exchange a Microsoft Entra ID access token](../recipes/exchange-entra-token.md) has the details.",
+    ),
+  },
+  {
+    id: "okta",
+    name: "Okta",
+    title: "Okta",
+    file: kit("exchange-okta"),
+    text: "Keep Okta, with a custom authorization server for your API (the org authorization server's tokens are for Okta alone). Your edge verifies its access token once and exchanges it for a five-minute ML-DSA token for your API (an OAuth 2.0 token exchange, RFC 8693).",
+    after: exchangeAfter("[Exchange an Okta access token](../recipes/exchange-okta-token.md) has the details."),
+  },
+  {
+    id: "keycloak",
+    name: "Keycloak",
+    title: "Keycloak",
+    file: kit("exchange-keycloak"),
+    text: "Keep Keycloak. Your edge verifies the realm's access token, with your service in `aud` through an Audience mapper, once and exchanges it for a five-minute ML-DSA token for your API (an OAuth 2.0 token exchange, RFC 8693).",
+    after: exchangeAfter("[Exchange a Keycloak access token](../recipes/exchange-keycloak-token.md) has the details."),
+  },
+  {
     id: "better-auth",
     name: "Better Auth",
     title: "Better Auth",
@@ -302,7 +403,7 @@ export const providers: Provider[] = [
     name: "Any OpenID Connect provider",
     title: "Any OpenID Connect provider",
     file: kit("exchange-oidc"),
-    text: "Okta, Microsoft Entra, Keycloak and other providers whose access tokens are JWTs. Your edge verifies the provider's access token for your API once and exchanges it for a five-minute ML-DSA token (an OAuth 2.0 token exchange, RFC 8693). Providers whose access tokens are untyped (Entra, Keycloak) need `allowUntypedTokens: true`; Google cannot be used, because its access tokens are not JWTs.",
+    text: "Other providers whose access tokens are JWTs. Your edge verifies the provider's access token for your API once and exchanges it for a five-minute ML-DSA token (an OAuth 2.0 token exchange, RFC 8693). Providers whose access tokens are untyped need `allowUntypedTokens: true`; Google sign-in cannot be used, because its access tokens are not JWTs.",
     after: exchangeAfter(
       "The `oidc` preset is in the [JavaScript guide](../../packages/latticegate/README.md#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens).",
     ),

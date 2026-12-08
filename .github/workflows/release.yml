@@ -112,7 +112,10 @@ jobs:
         run: scripts/publish-npm.sh --dry-run
       - name: Publish to npm (provenance is attached automatically)
         if: env.DRY_RUN == '0'
-        run: scripts/publish-npm.sh --execute
+        # A package never published before (create-latticegate, before its
+        # first release) has no trusted publisher yet: it is published by hand
+        # (docs/releasing.md), and this step says so in its log.
+        run: scripts/publish-npm.sh --execute --skip-new
 
   binaries:
     needs: check

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+# examples/axum: the axum quick start as a program, tested with the workspace;
+# `publish = false`, so scripts/publish-crates.sh leaves it out.
+members = ["crates/*", "examples/axum"]
 
 [workspace.package]
 version = "0.1.1"

@@ -632,10 +632,11 @@ covers ordinary skew.
 
 ### ERR_JWT_ISSUED_IN_FUTURE
 
-Raised by: `jwt.verify`.
+Raised by: `jwt.verify`; `latticegate/exchange` for a provider token.
 
 **What it means:** the token's `iat` is later than the current time plus
-`clockTolerance`.
+`clockTolerance`. With the `firebase` preset of `latticegate/exchange`, also
+a Firebase ID token whose `auth_time` (when the user signed in) is.
 
 **Most likely cause:** the issuer's clock is ahead of the verifier's, or
 `iat` was written in milliseconds by another issuer.
@@ -790,7 +791,15 @@ machine-to-machine token (`gty` `client-credentials`, a `sub` ending in
 `@clients`) unless `allowClientCredentials`; a Supabase token without a
 `session_id` (an API key), with the `anon` or `service_role` role, with a
 `client_id` (Supabase's OAuth server, for a third-party client), or of an
-anonymous user unless `allowAnonymous`. The token endpoint answers 400
+anonymous user unless `allowAnonymous`; a WorkOS token without a session
+(`sid`) or with an `aud` (from a JWT template); a Firebase ID token of an Identity Platform tenant's user
+(`firebase.tenant`), or of an anonymous user unless `allowAnonymous`; an
+Amazon Cognito token whose `token_use` is not `access`, that is bound to a
+resource server (`aud`), or without `username` (machine-to-machine) unless
+`allowClientCredentials`; a Microsoft Entra ID token with neither `scp` nor
+`roles`, or without `scp` (an application's token) unless
+`allowClientCredentials`; an Okta token without `cid` (an ID token), or
+without `uid` (no user) unless `allowClientCredentials`. The token endpoint answers 400
 `invalid_request`, as RFC 8693, Section 2.2.2 requires for a subject token
 "unacceptable based on policy".
 
@@ -801,7 +810,9 @@ signed in anonymously, or not a user at all (a machine client).
 
 **What to change:** exchange the user's access or session token: Clerk's
 `getToken()` without a template, Supabase's `session.access_token`, an
-Auth0 access token for your API. Sender-constrained tokens are not
+Auth0, Amazon Cognito, Microsoft Entra ID or Okta access token for your API,
+a WorkOS session's access token, a Firebase user's ID token
+(`getIdToken()`). Sender-constrained tokens are not
 supported: send an unbound access token to the exchange, or keep the bound
 token for the API it was issued for. If services should receive machine or
 anonymous subjects, set `allowClientCredentials` or `allowAnonymous` in the

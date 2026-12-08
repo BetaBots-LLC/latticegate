@@ -1,0 +1,292 @@
+/*
+ * The playground's tools (src/components/playground/). This stylesheet is
+ * imported by the playground's own code, so it loads on /playground only;
+ * it uses the tokens of src/styles.css and adds none. Status is told in
+ * words and icons, never by colour alone.
+ */
+
+/* Without JavaScript the tools are hidden and the page says why; with it (the
+   <head> script sets data-js before the first paint) the note is hidden. */
+:root:not([data-js]) .playground-needs-js {
+  display: none;
+}
+:root[data-js] .playground-no-js {
+  display: none;
+}
+
+.playground-mono {
+  min-height: 8rem;
+  max-height: 16rem;
+  resize: vertical;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  word-break: break-all;
+}
+
+.playground-address {
+  flex: 1 1 20rem;
+}
+
+.playground-message {
+  max-width: 72ch;
+  overflow-wrap: anywhere;
+}
+
+/* The module's state, under the title: a hollow dot while loading, the accent once ready. */
+.playground-status {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  max-width: 72ch;
+  font-size: 0.9375rem;
+  color: var(--muted-foreground);
+}
+.playground-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border: 1.5px solid var(--muted-foreground);
+  border-radius: 999px;
+  transform: translateY(-0.05rem);
+}
+.playground-dot[data-state="ready"] {
+  background: var(--signal);
+  border-color: var(--signal);
+}
+.playground-dot[data-state="failed"] {
+  border-color: var(--foreground);
+  border-style: dashed;
+}
+
+.playground-icon {
+  flex: none;
+  width: 1.05rem;
+  height: 1.05rem;
+  translate: 0 0.2rem;
+}
+
+/* What the page says about what was pasted: set like a warning callout. */
+.playground-problem {
+  display: flex;
+  gap: 0.65rem;
+  max-width: 72ch;
+  padding: 0.75rem 1rem;
+  border: 1px solid color-mix(in oklch, var(--foreground) 70%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in oklch, var(--muted) 50%, transparent);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+.playground-problem .playground-icon {
+  color: var(--signal);
+}
+.playground-problem + .playground-problem {
+  margin-top: 0.75rem;
+}
+
+/* One line under the token: algorithm, kind, size, and whether it is verified. */
+.playground-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  padding: 0.65rem 0;
+  border-top: 1px solid var(--foreground);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9375rem;
+}
+
+/* A ledger of facts about the token. */
+.playground-facts > div {
+  display: grid;
+  gap: 0.15rem 1.5rem;
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.playground-facts > div:first-child {
+  border-top: 1px solid var(--border);
+}
+.playground-facts dt {
+  font-weight: 600;
+}
+@media (min-width: 640px) {
+  .playground-facts > div {
+    grid-template-columns: 11rem minmax(0, 1fr);
+  }
+}
+
+/* The kind of algorithm: a chip like the stack picker's; post-quantum in ink on the accent tint,
+   everything else with a dashed rule, so that the difference does not rest on colour. */
+.playground-kind {
+  display: inline-flex;
+  margin-right: 0.35rem;
+  padding: 0 0.5rem;
+  border: 1px dashed var(--foreground);
+  border-radius: calc(var(--radius) * 0.8);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.playground-kind[data-kind="post-quantum"] {
+  border-style: solid;
+  background: var(--accent);
+}
+
+/* The size checks. */
+.playground-limits {
+  min-width: 40rem;
+}
+.playground-limits a {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in oklch, var(--muted-foreground) 70%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+.playground-limits a:hover {
+  color: var(--signal);
+  text-decoration-color: var(--signal);
+}
+.playground-result {
+  display: inline-flex;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+.playground-result .playground-icon {
+  translate: 0 0.15rem;
+}
+.playground-limits tr[data-over] .playground-result {
+  font-weight: 600;
+}
+.playground-limits th.playground-group {
+  padding-top: 1.1em;
+  border-bottom-color: var(--border);
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.playground-limits tbody:first-of-type th.playground-group {
+  padding-top: 0.6em;
+}
+
+/* On a narrow screen each limit is a small block: its name, then what it allows, what the
+   token needs and the result on one line. */
+@media (max-width: 39.99rem) {
+  .playground-limits {
+    min-width: 0;
+  }
+  .playground-limits thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .playground-limits tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.15rem 1rem;
+    padding: 0.6em 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .playground-limits td,
+  .playground-limits th.playground-group {
+    padding: 0;
+    border: 0;
+  }
+  .playground-limits td:first-child {
+    flex: 1 0 100%;
+  }
+  .playground-limits td[data-label]::before {
+    content: attr(data-label) " ";
+    font-family: var(--font-sans);
+    color: var(--muted-foreground);
+  }
+}
+
+/* Checkbox chips (the algorithms a verifier accepts) carry a check mark when checked. */
+.playground-check:has(:checked)::before {
+  content: "";
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 0.4em;
+  background: currentColor;
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+/* The outcome of a verification. */
+.playground-verdict {
+  display: flex;
+  gap: 0.75rem;
+  max-width: 72ch;
+  padding: 0.9rem 1.15rem;
+  border: 1px solid var(--foreground);
+  border-radius: var(--radius);
+}
+.playground-verdict[data-verdict="ok"] .playground-icon {
+  color: var(--signal);
+}
+.playground-verdict[data-verdict="no"] {
+  background: color-mix(in oklch, var(--muted) 50%, transparent);
+}
+
+/* JSON as the token carries it: wrapped, never wider than the column. */
+.playground-json {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in oklch, var(--muted) 60%, transparent);
+}
+.playground-json figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2.5rem;
+  padding: 0.375rem 0.875rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+.playground-json pre {
+  max-height: 24rem;
+  margin: 0;
+  padding: 1rem;
+  overflow: auto;
+  font-size: 0.8125rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.playground-json-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+@media (min-width: 80rem) {
+  .playground-json-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.playground-throwaway {
+  border-color: var(--foreground);
+}
+
+/* Row headings of a small ledger (the throwaway key's sizes) are labels, not a head rule. */
+.playground-sizes {
+  max-width: 36rem;
+}
+.playground-sizes th {
+  border-bottom-color: var(--border);
+  font-weight: 400;
+}
+
+/* The explanation's first heading sits level with the section's own. */
+.playground-prose > :first-child {
+  margin-top: 0;
+}

@@ -19,7 +19,9 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # Dependency order, dev-dependencies included. check_order below fails if the
-# list and the workspace disagree, so a new crate cannot be forgotten.
+# list and the workspace disagree, so a new crate cannot be forgotten. Members
+# with `publish = false` (examples/axum) are not in the list, and cargo
+# neither packages nor publishes them.
 CRATES=(
   latticegate-ct-grind
   latticegate-dit
@@ -48,7 +50,8 @@ check_order() {
   cargo metadata --format-version 1 --no-deps --quiet | python3 -c '
 import json, sys
 order = sys.argv[1:]
-packages = json.load(sys.stdin)["packages"]
+# publish = false is an empty list of registries.
+packages = [p for p in json.load(sys.stdin)["packages"] if p.get("publish") != []]
 names = {p["name"] for p in packages}
 problems = []
 if set(order) != names:

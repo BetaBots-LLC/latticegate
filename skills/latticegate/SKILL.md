@@ -61,8 +61,9 @@ Sort what you find:
   verifying them as they are, or exchange them at your edge for your own
   short-lived ML-DSA token with `createTokenExchange` from
   `latticegate/exchange` and the provider's preset (`clerk`, `auth0`,
-  `supabase`, `oidc`; recipes `exchange-clerk-token`, `exchange-auth0-token`,
-  `exchange-supabase-token`). Say that the provider's login stays classical:
+  `supabase`, `workos`, `firebase`, `cognito`, `entra`, `okta`, `keycloak`,
+  `oidc`; a recipe `exchange-<preset>-token` for each but `oidc`).
+  Say that the provider's login stays classical:
   a forged provider token would still be exchanged.
   Better Auth: the `postQuantumTokens` plugin of `latticegate/better-auth`
   (recipe `better-auth`).

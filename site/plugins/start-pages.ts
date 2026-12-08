@@ -24,6 +24,8 @@ import { type Framework, frameworks, languages, providers, START_MANIFEST } from
 import { languageOf, shownText, testedBy } from "./tested-sources.ts";
 
 const DIR = "docs/start";
+/** The playground (src/routes/playground.tsx), linked from every quick start. */
+const PLAYGROUND = "/playground";
 
 export type StartPage = { slug: string; markdown: string; inputs: string[] };
 
@@ -108,6 +110,7 @@ const frameworkPage = (root: string, framework: Framework): StartPage => {
     "",
     `The same quick start for ${listJoin(others)}.`,
     "",
+    ...(framework.example ? [framework.example, ""] : []),
     step("1. Install, and make a signing key"),
     "",
     `<!-- from: ${posix.relative(DIR, install.from)} -->`,
@@ -156,6 +159,7 @@ const frameworkPage = (root: string, framework: Framework): StartPage => {
     "## Read on",
     "",
     ...language.next.map((item) => `- ${item}`),
+    `- [Token playground](${PLAYGROUND}): paste a token your API refused, or make a throwaway one, and see what is in it, whether it verifies and where it fits, in your browser.`,
     "",
   ].join("\n");
   return {
@@ -190,6 +194,8 @@ const indexPage = (): StartPage => {
     "## New to post-quantum signatures?",
     "",
     "[What changes for you](../what-changes.md): bigger tokens, bigger keys, and nothing else in your code.",
+    "",
+    `To see one, make a throwaway ML-DSA token in the [token playground](${PLAYGROUND}): it shows what is inside, whether it verifies and where it fits, in your browser.`,
     "",
   ].join("\n");
   return { slug: "start", markdown, inputs: [START_MANIFEST] };

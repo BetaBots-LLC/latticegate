@@ -1,0 +1,46 @@
+{
+  "name": "create-latticegate",
+  "version": "0.1.1",
+  "description": "npm create latticegate: post-quantum (ML-DSA) access tokens in a Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS, SvelteKit, H3, Astro or React Router app in one command: a signing key kept out of git, an issuer, the JWK Set route, a protected route and its test, all copied from examples the latticegate repository tests. Experimental and unaudited.",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BetaBots-LLC/latticegate.git",
+    "directory": "packages/create-latticegate"
+  },
+  "homepage": "https://latticegate.dev/docs/start",
+  "bugs": "https://github.com/BetaBots-LLC/latticegate/issues",
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "post-quantum",
+    "ml-dsa",
+    "jwt",
+    "auth",
+    "starter",
+    "latticegate"
+  ],
+  "bin": {
+    "create-latticegate": "bin/create-latticegate.js"
+  },
+  "files": [
+    "bin/create-latticegate.js",
+    "src/*.js",
+    "templates.json",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:e2e": "node test/e2e.mjs",
+    "templates": "node scripts/build-templates.mjs",
+    "templates:check": "node scripts/build-templates.mjs --check",
+    "examples": "node scripts/build-examples.mjs",
+    "examples:check": "node scripts/build-examples.mjs --check"
+  }
+}

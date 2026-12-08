@@ -54,6 +54,13 @@ text is 17 px with a 72-character measure in the documentation.
   underline); picker options are chips with a hairline border, the checked
   one in ink on `--accent`. Without JavaScript, code tabs show their first
   panel and step tabs show every panel under its heading.
+- The token playground (`/playground`) is set like the landing sections:
+  each step's heading in the margin column, its tools beside it. Its fields
+  look like `Input` and `Textarea`, its choices are the picker's chips (a
+  check mark on the ones that can be combined), results are ledgers, and a
+  refusal is set like a warning callout. Every state is said in words, with
+  an icon where it helps, never by colour alone. Its stylesheet
+  (`src/components/playground/playground.css`) loads on that page only.
 
 ## Components
 

@@ -1,0 +1,22 @@
+[package]
+name = "latticegate-example-axum"
+description = "The axum quick start of latticegate as a program: an API that accepts only post-quantum access tokens, and its issuer. An example; never published."
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0 OR MIT"
+publish = false
+
+# A member of the repository's workspace, so the dependency on latticegate-tower
+# is its source next door. Copied out of the repository, drop `path = ...`: the
+# version is the release it needs.
+[dependencies]
+latticegate-tower = { path = "../../crates/tower", version = "0.1.1", features = ["axum", "fetch"] }
+axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "json"] }
+tokio = { version = "1.43", features = ["macros", "rt-multi-thread", "net"] }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+# TestIssuer: in [dev-dependencies] only, never in [dependencies].
+latticegate-tower = { path = "../../crates/tower", version = "0.1.1", features = ["axum", "testing"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }

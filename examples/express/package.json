@@ -1,0 +1,23 @@
+{
+  "name": "express",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "dev": "tsx watch --env-file=.latticegate/issuer.env src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "token": "tsx --env-file=.latticegate/issuer.env src/latticegate/token.ts"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "latticegate": "^0.1.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}

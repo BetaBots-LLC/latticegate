@@ -1,0 +1,12 @@
+{
+  "dependencies": ["@nestjs/common", "@nestjs/core", "@nestjs/platform-express", "reflect-metadata", "rxjs"],
+  "scripts": {
+    "dev": "tsx watch --env-file=.latticegate/issuer.env src/main.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "tsconfig": "node",
+  "decorators": true,
+  "describe": {
+    "src/main.ts": "the server: the JWK Set route and the protected route, on one port"
+  }
+}

@@ -18,7 +18,7 @@ import type { PresetName } from "./exchange-presets.js";
 import { checkUrl } from "./keycache.js";
 import { knownOptions } from "./util.js";
 
-/** A provider description made by {@link clerk}, {@link auth0}, {@link supabase} or {@link oidc}. */
+/** A provider description made by a preset: `clerk(...)`, `auth0(...)`, ..., `keycloak(...)` or `oidc(...)`. */
 export interface Upstream {
   /** The preset that made it. */
   readonly provider: PresetName;
@@ -35,17 +35,33 @@ export interface Upstream {
 /** One option of a preset (presets.json, `options[]`). */
 export interface OptionData {
   readonly name: string;
-  readonly kind: "origin" | "origins" | "host" | "string" | "strings" | "url" | "algorithms" | "mediaType" | "flag";
+  readonly kind:
+    | "origin"
+    | "origins"
+    | "host"
+    | "string"
+    | "strings"
+    | "url"
+    | "baseUrl"
+    | "name"
+    | "uuid"
+    | "algorithms"
+    | "mediaType"
+    | "flag";
   readonly example?: string;
   readonly default?: string;
   readonly missing?: string;
   readonly invalid?: string;
+  /** Values of the right form that are refused, each with the message that says why. */
+  readonly refuse?: Readonly<Record<string, string>>;
 }
 
 /** A condition on the provider token's claims (presets.json, `rules[].refuse`). */
 export interface ConditionData {
-  readonly claim?: string;
+  /** A top-level claim, or a path of names into nested objects. */
+  readonly claim?: string | readonly string[];
   readonly any?: readonly ConditionData[];
+  readonly all?: readonly ConditionData[];
   readonly present?: boolean;
   readonly isNot?: "string" | "nonEmptyString";
   readonly equals?: string | number | boolean | null;
@@ -69,12 +85,19 @@ export interface PresetData {
   readonly options: readonly OptionData[];
   readonly hints: Readonly<Record<string, string>>;
   readonly issuer: string;
+  readonly issuerHints?: readonly { readonly issuer: string; readonly message: string }[];
+  readonly pastTimes?: readonly { readonly claim: string; readonly missing: string }[];
   readonly jwksUri: string;
   readonly algorithms: string | readonly ClassicalAlgorithm[];
   readonly types: readonly string[];
   readonly typeOptional: boolean;
   readonly untypedOption?: string;
-  readonly audience: { readonly claim: "aud" | "azp"; readonly values: string | readonly string[] };
+  readonly audience: {
+    readonly claim: "aud" | "azp" | "client_id";
+    readonly values: string | readonly string[];
+    readonly missingHint?: string;
+    readonly mismatchHint?: string;
+  };
   readonly accepts: string;
   readonly emptyHint: string;
   readonly hmacHint?: string;
@@ -141,15 +164,28 @@ export function preset(data: PresetData, options: unknown): Upstream {
     accepts: text(data.accepts),
   };
   const frozen = Object.freeze({ ...description, algorithms: Object.freeze([...algorithms]) });
+  const issuerHints = (data.issuerHints ?? [])
+    .map((hint) => [text(hint.issuer), hint.message] as const)
+    .filter(([other]) => other !== issuer);
+  const audience = data.audience;
   rules.set(frozen, {
     policy: {
       issuer,
       algorithms,
       types,
       typeOptional: data.typeOptional || untyped,
-      audience: { claim: data.audience.claim, values: Object.freeze(list(data.audience.values)) },
+      audience: {
+        claim: audience.claim,
+        values: Object.freeze(list(audience.values)),
+        ...(audience.missingHint === undefined ? {} : { missingHint: audience.missingHint }),
+        ...(audience.mismatchHint === undefined ? {} : { mismatchHint: audience.mismatchHint }),
+      },
       provider: data.provider,
       ...(data.hmacHint === undefined ? {} : { hmacHint: data.hmacHint }),
+      ...(issuerHints.length === 0 ? {} : { issuerHints }),
+      ...(data.pastTimes === undefined
+        ? {}
+        : { pastTimes: data.pastTimes.map(({ claim, missing }) => Object.freeze({ claim, missing })) }),
     },
     emptyHint: data.emptyHint,
     check(claims) {
@@ -163,8 +199,43 @@ export function preset(data: PresetData, options: unknown): Upstream {
   return frozen;
 }
 
-/** Checks one option's value by its kind; the messages are the preset's, or the kind's. */
+/** Checks one option's value by its kind, then against the values the preset refuses. */
 function checkOption(option: OptionData, value: unknown): Value {
+  const checked = checkKind(option, value);
+  const refused = option.refuse ?? {};
+  for (const item of typeof checked === "boolean" ? [] : typeof checked === "string" ? [checked] : checked) {
+    if (Object.hasOwn(refused, item)) configurationError(refused[item] as string);
+  }
+  return checked;
+}
+
+/** One or more RFC 3986 unreserved characters, other than `.` and `..`: the `name` kind, and each segment of a `baseUrl`'s path. */
+const NAME = /^[A-Za-z0-9._~-]+$/;
+const isName = (text: string) => NAME.test(text) && text !== "." && text !== "..";
+const UUID = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/;
+
+/**
+ * The path of a `baseUrl` as written (after the authority): empty, or `/`
+ * and segments that are names, with at most one trailing slash, which is
+ * dropped. Undefined for anything else, a query or fragment included. Read
+ * from the text, not from the parsed URL, which resolves `..` and
+ * percent-encodes, as the Rust crate's reader does not.
+ */
+function basePath(text: string): string | undefined {
+  const scheme = text.indexOf("://");
+  if (scheme === -1) return undefined;
+  const rest = text.slice(scheme + 3);
+  const end = rest.search(/[/?#\\]/);
+  const tail = end === -1 ? "" : rest.slice(end);
+  if (/[?#\\]/.test(tail)) return undefined;
+  const path = tail.endsWith("/") ? tail.slice(0, -1) : tail;
+  if (path === "") return "";
+  if (!path.startsWith("/")) return undefined;
+  return path.slice(1).split("/").every(isName) ? path : undefined;
+}
+
+/** Checks one option's value by its kind; the messages are the preset's, or the kind's. */
+function checkKind(option: OptionData, value: unknown): Value {
   const name = option.name;
   const invalid = (): never => configurationError(option.invalid ?? `options.${name} is not valid`);
   switch (option.kind) {
@@ -216,6 +287,19 @@ function checkOption(option: OptionData, value: unknown): Value {
     }
     case "url":
       return checkUrl(value, false, `options.${name}`).href;
+    case "baseUrl": {
+      if (typeof value !== "string") invalid();
+      const url = checkUrl(value, false, `options.${name}`);
+      const path = basePath(value as string);
+      return path === undefined ? invalid() : `${url.origin}${path}`;
+    }
+    case "name":
+      if (value === undefined && option.default !== undefined) return option.default;
+      if (typeof value !== "string" || !isName(value)) invalid();
+      return value as string;
+    case "uuid":
+      if (typeof value !== "string" || !UUID.test(value)) invalid();
+      return (value as string).toLowerCase();
     case "algorithms": {
       if (
         !Array.isArray(value) ||
@@ -279,12 +363,24 @@ function claimText(message: string, claims: Readonly<Record<string, unknown>>): 
   }
 }
 
-/** Whether `condition` holds for `claims`: every test it names, or one of `any`. */
+/** The value of a top-level claim, or of a path into nested objects (own members of objects only, never of arrays). */
+function find(claims: Readonly<Record<string, unknown>>, claim: string | readonly string[]): unknown {
+  let value: unknown = claims;
+  for (const step of typeof claim === "string" ? [claim] : claim) {
+    if (typeof value !== "object" || value === null || Array.isArray(value) || !Object.hasOwn(value, step)) {
+      return undefined;
+    }
+    value = (value as Readonly<Record<string, unknown>>)[step];
+  }
+  return value;
+}
+
+/** Whether `condition` holds for `claims`: every test it names, one of `any`, or every one of `all`. */
 function holds(condition: ConditionData, claims: Readonly<Record<string, unknown>>): boolean {
   if (condition.any !== undefined) return condition.any.some((each) => holds(each, claims));
-  const name = condition.claim ?? "";
-  const present = Object.hasOwn(claims, name) && claims[name] !== undefined;
-  const value = present ? claims[name] : undefined;
+  if (condition.all !== undefined) return condition.all.every((each) => holds(each, claims));
+  const value = find(claims, condition.claim ?? "");
+  const present = value !== undefined;
   if (condition.present !== undefined && condition.present !== present) return false;
   if (condition.isNot === "string" && typeof value === "string") return false;
   if (condition.isNot === "nonEmptyString" && typeof value === "string" && value !== "") return false;

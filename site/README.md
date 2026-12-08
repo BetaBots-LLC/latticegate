@@ -1,7 +1,7 @@
 # latticegate.dev
 
-The website of latticegate: the landing page, the documentation, the privacy
-notice, the terms and the contact page. TanStack Start, prerendered to static
+The website of latticegate: the landing page, the documentation, the token
+playground, the privacy notice, the terms and the contact page. TanStack Start, prerendered to static
 files; no server code runs in production.
 
 > [!note] The documentation is not written here
@@ -17,7 +17,7 @@ Run from the repository root.
 ```sh
 pnpm install
 pnpm --filter latticegate-site dev         # http://localhost:3050
-pnpm --filter latticegate-site test        # build, then check every page, link and companion file
+pnpm --filter latticegate-site test        # build, check every page, link and companion file, then the playground in Chrome
 pnpm --filter latticegate-site typecheck
 pnpm --filter latticegate-site lint
 ```
@@ -39,9 +39,19 @@ The build writes the static site to `site/.output/public`.
   every page (the page's address with `.md` added).
 - A search index, loaded in the browser on first use. What a visitor types is
   not sent anywhere.
+- `/playground`, the token playground: it reads, verifies and sizes a token
+  with the npm package `latticegate` (the version `package.json` pins, from
+  the npm registry, so that the site builds without Rust), compiled to
+  WebAssembly. It is the only page that loads the package and its `.wasm`
+  file, and the only one whose Content-Security-Policy allows WebAssembly
+  compilation and requests to `https:` addresses (`src/lib/csp.ts`);
+  `scripts/check-build.ts` checks both. `scripts/test-playground.ts` drives it
+  in headless Chrome with the network blocked after the page has loaded
+  (`CHROME_PATH` names the browser if it is not in the usual place).
 
 The site sets no cookies, loads nothing from other origins and runs no
-analytics. The one thing it keeps in the browser is the framework and
+analytics. The playground sends one request to another origin, a JWK Set
+address the reader types, and only when they press its Fetch button. The one thing it keeps in the browser is the framework and
 identity provider a reader picks (localStorage, `src/lib/choice.ts`), so that
 the tabs of the next page show the same; the privacy notice says so. The privacy notice says so, and
 `scripts/check-build.ts` fails the build if a page loads anything from

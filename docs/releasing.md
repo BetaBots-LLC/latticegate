@@ -23,6 +23,7 @@ number.
 | API documentation for the crates | [docs.rs](https://docs.rs) | built automatically after each crates.io release |
 | JavaScript package | [npm](https://www.npmjs.com) | `latticegate` |
 | MCP server | npm, then the [MCP Registry](https://registry.modelcontextprotocol.io) | `latticegate-mcp` / `io.github.BetaBots-LLC/latticegate` |
+| The starter that `npm create latticegate` runs (not in 0.1.1) | npm | `create-latticegate` |
 | Command-line binaries (Linux x86-64 and arm64, static musl; macOS arm64 and x86-64; Windows x86-64) | GitHub Releases | `latticegate-<version>-<target>.tar.gz` / `.zip`, with `SHA256SUMS` and build attestations |
 | The same binaries for JavaScript projects (not in 0.1.1) | npm | `latticegate-cli` (the launcher, command `latticegate`) and `latticegate-cli-linux-x64`, `-linux-arm64`, `-darwin-arm64`, `-darwin-x64`, `-win32-x64` (one binary each) |
 | Homebrew formula (not in 0.1.1) | GitHub Releases | `latticegate.rb`, copied by hand into a tap ([below](#homebrew-tap)) |
@@ -30,7 +31,8 @@ number.
 `cargo binstall latticegate-cli` needs nothing published: it reads
 `[package.metadata.binstall]` from the crate on crates.io and downloads the
 archive from the GitHub release. Why the command-line tool is published
-this way: [ADR 0008](decisions/0008-command-line-tool-on-npm-and-binstall.md).
+this way: [ADR 0008](decisions/0008-command-line-tool-on-npm-and-binstall.md);
+the starter: [ADR 0009](decisions/0009-starter-create-latticegate.md).
 
 Not published anywhere: `bindings/wasm` (it is inside the npm package),
 `interop/`, the examples and the test harnesses.
@@ -62,7 +64,7 @@ git switch main && git pull            # the commit to release, with CI green
 python3 scripts/check-release-version.py v0.1.0
 
 scripts/publish-crates.sh --dry-run    # packages and builds all 12 crates, uploads nothing
-scripts/publish-npm.sh --dry-run       # builds, packs and lists both tarballs, uploads nothing
+scripts/publish-npm.sh --dry-run       # builds, packs and lists the tarballs, uploads nothing
 
 scripts/publish-crates.sh --execute    # about ten minutes: each crate waits for the previous one
 scripts/publish-npm.sh --execute       # npm asks for your second factor, once per package
@@ -108,6 +110,27 @@ for your Mac. Packages published by hand have no provenance statement;
 from the next release on the workflow publishes them with one. Then set up
 their trusted publishers (below).
 
+### The first release of create-latticegate
+
+`create-latticegate`, the starter, is new in 0.2.0, after the other npm
+packages had their first release. The release workflow publishes only
+packages that are already on npm (`scripts/publish-npm.sh --execute
+--skip-new`), so it leaves this one alone and says so in its log. Once the
+workflow has published `latticegate` and `latticegate-mcp` 0.2.0, publish it
+by hand from the tagged commit:
+
+```sh
+git switch --detach v0.2.0
+scripts/publish-npm.sh --dry-run       # checks that templates.json is what the tested examples make
+scripts/publish-npm.sh --execute       # latticegate and latticegate-mcp are skipped (already on npm); npm asks for your second factor
+```
+
+Then, in an empty folder, `npm create latticegate@0.2.0 -- --framework hono
+--dry-run` prints what it would write; without `--dry-run` it makes the app,
+installs `latticegate@^0.2.0` from npm, and `npm test` passes. Set up its
+trusted publisher (below). The version published by hand has no provenance
+statement; from the next release on the workflow publishes it with one.
+
 ### Trusted publishing (no stored tokens)
 
 After the first release, tell each registry to accept releases from this
@@ -117,7 +140,7 @@ registries check the workflow's signed identity.
 - **crates.io**, for each of the 12 crates: the crate's page → Settings →
   Trusted Publishing → Add. Repository owner `BetaBots-LLC`, repository
   `latticegate`, workflow `release.yml`, environment `release`.
-- **npm**, for `latticegate`, `latticegate-mcp`, `latticegate-cli`,
+- **npm**, for `latticegate`, `latticegate-mcp`, `create-latticegate`, `latticegate-cli`,
   `latticegate-cli-linux-x64`, `latticegate-cli-linux-arm64`,
   `latticegate-cli-darwin-arm64`, `latticegate-cli-darwin-x64` and
   `latticegate-cli-win32-x64`: the package's page → Settings → Trusted
@@ -138,18 +161,29 @@ tags.
    and the `latticegate-*` entries under `[workspace.dependencies]`),
    `bindings/wasm/Cargo.toml`, `packages/latticegate/package.json`,
    `packages/mcp/package.json`, `packages/mcp/server.json`,
+   `packages/create-latticegate/package.json`,
    `packages/cli/package.json` (its `version` and the five versions under
    `optionalDependencies`) and `CITATION.cff`; run `cargo update --workspace` and `pnpm install`; move the
    "Unreleased" entries of `CHANGELOG.md` into a section `## [x.y.z] - date`.
    `python3 scripts/check-release-version.py vx.y.z` checks all of it.
    Then take out what marked the release's contents as unreleased: the
    "Not in …" notes in the READMEs, recipes and quick starts
-   (`grep -rn "Not in 0\." --include="*.md" --include="start.manifest.ts" .`),
+   (`grep -rn "Not in 0\." --include="*.md" --include="start.manifest.ts" .`;
+   the quick starts' note on the examples is in `runnable` in
+   `site/start.manifest.ts`, and the READMEs of `examples/<framework>/`
+   are generated, so take the note out of their template,
+   `packages/create-latticegate/apps/_common/README.md`, not out of them),
    and the names in `unreleasedAdapters` in `site/src/content/facts.ts`, so
-   that the home page lists the new adapters. The home page's install list
+   that the home page lists the new adapters. Then write the starter's
+   templates and the examples again, which also gives the examples the new
+   version of `latticegate`
+   (`node packages/create-latticegate/scripts/build-templates.mjs && node packages/create-latticegate/scripts/build-examples.mjs`;
+   `check-release-version.py` fails until they name it), and set the new
+   version of `latticegate-tower` in `examples/axum/Cargo.toml`. The home page's install list
    is the code block under "Install" in `README.md`: a command that the
    release makes work moves from the "Not in …" note below it into the
-   block.
+   block. `npm create latticegate` goes first, so that the home page and the
+   README lead with it (and the README's "Five minutes" loses its note).
 2. Run `scripts/deep-vectors.sh` (hours) on that commit and record the result
    in `crates/mldsa/CONFORMANCE.md`.
 3. Merge the branch. When CI is green on `main`, rehearse: Actions → release →
@@ -166,8 +200,13 @@ tags.
 6. Check: `cargo install latticegate-cli --locked`, `npm view latticegate`
    and `npm view latticegate-cli` show the new version; `npx
    latticegate-cli@x.y.z --version` and `cargo binstall latticegate-cli`
-   print it; docs.rs has built the crates. Update the Homebrew tap
+   print it; `npm create latticegate@x.y.z -- --dry-run` in an empty folder
+   names the new version; docs.rs has built the crates. Update the Homebrew tap
    ([below](#homebrew-tap)).
+7. The website's playground runs the npm package from the registry (the
+   site's build cannot compile the WebAssembly): set `latticegate` in
+   `site/package.json` to the new version, run `pnpm install`, and merge
+   that, so that the playground runs the version the site names.
 
 If a job fails, fix the cause and re-run the failed jobs: nothing is
 published twice.
@@ -224,7 +263,7 @@ The registry is in preview; its rules may change.
   selecting it; existing lockfiles keep working. Publish a fixed patch
   version.
 - **npm:** `npm deprecate latticegate@x.y.z "reason; use x.y.z+1"`, and
-  likewise for `latticegate-mcp`, `latticegate-cli` and the five
+  likewise for `latticegate-mcp`, `create-latticegate`, `latticegate-cli` and the five
   `latticegate-cli-<platform>` packages. Do not unpublish: it breaks
   everyone who installed it.
 - **Homebrew:** put the previous release's `latticegate.rb` back in the tap.

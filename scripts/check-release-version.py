@@ -7,10 +7,14 @@
 All crates and all npm packages share one version (CHANGELOG.md). The
 places that state it: the workspace Cargo.toml, the intra-workspace
 dependency entries there, bindings/wasm/Cargo.toml, the package.json files
-of packages/latticegate, packages/mcp and packages/cli (with the versions of
-the platform packages that packages/cli lists as optional dependencies;
-scripts/assemble-npm-cli.py gives them the same version), packages/mcp/server.json
-and CITATION.cff.
+of packages/latticegate, packages/mcp, packages/create-latticegate and
+packages/cli (with the versions of the platform packages that packages/cli
+lists as optional dependencies; scripts/assemble-npm-cli.py gives them the
+same version), packages/mcp/server.json and CITATION.cff. The examples name
+it too: each examples/<framework>/package.json depends on latticegate
+^<version> (what `npm create latticegate` writes; at a release,
+packages/create-latticegate/scripts/build-examples.mjs writes them again),
+and examples/axum/Cargo.toml names the version of latticegate-tower.
 """
 
 import json
@@ -42,10 +46,26 @@ def main() -> int:
     wasm = read("bindings/wasm/Cargo.toml").split("[package]", 1)[1]
     found["bindings/wasm/Cargo.toml"] = re.search(r'^version = "([^"]+)"', wasm, re.M).group(1)
 
-    for path in ("packages/latticegate/package.json", "packages/mcp/package.json", "packages/cli/package.json"):
+    for path in (
+        "packages/latticegate/package.json",
+        "packages/mcp/package.json",
+        "packages/create-latticegate/package.json",
+        "packages/cli/package.json",
+    ):
         found[path] = json.loads(read(path))["version"]
     for name, version in json.loads(read("packages/cli/package.json")).get("optionalDependencies", {}).items():
         found[f"packages/cli/package.json optional dependency {name}"] = version
+
+    for manifest in sorted(ROOT.glob("examples/*/package.json")):
+        dependency = json.loads(manifest.read_text(encoding="utf-8")).get("dependencies", {}).get("latticegate")
+        # examples/tanstack-start-auth is in the pnpm workspace (workspace:*); the others name a range.
+        if dependency is not None and not dependency.startswith("workspace:"):
+            found[f"{manifest.relative_to(ROOT)} dependency latticegate"] = dependency.removeprefix("^")
+
+    for manifest in sorted(ROOT.glob("examples/*/Cargo.toml")):
+        text = manifest.read_text(encoding="utf-8")
+        for name, version in re.findall(r'^(latticegate[\w-]*) = \{[^}]*version = "([^"]+)"', text, re.M):
+            found[f"{manifest.relative_to(ROOT)} dependency {name}"] = version
 
     server = json.loads(read("packages/mcp/server.json"))
     found["packages/mcp/server.json"] = server["version"]

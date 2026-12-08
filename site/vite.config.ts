@@ -5,6 +5,7 @@ import { nitro } from "nitro/vite";
 import { defineConfig } from "vite";
 import { brandAssets } from "./plugins/brand-assets.ts";
 import { buildDocs, docsContent } from "./plugins/docs-content.ts";
+import { playgroundFacts } from "./plugins/playground-facts.ts";
 import { resolveBuildTime, resolveSiteUrl } from "./plugins/site-env.ts";
 import { staticPages } from "./src/meta/pages.ts";
 
@@ -21,6 +22,7 @@ export default defineConfig(({ command }) => {
   const pages = [
     ...staticPages.map((page) => page.path),
     "/index.md",
+    "/playground.md",
     ...docs.pages.flatMap((page) => [page.href, `${page.href}.md`]),
     "/llms.txt",
     "/llms-full.txt",
@@ -40,6 +42,7 @@ export default defineConfig(({ command }) => {
     define: {
       __SITE_URL__: JSON.stringify(siteUrl),
       __BUILD_TIME__: JSON.stringify(buildTime),
+      __LATTICEGATE_PACKAGE__: JSON.stringify(playgroundFacts()),
     },
     plugins: [
       tailwindcss(),

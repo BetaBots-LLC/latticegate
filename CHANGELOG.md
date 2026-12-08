@@ -99,6 +99,44 @@ maturity label means.
 - Tested examples for testing Fastify, Koa, Elysia, NestJS, SvelteKit, H3,
   Astro and React Router routes, and for exchanging Auth0, Supabase and
   OpenID Connect tokens (`packages/latticegate/examples/kit/`).
+- `npm create latticegate` (also `pnpm`, `yarn` and `bun create`), the new
+  package `create-latticegate`: in a Hono, Express, Fastify, TanStack Start,
+  Koa, Elysia, NestJS, SvelteKit, H3, Astro or React Router project it
+  writes a development signing key outside the tracked files
+  (`.latticegate/issuer.env`, mode 0600, ignored by git, made by the
+  project's own `jwk.generate()`), the issuer with its JWK Set route,
+  `requireAuth` on one route, and that route's test with
+  `latticegate/testing`; in an empty folder it makes a minimal app with a
+  README. The files are the quick starts' tested examples. It never
+  overwrites a file, `--dry-run` changes nothing, and running it again
+  changes nothing. No dependencies, no install script
+  ([ADR 0009](docs/decisions/0009-starter-create-latticegate.md),
+  [#25](https://github.com/BetaBots-LLC/latticegate/issues/25)).
+- One small runnable app per framework under `examples/` (Hono, Express,
+  Fastify, Koa, Elysia, NestJS, SvelteKit, H3, Astro, React Router): each
+  is exactly what `npm create latticegate` writes into an empty folder, CI
+  fails when one drifts, and each one's test runs. `examples/axum` is the
+  axum quick start as a program. Each quick start links to its example
+  ([#26](https://github.com/BetaBots-LLC/latticegate/issues/26)).
+- `latticegate/exchange` and `latticegate-tower` (feature `exchange`):
+  presets `workos`, `firebase`, `cognito`, `entra`, `okta` and `keycloak`
+  (`workos(...)` and the others in TypeScript, `Upstream::preset("okta")`
+  in Rust), each with the provider's documented issuer, key set, algorithm
+  and token rules, cited in the preset data, and a recipe
+  `docs/recipes/exchange-<provider>-token.md`. The providers' tokens stay
+  classical and quantum-vulnerable; the exchange mints a new ML-DSA token.
+  The quick starts' stack picker offers the six
+  ([#32](https://github.com/BetaBots-LLC/latticegate/issues/32)).
+- [latticegate.dev/playground](https://latticegate.dev/playground) runs
+  the npm package's WebAssembly build in your browser. Paste a token to see
+  its header and claims (labelled not verified), whether its algorithm is
+  post-quantum or quantum-vulnerable, its times in words, and its size
+  against the cookie and header limits of `policy.tokenBudget`. Verify it
+  with `jwt.verify` against a public JWK, a JWK Set, or a JWK Set URL you
+  choose to fetch, or make a throwaway ML-DSA key and token. Nothing you
+  paste is sent anywhere, and private keys are refused. Every `ERR_*`
+  section of the error reference and every quick start links to it
+  ([#34](https://github.com/BetaBots-LLC/latticegate/issues/34)).
 
 ### Changed
 
@@ -132,6 +170,14 @@ maturity label means.
 - Error messages of the token exchange no longer contain C1 controls, line
   or paragraph separators, or bidirectional controls taken from token
   values. Codes are unchanged.
+- `RESTRICTING_CLAIMS` of the token exchange: `client_id` is now `checked`
+  (Amazon Cognito and WorkOS match it instead of `aud`), and `auth_time`
+  has its own row, `checked` (the `firebase` preset requires it and refuses
+  one in the future); `acr, amr` stay `ignored`.
+- The privacy notice of latticegate.dev describes the browser's local
+  storage (the chosen framework and provider) and the playground's one
+  request, which happens only when you ask for it (effective 8 December
+  2026).
 
 ## [0.1.1] - 2026-12-07
 

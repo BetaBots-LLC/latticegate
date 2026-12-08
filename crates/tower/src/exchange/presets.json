@@ -258,17 +258,653 @@
       ]
     },
     {
+      "name": "workos",
+      "provider": "WorkOS",
+      "doc": [
+        "WorkOS AuthKit session access tokens: `iss` equal to `issuer`, keys from",
+        "`https://api.workos.com/sso/jwks/<clientId>`, `client_id` equal to",
+        "`clientId` (AuthKit access tokens carry no `aud` by default), with a",
+        "session (`sid`). WorkOS documents several issuer modes and does not",
+        "document the signing algorithm of access tokens, so `issuer` and",
+        "`algorithms` are required: copy them from your environment. Refused:",
+        "tokens issued to another application, tokens without a session (WorkOS",
+        "Connect and machine-to-machine tokens, for example), tokens with an",
+        "`aud` (from a JWT template), which this preset cannot check. An",
+        "impersonator (`act`) is carried as `act.sub`."
+      ],
+      "sources": [
+        "Sources (checked 2026-12-08): https://workos.com/docs/authkit/sessions (the claims `sub`, `sid`, `iss`,",
+        "`client_id`, `org_id`; no `aud` by default, compare `client_id`; the issuer modes and",
+        "`https://api.workos.com/user_management/<clientId>/.well-known/openid-configuration`),",
+        "https://workos.com/docs/reference/authkit/session-tokens/jwks (the JWK Set",
+        "`https://api.workos.com/sso/jwks/<clientId>`; an example `iss`",
+        "`https://api.workos.com/user_management/client_123456789`; `act`)."
+      ],
+      "notObject": "workos() needs { clientId, issuer, algorithms }",
+      "options": [
+        {
+          "name": "clientId",
+          "kind": "name",
+          "doc": [
+            "Your WorkOS client ID, such as `\"client_123456789\"` (WorkOS Dashboard,",
+            "API Keys). The keys are fetched from",
+            "`https://api.workos.com/sso/jwks/<clientId>`, and an access token's",
+            "`client_id` (the application it was issued to) must equal it."
+          ],
+          "invalid": "options.clientId must be your WorkOS client ID, such as \"client_123456789\" (WorkOS Dashboard, API Keys): the keys are fetched from https://api.workos.com/sso/jwks/<clientId>, and access tokens must carry it as client_id",
+          "source": "https://workos.com/docs/reference/authkit/session-tokens/jwks: GET /sso/jwks/:clientId, \"This hosts the public key that is used for verifying access tokens\"; https://workos.com/docs/authkit/sessions: \"To bind validation to a specific application, compare client_id with that application's client ID.\""
+        },
+        {
+          "name": "issuer",
+          "kind": "string",
+          "doc": [
+            "The exact `iss` of your environment's access tokens. With WorkOS's",
+            "default issuer mode it is the `issuer` of",
+            "`https://api.workos.com/user_management/<clientId>/.well-known/openid-configuration`,",
+            "such as `\"https://api.workos.com/user_management/client_123456789\"`;",
+            "legacy and alternate issuer modes and custom authentication domains",
+            "change it, and discovery does not show those, so copy the issuer",
+            "WorkOS configured for your environment. Required: WorkOS documents",
+            "no single form."
+          ],
+          "invalid": "options.issuer is required: the exact iss of your environment's access tokens. With WorkOS's default issuer mode, copy \"issuer\" from https://api.workos.com/user_management/<clientId>/.well-known/openid-configuration (such as \"https://api.workos.com/user_management/client_123456789\"); with a legacy or alternate issuer mode, the issuer WorkOS configured for your environment",
+          "source": "https://workos.com/docs/authkit/sessions: \"With the default issuer mode, validate against the exact issuer from this metadata\"; \"Legacy issuer mode uses the API origin or custom auth domain\"; \"Validate against your environment's configured expected issuer instead\"."
+        },
+        {
+          "name": "algorithms",
+          "kind": "algorithms",
+          "doc": [
+            "The algorithms WorkOS signs your access tokens with, some of `\"RS256\"`,",
+            "`\"ES256\"`, `\"EdDSA\"`. Required: WorkOS does not document it; read",
+            "`alg` in the header of one of your access tokens, or the keys at",
+            "`https://api.workos.com/sso/jwks/<clientId>`."
+          ],
+          "invalid": "options.algorithms is required: the algorithms WorkOS signs your access tokens with, which WorkOS does not document (read alg in the header of one of your access tokens, or the keys at https://api.workos.com/sso/jwks/<clientId>), as a non-empty array of \"RS256\", \"ES256\" and \"EdDSA\". HMAC (HS256 and the others) and none are never accepted; PS256 is not implemented"
+        }
+      ],
+      "hints": {
+        "apiKey": "the exchange needs no WorkOS API key: it verifies access tokens with the environment's public keys",
+        "cookiePassword": "the exchange verifies the access token itself, not the sealed session cookie; send the session's access token",
+        "audience": "AuthKit access tokens carry no aud by default; the exchange compares their client_id with clientId",
+        "jwksUri": "the keys come from https://api.workos.com/sso/jwks/<clientId>; pass clientId",
+        "algorithm": "did you mean algorithms (an array, for example [\"RS256\"])?"
+      },
+      "issuer": "{issuer}",
+      "jwksUri": "https://api.workos.com/sso/jwks/{clientId}",
+      "jwksUriSource": "https://workos.com/docs/reference/authkit/session-tokens/jwks: the example JWKS URL https://api.workos.com/sso/jwks/client_123456789.",
+      "algorithms": "{algorithms}",
+      "algorithmsSource": "Not documented by WorkOS for access tokens (checked 2026-12-08): a required option.",
+      "types": ["jwt", "at+jwt"],
+      "typeOptional": true,
+      "typesSource": "WorkOS does not document the typ header of access tokens; none, \"JWT\" and \"at+jwt\" are accepted (none of them is an ID token's).",
+      "audience": { "claim": "client_id", "values": ["{clientId}"] },
+      "accepts": "WorkOS AuthKit session access tokens of {issuer|json} ({algorithms|list}) issued to {clientId|json}",
+      "emptyHint": "Check clientId and algorithms: the keys come from https://api.workos.com/sso/jwks/<clientId>, and only keys of the configured algorithms are used",
+      "rules": [
+        {
+          "refuse": { "claim": "sid", "isNot": "nonEmptyString" },
+          "message": "the WorkOS token has no sid: it is not an AuthKit session access token (a WorkOS Connect or machine-to-machine token, for example); send the access token of the user's AuthKit session",
+          "source": "https://workos.com/docs/authkit/sessions: sid, \"the session ID (used for signing out)\"."
+        },
+        {
+          "refuse": { "claim": "aud", "present": true },
+          "message": "the WorkOS token has an aud {claim:aud} (added by a JWT template), which limits it to that audience, and the workos preset neither checks nor carries it; remove aud from the JWT template, or exchange these tokens with the oidc preset, whose audience option checks aud",
+          "source": "https://workos.com/docs/authkit/sessions: \"If you add an aud claim using a JWT template, validate it against the value configured in the template.\""
+        }
+      ]
+    },
+    {
+      "name": "firebase",
+      "provider": "Firebase",
+      "doc": [
+        "Firebase Authentication ID tokens, the tokens Firebase tells your server",
+        "to verify: RS256, `iss` `https://securetoken.google.com/<projectId>`,",
+        "`aud` the project ID, `auth_time` present and not in the future (with",
+        "the clock tolerance), keys of Google's `securetoken` service account.",
+        "Their `aud` is your project, not a client, which is why this preset,",
+        "unlike the others, accepts ID tokens. Refused: session cookies (`iss`",
+        "`https://session.firebase.google.com/<projectId>`), custom tokens (their",
+        "`iss` is a service account), other projects, users of Identity Platform",
+        "tenants (`firebase.tenant`), and anonymous users unless `allowAnonymous`."
+      ],
+      "sources": [
+        "Sources (checked 2026-12-08): https://firebase.google.com/docs/auth/admin/verify-id-tokens",
+        "(RS256; `kid` one of the keys of securetoken@system.gserviceaccount.com; `aud`, `iss`, `sub`, `auth_time`;",
+        "refresh by the `max-age` of `Cache-Control`), https://docs.cloud.google.com/iam/docs/service-account-creds",
+        "(a service account's public keys as a JWK Set: `https://www.googleapis.com/service_accounts/v1/jwk/<email>`),",
+        "https://firebase.google.com/docs/auth/admin/manage-cookies (the session cookie's `iss`),",
+        "https://firebase.google.com/docs/rules/rules-and-auth (`firebase.sign_in_provider`, `firebase.tenant`)."
+      ],
+      "notObject": "firebase() needs { projectId }",
+      "options": [
+        {
+          "name": "projectId",
+          "kind": "name",
+          "doc": [
+            "Your Firebase project ID, such as `\"my-project-1234\"` (Firebase",
+            "console, Project settings): the `aud` of the project's ID tokens, and",
+            "the end of their issuer, `https://securetoken.google.com/<projectId>`."
+          ],
+          "invalid": "options.projectId must be your Firebase project ID, such as \"my-project-1234\" (Firebase console, Project settings; also in the console's URL): it is the aud of the project's ID tokens and the end of their issuer",
+          "source": "https://firebase.google.com/docs/auth/admin/verify-id-tokens: aud \"Must be your Firebase project ID\"; iss \"Must be https://securetoken.google.com/<projectId>\"."
+        },
+        {
+          "name": "allowAnonymous",
+          "kind": "flag",
+          "doc": [
+            "Exchange the ID tokens of anonymous users too",
+            "(`firebase.sign_in_provider` `\"anonymous\"`). Default `false`: anyone",
+            "can start an anonymous session when the project allows them, so a",
+            "service would get a token for a subject nobody vouched for."
+          ],
+          "source": "https://firebase.google.com/docs/rules/rules-and-auth: firebase.sign_in_provider, \"The sign-in provider used to obtain this token\", one of custom, password, phone, anonymous, ..."
+        }
+      ],
+      "hints": {
+        "apiKey": "the exchange needs no Firebase API key: it verifies ID tokens with Google's public keys",
+        "credential": "the exchange needs no service account: it verifies ID tokens with Google's public keys",
+        "serviceAccount": "the exchange needs no service account: it verifies ID tokens with Google's public keys",
+        "audience": "the aud of Firebase ID tokens is the project ID: pass projectId",
+        "issuer": "the issuer is https://securetoken.google.com/<projectId>: pass projectId",
+        "tenantId": "Identity Platform tenants are not supported: the firebase preset refuses tokens of a tenant's users (firebase.tenant), because it cannot tell one tenant's users from another's",
+        "jwksUri": "the keys are Google's, at https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com; nothing to pass"
+      },
+      "issuer": "https://securetoken.google.com/{projectId}",
+      "issuerSource": "https://firebase.google.com/docs/auth/admin/verify-id-tokens: iss \"Must be https://securetoken.google.com/<projectId>\".",
+      "issuerHints": [
+        {
+          "issuer": "https://session.firebase.google.com/{projectId}",
+          "message": "That is the issuer of Firebase session cookies, which last up to two weeks and are not exchanged; send the user's current ID token (getIdToken() in the Firebase client SDK)",
+          "source": "https://firebase.google.com/docs/auth/admin/manage-cookies: iss \"Must be https://session.firebase.google.com/<projectId>\"; custom expiration \"from 5 minutes to 2 weeks\"."
+        }
+      ],
+      "pastTimes": [
+        {
+          "claim": "auth_time",
+          "missing": "the Firebase token has no auth_time (when the user signed in), which every Firebase ID token carries, so it is not one; send the user's current ID token (getIdToken() in the Firebase client SDK)",
+          "source": "https://firebase.google.com/docs/auth/admin/verify-id-tokens: the payload claim constraints of an ID token include auth_time, \"Must be in the past. The time when the user authenticated.\""
+        }
+      ],
+      "jwksUri": "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
+      "jwksUriSource": "https://firebase.google.com/docs/auth/admin/verify-id-tokens names the keys of securetoken@system.gserviceaccount.com (as X.509 certificates); https://docs.cloud.google.com/iam/docs/service-account-creds gives the JWK form of a service account's public keys, https://www.googleapis.com/service_accounts/v1/jwk/SERVICE_ACCOUNT_EMAIL.",
+      "algorithms": ["RS256"],
+      "algorithmsSource": "https://firebase.google.com/docs/auth/admin/verify-id-tokens: alg \"RS256\".",
+      "types": ["jwt"],
+      "typeOptional": true,
+      "typesSource": "Firebase documents alg and kid only; a token without typ, or with \"JWT\", is accepted.",
+      "audience": { "claim": "aud", "values": ["{projectId}"] },
+      "accepts": "Firebase Authentication ID tokens (RS256) of the project {projectId|json}{allowAnonymous?, anonymous users included}; not session cookies, not tenant users",
+      "emptyHint": "Firebase ID tokens are signed with the keys of Google's securetoken@system.gserviceaccount.com service account; check that nothing between the exchange and www.googleapis.com changes the response",
+      "rules": [
+        {
+          "refuse": { "claim": ["firebase", "tenant"], "present": true },
+          "message": "the Firebase token belongs to a user of an Identity Platform tenant (firebase.tenant): the firebase preset exchanges the tokens of the project's own users only, because it cannot tell one tenant's users from another's; send the token of a user who signed in without a tenant",
+          "source": "https://firebase.google.com/docs/rules/rules-and-auth: firebase.tenant, \"The tenantId associated with the account, if present\"."
+        },
+        {
+          "refuse": { "claim": ["firebase", "sign_in_provider"], "equals": "anonymous" },
+          "unless": "allowAnonymous",
+          "message": "the Firebase token belongs to an anonymous user (firebase.sign_in_provider \"anonymous\"), and anonymous subjects are not exchanged (anyone can start an anonymous session); send the token of a signed-in user. Only if this service's configuration is the mistake and your services are built for anonymous subjects, set allowAnonymous: true in firebase()",
+          "source": "https://firebase.google.com/docs/rules/rules-and-auth: firebase.sign_in_provider can be \"anonymous\"."
+        }
+      ]
+    },
+    {
+      "name": "cognito",
+      "provider": "Amazon Cognito",
+      "doc": [
+        "Amazon Cognito user pool access tokens: RS256, `iss`",
+        "`https://cognito-idp.<region>.amazonaws.com/<userPoolId>` (or, with",
+        "`updatedIssuer`, `https://issuer-cognito-idp.<region>.amazonaws.com/<userPoolId>`),",
+        "`token_use` `\"access\"`, `client_id` one of `clientId` (Cognito access",
+        "tokens carry `client_id`, not `aud`). Refused: ID tokens (`token_use`",
+        "`\"id\"`, `aud` instead of `client_id`), other user pools and app",
+        "clients, tokens bound to a resource server (`aud`), and",
+        "machine-to-machine tokens (no `username`) unless `allowClientCredentials`."
+      ],
+      "sources": [
+        "Sources (checked 2026-12-08): https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-tokens-verifying-a-jwt.html",
+        "(RS256, the JWKS URL, `client_id` in access tokens and `aud` in ID tokens, `token_use`, `iss`),",
+        "https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-access-token.html",
+        "(the header has `kid` and `alg`; `aud` only with a resource binding; machine-to-machine tokens have no",
+        "`username`, and their `sub` is the app client), https://docs.aws.amazon.com/cognito/latest/developerguide/federation-endpoints.html",
+        "(original and updated issuers)."
+      ],
+      "notObject": "cognito() needs { region, userPoolId, clientId }",
+      "options": [
+        {
+          "name": "region",
+          "kind": "name",
+          "doc": [
+            "The AWS Region of your user pool, such as `\"us-east-1\"`: the part of",
+            "the user pool ID before the underscore."
+          ],
+          "invalid": "options.region must be the AWS Region of your user pool, such as \"us-east-1\" (the part of the user pool ID before the underscore)"
+        },
+        {
+          "name": "userPoolId",
+          "kind": "name",
+          "doc": [
+            "Your user pool ID, such as `\"us-east-1_EXAMPLE\"` (Amazon Cognito",
+            "console, User pools). The issuer is",
+            "`https://cognito-idp.<region>.amazonaws.com/<userPoolId>` and the keys",
+            "come from `<issuer>/.well-known/jwks.json`."
+          ],
+          "invalid": "options.userPoolId must be your user pool ID, such as \"us-east-1_EXAMPLE\" (Amazon Cognito console, User pools)"
+        },
+        {
+          "name": "clientId",
+          "kind": "strings",
+          "doc": [
+            "The ID of your app client, or a list of them (Amazon Cognito console,",
+            "your user pool, App clients): an access token's `client_id` must be",
+            "one of them."
+          ],
+          "invalid": "options.clientId is required: the ID of your app client, or a list of them (Amazon Cognito console, your user pool, App clients); access tokens carry it as client_id",
+          "source": "https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-tokens-verifying-a-jwt.html: \"The aud claim in an ID token and the client_id claim in an access token must match the app client ID\"."
+        },
+        {
+          "name": "updatedIssuer",
+          "kind": "flag",
+          "doc": [
+            "The user pool uses the updated issuer,",
+            "`https://issuer-cognito-idp.<region>.amazonaws.com/<userPoolId>`,",
+            "instead of the original one. Default `false`."
+          ],
+          "source": "https://docs.aws.amazon.com/cognito/latest/developerguide/federation-endpoints.html: original issuers \"https://cognito-idp.us-east-1.amazonaws.com/us-east-1_EXAMPLE\", updated issuers \"https://issuer-cognito-idp.us-east-1.amazonaws.com/us-east-1_EXAMPLE\"."
+        },
+        {
+          "name": "allowClientCredentials",
+          "kind": "flag",
+          "doc": [
+            "Exchange machine-to-machine access tokens too (the client credentials",
+            "grant: no `username`, and `sub` is the app client). Default `false`:",
+            "the exchange mints tokens for people who signed in, and a machine is",
+            "another kind of subject, which a service may take for a user."
+          ],
+          "source": "https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-access-token.html: in M2M tokens \"the sub and client_id claims have the same value\"; they omit \"The username and cognito:groups claims\"."
+        }
+      ],
+      "hints": {
+        "issuer": "pass region and userPoolId (and updatedIssuer: true if the user pool uses the updated issuer); the issuer is https://cognito-idp.<region>.amazonaws.com/<userPoolId>",
+        "audience": "Cognito access tokens carry client_id, not aud: pass your app client ID as clientId",
+        "clientSecret": "the exchange needs no client secret: it verifies access tokens with the user pool's public keys",
+        "tokenUse": "the exchange accepts access tokens only (token_use \"access\")",
+        "jwksUri": "the keys come from <issuer>/.well-known/jwks.json; pass region and userPoolId"
+      },
+      "issuer": "https://{updatedIssuer?issuer-}cognito-idp.{region}.amazonaws.com/{userPoolId}",
+      "issuerSource": "https://docs.aws.amazon.com/cognito/latest/developerguide/federation-endpoints.html (both issuer types).",
+      "issuerHints": [
+        {
+          "issuer": "https://issuer-cognito-idp.{region}.amazonaws.com/{userPoolId}",
+          "message": "That is the user pool's updated issuer: set updatedIssuer: true in cognito()"
+        },
+        {
+          "issuer": "https://cognito-idp.{region}.amazonaws.com/{userPoolId}",
+          "message": "That is the user pool's original issuer: leave updatedIssuer out of cognito()"
+        }
+      ],
+      "jwksUri": "https://{updatedIssuer?issuer-}cognito-idp.{region}.amazonaws.com/{userPoolId}/.well-known/jwks.json",
+      "jwksUriSource": "https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-tokens-verifying-a-jwt.html: https://cognito-idp.<Region>.amazonaws.com/<userPoolId>/.well-known/jwks.json; federation-endpoints.html: either issuer serves its JWKS at /.well-known/jwks.json.",
+      "algorithms": ["RS256"],
+      "algorithmsSource": "https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-tokens-verifying-a-jwt.html: \"Amazon Cognito signs tokens with an alg of RS256\".",
+      "types": ["jwt"],
+      "typeOptional": true,
+      "typesSource": "https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-access-token.html: the header contains kid and alg; a token without typ, or with \"JWT\", is accepted.",
+      "audience": {
+        "claim": "client_id",
+        "values": "{clientId}",
+        "missingHint": "An ID token carries aud and no client_id: send the user's access token (token_use \"access\")"
+      },
+      "accepts": "Amazon Cognito access tokens (RS256) of the user pool {userPoolId|json} whose client_id is {clientId|json}; not ID tokens",
+      "emptyHint": "Check region, userPoolId and updatedIssuer: the keys come from <issuer>/.well-known/jwks.json",
+      "rules": [
+        {
+          "refuse": { "claim": "token_use", "notEqual": "access" },
+          "message": "the Amazon Cognito token's token_use is {claim:token_use}, not \"access\": it is not an access token (an ID token, for example); send the user's access token",
+          "source": "https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-tokens-verifying-a-jwt.html: \"If you are only accepting the access token in your web API operations, its value must be access.\""
+        },
+        {
+          "refuse": { "claim": "aud", "present": true },
+          "message": "the Amazon Cognito access token is bound to a resource server (aud {claim:aud}), which limits it to that API, and the exchange cannot carry that limit; have the client request the access token without a resource binding",
+          "source": "https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-access-token.html: aud, \"The URL of the API that the access token is intended to authorize. Present only if your application requested a resource binding\"."
+        },
+        {
+          "refuse": { "claim": "username", "isNot": "nonEmptyString" },
+          "unless": "allowClientCredentials",
+          "message": "the Amazon Cognito token has no username: it is a machine-to-machine token (client credentials), not a signed-in user's, and machine subjects are not exchanged (a service could take a machine for a user); send the access token of a signed-in user. Only if this service's configuration is the mistake and your services are built for machine subjects, set allowClientCredentials: true in cognito()",
+          "source": "https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-access-token.html: an M2M access token omits \"The username and cognito:groups claims\"."
+        }
+      ]
+    },
+    {
+      "name": "entra",
+      "provider": "Microsoft Entra ID",
+      "doc": [
+        "Microsoft Entra ID v2.0 access tokens for your API: RS256, `typ` `JWT`,",
+        "`iss` `https://login.microsoftonline.com/<tenantId>/v2.0`, `aud` your",
+        "API's Application (client) ID, keys from",
+        "`https://login.microsoftonline.com/<tenantId>/discovery/v2.0/keys` (whose",
+        "entries have no `alg`). One tenant: `common`, `organizations` and",
+        "`consumers` are refused, because tokens obtained through them carry the",
+        "issuer of the user's own tenant. Refused: v1.0 tokens (`iss`",
+        "`https://sts.windows.net/<tenantId>/`, with advice to set",
+        "`requestedAccessTokenVersion` to 2), tokens for Microsoft Graph or any",
+        "other API, ID tokens, and application tokens (client credentials: `roles`",
+        "without `scp`) unless `allowClientCredentials`."
+      ],
+      "sources": [
+        "Sources (checked 2026-12-08): https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens",
+        "(v1.0 and v2.0 tokens and `requestedAccessTokenVersion`; issuer validation and the tenant-independent",
+        "endpoints; the keys document; tokens for Microsoft Graph cannot be validated by your API),",
+        "https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference (`typ` always `JWT`;",
+        "`aud` in v2.0 always the API's client ID; `scp` only in user tokens; `roles` for application tokens)."
+      ],
+      "notObject": "entra() needs { tenantId, audience }",
+      "options": [
+        {
+          "name": "tenantId",
+          "kind": "uuid",
+          "doc": [
+            "Your Directory (tenant) ID, a GUID such as",
+            "`\"aaaabbbb-0000-cccc-1111-dddd2222eeee\"` (Microsoft Entra admin center,",
+            "Overview). Not `common`, `organizations` or `consumers`: tokens obtained",
+            "through those carry the issuer of the tenant the user signed in to, and",
+            "the exchange accepts one tenant's tokens (for personal Microsoft",
+            "accounts, that tenant is `9188040d-6c67-4c5b-b112-36a304b66dad`)."
+          ],
+          "invalid": "options.tenantId must be your Directory (tenant) ID, a GUID such as \"aaaabbbb-0000-cccc-1111-dddd2222eeee\" (Microsoft Entra admin center, Overview). \"common\", \"organizations\" and \"consumers\" are not tenants: tokens obtained through them carry the issuer of the tenant the user signed in to, and the exchange accepts the tokens of one tenant (for personal Microsoft accounts, 9188040d-6c67-4c5b-b112-36a304b66dad)",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens: the tenant-independent endpoints return \"an issuer value, which is a template parametrized by the tenantid\"; consumers is \"a nickname for the tenant 9188040d-6c67-4c5b-b112-36a304b66dad\"."
+        },
+        {
+          "name": "audience",
+          "kind": "uuid",
+          "doc": [
+            "Your API's Application (client) ID, a GUID (Microsoft Entra admin",
+            "center, App registrations, your API, Overview): the `aud` of every",
+            "v2.0 access token issued for your API."
+          ],
+          "invalid": "options.audience must be your API's Application (client) ID, a GUID such as \"11112222-bbbb-3333-cccc-4444dddd5555\" (Microsoft Entra admin center, App registrations, your API, Overview): in v2.0 access tokens for your API, aud is always that ID",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference: aud, \"In v2.0 tokens, this value is always the client ID of the API.\""
+        },
+        {
+          "name": "allowClientCredentials",
+          "kind": "flag",
+          "doc": [
+            "Exchange application tokens too (the client credentials flow: `roles`",
+            "and no `scp`; the subject is the application). Default `false`: the",
+            "exchange mints tokens for people who signed in, and an application is",
+            "another kind of subject, which a service may take for a user."
+          ],
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference: scp \"Only included for user tokens\"; roles: \"The client credential flow uses this set of permission in place of user scopes for application tokens\"."
+        }
+      ],
+      "hints": {
+        "tenant": "did you mean tenantId (a GUID)?",
+        "clientId": "pass your API's Application (client) ID as audience: it is the aud of the v2.0 access tokens issued for your API",
+        "authority": "pass tenantId; the issuer is https://login.microsoftonline.com/<tenantId>/v2.0",
+        "issuer": "pass tenantId; the issuer is https://login.microsoftonline.com/<tenantId>/v2.0",
+        "clientSecret": "the exchange needs no client secret: it verifies access tokens with the tenant's public keys",
+        "jwksUri": "the keys come from https://login.microsoftonline.com/<tenantId>/discovery/v2.0/keys; pass tenantId"
+      },
+      "issuer": "https://login.microsoftonline.com/{tenantId}/v2.0",
+      "issuerSource": "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens: a single-tenant application validates the iss of the tenant-specific metadata, https://login.microsoftonline.com/{tid}/v2.0 for v2.0 tokens.",
+      "issuerHints": [
+        {
+          "issuer": "https://sts.windows.net/{tenantId}/",
+          "message": "That is the issuer of v1.0 access tokens. If the token is for your API, its app registration asks for v1.0 tokens (requestedAccessTokenVersion null or 1, the default for APIs registered for Microsoft Entra accounts only): set requestedAccessTokenVersion to 2 in its manifest (Microsoft Entra admin center, App registrations, your API, Manifest). If it is a token for Microsoft Graph or another Microsoft API, only that API can validate it: the client must request a token for your API's scope",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens: the example v1.0 token's iss is https://sts.windows.net/<tenant>/; \"The values of null and 1 result in v1.0 tokens, and the value of 2 results in v2.0 tokens\"; \"you can't validate tokens for Microsoft Graph according to these rules\"."
+        }
+      ],
+      "jwksUri": "https://login.microsoftonline.com/{tenantId}/discovery/v2.0/keys",
+      "jwksUriSource": "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens: \"jwks_uri\": \"https://login.microsoftonline.com/{example-tenant-id}/discovery/v2.0/keys\"; a tenant's own key document scopes every key to that tenant's issuer.",
+      "algorithms": ["RS256"],
+      "algorithmsSource": "https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens: the example header {\"typ\": \"JWT\", \"alg\": \"RS256\", ...}.",
+      "types": ["jwt"],
+      "typeOptional": false,
+      "typesSource": "https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference: typ, \"String - always JWT\".",
+      "audience": {
+        "claim": "aud",
+        "values": ["{audience}"],
+        "mismatchHint": "A token for Microsoft Graph or another Microsoft API is for that API alone, and only it can validate it: the client must request a token for a scope your API exposes (such as api://<your API's client ID>/access_as_user)"
+      },
+      "accepts": "Microsoft Entra ID v2.0 access tokens (RS256) of the tenant {tenantId|json} for the API {audience|json}; not v1.0 tokens, not ID tokens",
+      "emptyHint": "Check tenantId: the keys come from https://login.microsoftonline.com/<tenantId>/discovery/v2.0/keys. An app with custom signing keys (claims mapping) publishes them elsewhere: use the oidc preset with the jwks_uri of its metadata with ?appid=",
+      "rules": [
+        {
+          "refuse": { "all": [{ "claim": "scp", "present": false }, { "claim": "roles", "present": false }] },
+          "message": "the Microsoft Entra token has neither scp nor roles: it is not an access token for your API (an ID token, for example); send an access token for your API",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference (scp, roles)."
+        },
+        {
+          "refuse": { "claim": "scp", "isNot": "nonEmptyString" },
+          "unless": "allowClientCredentials",
+          "message": "the Microsoft Entra token has no scp: it is an application's own token (the client credentials flow), not a signed-in user's, and application subjects are not exchanged (a service could take an application for a user); send a signed-in user's access token. Only if this service's configuration is the mistake and your services are built for application subjects, set allowClientCredentials: true in entra()",
+          "source": "https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference: scp \"Only included for user tokens\"."
+        }
+      ]
+    },
+    {
+      "name": "okta",
+      "provider": "Okta",
+      "doc": [
+        "Okta access tokens of a custom authorization server (`default` unless",
+        "you name another): RS256, `iss` `https://<domain>/oauth2/<authorizationServerId>`,",
+        "`aud` the authorization server's audience, keys from",
+        "`https://<domain>/oauth2/<authorizationServerId>/v1/keys`. Refused:",
+        "access tokens of the org authorization server (`iss` `https://<domain>`),",
+        "which only Okta may validate, ID tokens (no `cid`), and tokens with no",
+        "user (client credentials, no `uid`) unless `allowClientCredentials`."
+      ],
+      "sources": [
+        "Sources (checked 2026-12-08): https://developer.okta.com/docs/concepts/auth-servers/ (the issuers of",
+        "the org and custom authorization servers; org tokens \"aren't intended for validation or use by your own",
+        "apps\"), https://developer.okta.com/docs/api/openapi/okta-oauth/oauth/tag/CustomAS/",
+        "(`/oauth2/{authorizationServerId}/v1/keys`), https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview/",
+        "(`alg` always RS256; `cid`; `uid` absent when no user is bound),",
+        "https://developer.okta.com/docs/guides/validate-access-tokens/dotnet/main/ (`aud` equals the",
+        "authorization server's audience)."
+      ],
+      "notObject": "okta() needs { domain, audience }",
+      "options": [
+        {
+          "name": "domain",
+          "kind": "host",
+          "doc": [
+            "Your Okta domain, such as `\"example.okta.com\"`, or your custom URL",
+            "domain if tokens are issued on it, without `https://`."
+          ],
+          "invalid": "options.domain must be your Okta domain, such as \"example.okta.com\" (or your custom URL domain), without https:// or a path"
+        },
+        {
+          "name": "authorizationServerId",
+          "kind": "name",
+          "default": "default",
+          "doc": [
+            "The ID of the custom authorization server that issues your API's",
+            "access tokens (Security > API > Authorization Servers). Default",
+            "`\"default\"`, the ID of the default custom authorization server. The",
+            "org authorization server cannot be used: its access tokens are for",
+            "Okta's own APIs."
+          ],
+          "invalid": "options.authorizationServerId must be the ID of your custom authorization server, such as \"default\" or \"aus1a2b3c4d5e6f7g8h9\" (Security > API > Authorization Servers): letters, digits, -, ., _ and ~",
+          "source": "https://developer.okta.com/docs/concepts/auth-servers/: \"The default custom authorization server also has default as its authorization server ID.\""
+        },
+        {
+          "name": "audience",
+          "kind": "string",
+          "doc": [
+            "The Audience of the authorization server (Security > API >",
+            "Authorization Servers), such as `\"api://default\"`: the `aud` of its",
+            "access tokens."
+          ],
+          "invalid": "options.audience is required: the Audience of your custom authorization server (Security > API > Authorization Servers), such as \"api://default\"",
+          "source": "https://developer.okta.com/docs/guides/validate-access-tokens/dotnet/main/: \"verify that the aud (audience) claim equals the audience that is configured for your authorization server\"."
+        },
+        {
+          "name": "allowClientCredentials",
+          "kind": "flag",
+          "doc": [
+            "Exchange tokens with no user too (client credentials: no `uid`).",
+            "Default `false`: the exchange mints tokens for people who signed in,",
+            "and a machine is another kind of subject, which a service may take for",
+            "a user."
+          ],
+          "source": "https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview/: uid \"isn't included in the access token if there is no user bound to it\"."
+        }
+      ],
+      "hints": {
+        "issuer": "pass domain and authorizationServerId; the issuer is https://<domain>/oauth2/<authorizationServerId>",
+        "orgUrl": "pass the domain only, such as domain: \"example.okta.com\"",
+        "clientId": "the exchange accepts access tokens for your API, whose aud is the authorization server's audience (audience), not ID tokens for a client",
+        "clientSecret": "the exchange needs no client secret: it verifies access tokens with the authorization server's public keys",
+        "jwksUri": "the keys come from https://<domain>/oauth2/<authorizationServerId>/v1/keys"
+      },
+      "issuer": "https://{domain}/oauth2/{authorizationServerId}",
+      "issuerSource": "https://developer.okta.com/docs/concepts/auth-servers/: \"The issuer for access tokens from your custom authorization server is in the following format: https://{yourOktaDomain}/oauth2/{authorizationServerId}\".",
+      "issuerHints": [
+        {
+          "issuer": "https://{domain}",
+          "message": "That is Okta's org authorization server, whose access tokens are for Okta's own APIs: only Okta may validate them. Protect your API with a custom authorization server (such as default) and have the client request its access tokens there",
+          "source": "https://developer.okta.com/docs/concepts/auth-servers/: \"The issuer for access tokens from an org authorization server is https://{yourOktaDomain}\"; \"They aren't intended for validation or use by your own apps or resource servers.\""
+        }
+      ],
+      "jwksUri": "https://{domain}/oauth2/{authorizationServerId}/v1/keys",
+      "jwksUriSource": "https://developer.okta.com/docs/api/openapi/okta-oauth/oauth/tag/CustomAS/: GET /oauth2/{authorizationServerId}/v1/keys.",
+      "algorithms": ["RS256"],
+      "algorithmsSource": "https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview/: alg \"This is always RS256\".",
+      "types": ["jwt", "at+jwt"],
+      "typeOptional": true,
+      "typesSource": "Okta documents alg and kid only for access token headers; none, \"JWT\" and \"at+jwt\" are accepted (none of them is an ID token's).",
+      "audience": { "claim": "aud", "values": ["{audience}"] },
+      "accepts": "Okta access tokens (RS256) of the authorization server {authorizationServerId|json} whose aud is {audience|json}; not the org authorization server's, not ID tokens",
+      "emptyHint": "Check domain and authorizationServerId: the keys come from https://<domain>/oauth2/<authorizationServerId>/v1/keys",
+      "rules": [
+        {
+          "refuse": { "claim": "cid", "isNot": "nonEmptyString" },
+          "message": "the Okta token has no cid: it is not an access token of a custom authorization server (an ID token, for example); send the access token",
+          "source": "https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview/: cid, \"Client ID of the client that requested the access token\"."
+        },
+        {
+          "refuse": { "claim": "uid", "isNot": "nonEmptyString" },
+          "unless": "allowClientCredentials",
+          "message": "the Okta token has no uid: no user is bound to it (a client credentials token), and machine subjects are not exchanged (a service could take a machine for a user); send the access token of a signed-in user. Only if this service's configuration is the mistake and your services are built for machine subjects, set allowClientCredentials: true in okta()",
+          "source": "https://developer.okta.com/docs/api/openapi/okta-oauth/guides/overview/: uid \"isn't included in the access token if there is no user bound to it\"."
+        }
+      ]
+    },
+    {
+      "name": "keycloak",
+      "provider": "Keycloak",
+      "doc": [
+        "Keycloak access tokens of one realm for your service: `iss`",
+        "`<url>/realms/<realm>`, keys from",
+        "`<url>/realms/<realm>/protocol/openid-connect/certs` (encryption keys",
+        "in the set are skipped), `aud` containing `audience`, the client ID of",
+        "your service, which an Audience mapper adds. The realm's signing",
+        "algorithm is a setting of the realm, so `algorithms` is required.",
+        "Refused: `audience` `\"account\"` (Keycloak's Account Console, in nearly",
+        "every user's token), tokens without your service in `aud` (the app a",
+        "token was issued to is `azp`, not `aud`), other realms."
+      ],
+      "sources": [
+        "Sources (checked 2026-12-08): https://www.keycloak.org/docs/latest/server_admin/index.html",
+        "(Keycloak 26.8: \"Keycloak server OIDC URI endpoints\", the URLs relative to a root that may have a path;",
+        "\"Audience support\", services in `aud` through the Audience and Audience Resolve mappers, and the",
+        "client a token was issued to not in its `aud`; \"Role protocol mappers\", the `account` client's roles;",
+        "\"Tokens tab\", the realm's Default Signature Algorithm)."
+      ],
+      "notObject": "keycloak() needs { url, realm, audience, algorithms }",
+      "options": [
+        {
+          "name": "url",
+          "kind": "baseUrl",
+          "doc": [
+            "Your Keycloak server's URL, such as `\"https://keycloak.example.com\"`,",
+            "with the path it is served under if it has one (such as",
+            "`\"https://example.com/auth\"`). https only (http for loopback hosts)."
+          ],
+          "invalid": "options.url must be your Keycloak server's URL, such as \"https://keycloak.example.com\" (or with the path it is served under, such as \"https://example.com/auth\"): no query, and a path of plain segments (letters, digits, -, ., _ and ~)",
+          "source": "https://www.keycloak.org/docs/latest/server_admin/index.html#con-server-oidc-uri-endpoints_server_administration_guide: \"The root of the URL consists of the HTTP(S) protocol, hostname, and optionally the path\"."
+        },
+        {
+          "name": "realm",
+          "kind": "name",
+          "doc": [
+            "The name of your realm. The issuer is `<url>/realms/<realm>` and the",
+            "keys come from `<url>/realms/<realm>/protocol/openid-connect/certs`.",
+            "For a realm whose name has characters other than letters, digits,",
+            "`-`, `.`, `_` and `~`, use `oidc` with the realm's",
+            "`.well-known/openid-configuration`."
+          ],
+          "invalid": "options.realm must be the name of your realm, such as \"myrealm\": letters, digits, -, ., _ and ~. For a realm whose name has other characters, use the oidc preset with the issuer and jwks_uri of the realm's .well-known/openid-configuration"
+        },
+        {
+          "name": "audience",
+          "kind": "string",
+          "doc": [
+            "The client ID of your service in Keycloak, which must be in the `aud`",
+            "of the access tokens meant for it: add an Audience mapper for it to",
+            "the client scopes of the app users sign in to. Not `\"account\"`."
+          ],
+          "invalid": "options.audience is required: the client ID of your service in Keycloak, which an Audience mapper puts in the aud of the access tokens meant for it",
+          "refuse": {
+            "account": "options.audience is \"account\", the client of Keycloak's Account Console: it is in the aud of nearly every user's access token (the Audience Resolve mapper adds each client the user has a client role of), so it would accept tokens meant for any app of the realm. Create a client for your service, add an Audience mapper for it to the client scopes of the app users sign in to, and name its client ID here"
+          },
+          "source": "https://www.keycloak.org/docs/latest/server_admin/index.html#audience-support: \"The claim aud should typically represent client ids of all services where the token is supposed to be used\"; #role-protocol-mappers: the account client's roles manage-account and manage-account-links in resource_access."
+        },
+        {
+          "name": "algorithms",
+          "kind": "algorithms",
+          "doc": [
+            "The algorithms your realm signs access tokens with (Realm settings,",
+            "Tokens, Default Signature Algorithm; a client can override it), some",
+            "of `\"RS256\"`, `\"ES256\"`, `\"EdDSA\"`."
+          ],
+          "invalid": "options.algorithms is required: the algorithms your realm signs access tokens with (Realm settings, Tokens, Default Signature Algorithm; a client can override it), as a non-empty array of \"RS256\", \"ES256\" and \"EdDSA\". HMAC (HS256 and the others) and none are never accepted; PS256 is not implemented"
+        }
+      ],
+      "hints": {
+        "serverUrl": "did you mean url?",
+        "authServerUrl": "did you mean url?",
+        "issuer": "pass url and realm; the issuer is <url>/realms/<realm>",
+        "clientId": "pass your service's client ID as audience: it must be in the aud of the access tokens meant for it",
+        "clientSecret": "the exchange needs no client secret: it verifies access tokens with the realm's public keys",
+        "jwksUri": "the keys come from <url>/realms/<realm>/protocol/openid-connect/certs",
+        "algorithm": "did you mean algorithms (an array, for example [\"RS256\"])?"
+      },
+      "issuer": "{url}/realms/{realm}",
+      "issuerSource": "https://www.keycloak.org/docs/latest/server_admin/index.html: a realm's metadata is at <root>/realms/{realm-name}/.well-known/openid-configuration, whose issuer is the URL before /.well-known (OpenID Connect Discovery 1.0, Section 4.3).",
+      "jwksUri": "{url}/realms/{realm}/protocol/openid-connect/certs",
+      "jwksUriSource": "https://www.keycloak.org/docs/latest/server_admin/index.html#con-server-oidc-uri-endpoints_server_administration_guide: /realms/{realm-name}/protocol/openid-connect/certs, the JWK Set (jwks_uri).",
+      "algorithms": "{algorithms}",
+      "algorithmsSource": "https://www.keycloak.org/docs/latest/server_admin/index.html: Tokens tab, \"Default Signature Algorithm: The default algorithm used to assign tokens for the realm\"; a required option.",
+      "types": ["jwt", "at+jwt"],
+      "typeOptional": true,
+      "typesSource": "Keycloak does not document the typ header of access tokens; none, \"JWT\" and \"at+jwt\" are accepted (none of them is an ID token's).",
+      "audience": {
+        "claim": "aud",
+        "values": ["{audience}"],
+        "missingHint": "Keycloak puts a service in aud only through an Audience or Audience Resolve mapper, and a lightweight access token may carry no aud at all: add an Audience mapper for your service's client to the client scopes of the app users sign in to",
+        "mismatchHint": "Keycloak's aud names the services a token is for (often just \"account\"), not the app it was issued to (azp): add an Audience mapper for your service's client to the client scopes of the app users sign in to"
+      },
+      "accepts": "Keycloak access tokens of the realm {realm|json} ({algorithms|list}) whose aud includes {audience|json}",
+      "emptyHint": "Check url, realm and algorithms: the keys come from <url>/realms/<realm>/protocol/openid-connect/certs, and only keys of the configured algorithms are used",
+      "hmacHint": "Set the realm's Default Signature Algorithm (Realm settings, Tokens) to RS256, ES256 or EdDSA",
+      "rules": []
+    },
+    {
       "name": "oidc",
       "provider": "OIDC",
       "doc": [
-        "Any OpenID Connect or OAuth provider that signs JWT access tokens with",
-        "RS256, ES256 or EdDSA (Okta, Microsoft Entra, Keycloak, ...): tokens of",
-        "`issuer` whose `aud` contains `audience`, with `typ` `at+jwt` (or, with",
-        "`allowUntypedTokens`, none or `JWT`). Providers whose only JWTs are ID",
-        "tokens cannot be used: ID tokens are never exchanged. Google is one: \"user",
+        "Any other OpenID Connect or OAuth provider that signs JWT access tokens",
+        "with RS256, ES256 or EdDSA: tokens of `issuer` whose `aud` contains",
+        "`audience`, with `typ` `at+jwt` (or, with `allowUntypedTokens`, none or",
+        "`JWT`). Providers whose only JWTs are ID tokens for a client cannot be",
+        "used: such ID tokens are never exchanged. Google sign-in is one: \"user",
         "access tokens\" are opaque (https://docs.cloud.google.com/docs/authentication/token-types,",
-        "checked 2026-12-05). EdDSA only where the runtime's WebCrypto has Ed25519",
-        "(`ready()` checks)."
+        "checked 2026-12-05); Firebase Authentication has its own preset. EdDSA",
+        "only where the runtime's WebCrypto has Ed25519 (`ready()` checks)."
       ],
       "sources": [],
       "notObject": "oidc() needs { issuer, jwksUri, algorithms, audience }",

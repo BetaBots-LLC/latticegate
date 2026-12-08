@@ -1,0 +1,11 @@
+{
+  "dependencies": ["fastify"],
+  "scripts": {
+    "dev": "tsx watch --env-file=.latticegate/issuer.env src/server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "tsconfig": "node",
+  "describe": {
+    "src/server.ts": "the server: the JWK Set route and the protected route, on one port"
+  }
+}

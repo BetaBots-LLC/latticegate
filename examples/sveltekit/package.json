@@ -1,0 +1,25 @@
+{
+  "name": "sveltekit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "svelte-kit sync && vitest run",
+    "dev": "node --env-file=.latticegate/issuer.env node_modules/vite/bin/vite.js dev",
+    "typecheck": "svelte-kit sync && tsc --noEmit",
+    "token": "tsx --env-file=.latticegate/issuer.env src/latticegate/token.ts"
+  },
+  "dependencies": {
+    "latticegate": "^0.1.1"
+  },
+  "devDependencies": {
+    "@sveltejs/kit": "^3.5.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@types/node": "^26.6.6",
+    "svelte": "^5.60.2",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
+  }
+}

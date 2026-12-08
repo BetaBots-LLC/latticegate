@@ -13,7 +13,20 @@ import { preset } from "../dist/exchange-preset.js";
 import { PRESETS } from "../dist/exchange-presets.js";
 import { jwk, LatticegateError } from "../dist/node.js";
 import { expectSafeAdvice } from "./advice.js";
-import { build, CASES_PATH, type CaseFile, type Outcome, type Setup, type Step, step } from "./exchange-cases.js";
+import {
+  build,
+  CASES_PATH,
+  type CaseFile,
+  findCompactJws,
+  loadCaseFile,
+  type Outcome,
+  rebuildToken,
+  type Setup,
+  type Step,
+  type StoredToken,
+  step,
+  stringsOf,
+} from "./exchange-cases.js";
 
 interface Expect {
   readonly ok?: boolean;
@@ -48,21 +61,23 @@ interface Case {
   readonly events?: readonly Readonly<Record<string, unknown>>[];
 }
 
-const file = JSON.parse(readFileSync(CASES_PATH, "utf8")) as CaseFile & {
-  readonly restrictingClaims: Readonly<Record<string, string>>;
-  readonly presets: readonly {
-    readonly preset: string;
-    readonly options: Readonly<Record<string, unknown>>;
-    readonly expect: Readonly<Record<string, unknown>>;
-  }[];
-  readonly config: readonly {
-    readonly preset: string;
-    readonly options: Readonly<Record<string, unknown>>;
-    readonly error: string;
-  }[];
-  readonly exchangeConfig: readonly { readonly change: Readonly<Record<string, unknown>>; readonly error: string }[];
-  readonly cases: readonly Case[];
-};
+const file = loadCaseFile<
+  CaseFile & {
+    readonly restrictingClaims: Readonly<Record<string, string>>;
+    readonly presets: readonly {
+      readonly preset: string;
+      readonly options: Readonly<Record<string, unknown>>;
+      readonly expect: Readonly<Record<string, unknown>>;
+    }[];
+    readonly config: readonly {
+      readonly preset: string;
+      readonly options: Readonly<Record<string, unknown>>;
+      readonly error: string;
+    }[];
+    readonly exchangeConfig: readonly { readonly change: Readonly<Record<string, unknown>>; readonly error: string }[];
+    readonly cases: readonly Case[];
+  }
+>();
 
 const DESCRIPTIONS = new Set([
   "The request is not valid.",
@@ -138,6 +153,20 @@ describe("shared exchange cases (crates/tower/tests/exchange-cases/cases.json)",
       }
     });
   }
+
+  it("the file holds no compact JWS (secret scanners would take one for a leaked credential), and every token is put back", () => {
+    const raw = JSON.parse(readFileSync(CASES_PATH, "utf8")) as { readonly tokens: readonly StoredToken[] };
+    for (const text of stringsOf(raw)) {
+      expect(
+        findCompactJws(text),
+        `cases.json holds a compact JWS in ${text.slice(0, 80)}: store it in the tokens table`,
+      ).toBeUndefined();
+    }
+    expect(raw.tokens.length).toBeGreaterThan(1000);
+    for (const token of raw.tokens) expect(findCompactJws(rebuildToken(token))).toBeDefined();
+    expect(Object.hasOwn(file, "tokens")).toBe(false);
+    for (const text of stringsOf(file)) expect(/\{\{jws:\d+\}\}/.test(text), text.slice(0, 80)).toBe(false);
+  });
 
   it("the table of restricting claims is the file's", () => {
     expect(Object.fromEntries(RESTRICTING_CLAIMS.map((rule) => [rule.claim, rule.action]))).toEqual(
