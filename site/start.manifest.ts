@@ -131,7 +131,7 @@ export const frameworks: Framework[] = [
     package: "latticegate/fastify",
     protect: {
       file: kit("fastify"),
-      text: "`requireAuth` from `latticegate/fastify` is a `preHandler` for Fastify 5: give it to each route it protects, or register `authPlugin` for a whole scope. The handler reads the verified token from `request.auth`.",
+      text: "`requireAuth` from `latticegate/fastify` is an `onRequest` hook for Fastify 5: give it to each route it protects, or register `authPlugin` for a whole scope. It runs before Fastify parses the body, so a request without a token gets 401 whatever it sends. The handler reads the verified token from `request.auth`.",
     },
     test: { file: kit("testing-fastify"), text: vitest },
   },

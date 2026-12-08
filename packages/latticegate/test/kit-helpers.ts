@@ -171,7 +171,13 @@ export const FUZZ_SEED = Number(process.env.FUZZ_SEED ?? Math.floor(Math.random(
 // ------------------------------------------------------------ the adapter kit
 
 /** How many cases the adapter kit has: every adapter run here must be checked with all of them. */
-export const KIT_CASES = 46;
+export const KIT_CASES = 48;
+
+/** The names of the kit's two cases about the body: a POST without a token, with a body the framework cannot parse. */
+export const BODY_CASES = {
+  unknownType: "POST without a token, with a body of a type the server cannot parse: refused before the body is parsed",
+  invalidJson: "POST without a token, with JSON that does not parse: refused before the body is parsed",
+} as const;
 
 /** The answer of a Fetch Response, as the kit takes it. */
 export const fetchAnswer = async (response: Response): Promise<AdapterAnswer> => ({
@@ -183,13 +189,16 @@ export const fetchAnswer = async (response: Response): Promise<AdapterAnswer> =>
 /**
  * Sends a request of the kit over a real socket: header fields exactly as
  * given (a repeated name stays two fields), the method and path as given,
- * and no body. A POST, PUT or PATCH says `Content-Length: 0`, as fetch and
- * curl send it; without it Node.js would send an empty chunked body, which
- * Fastify refuses (415) for want of a content type before any hook runs.
+ * and the body, if the request has one. A POST, PUT or PATCH says its
+ * `Content-Length` (0 without a body), as fetch and curl send it; without
+ * it Node.js would send a chunked body.
  */
-export const overHttp = (port: number, request: Pick<AdapterRequest, "method" | "path" | "headers">) =>
+export const overHttp = (port: number, request: Pick<AdapterRequest, "method" | "path" | "headers" | "body">) =>
   new Promise<AdapterAnswer & { headers: Record<string, string>; body: unknown }>((resolve, reject) => {
-    const empty = ["POST", "PUT", "PATCH"].includes(request.method) ? ["content-length", "0"] : [];
+    const length =
+      request.body !== undefined || ["POST", "PUT", "PATCH"].includes(request.method)
+        ? ["content-length", String(Buffer.byteLength(request.body ?? ""))]
+        : [];
     const req = httpRequest(
       {
         host: "127.0.0.1",
@@ -197,7 +206,7 @@ export const overHttp = (port: number, request: Pick<AdapterRequest, "method" | 
         path: request.path,
         method: request.method,
         // A raw header list (repeated names stay separate fields); Node.js then adds no Host header itself.
-        headers: ["host", `127.0.0.1:${port}`, ...empty, ...request.headers.flat()],
+        headers: ["host", `127.0.0.1:${port}`, ...length, ...request.headers.flat()],
       },
       (res) => {
         let text = "";
@@ -219,7 +228,15 @@ export const overHttp = (port: number, request: Pick<AdapterRequest, "method" | 
       },
     );
     req.on("error", reject);
-    req.end();
+    req.end(request.body);
+  });
+
+/** A Fetch Request for a request of the kit, with its body if it has one. */
+export const fetchRequest = (request: AdapterRequest, origin = "https://app.example"): Request =>
+  new Request(`${origin}${request.path}`, {
+    method: request.method,
+    headers: new Headers(request.headers),
+    ...(request.body === undefined ? {} : { body: request.body }),
   });
 
 /**
@@ -268,7 +285,11 @@ export function plantSlot() {
  * the fixture's, with every message `onError` receives kept. `check` runs
  * every case through `send` and expects all of them to pass, every message
  * to say what to do (P8: never advice that weakens a check first), and the
- * report to have every case.
+ * report to have every case. For a gap the documentation states (a
+ * framework that parses the body before the adapter can run), `failing`
+ * names the cases that fail and the status the framework answers instead:
+ * those must fail with exactly that status, so that the test notices when
+ * the gap closes, and every other case must pass.
  */
 export async function adapterKit() {
   const fixture = await createAdapterFixture();
@@ -281,11 +302,25 @@ export async function adapterKit() {
       base.onError(error, request);
     },
   };
-  const check = async (send: (request: AdapterRequest) => Promise<AdapterAnswer>): Promise<AdapterReport> => {
+  const check = async (
+    send: (request: AdapterRequest) => Promise<AdapterAnswer>,
+    failing: Readonly<Record<string, number>> = {},
+  ): Promise<AdapterReport> => {
     messages.length = 0;
     const report = await checkAdapter({ fixture, send });
-    expect(report.ok, report.summary).toBe(true);
     expect(report.results).toHaveLength(KIT_CASES);
+    if (Object.keys(failing).length === 0) expect(report.ok, report.summary).toBe(true);
+    const unexpected = report.failed.filter((result) => !Object.hasOwn(failing, result.name));
+    expect(
+      unexpected.map((result) => result.name),
+      report.summary,
+    ).toEqual([]);
+    for (const [name, status] of Object.entries(failing)) {
+      const result = report.results.find((item) => item.name === name);
+      expect(result, `no case named ${name}`).toBeDefined();
+      expect(result?.ok, `${name} passes now: the gap is closed, remove it from failing`).toBe(false);
+      expect(result?.answer?.status, name).toBe(status);
+    }
     expect(messages.length).toBeGreaterThan(0);
     for (const message of messages) {
       expect(message.length).toBeGreaterThan(20);

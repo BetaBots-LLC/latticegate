@@ -1,13 +1,13 @@
 /**
- * Fastify (v5): post-quantum bearer tokens, as a route `preHandler` or as a
- * plugin for every route of a scope.
+ * Fastify (v5): post-quantum bearer tokens, as a route `onRequest` hook or
+ * as a plugin for every route of a scope.
  *
  * ```ts
  * import Fastify from "fastify";
  * import { requireAuth } from "latticegate/fastify";
  *
  * const app = Fastify();
- * app.get("/api/orders", { preHandler: requireAuth({ issuer, audience: "orders-api", jwksUri }) }, async (request) => ({
+ * app.get("/api/orders", { onRequest: requireAuth({ issuer, audience: "orders-api", jwksUri }) }, async (request) => ({
  *   user: request.auth?.claims.sub,
  * }));
  * ```
@@ -23,6 +23,14 @@
  * });
  * ```
  *
+ * `onRequest` is the first hook of Fastify's request lifecycle, before
+ * Fastify reads and parses the body: a request without a valid token is
+ * refused there, with 401, never with Fastify's 415 or 400 for a body it
+ * cannot parse, and its body is never parsed. The plugin adds the hook in
+ * `onRequest` too. Code written for 0.1 with `{ preHandler: auth }` still
+ * compiles and protects the route, but a `preHandler` runs after body
+ * parsing: move it to `onRequest`.
+ *
  * Options and answers are those of `createAuthenticator` (`latticegate/auth`).
  * Imports only types from `fastify`. With a `claims` schema, `auth.from(request)`
  * gives the verified token with the schema's claims type (Fastify's request
@@ -31,7 +39,7 @@
  * @module
  */
 
-import type { FastifyPluginAsync, preHandlerAsyncHookHandler } from "fastify";
+import type { FastifyPluginAsync, onRequestAsyncHookHandler, preHandlerAsyncHookHandler } from "fastify";
 import {
   type Authenticator,
   type AuthenticatorOptions,
@@ -51,30 +59,38 @@ declare module "fastify" {
   }
 }
 
-/** What {@link requireAuth} returns: the hook, with `ready()` and `from(request)`. */
-export type FastifyAuthHook<C> = preHandlerAsyncHookHandler &
+/**
+ * What {@link requireAuth} returns: the hook, with `ready()`, `from(request)`
+ * and `plugin`. Give it to a route as `onRequest`; its type also fits
+ * `preHandler`, where code written for 0.1 has it, which runs after Fastify
+ * has parsed the body.
+ */
+export type FastifyAuthHook<C> = onRequestAsyncHookHandler &
+  preHandlerAsyncHookHandler &
   Pick<Authenticator, "ready"> & {
     /**
      * The verified token of a request this hook let through, typed with the
      * `claims` schema's output. Throws `ERR_CONFIGURATION` for a request it
-     * did not authenticate (the route does not have it as `preHandler`), so
+     * did not authenticate (the route does not have it as `onRequest`), so
      * a route cannot read claims that nobody verified.
      */
     from(request: object): AuthResult<C>;
     /**
-     * A plugin that adds this hook to every route of the scope it is
-     * registered in, as {@link authPlugin} does: `await app.register(auth.plugin)`,
-     * then `auth.from(request)` in those routes, typed.
+     * A plugin that adds this hook, in `onRequest`, to every route of the
+     * scope it is registered in, as {@link authPlugin} does:
+     * `await app.register(auth.plugin)`, then `auth.from(request)` in those
+     * routes, typed.
      */
     readonly plugin: FastifyPluginAsync;
   };
 
 /**
- * A `preHandler` hook that lets a request through only with a valid bearer
+ * An `onRequest` hook that lets a request through only with a valid bearer
  * token and sets `request.auth`. Refused requests get the JSON answer of
- * `latticegate/auth` (401, 400, 403 or 503). With a `claims` schema, read
- * the typed token with `auth.from(request)`, also when the hook protects a
- * whole scope (`await app.register(auth.plugin)`).
+ * `latticegate/auth` (401, 400, 403 or 503) before Fastify reads their
+ * body. With a `claims` schema, read the typed token with
+ * `auth.from(request)`, also when the hook protects a whole scope
+ * (`await app.register(auth.plugin)`).
  */
 export function requireAuth<S extends ClaimsSchema | undefined = undefined>(
   options: AuthenticatorOptions<S>,
@@ -82,7 +98,7 @@ export function requireAuth<S extends ClaimsSchema | undefined = undefined>(
   const authenticator = createAuthenticator(options);
   // The requests this hook let through, and their tokens: only these answer from().
   const verified = new WeakMap<object, AuthResult<ClaimsOf<S>>>();
-  const handler: preHandlerAsyncHookHandler = async (request, reply) => {
+  const handler: onRequestAsyncHookHandler & preHandlerAsyncHookHandler = async (request, reply) => {
     // A value planted by an earlier hook never survives: cleared now, set only on success.
     request.auth = null;
     try {
@@ -102,11 +118,12 @@ export function requireAuth<S extends ClaimsSchema | undefined = undefined>(
     verified.get(request) ??
     configurationError(
       "auth.from(request) was called for a request this hook did not authenticate: give the route " +
-        "{ preHandler: auth } (or register it in the route's scope) before reading it",
+        "{ onRequest: auth } (or register auth.plugin in the route's scope) before reading it",
     );
   const plugin: FastifyPluginAsync = async (fastify) => {
     if (!fastify.hasRequestDecorator("auth")) fastify.decorateRequest("auth", null);
-    fastify.addHook("preHandler", handler);
+    // onRequest: before Fastify reads and parses the body of a request it may refuse.
+    fastify.addHook("onRequest", handler);
     // Registration (and app.ready()) fails on a configuration that would refuse every request.
     await authenticator.ready();
   };
@@ -128,12 +145,12 @@ function skipOverride(plugin: object): void {
 const REGISTER_OPTIONS = new Set(["prefix", "logLevel", "logSerializers"]);
 
 /**
- * A plugin that adds {@link requireAuth} to every route of the scope it is
- * registered in (`await app.register(authPlugin, options)` protects every
- * route of `app`; register it inside `app.register(async (api) => …)` to
- * protect only that scope's routes). Declares `request.auth`. For typed
- * claims, register `requireAuth(options).plugin` instead and read
- * `auth.from(request)`.
+ * A plugin that adds {@link requireAuth}, in `onRequest`, to every route of
+ * the scope it is registered in (`await app.register(authPlugin, options)`
+ * protects every route of `app`; register it inside
+ * `app.register(async (api) => …)` to protect only that scope's routes).
+ * Declares `request.auth`. For typed claims, register
+ * `requireAuth(options).plugin` instead and read `auth.from(request)`.
  */
 export const authPlugin: FastifyPluginAsync<AuthenticatorOptions<ClaimsSchema | undefined>> = async (
   fastify,

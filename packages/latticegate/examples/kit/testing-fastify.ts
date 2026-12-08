@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 function createApp(auth: AuthenticatorOptions) {
   const app = Fastify();
   const guard = requireAuth({ ...auth, scopes: ["orders:read"] });
-  app.get("/api/orders", { preHandler: guard }, async (request) => ({ user: request.auth?.claims.sub }));
+  app.get("/api/orders", { onRequest: guard }, async (request) => ({ user: request.auth?.claims.sub }));
   return app;
 }
 

@@ -15,7 +15,17 @@ import type { AuthenticatorOptions } from "../dist/auth.js";
 import { requireAuth as elysiaAuth } from "../dist/elysia.js";
 import { jwk, type LatticegateError } from "../dist/node.js";
 import { createTestIssuer } from "../dist/testing.js";
-import { AUDIENCE, adapterKit, fetchAnswer, fixture, ISSUER, plantSlot, throws } from "./kit-helpers.js";
+import {
+  AUDIENCE,
+  adapterKit,
+  BODY_CASES,
+  fetchAnswer,
+  fetchRequest,
+  fixture,
+  ISSUER,
+  plantSlot,
+  throws,
+} from "./kit-helpers.js";
 
 type Pairs = readonly (readonly [string, string])[];
 
@@ -50,19 +60,26 @@ describe("latticegate/elysia", () => {
       })
       .derive(elysiaAuth(options))
       .all("/api/orders", ({ auth }) => ({ user: auth.claims.sub ?? null }));
-    await check(
-      slot.send(async (request) =>
-        fetchAnswer(
-          await app.handle(
-            new Request(`http://localhost${request.path}`, {
-              method: request.method,
-              headers: new Headers(request.headers),
-            }),
-          ),
-        ),
-      ),
-    );
+    await check(slot.send(async (request) => fetchAnswer(await app.handle(fetchRequest(request, "http://localhost")))));
     expect((await app.handle(request("/public"))).status).toBe(200);
+  });
+
+  it("before a route that reads its body, Elysia parses JSON before derive runs: that one body case is Elysia's 400", async () => {
+    const { options, check } = await adapterKit();
+    const slot = plantSlot();
+    const app = new Elysia()
+      .derive(() => ({ auth: slot.planted as unknown }))
+      .onAfterResponse((context) => {
+        slot.record((context as { auth?: unknown }).auth);
+      })
+      .derive(elysiaAuth(options))
+      // Elysia parses the body (before transform, where derive runs) only for a route that reads it.
+      .all("/api/orders", ({ auth, body }) => ({ user: auth.claims.sub ?? null, ...(body === undefined ? {} : {}) }));
+    // A gap the module documents: every other case passes, a body of an unknown type among them.
+    await check(
+      slot.send(async (request) => fetchAnswer(await app.handle(fetchRequest(request, "http://localhost")))),
+      { [BODY_CASES.invalidJson]: 400 },
+    );
   });
 
   it("types auth for the handlers after it, and in a plugin with { as: 'scoped' } for the instance that uses it", async () => {

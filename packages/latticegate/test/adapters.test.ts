@@ -6,11 +6,14 @@
 // that two Authorization header fields really arrive as two fields; Hono's
 // app.request and TanStack Start take Fetch Requests, which join repeated
 // fields with ", ". Each app plants a value where its adapter keeps the
-// result, for the kit's planted cases (plantSlot). Elysia's tests are in
-// test/elysia.test.ts.
+// result, for the kit's planted cases (plantSlot). Where the framework
+// parses the body before the adapter can run (Fastify's preHandler of 0.1,
+// the NestJS guard), the body cases are named with the status it answers
+// instead, as the documentation states, and must fail with exactly that.
+// Elysia's tests are in test/elysia.test.ts.
 
 import type { EventEmitter } from "node:events";
-import type { Server } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import {
@@ -19,12 +22,14 @@ import {
   Controller,
   type ExecutionContext,
   Get,
+  type INestApplication,
   type LoggerService,
   Module,
   Req,
   UseGuards,
 } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { FastifyAdapter, type NestFastifyApplication } from "@nestjs/platform-fastify";
 import { createMiddleware, createServerFn } from "@tanstack/react-start";
 import express from "express";
@@ -46,8 +51,10 @@ import { type AdapterRequest, createTestIssuer } from "../dist/testing.js";
 import {
   AUDIENCE,
   adapterKit,
+  BODY_CASES,
   expectHeadWithoutBody,
   fetchAnswer,
+  fetchRequest,
   fixture,
   ISSUER,
   overHttp,
@@ -82,10 +89,6 @@ const setup = async () => {
 /** One request over a real socket. */
 const get = (port: number, path: string, headers: Pairs = [], method: AdapterRequest["method"] = "GET") =>
   overHttp(port, { method, path, headers });
-
-/** A Fetch Request for a request of the kit. */
-const fetchRequest = (request: AdapterRequest, origin = "https://app.example") =>
-  new Request(`${origin}${request.path}`, { method: request.method, headers: new Headers(request.headers) });
 
 const listen = async (server: Server): Promise<number> => {
   servers.push(server);
@@ -130,10 +133,13 @@ const nestApp = async (
     platform === "Express"
       ? await NestFactory.create(AppModule, { logger })
       : await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), { logger });
+  // The Node.js requests the planter saw: Express's request is one, Fastify's has it in raw.
+  const guarded = new WeakSet<object>();
   const planter: CanActivate = {
     canActivate(context) {
       const http = context.switchToHttp();
-      const request = http.getRequest<{ auth?: unknown }>();
+      const request = http.getRequest<{ auth?: unknown; raw?: object }>();
+      guarded.add(request.raw ?? request);
       // Express's response is the Node.js response; Fastify's reply has it in raw.
       const response = http.getResponse<{ raw?: EventEmitter }>();
       if (slot?.planted !== undefined) request.auth = slot.planted;
@@ -147,9 +153,75 @@ const nestApp = async (
     ran,
     listen: async () => {
       await app.listen(0, "127.0.0.1");
-      return { port: (app.getHttpServer().address() as AddressInfo).port, close: () => app.close() };
+      const server: Server = app.getHttpServer();
+      // A request the platform answers before any guard runs (a body it cannot parse) has nothing to record.
+      server.on("request", (req: IncomingMessage, res: ServerResponse) => {
+        res.once("finish", () => {
+          if (!guarded.has(req)) slot?.record(undefined);
+        });
+      });
+      return { port: (server.address() as AddressInfo).port, close: () => app.close() };
     },
   };
+};
+
+/** The kit's answers of the NestJS guard that differ from the rest: Nest parses the body before its guards run. */
+const NEST_BODY_GAPS: Readonly<Record<NestPlatform, Readonly<Record<string, number>>>> = {
+  // Nest's JSON parser (body-parser) runs as Express middleware before the router; other types pass it unparsed.
+  Express: { [BODY_CASES.invalidJson]: 400 },
+  // Fastify parses the body before its handler, which is where Nest runs guards.
+  Fastify: { [BODY_CASES.unknownType]: 415, [BODY_CASES.invalidJson]: 400 },
+};
+
+/** The kit's route in a Nest module, answering { user } from request.auth, with no guard. */
+const ordersModule = () => {
+  @Controller()
+  class OrdersController {
+    @All("api/orders")
+    orders(@Req() req: { auth?: AuthResult | null }) {
+      return { user: req.auth?.claims.sub ?? null };
+    }
+  }
+  @Module({ controllers: [OrdersController] })
+  class AppModule {}
+  return AppModule;
+};
+
+/**
+ * What the nestjs module documents for refusing before the body is parsed: the Express or Fastify adapter
+ * of this package in front of Nest's body parsing, instead of the guard, with code before it that plants
+ * the kit's value and records what is in request.auth once the answer has gone out.
+ */
+const NEST_BEHIND_ADAPTER: Readonly<
+  Record<NestPlatform, (options: AuthenticatorOptions, slot: Slot) => Promise<INestApplication>>
+> = {
+  // Nest without its body parsers, then latticegate/express, then Nest's JSON parser.
+  Express: async (options, slot) => {
+    const app = await NestFactory.create<NestExpressApplication>(ordersModule(), { logger: false, bodyParser: false });
+    app.use((req: IncomingMessage & { auth?: unknown }, res: ServerResponse, next: () => void) => {
+      if (slot.planted !== undefined) req.auth = slot.planted;
+      res.once("finish", () => slot.record(req.auth));
+      next();
+    });
+    app.use(expressAuth(options));
+    app.useBodyParser("json");
+    return app;
+  },
+  // latticegate/fastify's plugin on Nest's Fastify instance: its hook runs in onRequest.
+  Fastify: async (options, slot) => {
+    const app = await NestFactory.create<NestFastifyApplication>(ordersModule(), new FastifyAdapter(), {
+      logger: false,
+    });
+    const fastify = app.getHttpAdapter().getInstance();
+    fastify.addHook("onRequest", async (request: FastifyRequest) => {
+      if (slot.planted !== undefined) (request as { auth?: unknown }).auth = slot.planted;
+    });
+    fastify.addHook("onResponse", async (request: FastifyRequest) => {
+      slot.record(request.auth);
+    });
+    await app.register(authPlugin, options);
+    return app;
+  },
 };
 
 /** A Hono app with the kit's route behind `honoAuth`, planting where Hono keeps per-request values. */
@@ -256,20 +328,40 @@ describe("latticegate/fastify", () => {
     });
   };
 
-  it("requireAuth as a route preHandler passes the adapter kit over HTTP", async () => {
+  /** The kit's route. Fastify parses the body of a POST before preValidation whether the handler reads it or not. */
+  const ordersRoute = async (request: FastifyRequest) => ({ user: request.auth?.claims.sub ?? null });
+
+  it("requireAuth as a route onRequest hook passes the adapter kit over HTTP, refusing before the body is parsed", async () => {
     const { options, check } = await adapterKit();
     const slot = plantSlot();
     const app = Fastify();
     planting(app, slot);
     app.get("/public", async () => ({ public: true }));
-    app.all("/api/orders", { preHandler: fastifyAuth(options) }, async (request) => ({
-      user: request.auth?.claims.sub ?? null,
-    }));
+    app.all("/api/orders", { onRequest: fastifyAuth(options) }, ordersRoute);
     await app.listen({ port: 0, host: "127.0.0.1" });
     servers.push(app.server);
     const { port } = app.server.address() as AddressInfo;
     expectHeadWithoutBody(await check(slot.send((request) => overHttp(port, request))));
     expect((await get(port, "/public")).status).toBe(200);
+  });
+
+  it("as a route preHandler (code written for 0.1) it still protects the route, but after Fastify parsed the body", async () => {
+    const { options, check } = await adapterKit();
+    const slot = plantSlot();
+    const app = Fastify();
+    planting(app, slot);
+    app.all("/api/orders", { preHandler: fastifyAuth(options) }, ordersRoute);
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    servers.push(app.server);
+    const { port } = app.server.address() as AddressInfo;
+    // Every other case passes; Fastify answers these two itself before a preHandler runs.
+    await check(
+      slot.send((request) => overHttp(port, request)),
+      {
+        [BODY_CASES.unknownType]: 415,
+        [BODY_CASES.invalidJson]: 400,
+      },
+    );
   });
 
   it("authPlugin protects every route of the scope it is registered in, and only those; it passes the kit", async () => {
@@ -280,7 +372,7 @@ describe("latticegate/fastify", () => {
     app.get("/public", async () => ({ public: true }));
     await app.register(async (api) => {
       await api.register(authPlugin, options);
-      api.all("/api/orders", async (request) => ({ user: request.auth?.claims.sub ?? null }));
+      api.all("/api/orders", ordersRoute);
     });
     await app.listen({ port: 0, host: "127.0.0.1" });
     servers.push(app.server);
@@ -454,31 +546,55 @@ describe("latticegate/koa", () => {
 
 describe("latticegate/nestjs", () => {
   for (const platform of NEST_PLATFORMS) {
-    it(`${platform} platform, @UseGuards on the route: passes the adapter kit over HTTP`, async () => {
+    // The guard passes every case but the body cases Nest answers before any guard runs (NEST_BODY_GAPS),
+    // a gap the nestjs module documents; NEST_BEHIND_ADAPTER is what it recommends instead.
+    it(`${platform} platform, @UseGuards on the route: passes the adapter kit over HTTP, but the body cases`, async () => {
       const { options, check } = await adapterKit();
       const slot = plantSlot();
       const nest = await nestApp(platform, { route: [nestAuth(options)] }, false, slot);
       const server = await nest.listen();
       try {
-        expectHeadWithoutBody(await check(slot.send((request) => overHttp(server.port, request))));
+        const report = await check(
+          slot.send((request) => overHttp(server.port, request)),
+          NEST_BODY_GAPS[platform],
+        );
+        expectHeadWithoutBody(report);
         expect((await get(server.port, "/public")).status).toBe(200);
       } finally {
         await server.close();
       }
     });
 
-    it(`${platform} platform, app.useGlobalGuards: passes the adapter kit, and guards every route`, async () => {
+    it(`${platform} platform, app.useGlobalGuards: passes the adapter kit but the body cases, and guards every route`, async () => {
       const { options, check } = await adapterKit();
       const slot = plantSlot();
       const nest = await nestApp(platform, { global: [nestAuth(options)] }, false, slot);
       const server = await nest.listen();
       try {
-        expectHeadWithoutBody(await check(slot.send((request) => overHttp(server.port, request))));
+        expectHeadWithoutBody(
+          await check(
+            slot.send((request) => overHttp(server.port, request)),
+            NEST_BODY_GAPS[platform],
+          ),
+        );
         const open = await get(server.port, "/public");
         expect(open.status).toBe(401);
         expect(open.headers["www-authenticate"]).toBe("Bearer");
       } finally {
         await server.close();
+      }
+    });
+
+    it(`${platform} platform: latticegate/${platform.toLowerCase()} in front of Nest's body parsing passes every case`, async () => {
+      const { options, check } = await adapterKit();
+      const slot = plantSlot();
+      const app = await NEST_BEHIND_ADAPTER[platform](options, slot);
+      await app.listen(0, "127.0.0.1");
+      try {
+        const { port } = app.getHttpServer().address() as AddressInfo;
+        expectHeadWithoutBody(await check(slot.send((request) => overHttp(port, request))));
+      } finally {
+        await app.close();
       }
     });
 
@@ -595,13 +711,13 @@ describe("runRequestMiddleware runs a TanStack Start middleware chain against a 
 });
 
 describe("Fastify: a refusal ends the request (mutant M16)", () => {
-  it("the route handler never runs after the preHandler refused, for either form", async () => {
+  it("the route handler never runs after the hook refused, in every form", async () => {
     const { f, options } = await setup();
-    for (const usePlugin of [false, true]) {
+    for (const form of ["plugin", "onRequest", "preHandler"] as const) {
       const ran: string[] = [];
       const app = Fastify();
-      if (usePlugin) await app.register(authPlugin, options);
-      app.get("/", usePlugin ? {} : { preHandler: fastifyAuth(options) }, async () => {
+      if (form === "plugin") await app.register(authPlugin, options);
+      app.get("/", form === "plugin" ? {} : { [form]: fastifyAuth(options) }, async () => {
         ran.push("handler");
         return { secret: "only for authenticated callers" };
       });

@@ -12,5 +12,5 @@ const auth = requireAuth({
   scopes: ["orders:read"],
 });
 
-app.get("/api/orders", { preHandler: auth }, async (request) => ({ user: request.auth?.claims.sub }));
+app.get("/api/orders", { onRequest: auth }, async (request) => ({ user: request.auth?.claims.sub }));
 // readme:end

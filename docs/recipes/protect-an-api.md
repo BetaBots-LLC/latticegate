@@ -125,7 +125,7 @@ const auth = requireAuth({
   onError: (error) => app.log.warn({ code: error.code }, "token refused"),
 });
 
-app.get("/api/orders", { preHandler: auth }, async (request) => ({ user: request.auth?.claims.sub, orders: [] }));
+app.get("/api/orders", { onRequest: auth }, async (request) => ({ user: request.auth?.claims.sub, orders: [] }));
 
 // Try it without a socket.
 const issuer = await createIssuer({ issuer: "https://id.example.com", key: process.env.ISSUER_PRIVATE_JWK, audience: "orders-api" });
@@ -140,7 +140,11 @@ await app.close();
 
 To protect every route of a scope, register the plugin instead:
 `await app.register(authPlugin, options)` with `authPlugin` from
-`latticegate/fastify`.
+`latticegate/fastify`. Both check the token in `onRequest`, before Fastify
+reads the body, so a request without a token is answered 401 whatever its
+content type. `{ preHandler: auth }`, as written for 0.1, still works, but
+Fastify runs it after parsing the body: such a request would get 415 or
+400 instead.
 
 ## TanStack Start
 

@@ -401,7 +401,7 @@ for (const [runtime, args] of runtimes) {
       kit.org === "acme" &&
       kit.refusedClaims === "ERR_JWT_CLAIMS_REJECTED" &&
       kit.guard === "ERR_CONFIGURATION" &&
-      kit.adapterKit === 46,
+      kit.adapterKit === 48,
     `${runtime} imports every kit subpath without the frameworks and runs issuer, remote JWK Set, authenticator, sessions, a token exchange (a small-order Ed25519 key refused), the test issuer (refused outside a test run), a claims schema and the adapter kit (${kit?.adapterKit ?? "?"})`,
   );
 }
@@ -482,7 +482,10 @@ e.get("/", (req, res) => {
 });
 const f = Fastify();
 await f.register(authPlugin, options);
-f.get("/", { preHandler: fastifyAuth(options) }, async (request) => request.auth?.claims.sub);
+f.get("/", { onRequest: fastifyAuth(options) }, async (request) => request.auth?.claims.sub);
+// Code written for 0.1 (the hook as a preHandler) still compiles.
+f.get("/legacy", { preHandler: fastifyAuth(options) }, async (request) => request.auth?.claims.sub);
+f.addHook("onRequest", fastifyAuth(options));
 const auth = createMiddleware().server(startAuth(options));
 export const fn = createServerFn().middleware([auth]).handler(async ({ context }) => context.auth.claims.sub);
 export const k = new Koa().use(koaAuth(options)).use((ctx) => {
@@ -503,7 +506,7 @@ e.get("/org", expressTyped, (req, res) => {
   res.json(expressTyped.from(req).claims.org);
 });
 const fastifyTyped = fastifyAuth(typed);
-f.get("/org", { preHandler: fastifyTyped }, async (request) => fastifyTyped.from(request).claims.org);
+f.get("/org", { onRequest: fastifyTyped }, async (request) => fastifyTyped.from(request).claims.org);
 const typedAuth = createMiddleware().server(startAuth(typed));
 export const typedFn = createServerFn().middleware([typedAuth]).handler(async ({ context }) => context.auth.claims.org);
 const koaTyped = koaAuth(typed);
