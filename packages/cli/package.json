@@ -1,0 +1,46 @@
+{
+  "name": "latticegate-cli",
+  "version": "0.1.1",
+  "description": "The latticegate command-line tool, prebuilt, with nothing to compile: post-quantum (ML-DSA, ML-KEM) keys, signatures, JSON Web Tokens, policy profiles and token size checks. Experimental and unaudited.",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BetaBots-LLC/latticegate.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://latticegate.dev/docs/reference/cli",
+  "bugs": "https://github.com/BetaBots-LLC/latticegate/issues",
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "post-quantum",
+    "ml-dsa",
+    "ml-kem",
+    "jwt",
+    "cli",
+    "latticegate"
+  ],
+  "bin": {
+    "latticegate": "bin/latticegate.js"
+  },
+  "files": [
+    "bin/latticegate.js",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/launcher.test.mjs"
+  },
+  "optionalDependencies": {
+    "latticegate-cli-darwin-arm64": "0.1.1",
+    "latticegate-cli-darwin-x64": "0.1.1",
+    "latticegate-cli-linux-arm64": "0.1.1",
+    "latticegate-cli-linux-x64": "0.1.1",
+    "latticegate-cli-win32-x64": "0.1.1"
+  }
+}

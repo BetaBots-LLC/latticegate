@@ -130,11 +130,12 @@ latticegate <command> --json  # every command can print exactly one JSON object 
 
 ## Installing
 
-Every crate and both npm packages share one version number (0.1.0 is the first).
+Every crate and every npm package share one version number (0.1.0 is the first).
 
 - TypeScript and JavaScript: `npm install latticegate` (or `pnpm add latticegate`, `yarn add latticegate`, `bun add latticegate`, `deno add npm:latticegate`). Node.js 20 or later.
 - Rust: `cargo add latticegate-jose` (tokens); likewise `latticegate-tower` (axum and Tower middleware, features `axum`, `fetch` and, for `[dev-dependencies]`, `testing`), `latticegate` (core), `latticegate-policy` (profiles). In `Cargo.toml`: `latticegate-jose = "0.1"`, or with features `latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }`. API documentation: `https://docs.rs/<crate>`, for example https://docs.rs/latticegate-jose.
 - Command line: `cargo install latticegate-cli --locked` (the binary is `latticegate`), or a prebuilt archive for Linux, macOS or Windows from https://github.com/BetaBots-LLC/latticegate/releases.
+- Command line without a Rust toolchain (not in 0.1.1; from the next release): `npx latticegate-cli doctor`, or `npm install --save-dev latticegate-cli` and then `npx latticegate …` (the npm package `latticegate` is the library and does not contain the tool); `cargo binstall latticegate-cli`; Homebrew with the formula `latticegate.rb` attached to each GitHub release. Linux binaries are static (musl): any distribution, Alpine included.
 - MCP server for assistants: `npx -y latticegate-mcp`.
 
 ## Choosing what to use
@@ -148,6 +149,7 @@ Every crate and both npm packages share one version number (0.1.0 is the first).
 - Protect a Rust HTTP service (axum, Tower, hyper): `latticegate-tower`: `AuthLayer::builder().issuer(..).audience(..).jwks(RemoteJwks::new(url)?).build()?`, then `.layer(auth)` and the `Auth` extractor in handlers.
 - Issue tokens in Rust: `AccessTokenIssuer::builder().issuer(..).audience(..).key(SigningKey::from_jwk(&jwk)?).build()?`, then `issuer.sign(&AccessClaims::new(user_id))` (add `.client_id(..)` when the token is for an OAuth client); it sets `iss`, `aud`, `iat`, `exp` and `jti` itself and refuses claims that name them. Serve `issuer.jwk_set()` with `ServeJwks::new(&set)?` (`latticegate-tower`, feature `axum`). Do not hand-build access tokens with `sign_jwt_with_header`: it checks nothing. Test protected routes with `TestIssuer` (`latticegate-tower`, feature `testing`, dev-dependencies only); real layers refuse its tokens.
 - Test routes protected by `requireAuth` (TypeScript): `createTestIssuer` from `latticegate/testing`, with the middleware built from `issuer.authenticatorOptions()`.
+- Write `requireAuth` for a framework the package does not ship, or test one written elsewhere: a few lines over `createAuthenticator`, held to the requests every adapter of the package passes with the adapter kit, `createAdapterFixture()` and `checkAdapter({ fixture, send })` from `latticegate/testing` (in tests only); assert `report.ok`. The recipe "Write an adapter" shows it.
 - Require and type claims beyond `iss`, `aud` and `exp`: the `claims` option with a zod, valibot or arktype schema.
 - Any other framework (SvelteKit, React Router, Astro, Nuxt, Next.js): `createAuthenticator` from `latticegate/auth`, as the recipe "Protect an API in any framework" shows; there are no adapters for them.
 - Rotate the session cookie secret: `createSessionManager({ secret: [newSecret, oldSecret], store })`.
@@ -169,6 +171,7 @@ Every crate and both npm packages share one version number (0.1.0 is the first).
 - Recipe: Recipes: `docs/recipes/README.md`
 - Recipe: Protect an API: `docs/recipes/protect-an-api.md`
 - Recipe: Protect an API in any framework: `docs/recipes/any-framework.md`
+- Recipe: Write an adapter: `docs/recipes/write-an-adapter.md`
 - Recipe: Require and type the claims your API relies on: `docs/recipes/typed-claims.md`
 - Recipe: Test protected routes: `docs/recipes/test-protected-routes.md`
 - Recipe: Protect an axum API: `docs/recipes/protect-an-axum-api.md`
@@ -188,6 +191,9 @@ Every crate and both npm packages share one version number (0.1.0 is the first).
 - Recipe: Check whether tokens fit: `docs/recipes/token-size.md`
 - Recipe: Sign and verify bytes: `docs/recipes/sign-bytes.md`
 - Recipe: Establish a shared secret: `docs/recipes/shared-secret.md`
+- Recipe: Migrate from jsonwebtoken (npm): `docs/recipes/migrate-from-jsonwebtoken.md`
+- Recipe: Migrate from jose (npm): `docs/recipes/migrate-from-jose.md`
+- Recipe: Migrate from jsonwebtoken (Rust): `docs/recipes/migrate-from-jsonwebtoken-rust.md`
 - Complete login flow example (TanStack Start): `examples/tanstack-start-auth/README.md`
 - What the project claims and does not claim: `docs/compliance.md`
 - Why the middleware behaves as it does (ADR 0005): `docs/decisions/0005-http-middleware-and-its-dependencies.md`
@@ -216,6 +222,13 @@ browsers, bundlers, Node.js, Deno, Bun and Cloudflare Workers.
 > independently audited and are **not** FIPS 140-3 validated. WebAssembly
 > gives **no timing guarantee**. Do not rely on this package to protect
 > production secrets yet. See [What this build does not protect against](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#what-this-build-does-not-protect-against).
+
+**Coming from another library?** Side-by-side guides for
+[`jsonwebtoken`](https://latticegate.dev/docs/recipes/migrate-from-jsonwebtoken)
+and [`jose`](https://latticegate.dev/docs/recipes/migrate-from-jose) (and,
+in Rust, the [`jsonwebtoken` crate](https://latticegate.dev/docs/recipes/migrate-from-jsonwebtoken-rust)):
+each call and its replacement, what does not carry over, and how to accept
+both kinds of token during the change.
 
 ## Contents
 
@@ -1193,7 +1206,10 @@ These are not subpath exports: two or three lines over `createAuthenticator`
 in your own code, with nothing to keep in step with the framework's
 releases. With a `claims` schema, the result has its type in each of them.
 Hono, Express, Fastify, TanStack Start, Koa, Elysia and NestJS have the
-adapters above.
+adapters above. To write a reusable adapter of your own and test it with
+the requests every adapter here passes, see
+[the adapter kit](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#the-adapter-kit) and the recipe
+[Write an adapter](https://latticegate.dev/docs/recipes/write-an-adapter).
 
 ### `latticegate/jwks`: remote JWK Sets
 
@@ -1918,6 +1934,27 @@ The recipe
 [Test protected routes](https://latticegate.dev/docs/recipes/test-protected-routes)
 does the same with Node.js's own test runner.
 
+#### The adapter kit
+
+The requests every protected route must answer correctly, which every
+adapter of this package is tested with, published for an adapter you write
+yourself. `checkAdapter` sends each case through your `send` (one request
+to the route under test, as `{ method, path, headers }`) and reports what
+each answer got wrong; it resolves to a report and asserts nothing, so it
+works with any test runner. The recipe
+[Write an adapter](https://latticegate.dev/docs/recipes/write-an-adapter)
+builds one for Node.js `http` in about thirty lines and tests it, and lists
+the cases and the adapters maintained elsewhere that pass them.
+
+| Export | What it is |
+| --- | --- |
+| `await createAdapterFixture({ dangerouslyAllowOutsideTests? }?)` | An issuer with a fresh ML-DSA key in memory and its JWK Set behind a remote key set the kit can take offline; the test-run rule and the `latticegate_test_token` marker of `createTestIssuer`. Its `authenticatorOptions()` are `{ issuer, audience, keys, scopes, onError }` to build the adapter under test from (`issuer` `https://issuer.test`, `audience` `orders-api`, `scopes` `["orders:read"]`; keep its `onError`, through which the kit sees each code). `path` (`/api/orders`) and `subject` (`alice`) are what the route serves and answers: `{ user: auth.claims.sub }`. |
+| `await adapterCases(fixture)` | The 46 cases (`AdapterCase`): `name`, `request` (`method`, `path` with the query string, `headers` as `[name, value]` pairs in which a name may appear twice, and `plant` in the four cases about a value planted before the adapter), and the answer it must get: `status`, `headers` (exact values; `null` for a header that must be absent), the JSON `body` (`undefined` for `HEAD`) and the `code` `onError` must receive once (`null`: the route runs). |
+| `await checkAdapter({ fixture, send, cases? })` | Runs every case, or `cases` from `adapterCases(fixture)`, one at a time through `send(request)`, which resolves to `{ status, headers, body }` (Fetch `Headers` or Node.js `res.headers`; the body as text or parsed JSON) and, for a request with `plant`, `auth`: what is where the adapter keeps its result once the answer is written. Checks the status, `WWW-Authenticate`, `Cache-Control: no-store` and `Retry-After`, the body, that a refusal says nothing about why and repeats nothing of the request, the code, and the planted value. Resolves to `{ ok, results, failed, summary }`: one `AdapterCaseResult` (`name`, `ok`, `problems`, `answer`, `codes`) per case, and a summary with one line per case for a failed assertion. Rejects with `ERR_INVALID_ARGUMENT` only for wrong options. |
+
+A new case comes only in a minor release, and an adapter that passed must
+be run against it ([Versioning](https://latticegate.dev/docs/concepts/versioning#the-adapter-kit)).
+
 ### Differences from the Rust layer
 
 Every shared behaviour and every remaining difference, issuer, middleware,
@@ -2097,7 +2134,7 @@ Shipped files of version 0.1.1 (`node scripts/size.mjs`):
 | --- | ---: | ---: |
 | WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 882,966 | 319,087 |
 | wasm-bindgen glue (`dist/wasm/latticegate.js`) | 30,272 | 5,034 |
-| TypeScript wrapper (`dist/*.js`, 32 files, unminified) | 303,051 | 84,525 |
+| TypeScript wrapper (`dist/*.js`, 32 files, unminified) | 329,812 | 91,549 |
 
 | Entry point (Node.js) | JavaScript it loads | gzip -9 |
 | --- | ---: | ---: |
@@ -2115,7 +2152,7 @@ Shipped files of version 0.1.1 (`node scripts/size.mjs`):
 | `latticegate/nestjs`: in addition (nestjs.js, auth.js, http.js, jwks.js, keycache.js) | +64,983 | +19,596 |
 | `latticegate/exchange`: in addition (exchange.js, classical.js, http.js, keycache.js, issuer.js) | +143,990 | +40,542 |
 | `latticegate/better-auth`: in addition (better-auth.js, http.js, issuer.js) | +39,491 | +12,021 |
-| `latticegate/testing`: in addition (testing.js, http.js, issuer.js, jwks.js, keycache.js; for tests only) | +69,159 | +20,269 |
+| `latticegate/testing`: in addition (testing.js, http.js, issuer.js, jwks.js, keycache.js; for tests only) | +95,920 | +27,568 |
 
 The auth kit's subpaths are loaded only when imported; `import "latticegate"`
 loads none of them (`scripts/test-exports.mjs` checks this). Their sizes are
@@ -2173,9 +2210,10 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/advice.test.ts`, `test/advice.ts` | No error message recommends an option that weakens a check (`anyAudience`, `allowUntypedTokens`, `dangerouslyAllowHttp`, `allowRedirects`, `allowClientCredentials`, `allowAnonymous`, `dangerouslyAllowOutsideTests`, and "add it to the algorithms option", "change the typ, audience or issuer option", "raise maxTokenLength") as its first advice or without a condition; a did-you-mean of such an option says "only if": the helpers that assert a refusal (`rejects`, `rejectsWith`, `throws`, the session tests' `configError`) and the `onError` collector of the 35 request cases scan every message the suite produces, and this file triggers each message that names such an option, the verifier's own messages from the WebAssembly binding included. |
 | `test/errors.test.ts` | `error.docs` of every code of `ErrorCode` is an anchor `docs/errors.md` really has (as GitHub makes anchors of its headings), on errors from TypeScript and from the WebAssembly module; `message` and `toString()` unchanged. |
 | `test/session.test.ts` | Exact cookie attributes; no way to drop `HttpOnly`, `Secure` or `__Host-`; the 4096-byte refusal; secrets (length, repeated bytes, encoding); four request shapes; duplicate cookies; `crypto.subtle.verify`; seeded fuzzing of 1,500+ random, mutated and well-formed forged cookies (`FUZZ_SEED` to replay); absolute expiry; store eviction; hashed IDs; rotation, update and destroy; `ERR_SESSION_GONE` for `update` and `rotate` of a session after a destroy, a rotation and its expiry; `destroy` idempotent (after a destroy, a rotation, an expiry, and twice at once); a rotated secret (a cookie of the old secret verifying while it is listed and not once it is removed; the tag checked under every secret whatever matches, counted through `crypto.subtle.verify`; short, missing, repeated and a fifth secret refused; every copy wiped, a refused one's and those made before a refused entry included). Strict Cookie parsing: the reviewer's comma injection (`pref=x,__Host-session=…`), exact names, no unquoting, duplicates refused, seeded fuzzing with attacker-chosen sibling cookies around the genuine one, 64 KiB headers parsed in linear time. Races with a store that has injected latency and failures: an update racing a sign-out, two concurrent rotations, a failing `delete` or `add` during a rotation, a failing `destroy`. Copies of session objects; the tag bound to the cookie name (two managers sharing a secret refuse each other's cookies; the earlier tag input refused); the manager's copy of the secret wiped after import. |
-| `test/auth.test.ts`, `test/auth-cases.ts` | 35 requests (scheme spellings, no header, other schemes, a token in the URL, two headers, two credentials, empty, whitespace, tab, non-ASCII, comma and padding in tokens, tampered, wrong audience, issuer, key and `typ`, expired, RS256, ES256, `none`, HS256, ML-DSA-87 outside the default allow-list, missing scopes, a JWK Set outage) through four request shapes, each checked for status, `WWW-Authenticate`, `Retry-After`, a body that names no reason and echoes nothing the client sent, and the code `onError` receives; the `pq-web` default and other profiles; `Retry-After` timing; scopes that could inject into `WWW-Authenticate` refused; `onError` for refetches nobody sees; no error message carrying a token, a cookie value or the session secret; 64 KiB hostile `Authorization` values (space and tab runs, commas, padding) answered in under 50 ms, and an over-long one refused before parsing; a transient policy failure not kept; a key source from another copy of the package refused at creation; every configuration error. |
-| `test/adapters.test.ts` | The same 35 requests through Hono (`app.request`), Express 5 and Express 4, Fastify (route `preHandler` and `authPlugin`), Koa 3 and Koa 2, and NestJS 12 on its Express and its Fastify platform (`@UseGuards` and `app.useGlobalGuards`) over real sockets, and TanStack Start (`createMiddleware().server(requireAuth(...))` as for routes and server functions); typed `c.get("auth")`, `req.auth`, `request.auth`, `ctx.state.auth`, `context.auth`; an `auth` value planted before the middleware replaced on success and cleared (or never passed on) on every refusal; GET, HEAD, OPTIONS, POST and DELETE, and two `Authorization` headers, through Hono on `@hono/node-server`, Express, Fastify (both forms), Koa and NestJS (both platforms) over real sockets; an exception after authentication left to Koa's error handling; a NestJS refusal answered once, with its own status and headers, without the handler running and without Nest logging anything, also behind an asynchronous Fastify `onSend` hook; the guard refusing a context other than HTTP (`ws`) and a platform whose response it cannot write. TanStack Start's real request handler is exercised by the example's end-to-end tests. |
-| `test/elysia.test.ts` | The same 35 requests through Elysia 1.4 (`.derive(requireAuth(...))`, `app.handle`); `auth` typed in the handler, with a claims schema too, and through a plugin's `{ as: "scoped" }` derive; a request without a token refused (401) before body validation (422) and the handler; every method of an `.all()` route; a planted `auth` replaced on success and removed on every refusal (seen from `onAfterResponse`); `.use(requireAuth(...))` by mistake refused at start-up with the line to write instead. Type-checked with `test/tsconfig.elysia.json`, which skips the library check: Elysia 1.4's own declarations do not pass TypeScript 7's. Not run: Elysia over a real socket (Bun, or `@elysia/node`). |
+| `test/auth.test.ts` | The 46 cases of the adapter kit (`checkAdapter`, `latticegate/testing`: scheme spellings, no header, other schemes, a token in the URL, two headers, two credentials, empty, whitespace, tab, non-ASCII, comma and padding in tokens, tampered, wrong audience, issuer, key and `typ`, expired, RS256, ES256, `none`, HS256, ML-DSA-87 outside the default allow-list, missing scopes, every method, a planted value, a JWK Set outage) through four request shapes, each checked for status, `WWW-Authenticate`, `Retry-After`, a body that names no reason and echoes nothing the client sent, and the code `onError` receives, whose message must not advise weakening a check; the `pq-web` default and other profiles; `Retry-After` timing; scopes that could inject into `WWW-Authenticate` refused; `onError` for refetches nobody sees; no error message carrying a token, a cookie value or the session secret; 64 KiB hostile `Authorization` values (space and tab runs, commas, padding) answered in under 50 ms, and an over-long one refused before parsing; a transient policy failure not kept; a key source from another copy of the package refused at creation; every configuration error. |
+| `test/adapter-kit.test.ts` | The adapter kit itself: its 46 cases and the answers they expect; a reference adapter passes, once and twice on one fixture, case by case too (the outage alone included); an adapter that reads one `Authorization` field, takes a token from the URL, protects GET only, keeps a planted value, says why, echoes the request, drops `Cache-Control` or `Retry-After`, answers 401 to every refusal, adds `WWW-Authenticate` to a 503, replaces the fixture's `onError` or keys fails the cases about it, with a problem that says what to change; a `send` that throws or resolves to something else fails its case only; Fetch `Headers`, Node.js headers, text and bytes accepted; fixtures, cases and options from elsewhere refused; the fixture only in a test run. |
+| `test/adapters.test.ts` | The adapter kit's 46 cases through Hono (`app.request`, and `@hono/node-server` over a real socket), Express 5 and Express 4, Fastify (route `preHandler` and `authPlugin`), Koa 3 and Koa 2, and NestJS 12 on its Express and its Fastify platform (`@UseGuards` and `app.useGlobalGuards`) over real sockets, and TanStack Start (`createMiddleware().server(requireAuth(...))` as for routes and server functions), each app planting a value where its adapter keeps the result; no body in a HEAD answer over a real socket; typed `c.get("auth")`, `req.auth`, `request.auth`, `ctx.state.auth`, `context.auth`; an exception after authentication left to Koa's error handling; a NestJS refusal answered once, with its own status and headers, without the handler running and without Nest logging anything, also behind an asynchronous Fastify `onSend` hook; the guard refusing a context other than HTTP (`ws`) and a platform whose response it cannot write. TanStack Start's real request handler is exercised by the example's end-to-end tests. |
+| `test/elysia.test.ts` | The adapter kit's 46 cases through Elysia 1.4 (`.derive(requireAuth(...))` before an `.all()` route, `app.handle`, a value planted by an earlier derive and read in `onAfterResponse`); `auth` typed in the handler, with a claims schema too, and through a plugin's `{ as: "scoped" }` derive; a request without a token refused (401) before body validation (422) and the handler; `.use(requireAuth(...))` by mistake refused at start-up with the line to write instead. Type-checked with `test/tsconfig.elysia.json`, which skips the library check: Elysia 1.4's own declarations do not pass TypeScript 7's. Not run: Elysia over a real socket (Bun, or `@elysia/node`). |
 | `test/exchange.test.ts` | `latticegate/exchange` against fake providers whose keys WebCrypto makes (RSA, P-256, Ed25519), no network. Every preset's accepted token minted into an ML-DSA token that `createAuthenticator` accepts with its defaults. Algorithm confusion: HS256/384/512 tokens keyed with the provider's public key in nine encodings (PEM and DER, SPKI and PKCS#1, JWK, JWK Set, modulus bytes and text), `alg: none` with and without a signature in any spelling, RS256 where only ES256 is allowed and the reverse, ten other algorithm names, an attacker's key in `jwk`, `jku`, `x5u` or `x5c` (never fetched), another provider's `kid` (one refetch), a 1024-bit RSA key, a P-384 key, JWKs whose `alg`, `crv`, `use`, `key_ops` or exponent disagree, private or symmetric material, duplicate members and `kid`s in the set; 22 envelope defects. Token kinds per preset: Auth0 ID tokens and other APIs, Clerk without `azp` or with another, JWT-template tokens and pending sessions, Supabase API keys, `service_role`, OAuth-client tokens and HS256 projects. Claims: `exp` past, within the tolerance, now, missing, a string, `null`, infinite, far future; `nbf`, `iat`, `sub`; the minted `exp` never past the provider's or `expiresIn`; every owned claim refused from `mapClaims`; scope escalation; audiences. Isolation: the classical key set refused by name by `jwt.verify` and `createAuthenticator`, the provider's JWK Set (static or remote) verifying nothing, the provider's token refused by `requireAuth` and the minted one accepted. Configuration errors, outages (503, cool-down). 1,200 seeded random mutations of three providers' tokens (`FUZZ_SEED` to replay): none accepted, every failure a `LatticegateError`, none `ERR_INTERNAL`. |
 | `test/exchange-http.test.ts` | The RFC 8693 endpoint: the success shape, 41 malformed requests (content types, client authentication, every missing, repeated or unsupported parameter, token types, `resource`, actor and client credentials, scopes, forged tokens, form syntax, non-ASCII bytes), each checked for status, `error`, a generic description, `no-store`, `Pragma` and the `onError` code, and for leaking neither the token nor a client secret; other methods (405, `Allow`); a declared and a streamed body over 32 KiB (read no further than the limit); a body that never ends (fake timers); 503 and 500. Mounted in Hono, Express 5 and 4 (and the body-parser mistake reported) and Fastify over real sockets, two `Content-Type` fields included. Parameters only from the body (never the URL query), `+` and `%20` as spaces, no CORS header ever. `nodeHandler` under Express 4 and 5 and Fastify when something else answered first, with a destroyed socket, a client that leaves mid-body and a response whose writes throw: it never rejects (under Express 4 a rejection would end the process) and never writes twice. |
 | `test/exchange-restrictions.test.ts` | For every preset: sender-constrained tokens (DPoP `cnf.jkt`, mutual-TLS `cnf["x5t#S256"]`, any `cnf`) and `authorization_details` refused; ID-token claims (`nonce`, `at_hash`, `c_hash`, `s_hash`) refused, also from `oidc` with `allowUntypedTokens` and an `audience` that is a client ID. A Clerk impersonation token minted with `act.sub` the impersonator (and nothing else of `act`), `actors: "refuse"`, malformed `act`, `may_act` not copied. Auth0 client-credentials tokens and Supabase anonymous users refused by default, exchanged on request. `onExchange`: one `id` per provider token, the same for both spellings of an ES256 signature, refusing reuse. The README's claims table equals the code's. |
@@ -2183,7 +2221,7 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/exchange-differential.test.ts` | The classical verifier against panva's `jose`, configured alike (issuer, audience, algorithms, `typ` `at+jwt`, tolerance, time): 201 valid and mutated RS256, ES256 and EdDSA tokens over four key-set shapes (several keys per algorithm, keys without `kid`, two keys with one `kid`), including both spellings of an ES256 signature, over-long, all-zero and DER signatures, non-canonical base64url tails, numeric edges (`1e400`, `-0`, 2^53 + 1, a fractional `exp`), `__proto__`, byte order marks, escaped duplicate members, `aud` array edges, a non-string `iss` and the tolerance edges of `exp`, `nbf` and `iat`; then 900 seeded mutations over the whole base64url alphabet. Wherever `jose` rejects, the exchange rejects; the 22 kinds of token the exchange alone rejects are listed with the rule that makes it stricter. |
 | `test/better-auth.test.ts` | `latticegate/better-auth` against the real `better-auth` package with its in-memory adapter: the token verifies with `createAuthenticator` and carries nothing of the user but `sub`; signed out, with a forged cookie, or over HTTP at any path, nothing; parameters (`audience`, `expiresIn`) refused, so the cookie never yields a token for another audience; a revoked session refused while Better Auth's cookie cache still vouches for it; `mapClaims` and every claim it may not set; options; a broken key stopping Better Auth. After review: an administrator impersonating a user (with Better Auth's admin plugin) yields `act.sub`, or nothing with `actors: "refuse"`; `mapClaims` never sees the session's token and is checked after serialisation and capped at 4096 bytes; the token endpoint is defined server-only, without a path; stateless Better Auth does not start. |
 | `test/readme.test.ts`, `test/readme-testing.test.ts` | Every TypeScript block of "Protect an API in five minutes", "Keep your identity provider, make everything behind it post-quantum" and "Auth kit reference" equals its file in `examples/kit/`, and each is run (the exchange against a fake Clerk instance, Better Auth in memory; the `latticegate/testing` examples as the Vitest tests they are); the key command of step 1 is run as written; `examples/quickstart.ts` is run with Node.js. |
-| `scripts/mutate-kit.mjs` | Breaks 170 security-relevant lines of the kit one at a time, in `dist/` (the remote set's sharing, cool-down, cache age, early refresh, size, redirect, URL and key-material rules; the session tag, its label and cookie name, cookie parsing, the conditional store writes, copies, `HttpOnly` and the wiped secret; bearer parsing, its length limit and linear trim; the audience, scope, policy and start-up checks; the issuer's time, audience, `iss`, `jti`, `sub` and `scope` rules; clearing a planted `auth` in each adapter; a refusal ending the request in Koa, Elysia and NestJS, Elysia's refusal headers, Koa and NestJS reading the Node.js request (repeated headers kept apart), the NestJS guard waiting until its answer has gone out and refusing contexts other than HTTP; the exchange's algorithm allow-list, audience and `azp` rule, issuer comparison, signature check, RSA size and encoding checks, `kid` selection and ambiguity, set and `aud` size limits, keys of other algorithms, duplicate members, byte order marks, private material in a provider's set, Ed25519 small-order and non-canonical keys, P-256 points off the curve, the refusal of `cnf`, `authorization_details` and ID-token claims, `act` carried or refused, Auth0 machine and Supabase anonymous subjects, `onExchange`, the isolation of classical keys from `jwt.verify` and `requireAuth`, the `exp` cap, claim ownership in `mapClaims` and its serialisation, the scopes policy and its serialisation, `oidc`'s `typ`, Clerk's and Supabase's session rules, repeated parameters, `+` in forms, the body limit and timeout, client authentication, `POST`, `nodeHandler` after another answer, option copies in four factories; the Better Auth plugin's store-only session, refusal of stateless Better Auth, missing HTTP route, refused parameters, claim ownership, size cap, impersonation and the session token kept from `mapClaims`; claims schemas: protected claims neither changed nor dropped, issues refusing the token, the schema given a copy, paths without messages, the schema applied by `jwt.verify` and the authenticator, `from()` answering only for verified requests in Express, Fastify, Koa and NestJS; session secrets: any listed secret verifying, every secret checked without an early exit, 32 bytes for each, copies of refused secrets wiped; the test issuer's test-run guard, its marker claim, its single copy of the claims, its http and URL rules, its `fetch` serving one URL, its expired tokens past any tolerance, and real verifiers refusing its tokens; option-name suggestions none on a tie; the issuer's single copy of the claims and refusal of the test marker; claims schemas: every protected claim (`client_id`, `cnf`, `roles`, `acr` ...), JSON comparison (lengths, members, arrays against objects), escaped and capped paths, the vendor cap, non-array issues, the time limit and `validate` read once; error advice that never starts with a weakening option; error links built from the code) and checks that a test fails for each. Three more candidates are equivalent: dropping `return` before `reply.send()` in the Fastify hook (Fastify stops the hook chain either way), and, in the exchange, the classical verifier's own expiry check and the signature-length check (the `exp` cap and WebCrypto refuse the same tokens with the same codes). |
+| `scripts/mutate-kit.mjs` | Breaks 184 security-relevant lines of the kit one at a time, in `dist/` (the remote set's sharing, cool-down, cache age, early refresh, size, redirect, URL and key-material rules; the session tag, its label and cookie name, cookie parsing, the conditional store writes, copies, `HttpOnly` and the wiped secret; bearer parsing, its length limit and linear trim; the audience, scope, policy and start-up checks; the issuer's time, audience, `iss`, `jti`, `sub` and `scope` rules; clearing a planted `auth` in each adapter; a refusal ending the request in Koa, Elysia and NestJS, Elysia's refusal headers, Koa and NestJS reading the Node.js request (repeated headers kept apart), the NestJS guard waiting until its answer has gone out and refusing contexts other than HTTP; the exchange's algorithm allow-list, audience and `azp` rule, issuer comparison, signature check, RSA size and encoding checks, `kid` selection and ambiguity, set and `aud` size limits, keys of other algorithms, duplicate members, byte order marks, private material in a provider's set, Ed25519 small-order and non-canonical keys, P-256 points off the curve, the refusal of `cnf`, `authorization_details` and ID-token claims, `act` carried or refused, Auth0 machine and Supabase anonymous subjects, `onExchange`, the isolation of classical keys from `jwt.verify` and `requireAuth`, the `exp` cap, claim ownership in `mapClaims` and its serialisation, the scopes policy and its serialisation, `oidc`'s `typ`, Clerk's and Supabase's session rules, repeated parameters, `+` in forms, the body limit and timeout, client authentication, `POST`, `nodeHandler` after another answer, option copies in four factories; the Better Auth plugin's store-only session, refusal of stateless Better Auth, missing HTTP route, refused parameters, claim ownership, size cap, impersonation and the session token kept from `mapClaims`; claims schemas: protected claims neither changed nor dropped, issues refusing the token, the schema given a copy, paths without messages, the schema applied by `jwt.verify` and the authenticator, `from()` answering only for verified requests in Express, Fastify, Koa and NestJS; session secrets: any listed secret verifying, every secret checked without an early exit, 32 bytes for each, copies of refused secrets wiped; the test issuer's test-run guard, its marker claim, its single copy of the claims, its http and URL rules, its `fetch` serving one URL, its expired tokens past any tolerance, and real verifiers refusing its tokens; the adapter kit's comparison of status, codes, exact and absent headers and the body, its checks that a refusal says nothing and echoes nothing and that a planted value is gone, the reported `auth`, the outage, two `Authorization` fields, cases of one fixture only, the test-run guard and the marked tokens; option-name suggestions none on a tie; the issuer's single copy of the claims and refusal of the test marker; claims schemas: every protected claim (`client_id`, `cnf`, `roles`, `acr` ...), JSON comparison (lengths, members, arrays against objects), escaped and capped paths, the vendor cap, non-array issues, the time limit and `validate` read once; error advice that never starts with a weakening option; error links built from the code) and checks that a test fails for each. Three more candidates are equivalent: dropping `return` before `reply.send()` in the Fastify hook (Fastify stops the hook chain either way), and, in the exchange, the classical verifier's own expiry check and the signature-length check (the `exp` cap and WebCrypto refuse the same tokens with the same codes). |
 | `examples/type-errors.ts` | Mistakes the type definitions reject at compile time under `strict` (forgotten `await` on `verify`, missing `algorithms` or `audience`, `audience` with `anyAudience`, options that do not exist such as `subject` or a misspelt `clockTolerance`, unknown algorithm names, signing with a public JWK, `expiresIn: "1h"`, a claim the `claims` schema does not declare). |
 | `scripts/test-exports.mjs` | Packs the tarball and installs it into a fresh project: exact file list, `.wasm` not inlined, every `exports` condition and every auth-kit subpath (`latticegate/koa`, `/elysia`, `/nestjs`, `/exchange`, `/better-auth` and `/testing` included), unexported paths refused, no kit module loaded by the root entry, use by name from Node.js, Deno and Bun (the kit included, an exchange against a fake provider, the test issuer and a hand-written claims schema among it, with no framework installed; `latticegate/better-auth` with Better Auth installed), TypeScript consumers with `NodeNext` and `Bundler` resolution (the adapters against the real Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS and Better Auth types, with a claims schema's type in each), and a Vite SSR bundle (of the kit too) with `ssr.noExternal` (runs where the package is installed; fails with a clear `ERR_WASM_LOAD` where it is not; works after `init(bytes)`; never pairs with another installed version). |
 | `scripts/test-browser.mjs` | Real Chrome: Vite build under a strict CSP, the CSP failure path, no bundler, Vite dev server; cross-check against Chrome's native ML-DSA and ML-KEM in both directions. |
@@ -3583,6 +3621,28 @@ sha256sum --check --ignore-missing SHA256SUMS   # or: shasum -a 256 --check --ig
 
 From a checkout of this repository:
 `cargo install --locked --path crates/cli`.
+
+> [!note] Not in 0.1.1
+> From the next release, three more ways, all with the release's binaries:
+>
+> - **npm**, for JavaScript projects, nothing compiled:
+>   `npx latticegate-cli doctor`, or `npm install --save-dev latticegate-cli`
+>   and then `npx latticegate`. Linux (x86-64, arm64), macOS (arm64,
+>   x86-64) and Windows (x86-64), Node.js 20 or later. The package holds a
+>   launcher; npm installs the binary for your platform as an optional
+>   dependency, and nothing runs at install time
+>   ([how it works](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/cli)).
+> - **cargo-binstall**: `cargo binstall latticegate-cli` downloads the
+>   release archive for your machine instead of compiling.
+> - **Homebrew** (macOS, Linux): each GitHub release carries the formula
+>   `latticegate.rb`.
+>
+> The Linux archives then hold static (musl) binaries that run on any
+> distribution, Alpine included, and are named
+> `latticegate-<version>-x86_64-unknown-linux-musl.tar.gz` and
+> `latticegate-<version>-aarch64-unknown-linux-musl.tar.gz`. Those of 0.1.x
+> are `-unknown-linux-gnu`, linked against the system's glibc. Why:
+> [ADR 0008](https://latticegate.dev/docs/project/decisions/0008-command-line-tool-on-npm-and-binstall).
 
 ## Five-minute tour
 
@@ -5644,6 +5704,7 @@ production secrets yet ([compliance.md](https://raw.githubusercontent.com/BetaBo
 | --- | --- |
 | [Protect an API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md) | Accept only post-quantum access tokens in Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS or any `Request` handler, with `requireAuth` / `createAuthenticator`. Start here. |
 | [Protect an API in any framework](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/any-framework.md) | The same two calls in SvelteKit, React Router, Astro, Nitro and Nuxt, Next.js, or any `Request` handler (`createAuthenticator`). |
+| [Write an adapter](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/write-an-adapter.md) | Write `requireAuth` for a framework this package does not ship, and test it with the adapter kit, the requests every adapter here passes (`checkAdapter`, `latticegate/testing`); adapters maintained elsewhere that pass it. |
 | [Require and type the claims your API relies on](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/typed-claims.md) | Refuse tokens without the claims your routes read, and type them, with a zod, valibot or any Standard Schema (`claims`). |
 | [Test protected routes](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/test-protected-routes.md) | Test routes behind `requireAuth` with real tokens and no identity provider (`createTestIssuer`, `latticegate/testing`). |
 | [Protect an axum API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-axum-api.md) | The same in Rust: `AuthLayer` from `latticegate-tower` for axum and any Tower stack, and `AccessTokenIssuer` with `ServeJwks` on the issuer's side. |
@@ -5663,17 +5724,23 @@ production secrets yet ([compliance.md](https://raw.githubusercontent.com/BetaBo
 | [Check whether tokens fit](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/token-size.md) | Find out whether ML-DSA tokens fit your cookies, proxies and load balancers (`policy.tokenBudget`, `latticegate doctor`). |
 | [Sign and verify bytes](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/sign-bytes.md) | Sign webhooks, documents or any byte string with ML-DSA and a context string. |
 | [Establish a shared secret](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/shared-secret.md) | Agree on a key with ML-KEM and encrypt with it. |
+| [Migrate from jsonwebtoken (npm)](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jsonwebtoken.md) | Replace `jwt.sign`, `jwt.verify` and `jwt.decode` of the `jsonwebtoken` package, and accept both kinds of token during the change. |
+| [Migrate from jose (npm)](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jose.md) | Replace `SignJWT`, `jwtVerify` and `createRemoteJWKSet` of the `jose` package, and accept both kinds of token during the change. |
+| [Migrate from jsonwebtoken (Rust)](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jsonwebtoken-rust.md) | Replace `encode`, `decode` and `Validation` of the `jsonwebtoken` crate with `latticegate-jose`, and accept both kinds of token with the migration verifier. |
 
 Every TypeScript block in these pages is type-checked and run by
 `node scripts/check-recipes.mjs` against the built package; blocks marked
-`ts no-run` are fragments. Each block runs as a deployment would provide
-it: `ISSUER_PRIVATE_JWK` holds a private JWK, `SESSION_SECRET` 32 random
+`ts no-run` are fragments. A block under a `<!-- tested: path -->` comment
+shows a file of the repository, which must equal it and which is checked
+and run in its place, so that a recipe can show a module and the test that
+imports it ([Write an adapter](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/write-an-adapter.md)). Each block runs as a
+deployment would provide it: `ISSUER_PRIVATE_JWK` holds a private JWK, `SESSION_SECRET` 32 random
 bytes, and `https://id.example.com/.well-known/jwks.json` answers with that
 key's public JWK Set; fake Clerk, Auth0 and Supabase instances (keys made
 with WebCrypto) serve their JWK Sets at the URLs those providers document and
 put one fresh token each in `CLERK_SESSION_TOKEN`, `AUTH0_ACCESS_TOKEN` and
 `SUPABASE_ACCESS_TOKEN`; no other network is reachable. The frameworks
-(Hono, Express, Fastify, TanStack Start, Koa, Elysia, Better Auth) and zod are the
+(Hono, Express, Fastify, TanStack Start, Koa, Elysia, Better Auth), zod and jose are the
 versions the package is tested with. `node
 scripts/check-recipes.mjs --rust` compiles and runs the Rust blocks.
 Command-line output is copied from real runs of the `latticegate` binary;
@@ -6255,6 +6322,8 @@ framework releases. For Koa, Elysia and NestJS, use their adapters
 these calls with the details done: the Node.js request read so that two
 `Authorization` headers are noticed, a value planted by earlier code
 cleared, and the refusal answered before your handler.
+To turn these lines into an adapter others can use, and test it with the
+requests every adapter here passes, see [Write an adapter](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/write-an-adapter.md).
 
 ## Things to get right
 
@@ -6284,6 +6353,252 @@ cleared, and the refusal answered before your handler.
 | A route answers although nobody sent a token | none | The route is outside the prefix the check covers. |
 
 <!-- END docs/recipes/any-framework.md -->
+
+<!-- BEGIN docs/recipes/write-an-adapter.md -->
+<!-- Recipe: Write an adapter; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/write-an-adapter.md -->
+
+# Write an adapter
+
+**Use it when** your framework has no `requireAuth` in this package and you
+want one held to the same bar as those it ships. An adapter is a few lines
+over `createAuthenticator` from `latticegate/auth`; what makes it
+trustworthy is a list of requests it must answer correctly. That list is
+published as the adapter kit in `latticegate/testing`: `adapterCases`
+lists the requests, and `checkAdapter` sends each one through your app and
+reports, case by case, what the answer got wrong. Every adapter in this
+package (Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS) is
+tested with it.
+
+This recipe writes an adapter for plain Node.js `http` servers, which this
+package does not ship, in about thirty lines, and tests it with the kit. For
+a framework whose request is a Fetch `Request`, the same steps apply; the
+[any-framework recipe](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/any-framework.md) shows where the two calls go in
+SvelteKit, React Router, Astro, Nitro and Next.js.
+
+## What an adapter does
+
+1. **Create the authenticator once**, from the options it is given:
+   `createAuthenticator(options)` checks them at once, so a mistake fails
+   at start-up, and its cached JWK Set is shared by every request.
+2. **Clear the place where it keeps the result** (`req.auth`,
+   `ctx.state.auth`, a context variable) before anything else, so that a
+   value set by code earlier in the chain never passes for a verified token.
+3. **Authenticate the request itself**: pass the framework's request (a
+   Node.js request, whose `headersDistinct` keeps a repeated
+   `Authorization` field apart, or a Fetch `Request`), never one header
+   value you picked. Two `Authorization` fields must be refused.
+4. **On success**, keep the verified token where the route reads it, and
+   run the route. **On failure**, answer `auth.failure(error)` exactly:
+   its status, every one of its headers and its JSON body. It never says
+   why; the reason goes to `onError`.
+
+## The adapter
+
+<!-- tested: ../../packages/latticegate/examples/adapter/node-http.ts -->
+```ts
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { type AuthenticatorOptions, type AuthResult, createAuthenticator } from "latticegate/auth";
+
+/** A request the adapter let through: `req.auth` is its verified token. */
+export type AuthenticatedRequest = IncomingMessage & { auth: AuthResult };
+export type Handler = (req: AuthenticatedRequest, res: ServerResponse) => void | Promise<void>;
+
+/** `protect(handler)` runs `handler` only for a request with a valid bearer token. */
+export function requireAuth(options: AuthenticatorOptions) {
+  // Once, not per request: bad options fail here, at start-up, and every request shares the cached JWK Set.
+  const auth = createAuthenticator(options);
+  return (handler: Handler) => async (req: IncomingMessage & { auth?: AuthResult }, res: ServerResponse) => {
+    // Whatever earlier code put in req.auth is gone before anything can read it.
+    delete req.auth;
+    try {
+      // The request itself, not one header value: two Authorization fields are noticed and refused.
+      req.auth = await auth.authenticate(req);
+    } catch (error) {
+      // 400, 401, 403, 503 or 500, with WWW-Authenticate or Retry-After and no-store; never why.
+      const { status, headers, body } = auth.failure(error);
+      res.writeHead(status, { ...headers, "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+      return;
+    }
+    await handler(req as AuthenticatedRequest, res);
+  };
+}
+```
+
+An app uses it like any `node:http` handler:
+
+```ts no-run
+import { createServer } from "node:http";
+import { requireAuth } from "./node-http.ts";
+
+const protect = requireAuth({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+  scopes: ["orders:read"],
+});
+createServer(protect((req, res) => res.end(JSON.stringify({ user: req.auth.claims.sub })))).listen(3000);
+```
+
+## Test it with the kit
+
+The kit needs three things from your test:
+
+- **The adapter, built from the fixture.** `createAdapterFixture()` makes an
+  issuer with a key that exists only in the test process, and
+  `fixture.authenticatorOptions()` the options to build the adapter from
+  (`issuer`, `audience`, `keys`, `scopes: ["orders:read"]` and an `onError`
+  through which the kit sees each code). Like `createTestIssuer`, it runs
+  only in a test run, and every verifier not built from these options
+  refuses its tokens.
+- **A protected route**, `/api/orders`, for every method, that answers
+  `{ user: auth.claims.sub }` as JSON.
+- **`send(request)`**: deliver one request to that route and resolve to
+  `{ status, headers, body }` as the client received them. `request` has
+  `method`, `path` (with the query string) and `headers`, a list of
+  `[name, value]` pairs in which a name may appear twice: send those as two
+  fields where the transport can (Node.js `http.request` with a flat
+  array); Fetch `Headers` join them with ", ", which the kit also accepts.
+  In four cases `request.plant` is set: put it where the adapter keeps its
+  result before the adapter runs, as earlier code could, and add `auth` to
+  the answer: what is there once the answer has been written.
+
+`checkAdapter` resolves to a report and asserts nothing itself, so it works
+with any test runner: assert `report.ok`, with `report.summary` (one line
+per case, saying what was wrong and what to change) as the message. With
+`node:test`:
+
+<!-- tested: ../../packages/latticegate/examples/adapter/node-http.test.ts -->
+```ts
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer, request } from "node:http";
+import type { AddressInfo } from "node:net";
+import { test } from "node:test";
+import { type AdapterAnswer, type AdapterRequest, checkAdapter, createAdapterFixture } from "latticegate/testing";
+import { requireAuth } from "./node-http.ts";
+
+test("the node:http adapter passes the adapter kit", async () => {
+  const fixture = await createAdapterFixture();
+  const protect = requireAuth(fixture.authenticatorOptions());
+  const orders = protect((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ user: req.auth.claims.sub }));
+  });
+
+  // The kit's planted cases: what code before the adapter puts in req.auth, and what is there afterwards.
+  let planted: object | undefined;
+  let after: Promise<unknown> = Promise.resolve();
+  const server = createServer((req, res) => {
+    after = new Promise((resolve) => res.on("finish", () => resolve((req as { auth?: unknown }).auth)));
+    if (planted !== undefined) Object.assign(req, { auth: planted });
+    return orders(req, res);
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+
+  // One request over a real socket: a header named twice is sent as two fields.
+  const send = (r: AdapterRequest) =>
+    new Promise<AdapterAnswer>((resolve, reject) => {
+      planted = r.plant;
+      const headers = ["host", `127.0.0.1:${port}`, ...r.headers.flat()];
+      request({ host: "127.0.0.1", port, method: r.method, path: r.path, headers }, (res) => {
+        let body = "";
+        res.setEncoding("utf8").on("data", (chunk: string) => {
+          body += chunk;
+        });
+        res.on("end", async () =>
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, body, auth: await after }),
+        );
+      })
+        .on("error", reject)
+        .end();
+    });
+
+  try {
+    const report = await checkAdapter({ fixture, send });
+    assert.ok(report.ok, report.summary);
+  } finally {
+    server.close();
+  }
+});
+```
+
+Run it with `node --test` (Node.js 22.18 or later runs the TypeScript
+directly). With Vitest or Jest the same code runs with their `test`. For
+one test per case, pass the cases one at a time:
+
+```ts no-run
+for (const item of await adapterCases(fixture)) {
+  test(item.name, async () => {
+    const report = await checkAdapter({ fixture, send, cases: [item] });
+    assert.ok(report.ok, report.summary);
+  });
+}
+```
+
+## What the kit checks
+
+46 requests to `/api/orders`, each with the answer it must get:
+
+| Requests | Answer |
+| --- | --- |
+| A valid token, with the scheme as `Bearer`, `bearer`, `BEARER`, `BeArEr`, or followed by several spaces | 200, the route's `{ "user": "alice" }`; `onError` not called |
+| No `Authorization` header; another scheme (`Basic`); no space after `Bearer`; a token in the query string only | 401, `WWW-Authenticate: Bearer` |
+| Two `Authorization` fields; two credentials in one field | 400, `Bearer error="invalid_request"` |
+| `Bearer` without a token or followed by spaces only; whitespace, a comma, `=` or a byte that is not visible ASCII in the token; a tab after `Bearer`; a byte that is not visible ASCII in the scheme | 400, `Bearer error="invalid_request"` |
+| Not a JWT; a tampered signature; another audience or issuer; a key the issuer never published; expired; `RS256`, `ES256`, `none` or `HS256`; ML-DSA-87, outside the default allow-list; `typ: JWT` instead of `at+jwt` | 401, `Bearer error="invalid_token"` |
+| No `orders:read` scope: another scope, one that only starts like it, none at all | 403, `Bearer error="insufficient_scope", scope="orders:read"` |
+| `HEAD` with a valid token; `HEAD`, `OPTIONS`, `POST`, `PUT`, `PATCH` and `DELETE` without one | 200 (the route ran); 401, `Bearer` |
+| A value planted before the adapter, then a valid token, no token, a malformed header, a token without the scope | as above, and afterwards the verified token, or nothing |
+| The issuer's JWK Set cannot be fetched (the kit takes it offline) | 503, `Retry-After: 30`, no `WWW-Authenticate` |
+
+Every refusal must also carry `Cache-Control: no-store` and exactly the
+JSON body of `auth.failure(error)`, contain no word that says why
+(`expired`, `signature`, `audience`, `issuer`, `kid`, an `ERR_` code, ...)
+and nothing of the request's headers, and `onError` must receive its code
+exactly once. Over a real HTTP stack a `HEAD` answer has no body; the kit
+does not compare one.
+
+## Adapters maintained elsewhere that pass the kit
+
+| Framework | Package | Passes the kit of | Where it is run |
+| --- | --- | --- | --- |
+| None yet | | | |
+
+To be listed, open a pull request that adds a row: the framework, the
+package on npm (or JSR), the latticegate version whose kit it passes, and a
+link to the CI job that runs `checkAdapter` with every case, not a subset.
+The kit gains cases only in minor releases
+([Versioning](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/versioning.md#the-adapter-kit)); when one comes out, run
+the kit of that version again and update the row. A row says that the
+adapter passed the kit's cases, nothing more: nobody here has reviewed its
+code.
+
+## Things to get right
+
+- **The earliest hook that sees the headers.** Refuse an unauthenticated
+  request before the framework reads, parses or validates its body.
+- **The request, not a header string.** Node.js keeps only the first
+  `Authorization` field in `req.headers`; `auth.authenticate(req)` reads
+  `req.headersDistinct` and notices the second.
+- **Never let a refusal reach the route.** Answer it and stop; errors the
+  route throws after authentication are the app's, as without the adapter.
+- **Keep the fixture's `onError`.** The kit compares codes through it; if
+  your adapter needs its own, call the fixture's from it.
+
+## What can go wrong
+
+| Symptom | Code | Fix |
+| --- | --- | --- |
+| `createAdapterFixture` rejects | [`ERR_CONFIGURATION`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_configuration) | This is not a test run: run the test with your test runner, or set `NODE_ENV=test`. |
+| `onError received nothing, expected ...` in every refusal | none | The adapter was not built from `fixture.authenticatorOptions()`, or its `onError` replaced the fixture's. |
+| Every valid token is refused | [`ERR_JWT_TEST_TOKEN`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_test_token), [`ERR_JWT_KEY_NOT_FOUND`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_key_not_found) | The adapter's keys are not the fixture's: build it from `fixture.authenticatorOptions()`. |
+| `two Authorization headers: answered 200` | none | The adapter passed one header value; pass the request itself. |
+| `send did not report auth` | none | For a request with `plant`, add `auth` to the answer: what is where the adapter keeps its result once the answer is written. |
+| `POST without a token: answered 415` (or 400) | none | The framework read the body before the check: your client sent `POST` without `Content-Length: 0`, and the check runs after body parsing. Move the check to an earlier hook, or send `Content-Length: 0` as fetch does. |
+
+<!-- END docs/recipes/write-an-adapter.md -->
 
 <!-- BEGIN docs/recipes/typed-claims.md -->
 <!-- Recipe: Require and type the claims your API relies on; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/typed-claims.md -->
@@ -9323,6 +9638,973 @@ same secret
 | Both sides derive different keys | none: decapsulation never fails | The ciphertext was modified or a different key pair was used; the AEAD check reports it. |
 
 <!-- END docs/recipes/shared-secret.md -->
+
+<!-- BEGIN docs/recipes/migrate-from-jsonwebtoken.md -->
+<!-- Recipe: Migrate from jsonwebtoken (npm); source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jsonwebtoken.md -->
+
+# Migrate from jsonwebtoken (npm)
+
+**Use it when** your code signs or verifies tokens with the
+[`jsonwebtoken`](https://github.com/auth0/node-jsonwebtoken) package today
+(`jwt.sign`, `jwt.verify`, `jwt.decode`) and you want ML-DSA tokens instead.
+Each call has a replacement in the `latticegate` package, with three
+exceptions: shared-secret (HS256) tokens, `jwt.decode`, and PEM key files.
+Written against `jsonwebtoken` 9.0.3, the current release on npm on
+2026-12-07, and `latticegate` 0.1.1.
+
+If the tokens are access tokens for your own APIs, you may not need
+`jwt.sign` and `jwt.verify` at all: `createIssuer` issues them and
+`requireAuth` checks them in your framework
+([Issue and verify a token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/issue-and-verify.md),
+[Protect an API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md)). This page maps the calls one to one.
+
+## The calls, side by side
+
+| jsonwebtoken 9 | latticegate |
+| --- | --- |
+| `jwt.sign(payload, privateKey, { algorithm, keyid })` | `await jwt.sign(claims, privateJwk)`: the algorithm and `kid` are the key's |
+| `expiresIn: "15m"` | `expiresIn: 900`: seconds only; default 300, at most 86,400 |
+| The `issuer`, `subject`, `audience`, `jwtid` and `notBefore` options | `iss`, `sub`, `aud`, `jti` and `nbf` in the claims |
+| `jwt.verify(token, publicKey, options)` | `await jwt.verify(token, publicJwk, options)`, which resolves to `{ claims, header, algorithm, keyId, ... }` |
+| `jwt.verify(token, getKey, options, callback)` with a JWK Set client such as `jwks-rsa` | `await jwt.verify(token, createRemoteJwkSet(url), options)` |
+| `algorithms`, `issuer` and `audience`, all optional | All three required (or `anyAudience: true` instead of `audience`) |
+| `clockTolerance` (default 0) | `clockTolerance` in seconds (default 60, at most 600) |
+| `clockTimestamp` | `currentDate`, a `Date` |
+| `complete: true` | Always: the result has `header` and `claims` |
+| `subject`, `jwtid`, `nonce`, `maxAge` | None: compare `claims.sub`, `claims.jti`, `claims.nonce` or `claims.iat` after `verify` resolves |
+| `ignoreExpiration`, `ignoreNotBefore` | None: `exp` is required and always checked |
+| `TokenExpiredError`, `NotBeforeError`, `JsonWebTokenError` | `LatticegateError` with a stable `code`: `ERR_JWT_EXPIRED`, `ERR_JWT_NOT_YET_VALID`, ... |
+| `jwt.sign(payload, secret)` and `jwt.verify(token, secret)` (HS256) | None: see [What does not carry over](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jsonwebtoken.md#what-does-not-carry-over) |
+| `jwt.decode(token, { complete: true })` | None: see [What does not carry over](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jsonwebtoken.md#what-does-not-carry-over) |
+
+## Before
+
+```ts no-run
+import { readFileSync } from "node:fs";
+import jwt from "jsonwebtoken";
+
+const privateKey = readFileSync("private.pem"); // EC P-256; an RSA key works the same with "RS256"
+const publicKey = readFileSync("public.pem");
+
+// Sign
+const token = jwt.sign({ scope: "orders:read" }, privateKey, {
+  algorithm: "ES256",
+  expiresIn: "15m",
+  issuer: "https://id.example.com",
+  subject: "user-123",
+  audience: "orders-api",
+  keyid: "2025-01",
+});
+
+// Verify with a public key. Throws TokenExpiredError, JsonWebTokenError, ...
+const payload = jwt.verify(token, publicKey, {
+  algorithms: ["ES256"],
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+});
+
+// Sign and verify with a shared secret (HS256, the default algorithm of jwt.sign)
+const secret = readFileSync("hs256.secret"); // 32 random bytes
+const hsToken = jwt.sign({ sub: "user-123" }, secret, { expiresIn: "15m" });
+const hsPayload = jwt.verify(hsToken, secret, { algorithms: ["HS256"] });
+
+// Decode without verifying
+const decoded = jwt.decode(token, { complete: true }); // { header, payload, signature }, or null
+```
+
+## After
+
+```ts
+import { jwk, jwt, LatticegateError } from "latticegate";
+import { createRemoteJwkSet } from "latticegate/jwks";
+
+// The signing key: a private JWK, made once with `await jwk.generate()` (ML-DSA-65) and kept in your
+// secret manager where private.pem was. Its algorithm and kid travel with it.
+const privateKey = process.env.ISSUER_PRIVATE_JWK;
+if (!privateKey) throw new Error("set ISSUER_PRIVATE_JWK to the private JWK from jwk.generate()");
+
+// Sign. Issuer, subject and audience are claims; expiresIn is in seconds.
+const token = await jwt.sign(
+  { iss: "https://id.example.com", sub: "user-123", aud: "orders-api", scope: "orders:read" },
+  privateKey,
+  { expiresIn: 900 },
+);
+
+// Verify with a public key: the public JWK takes the place of public.pem.
+const publicKey = await jwk.toPublic(privateKey);
+const { claims, header } = await jwt.verify(token, publicKey, {
+  algorithms: ["ML-DSA-65"], // required: no default
+  issuer: "https://id.example.com", // required
+  audience: "orders-api", // required, or anyAudience: true
+});
+console.log(claims.sub, claims.scope, header.alg, header.kid); // what jwt.decode showed, now verified
+
+// Verify with the issuer's published JWK Set: fetched, cached and refreshed for you.
+const keys = createRemoteJwkSet("https://id.example.com/.well-known/jwks.json");
+await jwt.verify(token, keys, {
+  algorithms: ["ML-DSA-65"],
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+});
+
+// One error class with a stable code, instead of a class per failure.
+try {
+  await jwt.verify(token, publicKey, {
+    algorithms: ["ML-DSA-65"],
+    issuer: "https://id.example.com",
+    audience: "billing-api",
+  });
+} catch (error) {
+  if (!(error instanceof LatticegateError)) throw error;
+  console.log(error.code); // "ERR_JWT_AUDIENCE_MISMATCH"; an expired token is "ERR_JWT_EXPIRED"
+}
+
+console.log(`${token.length} bytes`); // about 4.7 KB: see Token size below
+```
+
+## What differs, and why
+
+- **Every call returns a Promise.** ML-DSA runs in WebAssembly, loaded on
+  first use. Always `await`: `jwt.verify` resolves with the verified claims
+  or rejects; it never resolves to `false`, so `if (jwt.verify(...))` is
+  always a bug.
+- **No defaults to forget.** `algorithms`, `issuer` and `audience` are
+  required, so a forgotten option cannot widen what a verifier accepts.
+  Options this package does not implement (`subject`, `maxAge`,
+  `ignoreExpiration`, `complete`) are refused with `ERR_CONFIGURATION` and
+  a message that says what to do instead; they are never ignored.
+- **Keys are JWKs.** A private key is a JWK holding the 32-byte ML-DSA seed
+  (`{ kty: "AKP", alg, kid, pub, priv }`); the public JWK, or the issuer's
+  JWK Set, is what verifiers get. The `kid` is the key's RFC 9964
+  thumbprint unless you set one with `jwk.fromKeyPair(pair, { kid })`.
+- **Times are whole seconds.** `expiresIn: "15m"` is refused; write `900`.
+  Tokens last five minutes unless you say otherwise, and at most a day.
+- **A minute of clock skew by default** (`clockTolerance: 60`), where
+  `jsonwebtoken` allows none.
+- **Keys come from your configuration only.** A key named or embedded in the
+  token's header (`jwk`, `jku`, `x5u`) is never used.
+
+## What does not carry over
+
+- **Shared-secret tokens (HS256, HS384, HS512).** HS256 is the default
+  algorithm of `jwt.sign`, so check which one you use. There is no
+  post-quantum equivalent of a shared-secret signature here: latticegate
+  signs and verifies public-key tokens only, and its verifiers refuse
+  `HS*` tokens. They are also not what a quantum computer breaks: NIST
+  IR 8547, Section 4.1.3, says approved symmetric primitives with at least
+  128 bits of classical security are believed to meet at least Category 1
+  against quantum attack. If one service signs and verifies its own HS256
+  tokens with a random secret of at least 32 bytes, you do not need to
+  move them for quantum reasons; check the secret's length instead. If
+  several services share the secret so that each can verify, each of them
+  can also mint tokens: issue ML-DSA tokens from one place instead, and
+  give the others the public key. If what you need is a key that two
+  parties agree on for your own protocol, that is ML-KEM:
+  [Establish a shared secret](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/shared-secret.md).
+- **`jwt.decode`.** Nothing in the package reads a token without verifying
+  it. Read the header and claims from the result of `jwt.verify`. To choose
+  a verifier by the header during the change, read `alg` yourself, as
+  below. To look inside a token while debugging,
+  `latticegate jwt inspect token.jwt` (the
+  [command-line tool](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/cli/README.md)) or the
+  [MCP server](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/mcp/README.md)'s `jwt_inspect` tool shows the
+  header and claims and says that nothing was verified.
+- **PEM files.** ML-DSA keys are new keys, and the npm package reads and
+  writes them as JWKs only. Your RSA or EC key stays with `jsonwebtoken`,
+  for the old tokens, until the change is over.
+
+## During the change: accept both
+
+Move verifiers first: an API must accept ML-DSA tokens before any issuer
+sends them. Publish the new public key next to the old one (in the issuer's
+JWK Set, or by giving each API both keys), then switch the issuer, then stop
+accepting the classical algorithm on each API. ES256, RS256 and the other
+classical algorithms are quantum-vulnerable: accept them for a bounded time
+and only for tokens already issued.
+
+The npm package verifies ML-DSA tokens only. Keep `jsonwebtoken` for the
+classical tokens still in flight, and send each token to one verifier or
+the other by its `alg` header. Reading the header without verifying is safe
+here because it only chooses which verifier runs, and each verifier
+enforces its own algorithms, issuer, audience and keys:
+
+```ts
+import { jwt, type JwtClaims } from "latticegate";
+import { createIssuer } from "latticegate/issuer";
+import { createRemoteJwkSet } from "latticegate/jwks";
+
+const ISSUER = "https://id.example.com";
+const AUDIENCE = "orders-api";
+const CLASSICAL = ["ES256"]; // exactly what your issuer signs with today
+const postQuantumKeys = createRemoteJwkSet(`${ISSUER}/.well-known/jwks.json`);
+export const counts = { postQuantum: 0, classical: 0 };
+
+/** The token's alg header, read WITHOUT verifying. It only chooses which verifier runs. */
+function unverifiedAlg(token: string): string {
+  try {
+    const header = (token.split(".")[0] ?? "").replace(/-/g, "+").replace(/_/g, "/");
+    const { alg } = JSON.parse(atob(header)) as { alg?: unknown };
+    return typeof alg === "string" ? alg : "";
+  } catch {
+    return ""; // not a JWS: latticegate rejects it below
+  }
+}
+
+export async function verifyToken(token: string, verifyClassical: (token: string) => JwtClaims): Promise<JwtClaims> {
+  if (CLASSICAL.includes(unverifiedAlg(token))) {
+    const claims = verifyClassical(token);
+    counts.classical++; // log claims.iss and claims.sub: who still sends classical tokens?
+    return claims;
+  }
+  const { claims } = await jwt.verify(token, postQuantumKeys, {
+    algorithms: ["ML-DSA-65"],
+    issuer: ISSUER,
+    audience: AUDIENCE,
+  });
+  counts.postQuantum++;
+  return claims;
+}
+
+// Try it with a new token. In your code, verifyClassical is the jsonwebtoken call below.
+const issuer = await createIssuer({ issuer: ISSUER, key: process.env.ISSUER_PRIVATE_JWK, audience: AUDIENCE });
+const notConnected = (): JwtClaims => {
+  throw new Error("pass your jsonwebtoken call here");
+};
+console.log((await verifyToken(await issuer.sign({ sub: "user-123" }), notConnected)).sub, counts);
+```
+
+The classical side is the `jsonwebtoken` call you have today, pinned to the
+classical algorithm:
+
+```ts no-run
+import { readFileSync } from "node:fs";
+import legacy from "jsonwebtoken";
+
+const legacyPublicKey = readFileSync("public.pem");
+const verifyClassical = (token: string) => {
+  const payload = legacy.verify(token, legacyPublicKey, { algorithms: ["ES256"], issuer: ISSUER, audience: AUDIENCE });
+  if (typeof payload === "string") throw new Error("expected JSON claims");
+  return payload;
+};
+```
+
+When `counts.classical` stays at zero for longer than your longest classical
+token lifetime, delete the classical branch and `jsonwebtoken`. To fix a
+date after which classical tokens are refused whatever happens, ask a policy
+profile (`policy.check("compat", "ES256", "verify", { date })`), as
+[Verify during a migration](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migration-verify.md#typescript-route-classical-tokens-to-your-existing-library)
+shows. A Rust service can use the migration verifier of `latticegate-jose`
+instead, which accepts both kinds under one policy and counts them
+([Verify during a migration](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migration-verify.md#rust-the-migration-verifier)).
+
+## Token size
+
+ML-DSA signatures are thousands of bytes, so tokens grow from under a
+kilobyte to several. For a 347-byte claims set (from the
+[`latticegate-jose` README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/jose/README.md#token-sizes)):
+
+| Algorithm | JWT | Fits a 4,096-byte cookie |
+| --- | ---: | --- |
+| ES256 (classical) | 657 B | yes |
+| ML-DSA-44 | 3,803 B | yes, barely |
+| ML-DSA-65 | 4,988 B | **no** |
+| ML-DSA-87 | 6,746 B | **no** |
+
+A token you kept in a cookie does not fit any more: keep it on the server
+behind an opaque session cookie ([Keep the token on the server](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/server-side-session.md)),
+or send it in `Authorization: Bearer`. Check your own claims against your
+proxies and load balancers before you deploy with `policy.tokenBudget` or
+`latticegate doctor` ([Check whether tokens fit](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/token-size.md)).
+
+## What can go wrong
+
+| Symptom | Code | Fix |
+| --- | --- | --- |
+| `expiresIn: "15m"` | [`ERR_INVALID_ARGUMENT`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_invalid_argument) | Seconds: `expiresIn: 900`. |
+| `jwt.sign(claims, key, { issuer, algorithm, keyid })` | [`ERR_INVALID_ARGUMENT`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_invalid_argument) | Put `iss` in the claims; the algorithm and `kid` are the key's. |
+| A PEM key passed to `jwt.sign` | [`ERR_JWK_INVALID`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwk_invalid) | Sign with the private JWK from `jwk.generate()`. |
+| A PEM key passed to `jwt.verify` | [`ERR_INVALID_ARGUMENT`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_invalid_argument) | Verify with `jwk.toPublic(privateKey)`, a JWK Set, or `createRemoteJwkSet(url)`. |
+| `jwt.verify` without `algorithms`, `issuer` or `audience` | [`ERR_CONFIGURATION`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_configuration) | Pass all three; they come from your configuration. |
+| `subject`, `maxAge`, `ignoreExpiration` or `complete` in the options | [`ERR_CONFIGURATION`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_configuration) | Compare the claims yourself after `verify` resolves; the header is always returned. |
+| `algorithms: ["ES256"]` or `["HS256"]` | [`ERR_ALGORITHM_NOT_ENABLED`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_algorithm_not_enabled), [`ERR_UNKNOWN_ALGORITHM`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_unknown_algorithm) | The package verifies ML-DSA only; route classical tokens to `jsonwebtoken` as above. |
+| An HS256 or ES256 token reaches `jwt.verify` | [`ERR_JWT_ALGORITHM_NOT_ALLOWED`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_algorithm_not_allowed) | Expected once the change is over; during it, route such tokens to the classical verifier. |
+| Sign-in works, the next request is anonymous | none: the browser dropped the oversized cookie | Keep the token on the server ([Token size](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jsonwebtoken.md#token-size)). |
+
+<!-- END docs/recipes/migrate-from-jsonwebtoken.md -->
+
+<!-- BEGIN docs/recipes/migrate-from-jose.md -->
+<!-- Recipe: Migrate from jose (npm); source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jose.md -->
+
+# Migrate from jose (npm)
+
+**Use it when** your code signs or verifies tokens with the
+[`jose`](https://github.com/panva/jose) package today (`SignJWT`,
+`jwtVerify`, `createRemoteJWKSet`) and you want ML-DSA tokens instead. Each
+of these has a replacement in the `latticegate` package, with three
+exceptions: shared-secret (HS256) tokens, `decodeJwt` and
+`decodeProtectedHeader`, and PEM key files. Written against `jose` 6.3.0,
+the current release on npm on 2026-12-07, and `latticegate` 0.1.1; the
+code under [During the change](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jose.md#during-the-change-accept-both) runs with
+`jose` 6.2.18.
+
+If the tokens are access tokens for your own APIs, you may not need
+`jwt.sign` and `jwt.verify` at all: `createIssuer` issues them and
+`requireAuth` checks them in your framework
+([Issue and verify a token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/issue-and-verify.md),
+[Protect an API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md)). This page maps the calls one to one.
+
+## The calls, side by side
+
+| jose 6 | latticegate |
+| --- | --- |
+| `importPKCS8(pem, "ES256")`, `generateKeyPair("ES256")` | `await jwk.generate()` once; then the private JWK, as an object or JSON text |
+| `new SignJWT(payload).setProtectedHeader({ alg, kid }) … .sign(privateKey)` | `await jwt.sign(claims, privateJwk, { expiresIn, type })`: the algorithm and `kid` are the key's |
+| `.setIssuer()`, `.setSubject()`, `.setAudience()`, `.setJti()`, `.setNotBefore()` | `iss`, `sub`, `aud`, `jti` and `nbf` in the claims |
+| `.setIssuedAt()` | Always set |
+| `.setExpirationTime("15m")` | `expiresIn: 900`: seconds only; default 300, at most 86,400 |
+| `.setProtectedHeader({ typ: "at+jwt" })` | `type: "at+jwt"` |
+| `jwtVerify(token, key, options)`, which resolves to `{ payload, protectedHeader }` | `await jwt.verify(token, keys, options)`, which resolves to `{ claims, header, algorithm, keyId, ... }` |
+| `createRemoteJWKSet(new URL(url), { cacheMaxAge, cooldownDuration, timeoutDuration })`, in milliseconds | `createRemoteJwkSet(url, { maxAge, cooldown, timeout })`, in seconds (defaults 300, 30 and 5) |
+| `createRemoteJWKSet(url, { headers })` | No `headers` option: pass your own `fetch` |
+| `algorithms` (default: whatever the key allows), `issuer`, `audience` | All three required (or `anyAudience: true` instead of `audience`); one `issuer` per verifier |
+| `typ`, `clockTolerance`, `currentDate` | The same names; `clockTolerance` is a number of seconds (default 60, at most 600) |
+| `requiredClaims` | `claims`: a Standard Schema (zod, valibot, arktype), which also types the result |
+| `subject`, `maxTokenAge` | None: compare `claims.sub` or `claims.iat` after `verify` resolves |
+| `errors.JWTExpired`, `errors.JWSSignatureVerificationFailed`, `errors.JWTClaimValidationFailed`, ... | `LatticegateError` with a stable `code`: `ERR_JWT_EXPIRED`, `ERR_JWT_SIGNATURE_INVALID`, `ERR_JWT_AUDIENCE_MISMATCH`, ... |
+| A shared secret (`Uint8Array`) with `HS256` | None: see [What does not carry over](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jose.md#what-does-not-carry-over) |
+| `decodeJwt(token)`, `decodeProtectedHeader(token)` | None: see [What does not carry over](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jose.md#what-does-not-carry-over) |
+
+## Before
+
+```ts no-run
+import { SignJWT, createRemoteJWKSet, decodeJwt, decodeProtectedHeader, importPKCS8, jwtVerify } from "jose";
+import { readFileSync } from "node:fs";
+
+const privateKey = await importPKCS8(readFileSync("private.pem", "utf8"), "ES256");
+
+// Sign
+const token = await new SignJWT({ scope: "orders:read" })
+  .setProtectedHeader({ alg: "ES256", kid: "2025-01", typ: "at+jwt" })
+  .setIssuer("https://id.example.com")
+  .setSubject("user-123")
+  .setAudience("orders-api")
+  .setIssuedAt()
+  .setExpirationTime("15m")
+  .setJti(crypto.randomUUID())
+  .sign(privateKey);
+
+// Verify with the issuer's published keys
+const JWKS = createRemoteJWKSet(new URL("https://id.example.com/.well-known/jwks.json"));
+const { payload, protectedHeader } = await jwtVerify(token, JWKS, {
+  algorithms: ["ES256"],
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  typ: "at+jwt",
+  requiredClaims: ["scope"],
+  maxTokenAge: "1h",
+});
+
+// Read without verifying
+const claims = decodeJwt(token);
+const header = decodeProtectedHeader(token);
+```
+
+## After
+
+```ts
+import { jwt, LatticegateError } from "latticegate";
+import { createIssuer } from "latticegate/issuer";
+import { createRemoteJwkSet } from "latticegate/jwks";
+import { z } from "zod";
+
+// The signing key: a private JWK, made once with `await jwk.generate()` (ML-DSA-65) and kept in your
+// secret manager where the PKCS #8 PEM was. Its algorithm and kid travel with it.
+const privateKey = process.env.ISSUER_PRIVATE_JWK;
+if (!privateKey) throw new Error("set ISSUER_PRIVATE_JWK to the private JWK from jwk.generate()");
+
+// Sign: the claims SignJWT set one by one, in one object.
+const token = await jwt.sign(
+  {
+    iss: "https://id.example.com",
+    sub: "user-123",
+    aud: "orders-api",
+    scope: "orders:read",
+    jti: crypto.randomUUID(),
+  },
+  privateKey,
+  { expiresIn: 900, type: "at+jwt" }, // seconds
+);
+
+// Verify with the issuer's published keys: fetched, cached (300 s) and refreshed for you.
+const JWKS = createRemoteJwkSet("https://id.example.com/.well-known/jwks.json");
+const { claims, header } = await jwt.verify(token, JWKS, {
+  algorithms: ["ML-DSA-65"], // required: no default
+  issuer: "https://id.example.com", // required
+  audience: "orders-api", // required, or anyAudience: true
+  typ: "at+jwt",
+  claims: z.object({ scope: z.string() }), // in place of requiredClaims: ["scope"], and typed
+});
+console.log(claims.sub, claims.scope, header.kid);
+
+// Access tokens: createIssuer sets iss, aud, iat, exp, jti and typ itself, and refuses them in the claims.
+const issuer = await createIssuer({ issuer: "https://id.example.com", key: privateKey, audience: "orders-api" });
+const accessToken = await issuer.sign({ sub: "user-123", scope: "orders:read" });
+
+// One error class with a stable code. ERR_JWT_EXPIRED has the same name as in jose.
+try {
+  await jwt.verify(accessToken, JWKS, {
+    algorithms: ["ML-DSA-65"],
+    issuer: "https://id.example.com",
+    audience: "billing-api",
+  });
+} catch (error) {
+  if (!(error instanceof LatticegateError)) throw error;
+  console.log(error.code); // "ERR_JWT_AUDIENCE_MISMATCH"
+}
+```
+
+An API that protects its routes with `jwtVerify` and `createRemoteJWKSet`
+in a middleware of its own can use `requireAuth({ issuer, audience,
+jwksUri })` from its framework's adapter instead
+([Protect an API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md)).
+
+## What differs, and why
+
+- **No defaults to forget.** `algorithms`, `issuer` and `audience` are
+  required. In `jose`, `algorithms` defaults to whatever the key allows and
+  `issuer` and `audience` are checked only if you pass them. Options this
+  package does not implement (`subject`, `maxTokenAge`, `requiredClaims`)
+  are refused with `ERR_CONFIGURATION` and a message that says what to do
+  instead; they are never ignored.
+- **Durations are whole seconds.** `expiresIn`, `clockTolerance` and the
+  remote set's `maxAge`, `cooldown` and `timeout` take numbers of seconds;
+  `"15m"` is refused. Tokens last five minutes unless you say otherwise,
+  and at most a day.
+- **A shorter, stricter key cache.** The remote set is used for 300 seconds
+  by default (`jose`: 10 minutes), never past `maxAge` even if the issuer is
+  unreachable, refuses `http:` except for loopback addresses, refuses
+  redirects unless `allowRedirects: true`, and refuses a set that contains
+  private key material
+  ([`latticegate/jwks`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegatejwks-remote-jwk-sets)).
+- **Keys are JWKs.** A private key is a JWK holding the 32-byte ML-DSA seed
+  (`{ kty: "AKP", alg, kid, pub, priv }`), not a `CryptoKey` imported from
+  PEM. The `kid` is the key's RFC 9964 thumbprint unless you set one with
+  `jwk.fromKeyPair(pair, { kid })`.
+- **A minute of clock skew by default** (`clockTolerance: 60`), where `jose`
+  allows none.
+
+## What does not carry over
+
+- **Shared-secret tokens (HS256, HS384, HS512).** There is no post-quantum
+  equivalent of a shared-secret signature here: latticegate signs and
+  verifies public-key tokens only, and its verifiers refuse `HS*` tokens.
+  They are also not what a quantum computer breaks: NIST IR 8547,
+  Section 4.1.3, says approved symmetric primitives with at least 128 bits
+  of classical security are believed to meet at least Category 1 against
+  quantum attack. If one service signs and verifies its own HS256 tokens
+  with a random secret of at least 32 bytes, you do not need to move them
+  for quantum reasons; check the secret's length instead. If several
+  services share the secret so that each can verify, each of them can also
+  mint tokens: issue ML-DSA tokens from one place instead, and give the
+  others the public key. If what you need is a key that two parties agree
+  on for your own protocol, that is ML-KEM:
+  [Establish a shared secret](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/shared-secret.md).
+- **`decodeJwt` and `decodeProtectedHeader`.** Nothing in the package reads
+  a token without verifying it. Read the header and claims from the result
+  of `jwt.verify`. During the change, keep using `decodeProtectedHeader` to
+  choose a verifier, as below. To look inside a token while debugging,
+  `latticegate jwt inspect token.jwt` (the
+  [command-line tool](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/cli/README.md)) or the
+  [MCP server](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/mcp/README.md)'s `jwt_inspect` tool shows the
+  header and claims and says that nothing was verified.
+- **PEM files, `importPKCS8`, `importSPKI`.** ML-DSA keys are new keys, and
+  the npm package reads and writes them as JWKs only. Your RSA or EC key
+  stays with `jose`, for the old tokens, until the change is over.
+- **Several issuers in one call** (`issuer: [...]`). `jwt.verify` takes one
+  issuer; verify each issuer's tokens with its own call.
+
+## During the change: accept both
+
+Move verifiers first: an API must accept ML-DSA tokens before any issuer
+sends them. Publish the new public key next to the old one in the issuer's
+JWK Set (each library uses the keys it can and skips the others), then
+switch the issuer, then stop accepting the classical algorithm on each API.
+ES256, RS256 and the other classical algorithms are quantum-vulnerable:
+accept them for a bounded time and only for tokens already issued.
+
+The npm package verifies ML-DSA tokens only. Keep `jose` for the classical
+tokens still in flight, and send each token to one verifier or the other by
+its `alg` header. Reading the header without verifying is safe here because
+it only chooses which verifier runs, and each verifier enforces its own
+algorithms, issuer, audience and keys:
+
+```ts
+import { createLocalJWKSet, decodeProtectedHeader, exportJWK, generateKeyPair, jwtVerify, SignJWT } from "jose";
+import { jwt, type JwtClaims } from "latticegate";
+import { createIssuer } from "latticegate/issuer";
+import { createRemoteJwkSet } from "latticegate/jwks";
+
+const ISSUER = "https://id.example.com";
+const AUDIENCE = "orders-api";
+
+// Today's ES256 key, which jose keeps verifying until the change is over. In your code this is the
+// createRemoteJWKSet(new URL(...)) you have now; a local set stands in for it here.
+const legacy = await generateKeyPair("ES256");
+const legacyPublicJwk = { ...(await exportJWK(legacy.publicKey)), alg: "ES256", kid: "2025-01" };
+const legacyKeys = createLocalJWKSet({ keys: [legacyPublicJwk] });
+const postQuantumKeys = createRemoteJwkSet(`${ISSUER}/.well-known/jwks.json`);
+export const counts = { postQuantum: 0, classical: 0 };
+
+export async function verifyToken(token: string): Promise<JwtClaims> {
+  // The header, read WITHOUT verifying: it only chooses which verifier runs.
+  let alg: unknown;
+  try {
+    alg = decodeProtectedHeader(token).alg;
+  } catch {
+    alg = undefined; // not a JWS: latticegate rejects it below
+  }
+  if (alg === "ES256") {
+    const { payload } = await jwtVerify(token, legacyKeys, { algorithms: ["ES256"], issuer: ISSUER, audience: AUDIENCE });
+    counts.classical++; // log payload.sub: who still sends classical tokens?
+    return payload;
+  }
+  const { claims } = await jwt.verify(token, postQuantumKeys, {
+    algorithms: ["ML-DSA-65"],
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    typ: "at+jwt",
+  });
+  counts.postQuantum++;
+  return claims;
+}
+
+// Try it. jose signs an ES256 token here only to stand in for one your issuer handed out before the
+// change; the new token comes from createIssuer.
+const before = await new SignJWT({ scope: "orders:read" })
+  .setProtectedHeader({ alg: "ES256", kid: "2025-01" })
+  .setIssuer(ISSUER)
+  .setSubject("user-123")
+  .setAudience(AUDIENCE)
+  .setIssuedAt()
+  .setExpirationTime("15m")
+  .sign(legacy.privateKey);
+const issuer = await createIssuer({ issuer: ISSUER, key: process.env.ISSUER_PRIVATE_JWK, audience: AUDIENCE });
+const after = await issuer.sign({ sub: "user-123", scope: "orders:read" });
+for (const token of [before, after]) console.log((await verifyToken(token)).sub, `${token.length} bytes`);
+console.log(counts); // { postQuantum: 1, classical: 1 }
+```
+
+When `counts.classical` stays at zero for longer than your longest classical
+token lifetime, delete the classical branch and the old key. To fix a date
+after which classical tokens are refused whatever happens, ask a policy
+profile (`policy.check("compat", "ES256", "verify", { date })`), as
+[Verify during a migration](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migration-verify.md#typescript-route-classical-tokens-to-your-existing-library)
+shows. A Rust service can use the migration verifier of `latticegate-jose`
+instead, which accepts both kinds under one policy and counts them
+([Verify during a migration](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migration-verify.md#rust-the-migration-verifier)).
+
+## Token size
+
+ML-DSA signatures are thousands of bytes, so tokens grow from under a
+kilobyte to several; the block above prints both. For a 347-byte claims set
+(from the [`latticegate-jose` README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/jose/README.md#token-sizes)):
+
+| Algorithm | JWT | Fits a 4,096-byte cookie |
+| --- | ---: | --- |
+| ES256 (classical) | 657 B | yes |
+| ML-DSA-44 | 3,803 B | yes, barely |
+| ML-DSA-65 | 4,988 B | **no** |
+| ML-DSA-87 | 6,746 B | **no** |
+
+A token you kept in a cookie does not fit any more: keep it on the server
+behind an opaque session cookie ([Keep the token on the server](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/server-side-session.md)),
+or send it in `Authorization: Bearer`. Check your own claims against your
+proxies and load balancers before you deploy with `policy.tokenBudget` or
+`latticegate doctor` ([Check whether tokens fit](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/token-size.md)).
+
+## What can go wrong
+
+| Symptom | Code | Fix |
+| --- | --- | --- |
+| `expiresIn: "15m"` or `clockTolerance: "5s"` | [`ERR_INVALID_ARGUMENT`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_invalid_argument) | Seconds: `expiresIn: 900`, `clockTolerance: 5`. |
+| `createRemoteJwkSet(url, { cacheMaxAge: 600_000 })` | [`ERR_CONFIGURATION`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_configuration) | `maxAge: 600`, in seconds. |
+| `jwt.verify` without `algorithms`, `issuer` or `audience` | [`ERR_CONFIGURATION`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_configuration) | Pass all three; they come from your configuration. |
+| `requiredClaims`, `subject` or `maxTokenAge` in the options | [`ERR_CONFIGURATION`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_configuration) | A `claims` schema for required claims; compare `sub` or `iat` yourself. |
+| A `CryptoKey` or PEM text passed to `jwt.sign` | [`ERR_JWK_INVALID`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwk_invalid) | Sign with the private JWK from `jwk.generate()`. |
+| `algorithms: ["ES256"]` | [`ERR_ALGORITHM_NOT_ENABLED`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_algorithm_not_enabled) | The package verifies ML-DSA only; route classical tokens to `jose` as above. |
+| An ES256 or HS256 token reaches `jwt.verify` | [`ERR_JWT_ALGORITHM_NOT_ALLOWED`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwt_algorithm_not_allowed) | Expected once the change is over; during it, route such tokens to the classical verifier. |
+| Sign-in works, the next request is anonymous | none: the browser dropped the oversized cookie | Keep the token on the server ([Token size](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jose.md#token-size)). |
+
+<!-- END docs/recipes/migrate-from-jose.md -->
+
+<!-- BEGIN docs/recipes/migrate-from-jsonwebtoken-rust.md -->
+<!-- Recipe: Migrate from jsonwebtoken (Rust); source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jsonwebtoken-rust.md -->
+
+# Migrate from jsonwebtoken (Rust)
+
+**Use it when** your Rust code signs or verifies tokens with the
+[`jsonwebtoken`](https://github.com/Keats/jsonwebtoken) crate today
+(`encode`, `decode`, `Validation`) and you want ML-DSA tokens instead. Each
+of these has a replacement in `latticegate-jose`, with three exceptions:
+shared-secret (HS256) tokens, reading a token without verifying it
+(`decode_header`, `dangerous::insecure_decode`), and PEM key files. Your
+own claims type carries over unchanged. Written against `jsonwebtoken`
+12.0.0, the current release on crates.io on 2026-12-07, and
+`latticegate-jose` 0.1.1.
+
+For access tokens, `AccessTokenIssuer` sets `iss`, `aud`, `iat`, `exp`,
+`jti` and `typ: "at+jwt"` for you, and `AuthLayer` (`latticegate-tower`)
+checks them in axum or any Tower stack
+([`latticegate-jose`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/jose/README.md#issue-access-tokens),
+[Protect an axum API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-axum-api.md)). This page maps the calls
+one to one.
+
+## The calls, side by side
+
+| jsonwebtoken 12 | latticegate-jose |
+| --- | --- |
+| `jsonwebtoken = { version = "12", features = ["rust_crypto"] }` | `latticegate-jose = "0.1"`; during the change, `features = ["classical"]` |
+| `EncodingKey::from_ec_pem(..)`, `from_rsa_pem(..)` | `SigningKey::from_jwk(&private_jwk)`, made once with `SigningKey::generate(Algorithm::MlDsa65)?.to_jwk()` |
+| `encode(&Header::new(Algorithm::ES256), &claims, &key)` | `key.sign_jwt(&claims)`: the algorithm and `kid` are the key's |
+| `header.kid = Some(..)` | `key.with_kid(..)`; without it, the key's RFC 9964 thumbprint |
+| `header.typ = Some("at+jwt".into())` | `AccessTokenIssuer`, or `key.sign_jwt_with_header(&jws::Header::jwt().with_type("at+jwt"), &claims)`, which checks none of the claims |
+| `DecodingKey::from_ec_pem(..)`, `DecodingKey::from_jwk(..)` | `Issuer::new(iss).key(verifying_key)`, or `.key_set(JwkSet::from_json(&jwks)?)` |
+| `Validation::new(Algorithm::ES256)` | `Verifier::builder().allow(&[Algorithm::MlDsa65])`, or `.allow(profile::PQ_WEB)` |
+| `validation.set_issuer(&[..])` | `.issuer(Issuer::new(..).key_set(..))`, once per issuer, each with its own keys; required |
+| `validation.set_audience(&[..])` | `.audience(..)`, once per audience; required, or `.any_audience()` |
+| `validation.leeway = 30` (default 60) | `.leeway(30)` (default 60, at most 600) |
+| `validation.validate_exp = false` | None: `exp` is required and always checked |
+| `validation.validate_nbf` (default `false`) | Always: `nbf` is checked when present |
+| `validation.set_required_spec_claims(&[..])` | `exp`, `iss` and `aud` are always required; make any other claim a field of your type that is not an `Option` |
+| `validation.sub = Some(..)` | Compare `claims.sub` after verifying |
+| `decode::<Claims>(&token, &key, &validation)?.claims` | `verifier.verify_as::<Claims>(&token)?.claims` |
+| `ErrorKind::ExpiredSignature`, `InvalidAudience`, `InvalidIssuer`, `InvalidSignature`, `InvalidAlgorithm`, `MissingRequiredClaim` | `Error::Expired`, `AudienceMismatch`, `UnknownIssuer`, `InvalidSignature`, `AlgorithmNotAllowed`, `MissingClaim` |
+| `EncodingKey::from_secret`, `DecodingKey::from_secret` (HS256) | None: see [What does not carry over](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migrate-from-jsonwebtoken-rust.md#what-does-not-carry-over) |
+| `decode_header(&token)`, `dangerous::insecure_decode(&token)` | None before verifying; `verified.header` after |
+
+## Before
+
+```toml
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
+serde = { version = "1", features = ["derive"] }
+```
+
+```rust no-run
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, encode};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Claims {
+    iss: String,
+    sub: String,
+    aud: String,
+    iat: u64,
+    exp: u64,
+    scope: String,
+}
+
+/// Auth server: sign with the ES256 private key (a PKCS#8 PEM file).
+fn issue(claims: &Claims) -> Result<String, jsonwebtoken::errors::Error> {
+    let mut header = Header::new(Algorithm::ES256);
+    header.kid = Some("2025-01".to_owned());
+    let key = EncodingKey::from_ec_pem(include_bytes!("private.pem"))?;
+    encode(&header, claims, &key)
+}
+
+/// API: verify with the public key. `exp` is required and checked by default.
+fn check(token: &str) -> Result<Claims, jsonwebtoken::errors::Error> {
+    let mut validation = Validation::new(Algorithm::ES256);
+    validation.set_issuer(&["https://id.example.com"]);
+    validation.set_audience(&["orders-api"]);
+    validation.leeway = 30;
+    let key = DecodingKey::from_ec_pem(include_bytes!("public.pem"))?;
+    Ok(decode::<Claims>(token, &key, &validation)?.claims)
+}
+
+// With a shared secret (HS256):
+//     encode(&Header::default(), &claims, &EncodingKey::from_secret(secret)?)?
+//     decode::<Claims>(&token, &DecodingKey::from_secret(secret)?, &Validation::new(Algorithm::HS256))?
+// Without verifying:
+//     jsonwebtoken::decode_header(&token)?
+//     jsonwebtoken::dangerous::insecure_decode::<Claims>(&token)?
+```
+
+## After
+
+```toml
+latticegate-jose = "0.1"
+serde = { version = "1", features = ["derive"] }
+```
+
+```rust
+use latticegate_jose::{Algorithm, Error, Issuer, JwkSet, SigningKey, Verifier};
+use serde::{Deserialize, Serialize};
+
+// Your claims type does not change.
+#[derive(Debug, Serialize, Deserialize)]
+struct Claims {
+    iss: String,
+    sub: String,
+    aud: String,
+    iat: u64,
+    exp: u64,
+    scope: String,
+}
+
+/// Auth server: sign with the ML-DSA private key. The header is {"alg", "kid", "typ": "JWT"},
+/// with alg and kid from the key.
+fn issue(key: &SigningKey, claims: &Claims) -> Result<String, Error> {
+    key.sign_jwt(claims)
+}
+
+/// API: the Validation, the issuer and its keys in one value, built once at start-up.
+fn verifier(issuer_jwks: &str) -> Result<Verifier, Error> {
+    Verifier::builder()
+        .allow(&[Algorithm::MlDsa65]) // Validation::new(Algorithm::ES256)
+        .issuer(Issuer::new("https://id.example.com").key_set(JwkSet::from_json(issuer_jwks)?)) // set_issuer, DecodingKey
+        .audience("orders-api") // set_audience
+        .leeway(30) // validation.leeway
+        .build()
+}
+
+fn check(verifier: &Verifier, token: &str) -> Result<Claims, Error> {
+    Ok(verifier.verify_as::<Claims>(token)?.claims) // decode::<Claims>(..)?.claims
+}
+
+fn main() -> Result<(), Error> {
+    // Once: make the key and keep its private JWK in your secret store, where private.pem was.
+    let private_jwk = SigningKey::generate(Algorithm::MlDsa65)?.to_jwk();
+    let key = SigningKey::from_jwk(&private_jwk)?;
+    // What verifiers trust instead of public.pem: serve it at /.well-known/jwks.json.
+    let issuer_jwks = JwkSet::new().with_key(key.verifying_key()).to_json();
+
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock after 1970").as_secs();
+    let claims = Claims {
+        iss: "https://id.example.com".into(),
+        sub: "user-123".into(),
+        aud: "orders-api".into(),
+        iat: now,
+        exp: now + 900,
+        scope: "orders:read".into(),
+    };
+    let token = issue(&key, &claims)?;
+    let verifier = verifier(&issuer_jwks)?;
+    assert_eq!(check(&verifier, &token)?.scope, "orders:read");
+
+    // What decode_header told you, after verifying: the header, algorithm and key of the token.
+    let verified = verifier.verify_as::<Claims>(&token)?;
+    println!("{} {:?} {:?}", verified.algorithm, verified.key_id, verified.header.typ());
+
+    // Errors: one enum. ErrorKind::InvalidAudience is Error::AudienceMismatch, and so on.
+    let billing = Verifier::builder()
+        .allow(&[Algorithm::MlDsa65])
+        .issuer(Issuer::new("https://id.example.com").key(key.verifying_key()))
+        .audience("billing-api")
+        .build()?;
+    match billing.verify_as::<Claims>(&token) {
+        Err(Error::AudienceMismatch) => println!("refused: the token is for another API"),
+        Err(Error::Expired { exp, now }) => println!("expired at {exp}, now {now}"),
+        Err(other) => return Err(other),
+        Ok(_) => unreachable!("billing-api must refuse a token for orders-api"),
+    }
+
+    println!("{} bytes", token.len()); // about 4.7 KB: see Token size below
+    Ok(())
+}
+```
+
+## What differs, and why
+
+- **One verifier, built once.** `Validation`, the issuer and the
+  `DecodingKey` become one `Verifier`. It knows each issuer's keys, so a
+  key of one issuer never verifies a token that names another. A mistake
+  in its configuration (no algorithm, no audience, no issuer, an issuer
+  without a key for an allowed algorithm) is an `Error::Configuration` at
+  `build()`, at start-up, not a surprise on the first request.
+- **No defaults to forget.** There is no default algorithm list, and `iss`
+  and `aud` are always required and checked. With `jsonwebtoken`, a token
+  without them passes unless you add them to `set_required_spec_claims`. A
+  token for any audience is accepted only after `.any_audience()`, which is
+  for an issuer that issues tokens for this service alone.
+- **Your claims type carries over.** `sign_jwt` takes any `Serialize` type
+  and `verify_as` any `DeserializeOwned` type. The registered claims are
+  checked on the JSON before your type sees them. `latticegate_jose::Claims`
+  is there if you have no type of your own.
+- **Keys are JWKs.** A private key is a JWK holding the 32-byte ML-DSA seed;
+  `to_jwk` returns it in a string that is wiped on drop, and `SigningKey` is
+  wiped on drop and never printed. Verifiers get the public JWK or the
+  issuer's JWK Set.
+- **Times are whole seconds** (`exp`, `nbf`, `iat`), checked with the same
+  60-second leeway by default; a leeway over 600 seconds does not build.
+- **Keys come from your configuration only.** A key named or embedded in the
+  token's header (`jwk`, `jku`, `x5u`) is never used.
+
+## What does not carry over
+
+- **Shared-secret tokens (HS256, HS384, HS512).** There is no post-quantum
+  equivalent of a shared-secret signature here: `latticegate-jose` signs
+  and verifies public-key tokens only, and its verifier refuses `HS*`
+  tokens. They are also not what a quantum computer breaks: NIST IR 8547,
+  Section 4.1.3, says approved symmetric primitives with at least 128 bits
+  of classical security are believed to meet at least Category 1 against
+  quantum attack. If one service signs and verifies its own HS256 tokens
+  with a random secret of at least 32 bytes, you do not need to move them
+  for quantum reasons; check the secret's length instead. If several
+  services share the secret so that each can verify, each of them can also
+  mint tokens: issue ML-DSA tokens from one place instead, and give the
+  others the public key. If what you need is a key that two parties agree
+  on for your own protocol, that is ML-KEM:
+  [Establish a shared secret](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/shared-secret.md).
+- **Reading a token without verifying it** (`decode_header`,
+  `dangerous::insecure_decode`). The crate has no such function. Read the
+  header and claims from `Verified` after `verify` or `verify_as`. To look
+  inside a token while debugging, `latticegate jwt inspect token.jwt` (the
+  [command-line tool](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/cli/README.md)) shows the header and
+  claims and says that nothing was verified.
+- **PEM files.** ML-DSA keys are new keys, and `latticegate-jose` reads and
+  writes them as JWKs (`SigningKey::from_jwk`, `to_jwk`). Your classical
+  public key stays in use only to verify the old tokens during the change,
+  and then it must be a JWK as well (below).
+- **`validate_exp = false` and `reject_tokens_expiring_in_less_than`.**
+  Neither exists: every token needs an `exp` in the future (within the
+  leeway), and a token that is still valid is accepted however soon it
+  expires.
+
+## During the change: accept both
+
+Move verifiers first: an API must accept ML-DSA tokens before any issuer
+sends them. Then switch the issuer, then stop accepting the classical
+algorithm on each API. Accept classical tokens for a bounded time and only
+for tokens already issued.
+
+The migration verifier accepts your existing classical tokens and the new
+ML-DSA tokens side by side, under two deliberate statements: the classical
+algorithm in the allow-list and the `AcceptClassicalAndPostQuantum` phase.
+Classical algorithms are quantum-vulnerable: the verifier labels every token
+they verify (`post_quantum: false`) and counts them. It needs the
+`classical` feature (off by default, Rust 1.87 or later):
+
+```toml
+latticegate-jose = { version = "0.1", features = ["classical"] }
+```
+
+The classical key must be a JWK with its `alg`: `latticegate-jose` does not
+read PEM. Convert `public.pem` once (Node.js does it with
+`crypto.createPublicKey(pem).export({ format: "jwk" })`; add `"alg"`), or
+use the JWK Set your issuer already publishes:
+
+```rust
+use latticegate_jose::{
+    Algorithm, Error, Issuer, MigrationPhase, SigningKey, Verifier, VerifyingKey, classical,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Claims {
+    iss: String,
+    sub: String,
+    aud: String,
+    iat: u64,
+    exp: u64,
+}
+
+/// The ES256 public key `DecodingKey::from_ec_pem` read until now, as a JWK with its alg
+/// (here the example key of RFC 7515, Appendix A.3).
+const ES256_PUBLIC_JWK: &str = r#"{"kty":"EC","crv":"P-256","alg":"ES256","kid":"2025-01","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}"#;
+
+fn migrating_verifier(ml_dsa: VerifyingKey) -> Result<Verifier, Error> {
+    Verifier::builder()
+        .allow(&[Algorithm::MlDsa65])
+        .allow(&[Algorithm::Es256]) // what Validation::new named: quantum-vulnerable, for the old tokens
+        .phase(MigrationPhase::AcceptClassicalAndPostQuantum)
+        .issuer(
+            Issuer::new("https://id.example.com")
+                .key(ml_dsa)
+                .classical_key(classical::from_jwk(ES256_PUBLIC_JWK)?),
+        )
+        .audience("orders-api")
+        .build()
+}
+
+fn main() -> Result<(), Error> {
+    let key = SigningKey::generate(Algorithm::MlDsa65)?;
+    let verifier = migrating_verifier(key.verifying_key())?;
+
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock after 1970").as_secs();
+    let claims = Claims {
+        iss: "https://id.example.com".into(),
+        sub: "user-123".into(),
+        aud: "orders-api".into(),
+        iat: now,
+        exp: now + 900,
+    };
+    // An ES256 token from your current issuer goes through the same call.
+    let verified = verifier.verify_as::<Claims>(&key.sign_jwt(&claims)?)?;
+    if !verified.post_quantum {
+        // Log verified.algorithm, verified.issuer and verified.key_id: who still sends classical tokens?
+    }
+    let metrics = verifier.metrics();
+    println!("post-quantum {} / classical {} / rejected {}", metrics.post_quantum, metrics.classical, metrics.rejected);
+
+    // When the change is over, remove the ES256 line, the phase and the classical key. A classical
+    // algorithm left in the allow-list without the phase does not build.
+    let leftover = Verifier::builder()
+        .allow(&[Algorithm::MlDsa65])
+        .allow(&[Algorithm::Es256])
+        .issuer(Issuer::new("https://id.example.com").key(key.verifying_key()))
+        .audience("orders-api")
+        .build();
+    assert!(matches!(leftover, Err(Error::Configuration(_))));
+    Ok(())
+}
+```
+
+When `metrics.classical` stays at zero for longer than your longest
+classical token lifetime, nothing classical is left in flight for this API.
+An issuer that already signs everything with ML-DSA can be pinned with
+`Issuer::post_quantum_only()` while others still send classical tokens.
+The whole walkthrough, including several issuers, is in the
+[`latticegate-jose` README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/jose/README.md#migration-walkthrough)
+and in [Verify during a migration](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migration-verify.md).
+
+## Token size
+
+ML-DSA signatures are thousands of bytes, so tokens grow from under a
+kilobyte to several. Exact sizes from the crate's own size functions, for a
+347-byte claims set
+([`latticegate-jose` README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/jose/README.md#token-sizes)):
+
+| Algorithm | Signature | JWT | Fits a 4,096-byte cookie |
+| --- | ---: | ---: | --- |
+| ES256 (classical) | 64 B | 657 B | yes |
+| ML-DSA-44 | 2,420 B | 3,803 B | yes, barely |
+| ML-DSA-65 | 3,309 B | 4,988 B | **no** |
+| ML-DSA-87 | 4,627 B | 6,746 B | **no** |
+
+`key.jwt_len(&claims)` gives the exact length of a token before you sign
+it. A token you kept in a cookie does not fit any more: keep it on the
+server behind an opaque session cookie
+([Keep the token on the server](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/server-side-session.md)), or send it in
+`Authorization: Bearer`. Check your own claims against your proxies and
+load balancers with `latticegate_policy::check_token` or
+`latticegate doctor` ([Check whether tokens fit](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/token-size.md)).
+
+## What can go wrong
+
+| Symptom | Error | Fix |
+| --- | --- | --- |
+| `build()` fails: no algorithms are allowed | `Error::Configuration` | `.allow(&[Algorithm::MlDsa65])` or `.allow(profile::PQ_WEB)`; there is no default list. |
+| `build()` fails: no audience | `Error::Configuration` | `.audience("orders-api")`; `.any_audience()` only if the issuer issues tokens for this service alone. |
+| `build()` fails: a classical algorithm without the migration phase | `Error::Configuration` | Add `.phase(MigrationPhase::AcceptClassicalAndPostQuantum)` during the change, or remove the classical algorithm. |
+| `classical::from_jwk` refuses the key | `Error::InvalidKey` | Give it a public JWK with `alg` (or use `classical::from_jwk_as`), not PEM. |
+| Every HS256 or ES256 token is refused | `Error::AlgorithmNotAllowed` | HS256 has no equivalent here; ES256 needs the classical feature and the phase above. |
+| The claims do not fit your type | `Error::InvalidClaim` | A field your type requires is missing or has another type in the token. |
+| A token without `exp` | `Error::MissingClaim` | Issue tokens with `exp`; `jsonwebtoken` required it by default too. |
+
+The matching `ERR_*` codes of the npm package and the command-line tool are
+listed in the [error reference](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#rust-and-cli-equivalents).
+
+<!-- END docs/recipes/migrate-from-jsonwebtoken-rust.md -->
 
 <!-- BEGIN examples/tanstack-start-auth/README.md -->
 <!-- Complete login flow example (TanStack Start); source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/examples/tanstack-start-auth/README.md -->

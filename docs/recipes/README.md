@@ -22,6 +22,7 @@ production secrets yet ([compliance.md](../compliance.md)). Install it with
 | --- | --- |
 | [Protect an API](protect-an-api.md) | Accept only post-quantum access tokens in Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS or any `Request` handler, with `requireAuth` / `createAuthenticator`. Start here. |
 | [Protect an API in any framework](any-framework.md) | The same two calls in SvelteKit, React Router, Astro, Nitro and Nuxt, Next.js, or any `Request` handler (`createAuthenticator`). |
+| [Write an adapter](write-an-adapter.md) | Write `requireAuth` for a framework this package does not ship, and test it with the adapter kit, the requests every adapter here passes (`checkAdapter`, `latticegate/testing`); adapters maintained elsewhere that pass it. |
 | [Require and type the claims your API relies on](typed-claims.md) | Refuse tokens without the claims your routes read, and type them, with a zod, valibot or any Standard Schema (`claims`). |
 | [Test protected routes](test-protected-routes.md) | Test routes behind `requireAuth` with real tokens and no identity provider (`createTestIssuer`, `latticegate/testing`). |
 | [Protect an axum API](protect-an-axum-api.md) | The same in Rust: `AuthLayer` from `latticegate-tower` for axum and any Tower stack, and `AccessTokenIssuer` with `ServeJwks` on the issuer's side. |
@@ -41,17 +42,23 @@ production secrets yet ([compliance.md](../compliance.md)). Install it with
 | [Check whether tokens fit](token-size.md) | Find out whether ML-DSA tokens fit your cookies, proxies and load balancers (`policy.tokenBudget`, `latticegate doctor`). |
 | [Sign and verify bytes](sign-bytes.md) | Sign webhooks, documents or any byte string with ML-DSA and a context string. |
 | [Establish a shared secret](shared-secret.md) | Agree on a key with ML-KEM and encrypt with it. |
+| [Migrate from jsonwebtoken (npm)](migrate-from-jsonwebtoken.md) | Replace `jwt.sign`, `jwt.verify` and `jwt.decode` of the `jsonwebtoken` package, and accept both kinds of token during the change. |
+| [Migrate from jose (npm)](migrate-from-jose.md) | Replace `SignJWT`, `jwtVerify` and `createRemoteJWKSet` of the `jose` package, and accept both kinds of token during the change. |
+| [Migrate from jsonwebtoken (Rust)](migrate-from-jsonwebtoken-rust.md) | Replace `encode`, `decode` and `Validation` of the `jsonwebtoken` crate with `latticegate-jose`, and accept both kinds of token with the migration verifier. |
 
 Every TypeScript block in these pages is type-checked and run by
 `node scripts/check-recipes.mjs` against the built package; blocks marked
-`ts no-run` are fragments. Each block runs as a deployment would provide
-it: `ISSUER_PRIVATE_JWK` holds a private JWK, `SESSION_SECRET` 32 random
+`ts no-run` are fragments. A block under a `<!-- tested: path -->` comment
+shows a file of the repository, which must equal it and which is checked
+and run in its place, so that a recipe can show a module and the test that
+imports it ([Write an adapter](write-an-adapter.md)). Each block runs as a
+deployment would provide it: `ISSUER_PRIVATE_JWK` holds a private JWK, `SESSION_SECRET` 32 random
 bytes, and `https://id.example.com/.well-known/jwks.json` answers with that
 key's public JWK Set; fake Clerk, Auth0 and Supabase instances (keys made
 with WebCrypto) serve their JWK Sets at the URLs those providers document and
 put one fresh token each in `CLERK_SESSION_TOKEN`, `AUTH0_ACCESS_TOKEN` and
 `SUPABASE_ACCESS_TOKEN`; no other network is reachable. The frameworks
-(Hono, Express, Fastify, TanStack Start, Koa, Elysia, Better Auth) and zod are the
+(Hono, Express, Fastify, TanStack Start, Koa, Elysia, Better Auth), zod and jose are the
 versions the package is tested with. `node
 scripts/check-recipes.mjs --rust` compiles and runs the Rust blocks.
 Command-line output is copied from real runs of the `latticegate` binary;

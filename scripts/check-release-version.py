@@ -4,10 +4,13 @@
     python3 scripts/check-release-version.py            # all versions agree
     python3 scripts/check-release-version.py v0.1.0     # and equal this tag, and the changelog has its section
 
-All crates and both npm packages share one version (CHANGELOG.md). The
+All crates and all npm packages share one version (CHANGELOG.md). The
 places that state it: the workspace Cargo.toml, the intra-workspace
-dependency entries there, bindings/wasm/Cargo.toml, the two package.json
-files, packages/mcp/server.json and CITATION.cff.
+dependency entries there, bindings/wasm/Cargo.toml, the package.json files
+of packages/latticegate, packages/mcp and packages/cli (with the versions of
+the platform packages that packages/cli lists as optional dependencies;
+scripts/assemble-npm-cli.py gives them the same version), packages/mcp/server.json
+and CITATION.cff.
 """
 
 import json
@@ -39,8 +42,10 @@ def main() -> int:
     wasm = read("bindings/wasm/Cargo.toml").split("[package]", 1)[1]
     found["bindings/wasm/Cargo.toml"] = re.search(r'^version = "([^"]+)"', wasm, re.M).group(1)
 
-    for path in ("packages/latticegate/package.json", "packages/mcp/package.json"):
+    for path in ("packages/latticegate/package.json", "packages/mcp/package.json", "packages/cli/package.json"):
         found[path] = json.loads(read(path))["version"]
+    for name, version in json.loads(read("packages/cli/package.json")).get("optionalDependencies", {}).items():
+        found[f"packages/cli/package.json optional dependency {name}"] = version
 
     server = json.loads(read("packages/mcp/server.json"))
     found["packages/mcp/server.json"] = server["version"]

@@ -104,6 +104,13 @@ signs ML-DSA tokens on the server, keeps a small session cookie in the
 browser, verifies at a separate service, and switches policy profile with one
 environment variable.
 
+**Coming from another library?** Side-by-side guides for
+[`jsonwebtoken` on npm](docs/recipes/migrate-from-jsonwebtoken.md),
+[`jose`](docs/recipes/migrate-from-jose.md) and the
+[`jsonwebtoken` crate](docs/recipes/migrate-from-jsonwebtoken-rust.md): each
+call and its replacement, what does not carry over, and how to accept both
+kinds of token during the change.
+
 > [!tip] Post-quantum tokens are big
 > An ML-DSA-65 JWT is about 4.7 KB — more than the 4,096 bytes a browser must
 > keep per cookie. Keep tokens on the server behind an opaque session cookie,
@@ -121,7 +128,7 @@ environment variable.
 | [`latticegate-tower`](crates/tower) | Tower and axum middleware: admits only requests with a valid ML-DSA bearer token, keeps the issuer's JWK Set fresh, answers 400, 401, 403 or 503 as RFC 6750 describes; `ServeJwks` for the issuer's keys; `TestIssuer` (feature `testing`) to test protected routes |
 | [`latticegate-policy`](crates/policy) | Profiles as versioned data — `cnsa2-strict`, `cnsa2-transitional`, `nist-default`, `eu-hybrid`, `pq-web`, `compat` — with dates and sources ([docs/profiles.md](docs/profiles.md)) |
 | [`latticegate` CLI](crates/cli) | Keys, signatures, tokens, profiles, and `doctor` for token sizes |
-| [`latticegate` on npm](packages/latticegate) | The same API in TypeScript, built to WebAssembly, plus the auth kit: `latticegate/issuer`, `/jwks`, `/session`, `/auth`, middleware for Hono, Express, Fastify, TanStack Start, Koa, Elysia and NestJS (and [any other framework](docs/recipes/any-framework.md)), typed claims with any Standard Schema, `/testing` to test protected routes, `/exchange` for Clerk, Auth0, Supabase and OpenID Connect tokens, and `/better-auth`. The same behaviour as the Rust kit: [docs/parity.md](docs/parity.md) |
+| [`latticegate` on npm](packages/latticegate) | The same API in TypeScript, built to WebAssembly, plus the auth kit: `latticegate/issuer`, `/jwks`, `/session`, `/auth`, middleware for Hono, Express, Fastify, TanStack Start, Koa, Elysia and NestJS (and [any other framework](docs/recipes/any-framework.md)), typed claims with any Standard Schema, `/testing` to test protected routes and [to test an adapter you write](docs/recipes/write-an-adapter.md), `/exchange` for Clerk, Auth0, Supabase and OpenID Connect tokens, and `/better-auth`. The same behaviour as the Rust kit: [docs/parity.md](docs/parity.md) |
 | [`latticegate-mcp`](packages/mcp) | MCP server that gives AI assistants computed answers: policy decisions, token sizes, token inspection, error explanations |
 | [`latticegate-keccak`](crates/keccak), [`-ct`](crates/ct), [`-rng`](crates/rng) | SHA-3/SHAKE, constant-time helpers, randomness |
 
@@ -136,6 +143,15 @@ cargo install latticegate-cli --locked   # the `latticegate` command
 Prebuilt `latticegate` binaries for Linux, macOS and Windows are on
 [GitHub Releases](https://github.com/BetaBots-LLC/latticegate/releases).
 Each package's guide (linked in the table) has the details.
+
+> [!note] Not in 0.1.1
+> From the next release, the same binaries install without a Rust toolchain:
+> `npx latticegate-cli doctor` runs the command-line tool from npm (or
+> `npm install --save-dev latticegate-cli`, then `npx latticegate`; the
+> library `latticegate` does not contain it), `cargo binstall latticegate-cli`
+> downloads the release archive, and each GitHub release carries a Homebrew
+> formula, `latticegate.rb`. The Linux binaries become static (musl), for any
+> distribution, Alpine included. See [packages/cli](packages/cli/README.md).
 
 ## Using latticegate with an AI assistant
 

@@ -25,6 +25,9 @@
     "fips203",
     "webassembly"
   ],
+  "bin": {
+    "latticegate-cli-hint": "bin/cli-hint.js"
+  },
   "sideEffects": [
     "./dist/node.js",
     "./dist/browser.js",
@@ -111,6 +114,7 @@
     }
   },
   "files": [
+    "bin/cli-hint.js",
     "dist/*.js",
     "dist/*.d.ts",
     "dist/wasm/latticegate.js",

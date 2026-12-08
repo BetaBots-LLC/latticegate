@@ -5,8 +5,9 @@
     "rootDir": ".",
     "rootDirs": [],
     "declaration": false,
-    "experimentalDecorators": true
+    "experimentalDecorators": true,
+    "allowImportingTsExtensions": true
   },
-  "include": ["quickstart.ts", "type-errors.ts", "kit/*.ts", "../src/bun-sqlite.d.ts"],
+  "include": ["quickstart.ts", "type-errors.ts", "kit/*.ts", "adapter/*.ts", "../src/bun-sqlite.d.ts"],
   "exclude": ["kit/elysia.ts"]
 }

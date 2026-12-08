@@ -16,6 +16,31 @@ readme = "README.md"
 name = "latticegate"
 path = "src/main.rs"
 
+# `cargo binstall latticegate-cli` downloads the archive of the GitHub release
+# (.github/workflows/release.yml names and lays them out) instead of
+# compiling: `latticegate-<version>-<target>.tar.gz` (`.zip` for Windows),
+# holding `latticegate-<version>-<target>/latticegate`. The Linux binaries
+# are static (musl) and serve the GNU targets too. Third-party builds
+# (cargo-quickinstall) are never used; a target without an archive falls
+# back to `cargo install`. Decision record 0008.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/latticegate-{ version }-{ target }.tar.gz"
+bin-dir = "latticegate-{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+disabled-strategies = ["quick-install"]
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/latticegate-{ version }-{ target }.zip"
+pkg-fmt = "zip"
+
+[package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/latticegate-{ version }-x86_64-unknown-linux-musl.tar.gz"
+bin-dir = "latticegate-{ version }-x86_64-unknown-linux-musl/{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/latticegate-{ version }-aarch64-unknown-linux-musl.tar.gz"
+bin-dir = "latticegate-{ version }-aarch64-unknown-linux-musl/{ bin }{ binary-ext }"
+
 [features]
 default = []
 # X25519MLKEM768 (RFC 10024) and X-Wing (draft-connolly-cfrg-xwing-kem-11,

@@ -10,9 +10,11 @@ What a version number of latticegate promises, and what it does not.
 
 ## One version for everything
 
-All crates and both npm packages share one version number and are released
+All crates and all npm packages share one version number and are released
 together ([releasing.md](releasing.md)). A given version of the npm package
-is built from the crates of the same version.
+is built from the crates of the same version, and so is the binary in each
+package of the command-line tool (`latticegate-cli` and its platform
+packages).
 
 Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 
@@ -66,6 +68,26 @@ These are not API and may change in any release:
   constant-time checks must keep passing.
 - The MCP server's tool descriptions and text output; its tool names and
   input schemas are API.
+
+## The adapter kit
+
+The cases of the adapter kit (`adapterCases` and `checkAdapter` in
+`latticegate/testing`, [Write an adapter](recipes/write-an-adapter.md)) are
+API with a rule of their own, because a new case can make an adapter that
+passed fail:
+
+- **Adding a case is a minor release** (`0.1` → `0.2` now, `1.1` → `1.2`
+  after 1.0), never a patch, and the changelog lists the case under
+  "Added". The exception is a case that comes with a security fix, which
+  is released as that fix is (below).
+- **An adapter that passed must be run again.** Passing the kit means
+  passing the kit of one version: after a minor release, run the new
+  version's kit against the adapter before saying it passes that version.
+  The list of adapters maintained elsewhere names the version each passed.
+- **Removing a case, or accepting an answer a case refuses, is a breaking
+  change.**
+- The wording of case names, problems and the report's `summary` may
+  change in any release, like error messages; assert `report.ok`.
 
 ## Security fixes
 

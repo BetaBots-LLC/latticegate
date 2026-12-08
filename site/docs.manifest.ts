@@ -50,6 +50,7 @@ export const docsManifest: DocsGroup[] = [
       { source: "docs/recipes/README.md", slug: "recipes", title: "All recipes" },
       recipe("protect-an-api"),
       recipe("any-framework"),
+      recipe("write-an-adapter"),
       { ...recipe("typed-claims"), title: "Typed, validated claims" },
       recipe("test-protected-routes"),
       recipe("protect-an-axum-api"),
@@ -69,6 +70,9 @@ export const docsManifest: DocsGroup[] = [
       recipe("token-size"),
       recipe("sign-bytes"),
       recipe("shared-secret"),
+      { ...recipe("migrate-from-jsonwebtoken"), section: "Coming from another library" },
+      { ...recipe("migrate-from-jose"), section: "Coming from another library" },
+      { ...recipe("migrate-from-jsonwebtoken-rust"), section: "Coming from another library" },
     ],
   },
   {
@@ -106,6 +110,7 @@ export const docsManifest: DocsGroup[] = [
       decision("0005-http-middleware-and-its-dependencies"),
       decision("0006-token-exchange-accepts-classical-signatures"),
       decision("0007-data-independent-timing-on-aarch64"),
+      decision("0008-command-line-tool-on-npm-and-binstall"),
     ],
   },
 ];

@@ -79,7 +79,7 @@ alone, or only the middleware in front of an issuer you already run.
 | Exchange | Turn a hosted provider's token into an ML-DSA token | [planned](https://github.com/BetaBots-LLC/latticegate/issues/33) | `latticegate/exchange`, `latticegate/better-auth` |
 | Policy | Which algorithm is allowed until when, and does the token fit | `latticegate-policy` | `latticegate` (`policy`) |
 | Testing | Test protected routes without an identity provider | the `testing` feature | `latticegate/testing` |
-| Command line | Keys, tokens, policy checks and size checks from a shell | `latticegate-cli` | [planned](https://github.com/BetaBots-LLC/latticegate/issues/24) |
+| Command line | Keys, tokens, policy checks and size checks from a shell | `latticegate-cli` | `latticegate-cli` (the prebuilt binary; on `main`, in the next release) |
 | Assistants | Computed answers and tested recipes for AI coding assistants | | `latticegate-mcp`, `llms.txt`, the agent skill |
 | Primitives | ML-KEM and ML-DSA themselves | `latticegate-mlkem`, `latticegate-mldsa` | inside the package |
 
@@ -88,7 +88,8 @@ Four rules hold for every piece, and decide what gets built next:
 - **The core knows no framework.** An adapter is a few lines over
   `createAuthenticator` or the Tower layer, and every adapter passes the same
   list of requests. Writing one for a framework we do not ship should take an
-  afternoon ([#31](https://github.com/BetaBots-LLC/latticegate/issues/31)).
+  afternoon: the list is published as the adapter kit
+  ([Write an adapter](recipes/write-an-adapter.md)).
 - **Types carry the configuration.** The claims your handler reads have the
   type your schema produced; a mistake in the options fails at start-up, not
   on the first request.
@@ -103,15 +104,19 @@ Four rules hold for every piece, and decide what gets built next:
 - **A starter.** `npm create latticegate` adds a key, an issuer, the JWK Set
   route, a protected route and its test to an existing app or an empty folder
   ([#25](https://github.com/BetaBots-LLC/latticegate/issues/25)).
-- **The command-line tool without a Rust toolchain**: `npx latticegate`,
-  `cargo binstall`, Homebrew
-  ([#24](https://github.com/BetaBots-LLC/latticegate/issues/24)).
+- **The command-line tool without a Rust toolchain**: `npx latticegate-cli`,
+  `cargo binstall`, Homebrew. Done on `main`
+  ([#24](https://github.com/BetaBots-LLC/latticegate/issues/24),
+  [ADR 0008](decisions/0008-command-line-tool-on-npm-and-binstall.md)).
 - **One small runnable example per framework**
   ([#26](https://github.com/BetaBots-LLC/latticegate/issues/26)), a quick
   start per framework behind a "pick your stack" front door
   ([#27](https://github.com/BetaBots-LLC/latticegate/issues/27)), and
-  migration guides from the token libraries people use today
-  ([#28](https://github.com/BetaBots-LLC/latticegate/issues/28)).
+  migration guides from the token libraries people use today (done on
+  `main`: [`jsonwebtoken`](recipes/migrate-from-jsonwebtoken.md),
+  [`jose`](recipes/migrate-from-jose.md), the
+  [Rust `jsonwebtoken` crate](recipes/migrate-from-jsonwebtoken-rust.md);
+  [#28](https://github.com/BetaBots-LLC/latticegate/issues/28)).
 
 ### 2. Every framework
 
@@ -120,8 +125,10 @@ Four rules hold for every piece, and decide what gets built next:
   and tonic in Rust
   ([#30](https://github.com/BetaBots-LLC/latticegate/issues/30)).
 - The adapter kit: the request cases every adapter must pass, published, so
-  that adapters can live outside this repository
+  that adapters can live outside this repository. Done on `main`
   ([#31](https://github.com/BetaBots-LLC/latticegate/issues/31)).
+- Fastify refuses an unauthenticated request before its body is parsed
+  ([#59](https://github.com/BetaBots-LLC/latticegate/issues/59)).
 
 ### 3. Every identity provider
 

@@ -6,7 +6,8 @@ name: ci
 #                        changed (scripts/ci-areas.py decides):
 #                          rust / ...        the Rust workspace
 #                          assurance / ...   constant-time, interop, vectors: the primitives
-#                          js / ...          npm packages, example, recipes
+#                          js / ...          npm packages (the command-line launcher on
+#                                            Linux, macOS and Windows), example, recipes
 #                          site              the website and the files it is built from
 #   Push to main,        everything, including the slow known-answer runs.
 #   weekly, by hand
@@ -359,6 +360,34 @@ jobs:
       - run: pnpm --filter latticegate lint
       - name: The packed tarball works by name, on every export
         run: pnpm --filter latticegate test:exports
+      # packages/cli is outside the pnpm workspace (it has no dependencies);
+      # it uses the Biome that packages/latticegate installs.
+      - name: Lint the launcher of latticegate-cli
+        working-directory: packages/cli
+        run: ../latticegate/node_modules/.bin/biome check .
+
+  # The launcher of the npm package latticegate-cli (packages/cli): no
+  # dependencies, so only Node.js, the oldest version the package supports.
+  # A copy of Node.js stands in for the binary, so nothing is built here; the
+  # release workflow tries the real binaries in containers.
+  js-cli:
+    name: js / command-line launcher (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.js == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+      - name: The launcher finds, checks and runs the binary of its platform
+        working-directory: packages/cli
+        run: node --test test/launcher.test.mjs
 
   js-planted-bugs:
     name: js / planted bugs are caught
@@ -447,6 +476,7 @@ jobs:
       - long-vectors
       - js-build
       - js-package
+      - js-cli
       - js-planted-bugs
       - js-example
       - js-recipes-mcp

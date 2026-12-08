@@ -7,7 +7,7 @@ date: 2026-12-05
 # Releasing
 
 How a version of latticegate gets from `main` to the registries, and the
-one-time setup behind it. All crates and both npm packages share one version
+one-time setup behind it. All crates and all npm packages share one version
 number.
 
 > [!warning] Publishing is permanent
@@ -23,7 +23,14 @@ number.
 | API documentation for the crates | [docs.rs](https://docs.rs) | built automatically after each crates.io release |
 | JavaScript package | [npm](https://www.npmjs.com) | `latticegate` |
 | MCP server | npm, then the [MCP Registry](https://registry.modelcontextprotocol.io) | `latticegate-mcp` / `io.github.BetaBots-LLC/latticegate` |
-| Command-line binaries (Linux x86-64 and arm64, macOS arm64 and x86-64, Windows x86-64) | GitHub Releases | `latticegate-<version>-<target>.tar.gz` / `.zip`, with `SHA256SUMS` and build attestations |
+| Command-line binaries (Linux x86-64 and arm64, static musl; macOS arm64 and x86-64; Windows x86-64) | GitHub Releases | `latticegate-<version>-<target>.tar.gz` / `.zip`, with `SHA256SUMS` and build attestations |
+| The same binaries for JavaScript projects (not in 0.1.1) | npm | `latticegate-cli` (the launcher, command `latticegate`) and `latticegate-cli-linux-x64`, `-linux-arm64`, `-darwin-arm64`, `-darwin-x64`, `-win32-x64` (one binary each) |
+| Homebrew formula (not in 0.1.1) | GitHub Releases | `latticegate.rb`, copied by hand into a tap ([below](#homebrew-tap)) |
+
+`cargo binstall latticegate-cli` needs nothing published: it reads
+`[package.metadata.binstall]` from the crate on crates.io and downloads the
+archive from the GitHub release. Why the command-line tool is published
+this way: [ADR 0008](decisions/0008-command-line-tool-on-npm-and-binstall.md).
 
 Not published anywhere: `bindings/wasm` (it is inside the npm package),
 `interop/`, the examples and the test harnesses.
@@ -70,6 +77,37 @@ v0.1.0`). The release workflow sees that nothing is left to publish, so it
 asks neither registry for anything; it builds the command-line binaries and
 creates the GitHub release.
 
+### The first release of the command-line tool's npm packages
+
+The six packages of the command-line tool (`latticegate-cli` and the five
+`latticegate-cli-<platform>` packages) hold the binaries that the release
+workflow builds after the tag, so their first version is published by hand
+*after* the GitHub release exists, from its archives (0.2.0 in the commands
+below). The workflow's
+`npm-cli` job leaves packages that have never been on npm alone, and says
+so in its log.
+
+```sh
+git switch --detach v0.2.0                 # the tagged commit: the scripts and packages/cli as released
+mkdir ../archives && cd ../archives        # an empty directory
+gh release download v0.2.0 --repo BetaBots-LLC/latticegate --pattern 'latticegate-0.2.0-*'
+for f in latticegate-0.2.0-*; do gh attestation verify "$f" --repo BetaBots-LLC/latticegate; done   # every one must succeed
+shasum -a 256 latticegate-0.2.0-*          # compare with SHA256SUMS on the release page
+cd -
+
+python3 scripts/assemble-npm-cli.py ../archives ../npm-cli   # six tarballs; checks each binary's target and that Linux ones are static
+scripts/test-npm-cli.sh ../npm-cli         # installs them in clean node:24 containers and runs npx latticegate; needs Docker
+scripts/publish-npm-cli.sh ../npm-cli --dry-run
+scripts/publish-npm-cli.sh ../npm-cli --execute   # platform packages first, then latticegate-cli; npm asks for your second factor
+```
+
+`scripts/test-npm-cli.sh` tests the Linux package of the machine's own
+architecture; on a Mac also run `npx latticegate --version` from a project
+that installed `../npm-cli/latticegate-cli-*.tgz` and the `darwin` tarball
+for your Mac. Packages published by hand have no provenance statement;
+from the next release on the workflow publishes them with one. Then set up
+their trusted publishers (below).
+
 ### Trusted publishing (no stored tokens)
 
 After the first release, tell each registry to accept releases from this
@@ -79,11 +117,15 @@ registries check the workflow's signed identity.
 - **crates.io**, for each of the 12 crates: the crate's page → Settings →
   Trusted Publishing → Add. Repository owner `BetaBots-LLC`, repository
   `latticegate`, workflow `release.yml`, environment `release`.
-- **npm**, for `latticegate` and `latticegate-mcp`: the package's page →
-  Settings → Trusted Publisher → GitHub Actions. Organization or user
-  `BetaBots-LLC`, repository `latticegate`, workflow filename `release.yml`,
-  environment `release`. Then, under Publishing access, choose "Require
-  two-factor authentication and disallow tokens".
+- **npm**, for `latticegate`, `latticegate-mcp`, `latticegate-cli`,
+  `latticegate-cli-linux-x64`, `latticegate-cli-linux-arm64`,
+  `latticegate-cli-darwin-arm64`, `latticegate-cli-darwin-x64` and
+  `latticegate-cli-win32-x64`: the package's page → Settings → Trusted
+  Publisher → GitHub Actions. Organization or user `BetaBots-LLC`,
+  repository `latticegate`, workflow filename `release.yml`, environment
+  `release`. Then, under Publishing access, choose "Require two-factor
+  authentication and disallow tokens". The six command-line packages are
+  published by the `npm-cli` job; npm checks the workflow, not the job.
 - Delete the crates.io API token from the first release.
 
 The `release` environment in this repository's settings requires a
@@ -95,28 +137,69 @@ tags.
 1. On a branch: set the new version in `Cargo.toml` (`[workspace.package]`
    and the `latticegate-*` entries under `[workspace.dependencies]`),
    `bindings/wasm/Cargo.toml`, `packages/latticegate/package.json`,
-   `packages/mcp/package.json`, `packages/mcp/server.json` and
-   `CITATION.cff`; run `cargo update --workspace` and `pnpm install`; move the
+   `packages/mcp/package.json`, `packages/mcp/server.json`,
+   `packages/cli/package.json` (its `version` and the five versions under
+   `optionalDependencies`) and `CITATION.cff`; run `cargo update --workspace` and `pnpm install`; move the
    "Unreleased" entries of `CHANGELOG.md` into a section `## [x.y.z] - date`.
    `python3 scripts/check-release-version.py vx.y.z` checks all of it.
    Then take out what marked the release's contents as unreleased: the
    "Not in …" notes in the READMEs and recipes (`grep -rn "Not in 0\." --include="*.md" .`),
    and the names in `unreleasedAdapters` in `site/src/content/facts.ts`, so
-   that the home page lists the new adapters.
+   that the home page lists the new adapters. The home page's install list
+   is the code block under "Install" in `README.md`: a command that the
+   release makes work moves from the "Not in …" note below it into the
+   block.
 2. Run `scripts/deep-vectors.sh` (hours) on that commit and record the result
    in `crates/mldsa/CONFORMANCE.md`.
 3. Merge the branch. When CI is green on `main`, rehearse: Actions → release →
    Run workflow. A run started by hand publishes nothing.
 4. Tag and push: `git tag vx.y.z && git push origin vx.y.z`.
-5. Approve the two publishing jobs when GitHub asks. The workflow publishes
-   the crates and the npm packages, builds the binaries on five targets,
-   attaches a signed build attestation to each archive and creates the GitHub
-   release with the changelog section as its notes.
-6. Check: `cargo install latticegate-cli --locked` and `npm view latticegate`
-   show the new version; docs.rs has built the crates.
+5. Approve the three publishing jobs when GitHub asks. The workflow publishes
+   the crates and the npm packages, builds the binaries on five targets
+   (static musl on Linux), attaches a signed build attestation to each
+   archive, assembles the six npm packages of the command-line tool from
+   those archives and tries them in clean `node:24-bookworm-slim` and
+   `node:24-alpine` containers, publishes them, and creates the GitHub
+   release with the changelog section as its notes, the archives,
+   `SHA256SUMS` and the Homebrew formula `latticegate.rb`.
+6. Check: `cargo install latticegate-cli --locked`, `npm view latticegate`
+   and `npm view latticegate-cli` show the new version; `npx
+   latticegate-cli@x.y.z --version` and `cargo binstall latticegate-cli`
+   print it; docs.rs has built the crates. Update the Homebrew tap
+   ([below](#homebrew-tap)).
 
 If a job fails, fix the cause and re-run the failed jobs: nothing is
 published twice.
+
+## Homebrew tap
+
+Each GitHub release carries `latticegate.rb`, a formula that installs the
+release's archive for macOS (arm64, x86-64) or Linux (arm64, x86-64) and
+checks its SHA-256. Homebrew installs formulae from a tap, a repository
+named `homebrew-<name>`. Pushing the formula there from the release
+workflow would need a credential with write access to another repository,
+stored in this one; the workflow does not do that. The step is done by hand.
+
+Once:
+
+1. Create the public repository `BetaBots-LLC/homebrew-tap` with a
+   `Formula/` directory and a README that says what it is.
+2. Users then run `brew install BetaBots-LLC/tap/latticegate`.
+
+For each release, in a clone of the tap:
+
+```sh
+gh release download vx.y.z --repo BetaBots-LLC/latticegate --pattern latticegate.rb --dir Formula --clobber
+git add Formula/latticegate.rb && git commit -s -m "latticegate x.y.z" && git push
+brew update && brew upgrade BetaBots-LLC/tap/latticegate    # brew install, the first time
+brew test BetaBots-LLC/tap/latticegate
+brew audit --strict BetaBots-LLC/tap/latticegate
+```
+
+If Homebrew refuses to load a formula from an untrusted tap, run `brew trust
+BetaBots-LLC/tap` once. The formula was checked this way (style, strict
+audit, install, test) in a local tap, with archives built locally from
+0.1.1.
 
 ## The MCP Registry
 
@@ -139,8 +222,11 @@ The registry is in preview; its rules may change.
 - **crates.io:** `cargo yank --version x.y.z <crate>` stops new projects from
   selecting it; existing lockfiles keep working. Publish a fixed patch
   version.
-- **npm:** `npm deprecate latticegate@x.y.z "reason; use x.y.z+1"`. Do not
-  unpublish: it breaks everyone who installed it.
+- **npm:** `npm deprecate latticegate@x.y.z "reason; use x.y.z+1"`, and
+  likewise for `latticegate-mcp`, `latticegate-cli` and the five
+  `latticegate-cli-<platform>` packages. Do not unpublish: it breaks
+  everyone who installed it.
+- **Homebrew:** put the previous release's `latticegate.rb` back in the tap.
 - A vulnerability goes through [SECURITY.md](../SECURITY.md) first.
 
 ## What a release may claim

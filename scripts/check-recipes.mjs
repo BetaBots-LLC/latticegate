@@ -12,9 +12,18 @@
 // a block that imports node:test runs under `node --test`),
 // importing "latticegate" from the built workspace package and the
 // frameworks (hono, express, fastify, @tanstack/react-start, koa, elysia,
-// better-auth) and zod from packages/latticegate's devDependencies. A block fails if it does not
+// better-auth), zod and jose (for the guide that migrates from it) from
+// packages/latticegate's devDependencies. A block fails if it does not
 // type-check, throws, rejects, or exits with a non-zero status. Blocks
 // fenced ```ts no-run are fragments: they are counted, not run.
+//
+// A ```ts block on the line after `<!-- tested: <path> -->` (the path
+// relative to the Markdown file) shows a file of the repository instead:
+// the block must equal that file, or its region between `// readme:start`
+// and `// readme:end`, as in the package README. The file, not the block,
+// is type-checked (with the other files of its recipe, in one directory, so
+// that they can import each other as "./name.ts") and run, under
+// `node --test` if it imports node:test.
 //
 // Each block runs as a deployment would provide it (the fixture,
 // target/check-recipes/ts/fixture.mjs, loaded with --import):
@@ -33,7 +42,8 @@
 // target/check-recipes/rust that depends on the workspace crates
 // (latticegate-jose with the `classical` feature, latticegate,
 // latticegate-policy, latticegate-tower with `axum` and `fetch`) plus axum,
-// tokio and tower, and is built and run. Blocks fenced ```rust no-run are
+// tokio, tower, serde (with `derive`, for claims types of your own) and
+// serde_json, and is built and run. Blocks fenced ```rust no-run are
 // fragments.
 //
 // Needs: the built package (pnpm --filter latticegate build); for --rust,
@@ -41,7 +51,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -71,7 +81,8 @@ function blocks(text) {
       body.push(lines[j] ?? "");
       j++;
     }
-    found.push({ lang, flags, code: `${body.join("\n")}\n`, line: i + 2 });
+    const tested = /^<!-- tested: (\S+) -->$/.exec((lines[i - 1] ?? "").trim())?.[1];
+    found.push({ lang, flags, code: `${body.join("\n")}\n`, line: i + 2, tested });
     i = j;
   }
   return found;
@@ -154,6 +165,7 @@ const recipeFiles = readdirSync(recipesDir)
   .sort();
 
 const tsBlocks = [];
+const testedFiles = [];
 const rustBlocks = [];
 let tsFragments = 0;
 let rustFragments = 0;
@@ -166,7 +178,23 @@ for (const name of recipeFiles) {
   for (const block of found) {
     const where = `${relative(root, path)}:${block.line}`;
     if (block.lang === "ts" || block.lang === "typescript") {
-      if (block.flags.includes("no-run")) {
+      if (block.tested !== undefined) {
+        // The block shows a file; the file is what runs.
+        const source = join(dirname(path), block.tested);
+        if (!existsSync(source)) {
+          problems.push(`${where}: <!-- tested: ${block.tested} --> names a file that does not exist`);
+          continue;
+        }
+        const text = readFileSync(source, "utf8");
+        const region = text.includes("// readme:start\n")
+          ? text.split("// readme:start\n")[1]?.split("// readme:end")[0]
+          : text;
+        if (region === undefined || region.replace(/\n$/, "") !== block.code.replace(/\n$/, "")) {
+          problems.push(`${where}: the block differs from ${relative(root, source)}; copy the file's region into it`);
+        }
+        runnableTs++;
+        testedFiles.push({ source, where, recipe: name.replace(/\.md$/, "") });
+      } else if (block.flags.includes("no-run")) {
         tsFragments++;
       } else {
         runnableTs++;
@@ -210,6 +238,7 @@ for (const name of [
   "@types/koa",
   "better-auth",
   "zod",
+  "jose",
 ]) {
   const source = join(packageDir, "node_modules", name);
   if (!existsSync(source)) {
@@ -222,6 +251,20 @@ writeFileSync(join(tsDir, "fixture.mjs"), FIXTURE);
 for (const block of tsBlocks) {
   block.file = join(tsDir, `${block.id}.mts`);
   writeFileSync(block.file, block.code);
+}
+// The files that tested blocks show, one directory per recipe (an ES module package), as they are in the repository.
+const testedDirs = new Map();
+for (const tested of testedFiles) {
+  const dir = join(tsDir, "tested", tested.recipe);
+  const from = testedDirs.get(tested.recipe);
+  if (from !== undefined && from !== dirname(tested.source)) {
+    problems.push(`${tested.where}: the tested files of a recipe must be in one directory, to import each other`);
+  }
+  testedDirs.set(tested.recipe, dirname(tested.source));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
+  tested.file = join(dir, basename(tested.source));
+  writeFileSync(tested.file, readFileSync(tested.source, "utf8"));
 }
 writeFileSync(
   join(tsDir, "tsconfig.json"),
@@ -237,9 +280,10 @@ writeFileSync(
         strict: true,
         noUncheckedIndexedAccess: true,
         noEmit: true,
+        allowImportingTsExtensions: true,
         skipLibCheck: true,
       },
-      include: ["*.mts"],
+      include: ["*.mts", "tested/**/*.ts"],
     },
     null,
     2,
@@ -247,7 +291,7 @@ writeFileSync(
 );
 
 const tsc = join(packageDir, "node_modules", ".bin", "tsc");
-if (tsBlocks.length > 0) {
+if (tsBlocks.length + testedFiles.length > 0) {
   const checked = spawnSync(tsc, ["-p", join(tsDir, "tsconfig.json")], { cwd: tsDir, encoding: "utf8" });
   if (checked.error) {
     problems.push(`cannot run the TypeScript compiler (${checked.error.message}); run pnpm install`);
@@ -255,6 +299,14 @@ if (tsBlocks.length > 0) {
     const output = `${checked.stdout}${checked.stderr}`;
     const reported = new Set();
     for (const line of output.split("\n")) {
+      const testedMatch = /^(.*?tested\/.*?\.ts)\((\d+),(\d+)\): (error .*)$/.exec(line.trim());
+      const tested = testedFiles.find((t) => testedMatch?.[1] !== undefined && t.file.endsWith(testedMatch[1]));
+      if (testedMatch && tested) {
+        problems.push(`${relative(root, tested.source)}:${testedMatch[2]}: type error: ${testedMatch[4]}`);
+        tested.typeError = true;
+        reported.add(tested.file);
+        continue;
+      }
       const match = /^(.*?\.mts)\((\d+),(\d+)\): (error .*)$/.exec(line.trim());
       if (!match) continue;
       const block = tsBlocks.find((b) => b.file.endsWith(match[1] ?? "\0") || (match[1] ?? "").endsWith(`${b.id}.mts`));
@@ -283,6 +335,25 @@ for (const block of tsBlocks) {
   } else if (!block.typeError) {
     tsPassed++;
     console.log(`ok   ${block.where}`);
+  }
+}
+
+let testedPassed = 0;
+for (const tested of testedFiles) {
+  const asTest = /from "node:test"/.test(readFileSync(tested.file, "utf8")) ? ["--test"] : [];
+  const run = spawnSync(process.execPath, ["--import", "../../fixture.mjs", ...asTest, tested.file], {
+    cwd: dirname(tested.file),
+    encoding: "utf8",
+    timeout: 120_000,
+    env: { ...process.env, NODE_OPTIONS: "" },
+  });
+  const shown = relative(root, tested.source);
+  if (run.error || run.status !== 0) {
+    const output = `${run.stdout ?? ""}${run.stderr ?? ""}`.trim().split("\n").slice(-15).join("\n    ");
+    problems.push(`${tested.where}: ${shown} ${run.error ? `could not run (${run.error.message})` : `exited with status ${run.status}`}:\n    ${output}`);
+  } else if (!tested.typeError) {
+    testedPassed++;
+    console.log(`ok   ${tested.where} (${shown})`);
   }
 }
 
@@ -315,6 +386,7 @@ if (withRust && rustBlocks.length > 0) {
       'axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }',
       'tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }',
       'tower = { version = "0.5", default-features = false, features = ["util"] }',
+      'serde = { version = "1", features = ["derive"] }',
       'serde_json = "1"',
       "",
     ].join("\n"),
@@ -351,6 +423,7 @@ const rustSummary = withRust
   ? `; ${rustPassed}/${rustBlocks.length} Rust blocks compiled and ran, ${rustFragments} Rust fragments`
   : `; ${rustBlocks.length} Rust blocks not checked (pass --rust)`;
 console.log(
-  `${tsPassed}/${tsBlocks.length} TypeScript blocks type-checked and ran, ${tsFragments} fragments (ts no-run) skipped${rustSummary}; ${problems.length} problem(s)`,
+  `${tsPassed}/${tsBlocks.length} TypeScript blocks type-checked and ran, ${testedPassed}/${testedFiles.length} tested files ` +
+    `type-checked and ran, ${tsFragments} fragments (ts no-run) skipped${rustSummary}; ${problems.length} problem(s)`,
 );
 process.exit(problems.length > 0 ? 1 : 0);

@@ -3,6 +3,10 @@
 # its own Cargo workspace and is built by packages/latticegate/scripts/build.mjs.
 packages:
   - "packages/*"
+  # The npm package of the command-line tool: no dependencies, packed with npm
+  # by scripts/assemble-npm-cli.py, and its optional dependencies (the
+  # per-platform binaries) are not for the workspace to install.
+  - "!packages/cli"
   # Runnable examples that consume packages/latticegate through the workspace.
   - "examples/tanstack-start-auth"
   # The public website: one prerendered page and its machine-readable companions.

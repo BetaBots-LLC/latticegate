@@ -168,6 +168,8 @@ framework releases. For Koa, Elysia and NestJS, use their adapters
 these calls with the details done: the Node.js request read so that two
 `Authorization` headers are noticed, a value planted by earlier code
 cleared, and the refusal answered before your handler.
+To turn these lines into an adapter others can use, and test it with the
+requests every adapter here passes, see [Write an adapter](write-an-adapter.md).
 
 ## Things to get right
 
