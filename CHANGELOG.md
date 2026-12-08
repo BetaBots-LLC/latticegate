@@ -137,6 +137,45 @@ maturity label means.
   paste is sent anywhere, and private keys are refused. Every `ERR_*`
   section of the error reference and every quick start links to it
   ([#34](https://github.com/BetaBots-LLC/latticegate/issues/34)).
+- `latticegate/client`: `createAuthFetch({ origins, getToken, refresh })`
+  returns a `fetch` that attaches `Authorization: Bearer` only to the exact
+  origins listed (no wildcards, `http:` only for loopback). It refuses a
+  request that already has an `Authorization` header, sends with
+  `redirect: "manual"` and follows redirects only to listed origins (at most
+  5), and on a 401 `Bearer error="invalid_token"` calls `refresh` once for
+  every waiting request and sends each again once. Bodies up to 1 MiB are
+  kept to be sent again. `readAuthFailure(response)` reads the refusals of
+  `latticegate/auth` into their codes. No dependency and no WebAssembly
+  (about 15 KB minified, under 6 KB gzipped, in a browser app); runs in
+  browsers, Node.js, Deno, Bun and Cloudflare Workers; not specific to
+  post-quantum tokens
+  ([ADR 0010](docs/decisions/0010-a-client-fetch-in-the-npm-package.md),
+  [#42](https://github.com/BetaBots-LLC/latticegate/issues/42)).
+- Error kind `client`, with `ERR_CLIENT_TOKEN_FAILED`,
+  `ERR_CLIENT_REFRESH_FAILED`, `ERR_CLIENT_BODY_NOT_REPLAYABLE` and
+  `ERR_CLIENT_REDIRECT_REFUSED`, and the recipe
+  [Call an API with the token](docs/recipes/call-an-api.md).
+- A `telemetry` option of `createAuthenticator`, `requireAuth` and
+  `createRemoteJwkSet`: OpenTelemetry metrics and spans for every
+  verification and JWK Set fetch, with no dependency (pass a `Meter` and a
+  `Tracer` of `@opentelemetry/api`). In Rust, the feature `telemetry` of
+  `latticegate-tower` records the same signals through the `metrics` and
+  `tracing` facades, and `telemetry::verify` records the migration
+  verifier, where a classical token counts as accepted and classical.
+  Attribute values come from closed sets only, so that tokens cannot create
+  time series; the names are API ([docs/telemetry.md](docs/telemetry.md),
+  [ADR 0011](docs/decisions/0011-telemetry.md),
+  [#35](https://github.com/BetaBots-LLC/latticegate/issues/35)). The recipe
+  [Watch a migration](docs/recipes/watch-a-migration.md) shows the share of
+  classical tokens over time.
+- Fuzzing: nine cargo-fuzz targets for tokens, JWKs, ML-DSA and ML-KEM
+  encodings, PKCS#8, SPKI and PEM, the `Authorization` header, the token
+  exchange and policy profiles, each with property checks. Pull requests
+  fuzz the targets whose code changed, a panic planted in each parser must
+  be found within that budget, and the files for OSS-Fuzz are included
+  ([docs/fuzzing.md](docs/fuzzing.md),
+  [#44](https://github.com/BetaBots-LLC/latticegate/issues/44)). An OpenSSF
+  Scorecard workflow publishes its result.
 
 ### Changed
 
@@ -178,6 +217,20 @@ maturity label means.
   storage (the chosen framework and provider) and the playground's one
   request, which happens only when you ask for it (effective 8 December
   2026).
+
+### Security
+
+- `latticegate-jose` and `latticegate-tower` 0.1.0 and 0.1.1: a `Verifier`
+  that requires a token type (as `AuthLayer` does by default) panicked on a
+  token whose `typ` header has a multi-byte character across its 13th byte.
+  The type is checked before the signature, so the token did not need to be
+  signed. No token was accepted. In a Tower or axum server the panic ends
+  the request's connection; a program built with `panic = "abort"` exits.
+  In the npm package the same token made the WebAssembly module trap, which
+  the package reports as `ERR_INTERNAL` (a 500 answer where 401 belongs)
+  and then goes on working. Such a token is now refused as a type mismatch.
+  Found by fuzzing
+  ([#63](https://github.com/BetaBots-LLC/latticegate/pull/63)).
 
 ## [0.1.1] - 2026-12-07
 

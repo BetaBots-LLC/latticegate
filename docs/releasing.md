@@ -217,7 +217,10 @@ and the steps that submit the fuzz targets to OSS-Fuzz, are in
 7. The website's playground runs the npm package from the registry (the
    site's build cannot compile the WebAssembly): set `latticegate` in
    `site/package.json` to the new version, run `pnpm install`, and merge
-   that, so that the playground runs the version the site names.
+   that, so that the playground runs the version the site names. Newer pnpm
+   refuses a version published less than a day ago unless
+   `minimumReleaseAgeExclude` in `pnpm-workspace.yaml` names it; replace the
+   entry of the release before.
 
 If a job fails, fix the cause and re-run the failed jobs: nothing is
 published twice.

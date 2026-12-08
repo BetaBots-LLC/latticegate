@@ -161,6 +161,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Sign arbitrary bytes (documents, webhooks): `mldsa.sign` / `mldsa.verify` with a `context` string that names your application.
 - Agree on a shared secret: `mlkem.encapsulate` / `mlkem.decapsulate`, then derive keys with HKDF. For TLS, enable the hybrid group X25519MLKEM768 on your servers instead.
 - Decide which algorithms to accept, and until when: `policy.check(profile, algorithm, use, { date })`.
+- Count verifications, refusals by error code and JWK Set fetches, and watch the share of classical tokens during a migration (from 0.2.0): pass `telemetry: { meter: metrics.getMeter("latticegate"), tracer: trace.getTracer("latticegate") }` (from `@opentelemetry/api`) to `requireAuth` or `createAuthenticator`; in Rust enable the `telemetry` feature of `latticegate-tower` and install a `metrics` recorder and a `tracing` subscriber. Never add the token, a claim or a key to telemetry yourself; the names and values are in the telemetry reference.
 - Find out whether tokens fit your infrastructure: `policy.tokenBudget(profile, { claims, transport })` or `latticegate doctor`.
 
 ## Contents of this file
@@ -172,6 +173,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Command-line tool: latticegate: `crates/cli/README.md`
 - Policy profiles: `docs/profiles.md`
 - Error reference: `docs/errors.md`
+- Telemetry: OpenTelemetry metrics and spans, names and attribute values: `docs/telemetry.md`
 - Recipe: Recipes: `docs/recipes/README.md`
 - Recipe: Protect an API: `docs/recipes/protect-an-api.md`
 - Recipe: Protect an API in any framework: `docs/recipes/any-framework.md`
@@ -198,6 +200,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Recipe: Handle errors: `docs/recipes/handle-errors.md`
 - Recipe: Sign and verify one token: `docs/recipes/single-token.md`
 - Recipe: Verify during a migration: `docs/recipes/migration-verify.md`
+- Recipe: Watch a migration: `docs/recipes/watch-a-migration.md`
 - Recipe: Choose a policy profile: `docs/recipes/policy-profiles.md`
 - Recipe: Check whether tokens fit: `docs/recipes/token-size.md`
 - Recipe: Sign and verify bytes: `docs/recipes/sign-bytes.md`
@@ -250,7 +253,7 @@ both kinds of token during the change.
 - [Five-minute tour](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#five-minute-tour)
 - [Do you need post-quantum cryptography in the frontend?](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#do-you-need-post-quantum-cryptography-in-the-frontend)
 - [API reference](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#api-reference)
-- [Auth kit reference](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#auth-kit-reference): [`latticegate/auth` and the adapters](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegateauth-and-the-framework-adapters), [`latticegate/jwks`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegatejwks-remote-jwk-sets), [`latticegate/issuer`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegateissuer-issuing-and-key-rotation), [`latticegate/session`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegatesession-opaque-session-cookies), [`latticegate/exchange`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens), [`latticegate/better-auth`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegatebetter-auth-post-quantum-tokens-for-better-auth), [`latticegate/testing`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegatetesting-test-protected-routes-without-an-identity-provider), [`latticegate/client`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegateclient-call-an-api-with-the-token); [typed claims](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#typed-claims), [any other framework](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#any-other-framework)
+- [Auth kit reference](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#auth-kit-reference): [`latticegate/auth` and the adapters](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegateauth-and-the-framework-adapters), [`latticegate/jwks`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegatejwks-remote-jwk-sets), [telemetry](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#telemetry-opentelemetry-metrics-and-spans), [`latticegate/issuer`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegateissuer-issuing-and-key-rotation), [`latticegate/session`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegatesession-opaque-session-cookies), [`latticegate/exchange`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens), [`latticegate/better-auth`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegatebetter-auth-post-quantum-tokens-for-better-auth), [`latticegate/testing`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegatetesting-test-protected-routes-without-an-identity-provider), [`latticegate/client`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#latticegateclient-call-an-api-with-the-token); [typed claims](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#typed-claims), [any other framework](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#any-other-framework)
 - [Where it runs](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#where-it-runs)
 - [Content-Security-Policy](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#content-security-policy)
 - [What this build does not protect against](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#what-this-build-does-not-protect-against)
@@ -1388,6 +1391,51 @@ refetches that fail or are refused while the cached set is still in use
 with `request` undefined); `fetch` (default `globalThis.fetch`, looked up at
 each fetch); `now` (a clock in milliseconds, for tests). The returned object has `url`, `cooldown` and
 `current()`, the set a token would be verified with now.
+
+### Telemetry: OpenTelemetry metrics and spans
+
+<!-- tested: examples/kit/telemetry.ts -->
+```ts
+import { metrics, trace } from "@opentelemetry/api";
+import { createAuthenticator } from "latticegate/auth";
+
+export const auth = createAuthenticator({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+  // The meter and tracer of your OpenTelemetry SDK; requireAuth takes the same option.
+  telemetry: { meter: metrics.getMeter("latticegate"), tracer: trace.getTracer("latticegate") },
+});
+```
+
+`telemetry: { meter, tracer }` (either or both), on `createAuthenticator`,
+every adapter's `requireAuth` and `createRemoteJwkSet`, records what the
+middleware does, under names that are API and the same in the Rust layer:
+
+- `latticegate.verifications`, a counter of requests by
+  `latticegate.verification.outcome` (`accepted`, `refused`, `unavailable`,
+  `error`), `latticegate.algorithm.name` (`ML-DSA-65`, `ES256`, ... or
+  `other`), `latticegate.algorithm.class` (`post-quantum`, `classical`,
+  `symmetric`, `none`, `unknown`) and, for a refusal, `error.type` (the
+  error code); the share of classical tokens during a migration is one query
+  over it ([Watch a migration](https://latticegate.dev/docs/recipes/watch-a-migration));
+- `latticegate.verification.duration`, a histogram in seconds;
+- `latticegate.jwks.fetches`, a counter of JWK Set fetches by outcome
+  (`fetched`, `failed`, `refused`) and cause (`load`, `refresh`,
+  `unknown_kid`), recorded by the key set that `jwksUri` makes (or pass the
+  option to `createRemoteJwkSet` yourself);
+- a span `latticegate.verify` per request and `latticegate.jwks.fetch` per
+  fetch, with the same attributes and the status `ERROR` unless accepted or
+  fetched.
+
+Every attribute value comes from a closed set: never the token, a claim, a
+`kid`, a key, the JWK Set URL or an error message, and an `alg` this package
+does not name is `other`, so a client cannot create a time series. The
+package does not depend on OpenTelemetry: the option takes any object with
+the methods of a `Meter` and a `Tracer` of `@opentelemetry/api`. Whatever
+they or an exporter throw is ignored. Every name, unit, value and the
+cardinality bound are in the
+[telemetry reference](https://latticegate.dev/docs/reference/telemetry).
 
 ### `latticegate/issuer`: issuing and key rotation
 
@@ -3376,6 +3424,66 @@ claims that restrict a token and of the HTTP answers are in the
 [npm package README](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/latticegate#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens);
 they apply here unchanged.
 
+## Telemetry (feature `telemetry`)
+
+With the feature on, every `AuthLayer` and `RemoteJwks` records what it
+does through the [`metrics`](https://docs.rs/metrics) and
+[`tracing`](https://docs.rs/tracing) facades, under the OpenTelemetry names
+the npm package's `telemetry` option uses:
+
+- `latticegate.verifications`, a counter of requests by
+  `latticegate.verification.outcome` (`accepted`, `refused`, `unavailable`),
+  `latticegate.algorithm.name` (`ML-DSA-65`, `ES256`, ... or `other`),
+  `latticegate.algorithm.class` (`post-quantum`, `classical`, `symmetric`,
+  `none`, `unknown`) and, for a refusal, `error.type` (the npm package's
+  error code, such as `ERR_JWT_EXPIRED`);
+- `latticegate.verification.duration`, a histogram (recorded as a
+  `Duration`; the facade converts it to seconds);
+- `latticegate.jwks.fetches`, a counter of JWK Set fetches by outcome
+  (`fetched`, `failed`, `refused`) and cause (`load`, `refresh`,
+  `unknown_kid`);
+- the `tracing` spans `latticegate.verify` and `latticegate.jwks.fetch`
+  (level INFO, target `latticegate_tower::telemetry`), with the same fields
+  and `otel.status_code = "error"` unless accepted or fetched, which
+  `tracing-opentelemetry` exports as OpenTelemetry spans.
+
+```toml
+[dependencies]
+latticegate-tower = { version = "0.2", features = ["fetch", "telemetry"] }
+```
+
+```rust
+use latticegate_tower::{AuthLayer, ConfigError, RemoteJwks, telemetry};
+
+// Install a `metrics` recorder (a Prometheus or OpenTelemetry exporter) and a
+// `tracing` subscriber first; building the layer then describes the
+// instruments, and every request is recorded.
+fn auth() -> Result<AuthLayer, ConfigError> {
+    AuthLayer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .jwks(RemoteJwks::new("https://id.example.com/.well-known/jwks.json")?)
+        .build()
+}
+
+// The names are constants, for dashboards and alerts built in code.
+assert_eq!(telemetry::VERIFICATIONS, "latticegate.verifications");
+# let _ = auth;
+```
+
+Every attribute value comes from a closed set (the constants of the
+`telemetry` module): never the token, a claim, a key ID, a key, the JWK Set
+URL or an error message, and an `alg` this project does not name is
+`other`, so a client cannot create a time series. A recorder or subscriber
+that panics changes no answer. Nothing is recorded until the application
+installs a recorder or a subscriber; without the feature, nothing is added.
+For `latticegate-jose`'s migration verifier, which a layer never uses,
+`telemetry::verify(&verifier, token)` records the same signals, classical
+tokens as `accepted` and `classical`: the share of classical tokens is one
+query ([Watch a migration](https://latticegate.dev/docs/recipes/watch-a-migration)).
+Every name, unit and value, and the cardinality bound, are in the
+[telemetry reference](https://latticegate.dev/docs/reference/telemetry).
+
 ## Test your routes (feature `testing`)
 
 `TestIssuer` tests protected routes without an identity provider or a
@@ -3575,6 +3683,7 @@ fn jwks() -> Result<RemoteJwks, ConfigError> {
 | `fetch` | off | `HttpsFetcher` and `RemoteJwks::new`: hyper 1 (HTTP/1.1 client), rustls 0.23.48 with aws-lc-rs, tokio-rustls, rustls-native-certs. Without it the crate pulls in no HTTP client and no TLS library; give `RemoteJwks` a `JwksFetcher`, or use static keys. |
 | `axum` | off | The `Auth` extractor and the `ServeJwks` route, through axum-core 0.5 (axum 0.8). |
 | `testing` | off | `TestIssuer`, for testing protected routes. No dependency; for `[dev-dependencies]` only. |
+| `telemetry` | off | Metrics and spans of every verification and JWK Set fetch ([Telemetry](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/tower/README.md#telemetry-feature-telemetry)): `metrics` 0.25 and `tracing` 0.1 (without default features), facades only. |
 | `exchange` | off | The RFC 8693 token exchange (module `exchange`): `latticegate-jose`'s verification-only `classical` feature (RustCrypto `rsa` and `p256`, `ed25519-dalek`), `sha2` (the identifier `on_exchange` receives) and `http-body` (the endpoint's bounded body read), all already in the tree. Needs Rust 1.87. |
 
 Always present: `latticegate-jose`, `http`, `tower-layer`/`tower-service`,
@@ -3588,8 +3697,8 @@ request waiting for it is dropped; on another executor, with your own
 ## Minimum Rust version
 
 1.85, with every feature but `exchange` (`cargo +1.85.0 check -p
-latticegate-tower --lib` with no feature, `fetch`, `axum`, `testing`, and
-all of these); 1.87 with `exchange`, as with `latticegate-jose`'s
+latticegate-tower --lib` with no feature, `fetch`, `axum`, `testing`,
+`telemetry`, and all of these; `metrics` 0.25 itself needs 1.85); 1.87 with `exchange`, as with `latticegate-jose`'s
 `classical` feature it enables. The default `Timer`
 needs a Tokio runtime with its timer enabled, as `#[tokio::main]` sets up;
 without one, see [Key rotation](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/tower/README.md#key-rotation-and-what-happens-during-it).
@@ -3611,6 +3720,7 @@ without one, see [Key rotation](https://raw.githubusercontent.com/BetaBots-LLC/l
 | `tests/exchange_cases.rs` (feature `exchange`) | The token-exchange cases shared with the npm package, `tests/exchange-cases/cases.json` (145 cases, 1,222 steps of which 1,220 are requests, the preset descriptions, 74 configuration mistakes and the table of restricting claims), made by `tests/exchange-cases/generate.mjs` from the TypeScript tests. The file holds no compact JWS: secret scanners, GitHub's and those of anyone who vendors this crate, would read a token whose `iss` is a real provider's as a leaked credential, so each token is stored in parts (its header and payload JSON texts and its signature, in the table `tokens`) and put back by the tests before a case runs. The cases cover algorithm confusion (HMAC keyed with the provider's public key in every encoding, `none`, other algorithms), the JOSE envelope, every provider's token kinds, claims and times, the exp cap, scopes, audiences, `map_claims` limits, restricting claims, actors, replay identifiers, key-set rules (weak, lying, private, small-order and off-curve keys), outages, and every way an HTTP request can be wrong |
 | `tests/exchange.rs` (features `exchange`, `axum`) | The endpoint and `ServeJwks` mounted in axum, with an `AuthLayer` behind them; an endless body stopped near the limit; a body that never arrives; hooks that read the provider's claims; `on_error` with the request head; the provider's keys usable by no post-quantum verifier; seeded mutations of provider tokens |
 | `tests/exchange_differential.rs` (feature `exchange`) | The shared cases plus seeded mutations (about 3,300 requests) answered by this crate and by the built npm package (`packages/latticegate/test/exchange-cases.ts`, run with Node.js): the outcomes must be equal. Skipped, with a note, without Node.js 23.6+ or the build, unless `LATTICEGATE_EXCHANGE_DIFFERENTIAL=require` (CI) |
+| `tests/telemetry.rs` (feature `telemetry`) | Against a recording `metrics` recorder and `tracing` subscriber: the exact instruments, units, descriptions, spans, attribute keys and values, compared with `docs/telemetry.json` (the list the npm package's test reads); planted values (the token and its parts, every claim, the key ID, the key, a JWK Set URL with a query, the `Authorization` header, every error message) recorded nowhere; 10,000 made-up `alg` values all `other`; a recorder and a subscriber that panic change no answer; the migration verifier's classical token counted as accepted and classical |
 | README | Every Rust block above is compiled as a doctest (with every feature), except the `TestIssuer` example, which runs as `tests/example_testing.rs` |
 
 ```sh
@@ -6152,6 +6262,158 @@ the `ErrorCode` type in `packages/latticegate/src/errors.ts`.
 
 <!-- END docs/errors.md -->
 
+<!-- BEGIN docs/telemetry.md -->
+<!-- Telemetry: OpenTelemetry metrics and spans, names and attribute values; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/telemetry.md -->
+
+# Telemetry: metrics and spans of every verification
+
+The middleware can report what it accepts and refuses, as OpenTelemetry
+metrics and spans: how many requests still arrive with a classical token
+during a migration, why requests are refused, how long verification takes,
+how often the issuer's key set is fetched. It is off unless you turn it on,
+and the names below are the same in both languages. From 0.2.0 (not in
+0.1.1).
+
+| | TypeScript (`latticegate`) | Rust (`latticegate-tower`) |
+| --- | --- | --- |
+| Turn it on | the `telemetry` option: `{ meter, tracer }` from `@opentelemetry/api`, on `createAuthenticator`, every adapter's `requireAuth`, and `createRemoteJwkSet` | the `telemetry` feature: every `AuthLayer` and `RemoteJwks` records through the [`metrics`](https://docs.rs/metrics) and [`tracing`](https://docs.rs/tracing) facades |
+| Dependencies added | none: the option takes any object with the methods it calls | `metrics` and `tracing`, optional, behind the feature ([ADR 0011](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0011-telemetry.md)) |
+| Exporting | your OpenTelemetry SDK (`@opentelemetry/sdk-metrics`, `@opentelemetry/sdk-trace`, an OTLP or Prometheus exporter) | a `metrics` recorder (an OpenTelemetry or Prometheus exporter) and a `tracing` subscriber (`tracing-opentelemetry`) |
+| The migration verifier | none (the package verifies ML-DSA only) | `telemetry::verify(&verifier, token)` records `latticegate-jose`'s migration verifier the same way |
+
+```ts
+import { metrics, trace } from "@opentelemetry/api";
+import { requireAuth } from "latticegate/hono";
+
+app.use("/api/*", requireAuth({
+  issuer, audience: "orders-api", jwksUri,
+  telemetry: { meter: metrics.getMeter("latticegate"), tracer: trace.getTracer("latticegate") },
+}));
+```
+
+```toml
+latticegate-tower = { version = "0.2", features = ["fetch", "telemetry"] }
+```
+
+## What is recorded
+
+These names, units and values are API ([versioning.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/versioning.md)): a
+change is a breaking change. They are listed once, in
+[telemetry.json](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/telemetry.json), which the tests of both implementations
+compare with what they record, and from which the tables below are generated
+(a test fails when they differ).
+
+<!-- telemetry:table:start -->
+| Instrument | Kind | Unit (Rust `metrics`) | Description | Attributes | Attribute sets, at most |
+| --- | --- | --- | --- | --- | ---: |
+| `latticegate.verifications` | counter | `{verification}` (`count`) | Token verifications, one per request the middleware authenticates, by outcome, algorithm, algorithm class and the error code of a refusal | `latticegate.verification.outcome`, `latticegate.algorithm.name`, `latticegate.algorithm.class`, `error.type` (unless accepted) | 2,772 |
+| `latticegate.verification.duration` | histogram | `s` (`seconds`) | Time to authenticate a request, waiting for the issuer's keys included | `latticegate.verification.outcome`, `latticegate.algorithm.name`, `latticegate.algorithm.class` | 84 |
+| `latticegate.jwks.fetches` | counter | `{fetch}` (`count`) | Fetches of the issuer's JWK Set, by outcome and by what caused them | `latticegate.jwks.fetch.outcome`, `latticegate.jwks.fetch.reason`, `error.type` (unless fetched) | 27 |
+
+| Span | Kind | Attributes | Error status |
+| --- | --- | --- | --- |
+| `latticegate.verify` | internal | `latticegate.verification.outcome`, `latticegate.algorithm.name`, `latticegate.algorithm.class`, `error.type` (unless accepted) | unless accepted |
+| `latticegate.jwks.fetch` | internal | `latticegate.jwks.fetch.outcome`, `latticegate.jwks.fetch.reason`, `error.type` (unless fetched) | unless fetched |
+
+| Attribute | Meaning | Values |
+| --- | --- | --- |
+| `latticegate.verification.outcome` | How the request was answered: accepted (passed on), refused (400, 401 or 403), unavailable (503, the issuer's keys could not be had) or error (500, a broken configuration; TypeScript only). | `accepted`, `refused`, `unavailable`, `error` |
+| `latticegate.algorithm.name` | The token's alg: of the verified token, or read without verifying from a refused token's header. Exactly one of the names listed; any other value, a header that cannot be read and no token at all are other. | `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`, `ES256`, `ES384`, `ES512`, `ES256K`, `EdDSA`, `Ed25519`, `Ed448`, `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `HS256`, `HS384`, `HS512`, `none`, `other` |
+| `latticegate.algorithm.class` | The class of latticegate.algorithm.name: post-quantum (ML-DSA), classical (quantum-vulnerable: ECDSA, EdDSA, RSA), symmetric (HMAC), none (alg none) or unknown (other). | `post-quantum`, `classical`, `symmetric`, `none`, `unknown` |
+| `error.type` | The stable error code of a refusal (ERR_*, the same string in Rust and TypeScript), or _OTHER for a code outside this list. Absent when the outcome is accepted or fetched. | `ERR_BEARER_MISSING`, `ERR_BEARER_MULTIPLE`, `ERR_BEARER_MALFORMED`, `ERR_JWT_TOO_LARGE`, `ERR_JWT_MALFORMED`, `ERR_JWT_ALGORITHM_NOT_ALLOWED`, `ERR_JWT_CRITICAL_HEADER`, `ERR_JWT_UNENCODED_PAYLOAD`, `ERR_JWT_TYPE_MISMATCH`, `ERR_JWT_INVALID_CLAIM`, `ERR_JWT_MISSING_CLAIM`, `ERR_JWT_UNKNOWN_ISSUER`, `ERR_JWT_KEY_NOT_FOUND`, `ERR_JWT_AMBIGUOUS_KEY`, `ERR_JWT_SIGNATURE_INVALID`, `ERR_JWT_EXPIRED`, `ERR_JWT_NOT_YET_VALID`, `ERR_JWT_ISSUED_IN_FUTURE`, `ERR_JWT_AUDIENCE_MISMATCH`, `ERR_JWT_CLAIMS_REJECTED`, `ERR_JWT_TEST_TOKEN`, `ERR_INSUFFICIENT_SCOPE`, `ERR_JWKS_UNAVAILABLE`, `ERR_JWKS_INVALID`, `ERR_JWK_INVALID`, `ERR_CONFIGURATION`, `ERR_PROFILE_INVALID`, `ERR_UNKNOWN_PROFILE`, `ERR_WASM_LOAD`, `ERR_RANDOM_SOURCE`, `ERR_INTERNAL`, `_OTHER` |
+| `latticegate.jwks.fetch.outcome` | How a fetch of the JWK Set ended: fetched (a valid set, now in use), failed (no usable answer: network, timeout, status, redirect) or refused (an answer that is not a usable JWK Set). | `fetched`, `failed`, `refused` |
+| `latticegate.jwks.fetch.reason` | What caused the fetch: load (no current set cached: the first request, or the set expired), refresh (the early refresh near the end of the cache lifetime) or unknown_kid (a token named a key the set does not have, as after a rotation). | `load`, `refresh`, `unknown_kid` |
+
+`latticegate.jwks.fetches` and `latticegate.jwks.fetch` take only `ERR_JWKS_UNAVAILABLE` and `ERR_JWKS_INVALID` as `error.type`. The histogram's advised bucket boundaries, in seconds: 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5.
+<!-- telemetry:table:end -->
+
+`error.type` is the OpenTelemetry attribute for the reason an operation
+failed; its values here are the stable error codes of the
+[error reference](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md), the same strings in Rust and TypeScript. A
+span is ended with the status `ERROR` (and no message) when the
+verification or the fetch did not succeed, and its status is left unset
+otherwise; in Rust that is the field `otel.status_code = "error"`, which
+`tracing-opentelemetry` turns into the span's status. The spans have no
+events and no links.
+
+## What never appears
+
+The attributes are the security-relevant part of this feature: whatever a
+client sends must not become a label, or it could leak into dashboards and
+logs, or create a new time series with every request.
+
+- **Only values from the closed sets above.** Never the token or any part of
+  it, a claim value, the subject, a `jti`, a `kid`, a key, the JWK Set URL
+  (which may carry an API key in its query), or an error message. The error
+  messages, which name what to fix, go to `onError` / `on_reject`, never to
+  telemetry.
+- **The algorithm of a refused token is attacker-controlled.** It is read
+  from the token's header without verifying (either base64 alphabet, UTF-8
+  JSON, at most 4,096 characters), only to label the refusal, and mapped to
+  the closed set: its exact name if it is one of the names listed, `other`
+  for anything else. A client cannot create a new value by sending tokens:
+  ten thousand made-up `alg` values (random text, control characters,
+  Unicode, 20,000-character strings, near misses such as `ml-dsa-65`, object
+  property names such as `__proto__`, values that are not strings) all count
+  as `other`, which a test in each language checks.
+- **No issuer and no audience.** They are configuration, the same for every
+  verification of one authenticator, so as attributes they would say
+  nothing new, and the bound below would depend on configuration. Name the
+  service with your OpenTelemetry resource (`service.name`), or, in
+  TypeScript, give each authenticator its own `Meter` (its instrumentation
+  scope).
+
+**The cardinality bound** is the product of the closed sets, whatever the
+traffic: at most 4 × 21 × 33 = 2,772 attribute sets for
+`latticegate.verifications` (outcome, algorithm name, `error.type` or none;
+the class follows from the name), 4 × 21 = 84 for the histogram, 3 × 3 × 3 =
+27 for `latticegate.jwks.fetches`. In practice far fewer: the outcome follows
+from the error code, and an attacker's tokens all land in the few sets of
+`other`.
+
+## Never in the request path
+
+Recording cannot change an answer. In TypeScript, whatever the meter, the
+tracer, a span or an exporter throws is caught and ignored. In Rust, a
+`metrics` recorder or `tracing` subscriber that panics is caught too (unless
+the binary is built with `panic = "abort"`). Tests check it: in TypeScript with a
+meter, a tracer, a span and an exporter that throw on every call, in Rust
+with a recorder and a subscriber that panic on every call; every request
+gets the same answer as without them. Without the
+option (TypeScript) or the feature (Rust) nothing is recorded and nothing is
+added to the request path; the package's size cost is in
+[ADR 0011](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0011-telemetry.md).
+
+## Reading it
+
+- **The share of classical tokens over time**, the number to watch during a
+  migration, is `latticegate.verifications` with
+  `latticegate.algorithm.class = "classical"` over all of them:
+  [Watch a migration](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/watch-a-migration.md) has the query in PromQL
+  and in SQL.
+- **Why requests are refused:** `latticegate.verifications` by `error.type`.
+  A rise of `ERR_JWT_KEY_NOT_FOUND` with `latticegate.jwks.fetches` of
+  reason `unknown_kid` and outcome `fetched` is a key rotation being picked
+  up; with outcome `failed`, the issuer is unreachable.
+- **Is the issuer's key set healthy:** `latticegate.jwks.fetches` by outcome;
+  outcome `refused` means the issuer serves a set this service will not use
+  ([errors.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwks_invalid)).
+
+Exporters translate the names for their backend: Prometheus, for example,
+receives `latticegate_verifications_total` with the label
+`latticegate_algorithm_class` (dots become underscores, a counter gets
+`_total`, a unit in braces is dropped).
+
+## Differences between the languages
+
+[parity.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/parity.md#telemetry-the-telemetry-option-and-the-telemetry-feature) lists them: the outcome `error` (an
+answer of 500) exists in TypeScript only; Rust's units are the `metrics`
+facade's (`count`, `seconds`), the UCUM units above are TypeScript's and the
+OpenTelemetry names'; histogram buckets are advised by the TypeScript
+instrument and configured in the Rust exporter.
+
+<!-- END docs/telemetry.md -->
+
 <!-- BEGIN docs/recipes/README.md -->
 <!-- Recipe: Recipes; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/README.md -->
 
@@ -6196,6 +6458,7 @@ production secrets yet ([compliance.md](https://raw.githubusercontent.com/BetaBo
 | [Handle errors](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/handle-errors.md) | What the client is told (400, 401, 403, 503, never why) and what you log. |
 | [Sign and verify one token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/single-token.md) | `jwt.sign` and `jwt.verify` directly, for scripts, tests and tokens outside HTTP. |
 | [Verify during a migration](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migration-verify.md) | Accept existing classical tokens (ES256, RS256) and new ML-DSA tokens side by side, then switch classical off. |
+| [Watch a migration](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/watch-a-migration.md) | See the share of classical tokens over time with OpenTelemetry (`telemetry` option and feature), in PromQL and SQL. |
 | [Choose a policy profile](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/policy-profiles.md) | Decide which algorithms to accept, and ask today what a profile rejects on a future date. |
 | [Check whether tokens fit](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/token-size.md) | Find out whether ML-DSA tokens fit your cookies, proxies and load balancers (`policy.tokenBudget`, `latticegate doctor`). |
 | [Sign and verify bytes](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/sign-bytes.md) | Sign webhooks, documents or any byte string with ML-DSA and a context string. |
@@ -10505,6 +10768,247 @@ claims:
 | The profile's date for the algorithm has passed | `decision.permitted === false` | The transition is over: stop accepting that algorithm. |
 
 <!-- END docs/recipes/migration-verify.md -->
+
+<!-- BEGIN docs/recipes/watch-a-migration.md -->
+<!-- Recipe: Watch a migration; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/watch-a-migration.md -->
+
+# Watch a migration
+
+**Use it when** your services are moving from classical tokens (ES256,
+RS256) to ML-DSA and you want to see, on a dashboard, how much traffic is
+still classical, so that you know when classical acceptance can be switched
+off. The middleware records it for you with OpenTelemetry: the counter
+`latticegate.verifications` has the attribute `latticegate.algorithm.class`
+(`post-quantum`, `classical`, ...), and the share of classical tokens is one
+query over it. The names and every attribute value are in the
+[telemetry reference](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/telemetry.md); attributes never carry the token,
+a claim, a key or an error message.
+
+How the pieces fit:
+
+- **TypeScript.** The npm package verifies ML-DSA tokens only. A classical
+  token that reaches `requireAuth` / `createAuthenticator` is refused, and
+  counted with outcome `refused`, its algorithm (`ES256`) and the class
+  `classical` (`error.type` `ERR_JWT_ALGORITHM_NOT_ALLOWED`). If you route
+  classical tokens to your existing library first
+  ([Verify during a migration](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migration-verify.md)), the authenticator
+  never sees them: the share is the router's `counts`.
+- **Rust.** `latticegate-jose`'s migration verifier accepts classical tokens
+  under its `MigrationPhase`; `latticegate_tower::telemetry::verify` records
+  each one as outcome `accepted` and class `classical` (feature
+  `telemetry`). `AuthLayer` accepts post-quantum tokens only, so in front of
+  it classical tokens are refusals, as in TypeScript.
+
+Either way the query counts every outcome: the question is what clients
+still send, not what is let through.
+
+## TypeScript: turn it on and read the share
+
+Pass a `Meter` (and, for spans, a `Tracer`) of `@opentelemetry/api`; the
+package itself has no dependency on OpenTelemetry. In production the meter
+comes from your SDK setup and its exporter (OTLP, Prometheus). Here an
+in-memory exporter shows what is recorded:
+
+```ts
+import {
+  AggregationTemporality,
+  InMemoryMetricExporter,
+  MeterProvider,
+  PeriodicExportingMetricReader,
+} from "@opentelemetry/sdk-metrics";
+import { createAuthenticator } from "latticegate/auth";
+import { createIssuer } from "latticegate/issuer";
+
+const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+const reader = new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 60_000 });
+const meter = new MeterProvider({ readers: [reader] }).getMeter("latticegate");
+
+const auth = createAuthenticator({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+  telemetry: { meter }, // and tracer: trace.getTracer("latticegate") for a span per request
+});
+
+/** What a client that has not switched yet sends: a token its old issuer signed with ES256. */
+async function legacyToken(): Promise<string> {
+  const { privateKey } = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const now = Math.floor(Date.now() / 1000);
+  const claims = { iss: "https://id.example.com", sub: "legacy-client", aud: "orders-api", iat: now, exp: now + 300 };
+  const input = `${part({ alg: "ES256", typ: "at+jwt" })}.${part(claims)}`;
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privateKey, new TextEncoder().encode(input));
+  return `${input}.${Buffer.from(signature).toString("base64url")}`;
+}
+
+// Some traffic: three requests with an ML-DSA token, one with a classical token.
+const issuer = await createIssuer({ issuer: "https://id.example.com", key: process.env.ISSUER_PRIVATE_JWK, audience: "orders-api" });
+for (const token of [await issuer.sign({ sub: "a" }), await issuer.sign({ sub: "b" }), await issuer.sign({ sub: "c" }), await legacyToken()]) {
+  try {
+    await auth.authenticate(new Headers({ authorization: `Bearer ${token}` }));
+  } catch (error) {
+    auth.failure(error); // refused: the classical token (401)
+  }
+}
+
+// What the exporter received, and the share the queries below compute over time.
+await reader.forceFlush();
+const verifications = exporter
+  .getMetrics()
+  .at(-1)
+  ?.scopeMetrics.flatMap((scope) => scope.metrics)
+  .find((metric) => metric.descriptor.name === "latticegate.verifications");
+const count = (algorithmClass: string) =>
+  (verifications?.dataPoints ?? [])
+    .filter((point) => point.attributes["latticegate.algorithm.class"] === algorithmClass)
+    .reduce((sum, point) => sum + Number(point.value), 0);
+for (const point of verifications?.dataPoints ?? []) console.log(point.attributes, point.value);
+const share = count("classical") / (count("classical") + count("post-quantum"));
+console.log(`classical share: ${(100 * share).toFixed(1)}%`); // 25.0%
+```
+
+It prints one line per attribute set, such as
+`{ 'latticegate.verification.outcome': 'refused', 'latticegate.algorithm.name': 'ES256', 'latticegate.algorithm.class': 'classical', 'error.type': 'ERR_JWT_ALGORITHM_NOT_ALLOWED' } 1`,
+then `classical share: 25.0%`.
+
+## Rust: the migration verifier, counted
+
+`Cargo.toml` (the `classical` feature of `latticegate-jose` needs Rust 1.87;
+any `metrics` recorder works, here the Prometheus one, from 0.2.0):
+
+```toml
+latticegate-jose = { version = "0.2", features = ["classical"] }
+latticegate-tower = { version = "0.2", features = ["telemetry"] }
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
+```
+
+```rust
+use latticegate_jose::{
+    Algorithm, Claims, FixedClock, Issuer, MigrationPhase, SigningKey, Verifier, classical, profile,
+};
+use latticegate_tower::telemetry;
+use metrics_exporter_prometheus::PrometheusBuilder;
+
+/// The ES256 example of RFC 7515 (Appendix A.3) and its key stand in for a legacy token and the
+/// old issuer's key: issuer "joe", expiring at 1300819380, without an audience.
+const LEGACY_TOKEN: &str = "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.DtEhU3ljbEg8L38VWAfUAqOyKAM6-Xx-F4GawxaepmXFCgfTjDxw5djxLa8ISlSApmWQxfKTUJqPP3-Kg6NU1Q";
+const LEGACY_KEY: &str = r#"{"kty":"EC","crv":"P-256","x":"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"}"#;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Install the recorder first: from then on every verification is counted. A Prometheus
+    // endpoint would serve this text; here it is printed.
+    let prometheus = PrometheusBuilder::new().install_recorder()?;
+    telemetry::describe(); // units and descriptions (building an AuthLayer or RemoteJwks does it too)
+
+    let clock = FixedClock(1_300_819_000); // just before the legacy token expires
+    let new_key = SigningKey::generate(Algorithm::MlDsa65)?;
+    let verifier = Verifier::builder()
+        .allow(profile::PQ_WEB)
+        .allow(&[Algorithm::Es256]) // what the old issuer signs with
+        .phase(MigrationPhase::AcceptClassicalAndPostQuantum)
+        .issuer(
+            Issuer::new("joe")
+                .key(new_key.verifying_key())
+                .classical_key(classical::from_jwk_as(LEGACY_KEY, Algorithm::Es256)?),
+        )
+        .any_audience() // the RFC's token has no aud; name your API's audience instead
+        .clock(clock)
+        .build()?;
+
+    let new_token = new_key.sign_jwt(&Claims::new_at("joe", "user-123", "orders-api", &clock))?;
+    for token in [LEGACY_TOKEN, &new_token, &new_token, &new_token] {
+        let verified = telemetry::verify::<Claims>(&verifier, token)?;
+        assert_eq!(verified.post_quantum, token != LEGACY_TOKEN);
+    }
+    print!("{}", prometheus.render());
+    Ok(())
+}
+```
+
+It prints the counter and the histogram in Prometheus's text format, with
+the attributes as labels (dots become underscores), among them:
+
+```text
+# HELP latticegate_verifications Token verifications, one per request the middleware authenticates, by outcome, algorithm, algorithm class and the error code of a refusal
+# TYPE latticegate_verifications counter
+latticegate_verifications{latticegate_verification_outcome="accepted",latticegate_algorithm_name="ML-DSA-65",latticegate_algorithm_class="post-quantum"} 3
+latticegate_verifications{latticegate_verification_outcome="accepted",latticegate_algorithm_name="ES256",latticegate_algorithm_class="classical"} 1
+```
+
+## The query: share of classical tokens over time
+
+The same question in two query languages. Both count every outcome. Both
+were run, as written, on 2026-12-08 against data this package exported: four
+minutes of traffic through `createAuthenticator` (the built package, with the
+OpenTelemetry SDK 3.1.2 and its OTLP exporter) in which the share of classical
+tokens fell from 50% to 0%, sent to the OpenTelemetry Collector (contrib
+0.141.0), which exported it to Prometheus 3.8.0 and to ClickHouse 25.10. The
+results are below each query.
+
+**PromQL** (Prometheus, Grafana Mimir, and any backend that stores
+OpenTelemetry metrics as Prometheus series). Through the OpenTelemetry
+Collector, Prometheus's OTLP receiver or the OpenTelemetry Prometheus
+exporter, the counter is named `latticegate_verifications_total`; the Rust
+`metrics-exporter-prometheus` names it `latticegate_verifications`, as
+printed above: use that name there.
+
+```promql
+sum(rate(latticegate_verifications_total{latticegate_algorithm_class="classical"}[5m]))
+/
+sum(rate(latticegate_verifications_total{latticegate_algorithm_class=~"classical|post-quantum"}[5m]))
+```
+
+Over that run, sampled every 30 seconds, it fell from 0.468 to 0.249 (with
+`[1m]` instead of `[5m]`: from 0.468 to 0.066). By service, add `by (job)`
+to both sums when Prometheus receives OTLP itself (it puts the resource
+attribute `service.name` in `job`; through the Collector's Prometheus
+exporter, as here, it is `exported_job`); by algorithm, add
+`by (latticegate_algorithm_name)` to the first. Switch classical acceptance
+off when this stays at zero for longer than the longest lifetime of a
+classical token.
+
+**SQL** for ClickHouse, as the OpenTelemetry Collector's `clickhouse`
+exporter stores metrics (table `otel_metrics_sum`, cumulative values, one
+row per series and export): the increase of each series per minute, then
+the share.
+
+```sql
+WITH increases AS (
+    SELECT
+        toStartOfMinute(TimeUnix) AS minute,
+        Attributes['latticegate.algorithm.class'] AS class,
+        max(Value) - lagInFrame(max(Value), 1, 0) OVER (
+            PARTITION BY ResourceAttributes, Attributes ORDER BY minute
+        ) AS increase
+    FROM otel_metrics_sum
+    WHERE MetricName = 'latticegate.verifications'
+    GROUP BY minute, ResourceAttributes, Attributes
+)
+SELECT
+    minute,
+    sumIf(increase, class = 'classical')
+        / sumIf(increase, class IN ('classical', 'post-quantum')) AS classical_share
+FROM increases
+GROUP BY minute
+ORDER BY minute
+```
+
+Over the same run it returned 0.47, 0.375, 0.25, 0.125 and 0.031 for the
+five minutes. A counter that restarts at zero (a process restart) gives a
+negative increase for one minute in this query; PromQL's `rate` handles
+resets itself.
+
+## What can go wrong
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| No `latticegate.*` metrics | No `telemetry` option (TypeScript), no `telemetry` feature or no recorder installed (Rust) | Pass `telemetry: { meter }`; enable the feature and install a recorder before the first request |
+| Units and descriptions missing in Rust | The recorder was installed after the layer was built | Call `latticegate_tower::telemetry::describe()` after installing it |
+| The share stays at zero in TypeScript although old clients exist | Classical tokens are routed to another library before the authenticator | Count them in the router ([migration-verify.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migration-verify.md)) |
+| Many `other` algorithm names | Clients send tokens with algorithms this project does not name, or no token | `latticegate.verifications` by `error.type` says which: `ERR_BEARER_MISSING`, `ERR_JWT_MALFORMED`, ... |
+| [`ERR_CONFIGURATION`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_configuration) at start-up | `telemetry` is not `{ meter, tracer }`, or not an OpenTelemetry `Meter`/`Tracer` | Pass `metrics.getMeter("latticegate")` and `trace.getTracer("latticegate")` |
+
+<!-- END docs/recipes/watch-a-migration.md -->
 
 <!-- BEGIN docs/recipes/policy-profiles.md -->
 <!-- Recipe: Choose a policy profile; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/policy-profiles.md -->
