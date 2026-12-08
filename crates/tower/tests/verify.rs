@@ -230,6 +230,25 @@ async fn classical_algorithms_and_none_are_refused() {
     ));
 }
 
+/// Found by the `bearer` fuzz target (fuzz/): an unsigned token whose `typ`
+/// has a multi-byte character across its 13th byte panicked the verifier
+/// inside the layer. It is refused as an invalid token (401).
+#[tokio::test]
+async fn a_typ_with_a_multibyte_character_at_the_prefix_boundary_is_refused() {
+    let rejections = Rejections::default();
+    let layer = static_layer(&rejections);
+    let token = unsigned_token(r#"{"alg":"ML-DSA-65","typ":"fuzz-MLRRRRӾ"}"#);
+    assert_eq!(
+        refused(&layer, &rejections, &token).await,
+        JoseError::TypeMismatch
+    );
+    let token = unsigned_token("{\"alg\":\"ML-DSA-65\",\"typ\":\"aaaaaaaaaaa\u{e9}\"}");
+    assert_eq!(
+        refused(&layer, &rejections, &token).await,
+        JoseError::TypeMismatch
+    );
+}
+
 #[tokio::test]
 async fn the_allow_list_is_pq_web_unless_set() {
     let rejections = Rejections::default();

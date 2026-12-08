@@ -423,10 +423,12 @@ fn select_key<'a>(
 fn same_media_type(received: &str, required: &str) -> bool {
     fn strip(value: &str) -> &str {
         let prefix = "application/";
-        if value.len() >= prefix.len() && value[..prefix.len()].eq_ignore_ascii_case(prefix) {
-            &value[prefix.len()..]
-        } else {
-            value
+        // `get`, not indexing: `typ` comes from the token, and its 13th byte
+        // may fall inside a multi-byte character, where slicing a `str`
+        // panics (found by the `jws` and `bearer` fuzz targets).
+        match value.get(..prefix.len()) {
+            Some(head) if head.eq_ignore_ascii_case(prefix) => &value[prefix.len()..],
+            _ => value,
         }
     }
     strip(received).eq_ignore_ascii_case(strip(required))
