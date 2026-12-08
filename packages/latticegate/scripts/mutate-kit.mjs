@@ -3,7 +3,8 @@
 // built package at a time (in dist/, which the tests import), runs the test
 // file that should notice, and restores the line. Every mutant must make a
 // test fail; a mutant that survives is reported and the script exits 1.
-// Run `pnpm build` first. Usage: node scripts/mutate-kit.mjs
+// Run `pnpm build` first. Usage: node scripts/mutate-kit.mjs [text]: with a
+// text, only the mutants whose description contains it.
 //
 // Not listed, because no behaviour can tell it apart (an equivalent mutant):
 // dropping `return` before `reply.send()` in the Fastify hook. Fastify stops
@@ -24,7 +25,11 @@ import { fileURLToPath } from "node:url";
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** [what the line does, dist file, exact text, replacement, test file] */
+/**
+ * [what the line does, dist file, exact text, replacement, test file]. A
+ * mutant of several lines gives lists of texts and replacements, and may
+ * give a list of files, one per text.
+ */
 const MUTANTS = [
   [
     "cold start: concurrent callers share the fetch in flight",
@@ -1484,6 +1489,56 @@ const MUTANTS = [
     ].join("\n"),
     "test/client.test.ts",
   ],
+  // The telemetry option (#35): attribute values from closed sets only, and nothing thrown into the request path.
+  [
+    "telemetry: the algorithm is mapped to the closed set (the raw alg passed through)",
+    "telemetry.js",
+    "const name = algorithmName(result.alg);",
+    'const name = typeof result.alg === "string" ? result.alg : "other";',
+    "test/telemetry.test.ts",
+  ],
+  [
+    "telemetry: the error code, never the message (the message passed and recorded as error.type)",
+    ["auth.js", "telemetry.js"],
+    ["code: failure.code });", "[ERROR_TYPE]: errorType(result.code) }"],
+    ["code: failure.message });", "[ERROR_TYPE]: String(result.code) }"],
+    "test/telemetry.test.ts",
+  ],
+  [
+    "telemetry: a refused token's header is read to label the refusal",
+    "auth.js",
+    "observe({ outcome, alg: headerAlgorithm(token), code: failure.code });",
+    "observe({ outcome, alg: undefined, code: failure.code });",
+    "test/telemetry.test.ts",
+  ],
+  [
+    "telemetry: what a meter, a span or an exporter throws is ignored",
+    "telemetry.js",
+    "function quietly(step) {\n    try {\n        step();\n    }\n    catch {",
+    "function quietly(step) {\n    {\n        step();\n    }\n    if (false) {",
+    "test/telemetry.test.ts",
+  ],
+  [
+    "telemetry: a tracer whose startSpan throws is ignored",
+    "telemetry.js",
+    "        const span = tracer.startSpan(name, { kind: 0 });\n        return typeof span",
+    '        throw new Error("startSpan");\n        return typeof span',
+    "test/telemetry.test.ts",
+  ],
+  [
+    "telemetry: a refusal ends its span with the error status",
+    "telemetry.js",
+    "        if (failed)\n            span.setStatus({ code: 2 });",
+    "        if (false)\n            span.setStatus({ code: 2 });",
+    "test/telemetry.test.ts",
+  ],
+  [
+    "telemetry: a JWK Set fetch is labelled by its cause (unknown_kid)",
+    "keycache.js",
+    'observe?.(unknownKid ? "unknown_kid" : early ? "refresh" : "load");',
+    'observe?.(early ? "refresh" : "load");',
+    "test/telemetry.test.ts",
+  ],
   [
     "client: a body is kept no further than maxReplayBytes",
     "client.js",
@@ -1496,37 +1551,41 @@ const MUTANTS = [
 const vitest = join(packageDir, "node_modules/.bin/vitest");
 const rows = [];
 let survivors = 0;
+const only = process.argv[2];
 for (const [what, file, find, replace, test] of MUTANTS) {
-  const path = join(packageDir, "dist", file);
-  const original = readFileSync(path, "utf8");
-  // A mutant is one replacement, or a list of them when one line alone is not enough.
+  if (only !== undefined && !what.includes(only)) continue;
+  // A mutant is one replacement, or a list of them when one line alone is not enough, in one file or one file each.
   const finds = Array.isArray(find) ? find : [find];
   const replaces = Array.isArray(replace) ? replace : [replace];
-  let mutated = original;
+  const files = Array.isArray(file) ? file : finds.map(() => file);
+  const originals = new Map(files.map((name) => [name, readFileSync(join(packageDir, "dist", name), "utf8")]));
+  const mutated = new Map(originals);
   for (const [index, text] of finds.entries()) {
-    const count = original.split(text).length - 1;
+    const name = files[index];
+    const count = originals.get(name).split(text).length - 1;
     if (count !== 1) {
       console.error(
-        `dist/${file}: expected the text of "${what}" exactly once, found it ${count} times; rebuild or update this script`,
+        `dist/${name}: expected the text of "${what}" exactly once, found it ${count} times; rebuild or update this script`,
       );
       process.exit(2);
     }
-    mutated = mutated.replace(text, replaces[index]);
+    mutated.set(name, mutated.get(name).replace(text, replaces[index]));
   }
   let status;
   try {
-    writeFileSync(path, mutated);
+    for (const [name, text] of mutated) writeFileSync(join(packageDir, "dist", name), text);
     status = spawnSync(vitest, ["run", test, "--testTimeout=20000", "--hookTimeout=20000"], {
       cwd: packageDir,
       encoding: "utf8",
       env: { ...process.env, FUZZ_SEED: "1" },
     }).status;
   } finally {
-    writeFileSync(path, original);
+    for (const [name, text] of originals) writeFileSync(join(packageDir, "dist", name), text);
   }
   const killed = status !== 0;
   if (!killed) survivors += 1;
-  rows.push(`| ${what} | \`dist/${file}\` | \`${test}\` | ${killed ? "fails (killed)" : "PASSES (survived)"} |`);
+  const shown = [...originals.keys()].map((name) => `\`dist/${name}\``).join(", ");
+  rows.push(`| ${what} | ${shown} | \`${test}\` | ${killed ? "fails (killed)" : "PASSES (survived)"} |`);
   console.error(`${killed ? "killed  " : "SURVIVED"} ${what}`);
 }
 console.log("| Line broken | File | Test run | Result |\n| --- | --- | --- | --- |");

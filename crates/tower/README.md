@@ -398,6 +398,66 @@ claims that restrict a token and of the HTTP answers are in the
 [npm package README](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/latticegate#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens);
 they apply here unchanged.
 
+## Telemetry (feature `telemetry`)
+
+With the feature on, every `AuthLayer` and `RemoteJwks` records what it
+does through the [`metrics`](https://docs.rs/metrics) and
+[`tracing`](https://docs.rs/tracing) facades, under the OpenTelemetry names
+the npm package's `telemetry` option uses:
+
+- `latticegate.verifications`, a counter of requests by
+  `latticegate.verification.outcome` (`accepted`, `refused`, `unavailable`),
+  `latticegate.algorithm.name` (`ML-DSA-65`, `ES256`, ... or `other`),
+  `latticegate.algorithm.class` (`post-quantum`, `classical`, `symmetric`,
+  `none`, `unknown`) and, for a refusal, `error.type` (the npm package's
+  error code, such as `ERR_JWT_EXPIRED`);
+- `latticegate.verification.duration`, a histogram (recorded as a
+  `Duration`; the facade converts it to seconds);
+- `latticegate.jwks.fetches`, a counter of JWK Set fetches by outcome
+  (`fetched`, `failed`, `refused`) and cause (`load`, `refresh`,
+  `unknown_kid`);
+- the `tracing` spans `latticegate.verify` and `latticegate.jwks.fetch`
+  (level INFO, target `latticegate_tower::telemetry`), with the same fields
+  and `otel.status_code = "error"` unless accepted or fetched, which
+  `tracing-opentelemetry` exports as OpenTelemetry spans.
+
+```toml
+[dependencies]
+latticegate-tower = { version = "0.2", features = ["fetch", "telemetry"] }
+```
+
+```rust
+use latticegate_tower::{AuthLayer, ConfigError, RemoteJwks, telemetry};
+
+// Install a `metrics` recorder (a Prometheus or OpenTelemetry exporter) and a
+// `tracing` subscriber first; building the layer then describes the
+// instruments, and every request is recorded.
+fn auth() -> Result<AuthLayer, ConfigError> {
+    AuthLayer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .jwks(RemoteJwks::new("https://id.example.com/.well-known/jwks.json")?)
+        .build()
+}
+
+// The names are constants, for dashboards and alerts built in code.
+assert_eq!(telemetry::VERIFICATIONS, "latticegate.verifications");
+# let _ = auth;
+```
+
+Every attribute value comes from a closed set (the constants of the
+`telemetry` module): never the token, a claim, a key ID, a key, the JWK Set
+URL or an error message, and an `alg` this project does not name is
+`other`, so a client cannot create a time series. A recorder or subscriber
+that panics changes no answer. Nothing is recorded until the application
+installs a recorder or a subscriber; without the feature, nothing is added.
+For `latticegate-jose`'s migration verifier, which a layer never uses,
+`telemetry::verify(&verifier, token)` records the same signals, classical
+tokens as `accepted` and `classical`: the share of classical tokens is one
+query ([Watch a migration](https://latticegate.dev/docs/recipes/watch-a-migration)).
+Every name, unit and value, and the cardinality bound, are in the
+[telemetry reference](https://latticegate.dev/docs/reference/telemetry).
+
 ## Test your routes (feature `testing`)
 
 `TestIssuer` tests protected routes without an identity provider or a
@@ -597,6 +657,7 @@ fn jwks() -> Result<RemoteJwks, ConfigError> {
 | `fetch` | off | `HttpsFetcher` and `RemoteJwks::new`: hyper 1 (HTTP/1.1 client), rustls 0.23.48 with aws-lc-rs, tokio-rustls, rustls-native-certs. Without it the crate pulls in no HTTP client and no TLS library; give `RemoteJwks` a `JwksFetcher`, or use static keys. |
 | `axum` | off | The `Auth` extractor and the `ServeJwks` route, through axum-core 0.5 (axum 0.8). |
 | `testing` | off | `TestIssuer`, for testing protected routes. No dependency; for `[dev-dependencies]` only. |
+| `telemetry` | off | Metrics and spans of every verification and JWK Set fetch ([Telemetry](#telemetry-feature-telemetry)): `metrics` 0.25 and `tracing` 0.1 (without default features), facades only. |
 | `exchange` | off | The RFC 8693 token exchange (module `exchange`): `latticegate-jose`'s verification-only `classical` feature (RustCrypto `rsa` and `p256`, `ed25519-dalek`), `sha2` (the identifier `on_exchange` receives) and `http-body` (the endpoint's bounded body read), all already in the tree. Needs Rust 1.87. |
 
 Always present: `latticegate-jose`, `http`, `tower-layer`/`tower-service`,
@@ -610,8 +671,8 @@ request waiting for it is dropped; on another executor, with your own
 ## Minimum Rust version
 
 1.85, with every feature but `exchange` (`cargo +1.85.0 check -p
-latticegate-tower --lib` with no feature, `fetch`, `axum`, `testing`, and
-all of these); 1.87 with `exchange`, as with `latticegate-jose`'s
+latticegate-tower --lib` with no feature, `fetch`, `axum`, `testing`,
+`telemetry`, and all of these; `metrics` 0.25 itself needs 1.85); 1.87 with `exchange`, as with `latticegate-jose`'s
 `classical` feature it enables. The default `Timer`
 needs a Tokio runtime with its timer enabled, as `#[tokio::main]` sets up;
 without one, see [Key rotation](#key-rotation-and-what-happens-during-it).
@@ -633,6 +694,7 @@ without one, see [Key rotation](#key-rotation-and-what-happens-during-it).
 | `tests/exchange_cases.rs` (feature `exchange`) | The token-exchange cases shared with the npm package, `tests/exchange-cases/cases.json` (145 cases, 1,222 steps of which 1,220 are requests, the preset descriptions, 74 configuration mistakes and the table of restricting claims), made by `tests/exchange-cases/generate.mjs` from the TypeScript tests. The file holds no compact JWS: secret scanners, GitHub's and those of anyone who vendors this crate, would read a token whose `iss` is a real provider's as a leaked credential, so each token is stored in parts (its header and payload JSON texts and its signature, in the table `tokens`) and put back by the tests before a case runs. The cases cover algorithm confusion (HMAC keyed with the provider's public key in every encoding, `none`, other algorithms), the JOSE envelope, every provider's token kinds, claims and times, the exp cap, scopes, audiences, `map_claims` limits, restricting claims, actors, replay identifiers, key-set rules (weak, lying, private, small-order and off-curve keys), outages, and every way an HTTP request can be wrong |
 | `tests/exchange.rs` (features `exchange`, `axum`) | The endpoint and `ServeJwks` mounted in axum, with an `AuthLayer` behind them; an endless body stopped near the limit; a body that never arrives; hooks that read the provider's claims; `on_error` with the request head; the provider's keys usable by no post-quantum verifier; seeded mutations of provider tokens |
 | `tests/exchange_differential.rs` (feature `exchange`) | The shared cases plus seeded mutations (about 3,300 requests) answered by this crate and by the built npm package (`packages/latticegate/test/exchange-cases.ts`, run with Node.js): the outcomes must be equal. Skipped, with a note, without Node.js 23.6+ or the build, unless `LATTICEGATE_EXCHANGE_DIFFERENTIAL=require` (CI) |
+| `tests/telemetry.rs` (feature `telemetry`) | Against a recording `metrics` recorder and `tracing` subscriber: the exact instruments, units, descriptions, spans, attribute keys and values, compared with `docs/telemetry.json` (the list the npm package's test reads); planted values (the token and its parts, every claim, the key ID, the key, a JWK Set URL with a query, the `Authorization` header, every error message) recorded nowhere; 10,000 made-up `alg` values all `other`; a recorder and a subscriber that panic change no answer; the migration verifier's classical token counted as accepted and classical |
 | README | Every Rust block above is compiled as a doctest (with every feature), except the `TestIssuer` example, which runs as `tests/example_testing.rs` |
 
 ```sh

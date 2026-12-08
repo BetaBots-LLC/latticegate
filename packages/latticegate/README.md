@@ -35,7 +35,7 @@ both kinds of token during the change.
 - [Five-minute tour](#five-minute-tour)
 - [Do you need post-quantum cryptography in the frontend?](#do-you-need-post-quantum-cryptography-in-the-frontend)
 - [API reference](#api-reference)
-- [Auth kit reference](#auth-kit-reference): [`latticegate/auth` and the adapters](#latticegateauth-and-the-framework-adapters), [`latticegate/jwks`](#latticegatejwks-remote-jwk-sets), [`latticegate/issuer`](#latticegateissuer-issuing-and-key-rotation), [`latticegate/session`](#latticegatesession-opaque-session-cookies), [`latticegate/exchange`](#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens), [`latticegate/better-auth`](#latticegatebetter-auth-post-quantum-tokens-for-better-auth), [`latticegate/testing`](#latticegatetesting-test-protected-routes-without-an-identity-provider), [`latticegate/client`](#latticegateclient-call-an-api-with-the-token); [typed claims](#typed-claims), [any other framework](#any-other-framework)
+- [Auth kit reference](#auth-kit-reference): [`latticegate/auth` and the adapters](#latticegateauth-and-the-framework-adapters), [`latticegate/jwks`](#latticegatejwks-remote-jwk-sets), [telemetry](#telemetry-opentelemetry-metrics-and-spans), [`latticegate/issuer`](#latticegateissuer-issuing-and-key-rotation), [`latticegate/session`](#latticegatesession-opaque-session-cookies), [`latticegate/exchange`](#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens), [`latticegate/better-auth`](#latticegatebetter-auth-post-quantum-tokens-for-better-auth), [`latticegate/testing`](#latticegatetesting-test-protected-routes-without-an-identity-provider), [`latticegate/client`](#latticegateclient-call-an-api-with-the-token); [typed claims](#typed-claims), [any other framework](#any-other-framework)
 - [Where it runs](#where-it-runs)
 - [Content-Security-Policy](#content-security-policy)
 - [What this build does not protect against](#what-this-build-does-not-protect-against)
@@ -1173,6 +1173,51 @@ refetches that fail or are refused while the cached set is still in use
 with `request` undefined); `fetch` (default `globalThis.fetch`, looked up at
 each fetch); `now` (a clock in milliseconds, for tests). The returned object has `url`, `cooldown` and
 `current()`, the set a token would be verified with now.
+
+### Telemetry: OpenTelemetry metrics and spans
+
+<!-- tested: examples/kit/telemetry.ts -->
+```ts
+import { metrics, trace } from "@opentelemetry/api";
+import { createAuthenticator } from "latticegate/auth";
+
+export const auth = createAuthenticator({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+  // The meter and tracer of your OpenTelemetry SDK; requireAuth takes the same option.
+  telemetry: { meter: metrics.getMeter("latticegate"), tracer: trace.getTracer("latticegate") },
+});
+```
+
+`telemetry: { meter, tracer }` (either or both), on `createAuthenticator`,
+every adapter's `requireAuth` and `createRemoteJwkSet`, records what the
+middleware does, under names that are API and the same in the Rust layer:
+
+- `latticegate.verifications`, a counter of requests by
+  `latticegate.verification.outcome` (`accepted`, `refused`, `unavailable`,
+  `error`), `latticegate.algorithm.name` (`ML-DSA-65`, `ES256`, ... or
+  `other`), `latticegate.algorithm.class` (`post-quantum`, `classical`,
+  `symmetric`, `none`, `unknown`) and, for a refusal, `error.type` (the
+  error code); the share of classical tokens during a migration is one query
+  over it ([Watch a migration](https://latticegate.dev/docs/recipes/watch-a-migration));
+- `latticegate.verification.duration`, a histogram in seconds;
+- `latticegate.jwks.fetches`, a counter of JWK Set fetches by outcome
+  (`fetched`, `failed`, `refused`) and cause (`load`, `refresh`,
+  `unknown_kid`), recorded by the key set that `jwksUri` makes (or pass the
+  option to `createRemoteJwkSet` yourself);
+- a span `latticegate.verify` per request and `latticegate.jwks.fetch` per
+  fetch, with the same attributes and the status `ERROR` unless accepted or
+  fetched.
+
+Every attribute value comes from a closed set: never the token, a claim, a
+`kid`, a key, the JWK Set URL or an error message, and an `alg` this package
+does not name is `other`, so a client cannot create a time series. The
+package does not depend on OpenTelemetry: the option takes any object with
+the methods of a `Meter` and a `Tracer` of `@opentelemetry/api`. Whatever
+they or an exporter throw is ignored. Every name, unit, value and the
+cardinality bound are in the
+[telemetry reference](https://latticegate.dev/docs/reference/telemetry).
 
 ### `latticegate/issuer`: issuing and key rotation
 

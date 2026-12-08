@@ -25,6 +25,7 @@ use serde_json::Value;
 
 use crate::ConfigError;
 use crate::error::{invalid, sanitize};
+use crate::observe::{self, FetchProbe};
 
 /// How long a fetched JWK Set is used before it is fetched again: five
 /// minutes.
@@ -514,6 +515,18 @@ pub(crate) struct Snapshot {
 
 type FlightOutcome = Result<Arc<Snapshot>, KeySetError>;
 
+/// What started a fetch: recorded by the `telemetry` feature, and an
+/// unknown key ID starts the cool-down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FetchReason {
+    /// No current set is cached: the first request, or the set expired.
+    Load,
+    /// The early refresh in the last part of the cache lifetime.
+    Refresh,
+    /// A token named a key the cached set does not have.
+    UnknownKid,
+}
+
 /// A fetched set every layer can use, and its verifiers.
 struct Accepted {
     set: JwkSet,
@@ -713,7 +726,7 @@ impl RemoteJwks {
             {
                 return Decision::Ready(Ok(fresh));
             }
-            return match self.start(&mut state, now, false) {
+            return match self.start(&mut state, now, FetchReason::Refresh) {
                 Ok(flight) => Decision::Refresh {
                     flight,
                     current: fresh,
@@ -742,7 +755,7 @@ impl RemoteJwks {
                 return Decision::Ready(Err(error.clone()));
             }
         }
-        match self.start(&mut state, now, false) {
+        match self.start(&mut state, now, FetchReason::Load) {
             Ok(flight) => Decision::Wait(flight),
             Err(error) => Decision::Ready(Err(error)),
         }
@@ -766,7 +779,7 @@ impl RemoteJwks {
                 None => Err(state.last_error.clone().unwrap_or(KeySetError::NotLoaded)),
             });
         }
-        match self.start(&mut state, now, true) {
+        match self.start(&mut state, now, FetchReason::UnknownKid) {
             Ok(flight) => Decision::Wait(flight),
             Err(error) => Decision::Ready(Err(error)),
         }
@@ -778,17 +791,17 @@ impl RemoteJwks {
         &self,
         state: &mut RefreshState,
         now: Duration,
-        unknown_kid: bool,
+        reason: FetchReason,
     ) -> Result<Flight, KeySetError> {
         let runtime = tokio::runtime::Handle::try_current().ok();
         if self.inner.needs_tokio && runtime.is_none() {
             // Nothing is fetched, so this is not an attempt.
             return Err(KeySetError::NoRuntime);
         }
-        if unknown_kid {
+        if reason == FetchReason::UnknownKid {
             state.block_until(now.saturating_add(self.inner.policy.cooldown));
         }
-        let flight = Inner::start_flight(&self.inner, now);
+        let flight = Inner::start_flight(&self.inner, now, reason);
         state.flight = Some(flight.clone());
         // Drive the fetch on the runtime, so that it completes (and fills
         // the cache) even if every request waiting for it is dropped, as a
@@ -847,13 +860,16 @@ impl Inner {
     /// reference to `Inner`, so a dropped `RemoteJwks` is not kept alive by
     /// a fetch that never completes. A set it installs counts as fetched at
     /// `started_at`.
-    fn start_flight(inner: &Arc<Self>, started_at: Duration) -> Flight {
+    fn start_flight(inner: &Arc<Self>, started_at: Duration, reason: FetchReason) -> Flight {
         let weak = Arc::downgrade(inner);
         let policy = inner.policy;
         let fetcher = Arc::clone(&inner.fetcher);
         let timer = Arc::clone(&inner.timer);
         let url = inner.url.clone();
         let contents = inner.contents.clone();
+        // Fetches of the issuer's ML-DSA keys only; the token exchange's
+        // classical key set is not a key set any layer verifies with.
+        let probe = matches!(contents, Contents::PostQuantum).then(|| FetchProbe::start(reason));
         let flight: BoxFuture<FlightOutcome> = Box::pin(async move {
             let consumers = weak.upgrade().map(|inner| inner.consumers());
             let attempt = AssertUnwindSafe(async move {
@@ -910,6 +926,9 @@ impl Inner {
                     panic_message(payload.as_ref())
                 ))))
             });
+            if let Some(probe) = probe {
+                probe.finish(&outcome);
+            }
             match weak.upgrade() {
                 Some(inner) => inner.complete(outcome, started_at),
                 None => outcome.map(|accepted| {
@@ -1318,6 +1337,7 @@ impl RemoteJwksBuilder {
     }
 
     fn build_with(self, contents: Contents) -> Result<RemoteJwks, ConfigError> {
+        observe::describe();
         let url: Uri = match self.url.parse() {
             Ok(url) => url,
             Err(_) => {

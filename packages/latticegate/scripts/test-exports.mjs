@@ -129,6 +129,7 @@ const expected = [
     "session",
     "sveltekit",
     "tanstack-start",
+    "telemetry",
     "testing",
     "util",
     "workerd",
@@ -230,7 +231,7 @@ for (const subpath of KIT) {
     );
   }
 }
-for (const internal of ["http", "keycache", "classical", "exchange-preset", "exchange-presets"]) {
+for (const internal of ["http", "keycache", "classical", "exchange-preset", "exchange-presets", "telemetry"]) {
   check(
     resolveWith(`latticegate/${internal}`, []).includes("ERR_PACKAGE_PATH_NOT_EXPORTED"),
     `the internal module ${internal} is not exported`,
@@ -253,7 +254,9 @@ const walk = (file) => {
 };
 for (const entry of ["node.js", "browser.js", "workerd.js"]) walk(entry);
 const loadedKit = [...reachable].filter((f) =>
-  [...KIT, "http", "keycache", "classical", "exchange-preset", "exchange-presets"].includes(f.replace(/\.js$/, "")),
+  [...KIT, "http", "keycache", "classical", "exchange-preset", "exchange-presets", "telemetry"].includes(
+    f.replace(/\.js$/, ""),
+  ),
 );
 check(
   loadedKit.length === 0,

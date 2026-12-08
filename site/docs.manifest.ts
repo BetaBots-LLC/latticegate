@@ -87,6 +87,7 @@ export const docsManifest: DocsGroup[] = [
       recipe("handle-errors"),
       recipe("single-token"),
       recipe("migration-verify"),
+      recipe("watch-a-migration"),
       recipe("policy-profiles"),
       recipe("token-size"),
       recipe("sign-bytes"),
@@ -100,6 +101,7 @@ export const docsManifest: DocsGroup[] = [
     title: "Reference",
     entries: [
       { source: "docs/errors.md", slug: "reference/errors", title: "Error codes" },
+      { source: "docs/telemetry.md", slug: "reference/telemetry", title: "Telemetry" },
       { source: "docs/profiles.md", slug: "reference/profiles", title: "Policy profiles" },
       { source: "crates/cli/README.md", slug: "reference/cli", title: "Command-line tool" },
     ],
@@ -135,6 +137,7 @@ export const docsManifest: DocsGroup[] = [
       decision("0008-command-line-tool-on-npm-and-binstall"),
       decision("0009-starter-create-latticegate"),
       decision("0010-a-client-fetch-in-the-npm-package"),
+      decision("0011-telemetry"),
     ],
   },
 ];

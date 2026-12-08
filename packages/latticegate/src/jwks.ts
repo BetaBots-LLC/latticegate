@@ -57,9 +57,20 @@ import { keySet } from "./jwk.js";
 import { createKeyCache, describe, invalid, type KeyCacheOptions, MAX_JWKS_KEYS } from "./keycache.js";
 import { type KeySnapshot, type RemoteJwkSet, registerKeySource } from "./keysource.js";
 import { algorithms as mldsaAlgorithms } from "./mldsa.js";
+import { fetchTelemetry, type TelemetryOptions } from "./telemetry.js";
 
 export { checkUrl, displayUrl, MAX_JWKS_BYTES, MAX_JWKS_KEYS } from "./keycache.js";
 export type { RemoteJwkSet } from "./keysource.js";
+export type {
+  TelemetryAttributes,
+  TelemetryCounter,
+  TelemetryHistogram,
+  TelemetryInstrumentOptions,
+  TelemetryMeter,
+  TelemetryOptions,
+  TelemetrySpan,
+  TelemetryTracer,
+} from "./telemetry.js";
 
 /** Options for {@link createRemoteJwkSet}. Every duration is in seconds. */
 export interface RemoteJwkSetOptions {
@@ -100,6 +111,16 @@ export interface RemoteJwkSetOptions {
    * Exceptions it throws are ignored.
    */
   readonly onError?: (error: LatticegateError) => void;
+  /**
+   * OpenTelemetry instruments, from `@opentelemetry/api` (which this package
+   * does not depend on): `{ meter, tracer }`, either or both. Counts every
+   * fetch of the set (`latticegate.jwks.fetches`, by outcome: `fetched`,
+   * `failed` or `refused`, and by cause: `load`, `refresh` or `unknown_kid`)
+   * and records a span `latticegate.jwks.fetch` for each. Never the URL or
+   * an error message: https://latticegate.dev/docs/reference/telemetry.
+   * Whatever the meter, tracer or an exporter throws is ignored.
+   */
+  readonly telemetry?: TelemetryOptions;
 }
 
 /**
@@ -111,7 +132,8 @@ export interface RemoteJwkSetOptions {
  * `ERR_CONFIGURATION` at once for a URL or an option that is not allowed.
  */
 export function createRemoteJwkSet(url: string | URL, options?: RemoteJwkSetOptions): RemoteJwkSet {
-  const cache = createKeyCache<KeySnapshot>(url, options as KeyCacheOptions | undefined, validateSet);
+  const observe = fetchTelemetry(options?.telemetry, "options.telemetry");
+  const cache = createKeyCache<KeySnapshot>(url, options as KeyCacheOptions | undefined, validateSet, observe);
   const handle: RemoteJwkSet = Object.freeze({
     url: cache.href,
     cooldown: cache.cooldown,

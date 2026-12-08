@@ -42,6 +42,7 @@ RULES = {
         r"^bindings/",
         r"^Cargo\.(toml|lock)$",
         r"^deny\.toml$",
+        r"^docs/telemetry\.json$",
     ],
     "primitives": [
         r"^crates/(keccak|ct|ct-grind|dit|rng|mlkem|mldsa)/",
@@ -68,6 +69,7 @@ RULES = {
         r"^scripts/build-exchange-presets\.py$",
         r"^site/start\.manifest\.ts$",
         r"^site/plugins/tested-sources\.ts$",
+        r"^docs/telemetry\.(json|md)$",
     ],
     "site": [
         r"^site/",

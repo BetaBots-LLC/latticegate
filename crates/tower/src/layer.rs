@@ -20,6 +20,7 @@ use tower_service::Service;
 
 use crate::bearer::{self, Credential};
 use crate::error::{invalid, sanitize};
+use crate::observe::{self, VerificationProbe};
 use crate::rejection::is_scope_token;
 use crate::remote::Snapshot;
 use crate::token::{ScopeClaim, WithScope};
@@ -109,12 +110,17 @@ impl<C: DeserializeOwned> AuthLayer<C> {
     ///
     /// The [`Rejection`] the layer would answer with.
     pub async fn authenticate(&self, headers: &HeaderMap) -> Result<VerifiedToken<C>, Rejection> {
+        let probe = VerificationProbe::start();
         let outcome = match self.shared.start::<C>(headers) {
             Step::Done(outcome) => outcome,
             Step::Wait(pending) => self.shared.finish::<C>(pending).await,
         };
-        if let Err(rejection) = &outcome {
-            self.shared.report(rejection);
+        match &outcome {
+            Ok(token) => probe.accepted(token.algorithm),
+            Err(rejection) => {
+                self.shared.report(rejection);
+                probe.refused(rejection, headers);
+            }
         }
         outcome
     }
@@ -176,8 +182,10 @@ where
     }
 
     fn call(&mut self, mut request: Request<ReqBody>) -> Self::Future {
+        let probe = VerificationProbe::start();
         match self.shared.start::<C>(request.headers()) {
             Step::Done(Ok(token)) => {
+                probe.accepted(token.algorithm);
                 request.extensions_mut().insert(token);
                 ResponseFuture::inner(self.inner.call(request))
             }
@@ -185,6 +193,7 @@ where
                 // The inner service is not called and stays ready for the
                 // next request.
                 self.shared.report(&rejection);
+                probe.refused(&rejection, request.headers());
                 ResponseFuture::rejected(rejection.response())
             }
             Step::Wait(pending) => {
@@ -199,12 +208,14 @@ where
                 ResponseFuture::waiting(Box::pin(async move {
                     match shared.finish::<C>(pending).await {
                         Ok(token) => {
+                            probe.accepted(token.algorithm);
                             request.extensions_mut().insert(token);
                             core::future::poll_fn(|cx| inner.poll_ready(cx)).await?;
                             inner.call(request).await
                         }
                         Err(rejection) => {
                             shared.report(&rejection);
+                            probe.refused(&rejection, request.headers());
                             Ok(rejection.response())
                         }
                     }
@@ -804,6 +815,7 @@ impl<C> AuthLayerBuilder<C> {
     /// allow-list; a leeway out of range; static keys none of which uses
     /// an allowed algorithm; two keys with the same key ID.
     pub fn build(mut self) -> Result<AuthLayer<C>, ConfigError> {
+        observe::describe();
         for scope in &self.scopes {
             if !is_scope_token(scope) {
                 return invalid(format!(

@@ -45,6 +45,7 @@ production secrets yet ([compliance.md](../compliance.md)). Install it with
 | [Handle errors](handle-errors.md) | What the client is told (400, 401, 403, 503, never why) and what you log. |
 | [Sign and verify one token](single-token.md) | `jwt.sign` and `jwt.verify` directly, for scripts, tests and tokens outside HTTP. |
 | [Verify during a migration](migration-verify.md) | Accept existing classical tokens (ES256, RS256) and new ML-DSA tokens side by side, then switch classical off. |
+| [Watch a migration](watch-a-migration.md) | See the share of classical tokens over time with OpenTelemetry (`telemetry` option and feature), in PromQL and SQL. |
 | [Choose a policy profile](policy-profiles.md) | Decide which algorithms to accept, and ask today what a profile rejects on a future date. |
 | [Check whether tokens fit](token-size.md) | Find out whether ML-DSA tokens fit your cookies, proxies and load balancers (`policy.tokenBudget`, `latticegate doctor`). |
 | [Sign and verify bytes](sign-bytes.md) | Sign webhooks, documents or any byte string with ML-DSA and a context string. |

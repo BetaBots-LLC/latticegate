@@ -42,11 +42,22 @@ import { type JwtClaims, type VerificationKeys, type VerifiedJwt, verify } from 
 import { CLASSICAL_KEYS_REFUSED, isClassicalKeySource, keySourceOf, type RemoteJwkSet } from "./keysource.js";
 import { algorithms as mldsaAlgorithms } from "./mldsa.js";
 import { check, describe, type Profile, profiles } from "./policy.js";
+import { headerAlgorithm, type TelemetryOptions, verificationTelemetry } from "./telemetry.js";
 import { knownOptions } from "./util.js";
 
 export type { ClaimsOf, ClaimsSchema, StandardSchemaV1, TypedClaims, VerifiedClaims } from "./claims.js";
 export type { RequestLike } from "./http.js";
 export type { RemoteJwkSet } from "./keysource.js";
+export type {
+  TelemetryAttributes,
+  TelemetryCounter,
+  TelemetryHistogram,
+  TelemetryInstrumentOptions,
+  TelemetryMeter,
+  TelemetryOptions,
+  TelemetrySpan,
+  TelemetryTracer,
+} from "./telemetry.js";
 
 interface AuthenticatorOptionsBase<S> {
   /** The `iss` your tokens carry. Required. */
@@ -104,6 +115,21 @@ interface AuthenticatorOptionsBase<S> {
    * awaited, for at most 5 seconds (then ERR_CONFIGURATION, 500).
    */
   readonly claims?: S;
+  /**
+   * OpenTelemetry instruments, from `@opentelemetry/api` (which this package
+   * does not depend on): `{ meter: metrics.getMeter("latticegate"), tracer:
+   * trace.getTracer("latticegate") }`, either or both. Records the counter
+   * `latticegate.verifications` and the histogram
+   * `latticegate.verification.duration` with the meter, a span
+   * `latticegate.verify` per request with the tracer, and, with `jwksUri`,
+   * the JWK Set fetches (`latticegate.jwks.fetches`, span
+   * `latticegate.jwks.fetch`). Attributes take values from closed sets only
+   * (outcome, the algorithm's name and class, the error code), never the
+   * token, a claim, a key or a message:
+   * https://latticegate.dev/docs/reference/telemetry. Without it nothing is
+   * recorded. Whatever the meter, tracer or an exporter throws is ignored.
+   */
+  readonly telemetry?: TelemetryOptions;
 }
 
 /**
@@ -179,6 +205,7 @@ const OPTIONS = [
   "scopes",
   "onError",
   "claims",
+  "telemetry",
 ] as const;
 const HINTS: Readonly<Record<string, string>> = {
   iss: "did you mean issuer?",
@@ -201,6 +228,10 @@ const HINTS: Readonly<Record<string, string>> = {
   schema: "did you mean claims (a Standard Schema of the claims, such as z.object({ ... }))?",
   claimsSchema: "did you mean claims (a Standard Schema of the claims, such as z.object({ ... }))?",
   validate: "did you mean claims (a Standard Schema of the claims, such as z.object({ ... }))?",
+  meter: 'the Meter goes in telemetry: { meter: metrics.getMeter("latticegate") }',
+  tracer: 'the Tracer goes in telemetry: { tracer: trace.getTracer("latticegate") }',
+  metrics: "did you mean telemetry (an OpenTelemetry Meter and Tracer: { meter, tracer })?",
+  openTelemetry: "did you mean telemetry (an OpenTelemetry Meter and Tracer: { meter, tracer })?",
 };
 
 const DEFAULT_PROFILE = "pq-web";
@@ -257,7 +288,14 @@ export function createAuthenticator<S extends ClaimsSchema | undefined = undefin
       // A logging hook must not change how the request is answered.
     }
   };
-  const { keys, staticAlgorithms } = keysOption(options.keys, options.jwksUri, (error) => report(error, undefined));
+  // Checked before the keys, so that a remote set made from jwksUri gets a telemetry option already checked.
+  const telemetry = verificationTelemetry(options.telemetry, "options.telemetry");
+  const { keys, staticAlgorithms } = keysOption(
+    options.keys,
+    options.jwksUri,
+    (error) => report(error, undefined),
+    telemetry === undefined ? undefined : options.telemetry,
+  );
   const remote = keySourceOf(keys) === undefined ? undefined : (keys as RemoteJwkSet);
   if (options.algorithms !== undefined && options.profile !== undefined) {
     configurationError("give options.algorithms or options.profile, not both");
@@ -337,8 +375,10 @@ export function createAuthenticator<S extends ClaimsSchema | undefined = undefin
 
   return Object.freeze({
     async authenticate(request: RequestLike): Promise<AuthResult<ClaimsOf<S>>> {
+      const observe = telemetry?.();
+      let token: string | undefined;
       try {
-        const token = bearerToken(request);
+        token = bearerToken(request);
         const verified = await verify(token, keys, {
           algorithms: await acceptedAlgorithms(),
           issuer,
@@ -357,10 +397,16 @@ export function createAuthenticator<S extends ClaimsSchema | undefined = undefin
             "policy",
           );
         }
+        observe?.({ outcome: "accepted", alg: verified.header.alg });
         return Object.freeze({ ...verified, claims, scopes: Object.freeze(granted) }) as AuthResult<ClaimsOf<S>>;
       } catch (error) {
         const failure = normalize(error);
         report(failure, request);
+        if (observe !== undefined) {
+          const { status } = describeFailure(failure, 1, scopes);
+          const outcome = status === 503 ? "unavailable" : status === 500 ? "error" : "refused";
+          observe({ outcome, alg: headerAlgorithm(token), code: failure.code });
+        }
         throw failure;
       }
     },
@@ -398,13 +444,17 @@ function keysOption(
   keys: unknown,
   jwksUri: unknown,
   onRefreshError: (error: LatticegateError) => void,
+  telemetry: TelemetryOptions | undefined,
 ): { readonly keys: VerificationKeys; readonly staticAlgorithms: readonly string[] | undefined } {
   if (keys !== undefined && jwksUri !== undefined) {
     configurationError("give options.keys or options.jwksUri, not both");
   }
   if (jwksUri !== undefined) {
     if (typeof jwksUri !== "string") configurationError("options.jwksUri must be a URL string");
-    return { keys: createRemoteJwkSet(jwksUri, { onError: onRefreshError }), staticAlgorithms: undefined };
+    return {
+      keys: createRemoteJwkSet(jwksUri, { onError: onRefreshError, ...(telemetry === undefined ? {} : { telemetry }) }),
+      staticAlgorithms: undefined,
+    };
   }
   if (keys === undefined || keys === null) {
     configurationError(

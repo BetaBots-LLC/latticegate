@@ -44,7 +44,7 @@ describe("README blocks are the example files", () => {
       const marked = text.match(/<!-- tested: \S+ -->\n```ts\n/g)?.length ?? 0;
       expect(marked).toBe(blocks);
     }
-    expect(annotated.length).toBe(30);
+    expect(annotated.length).toBe(31);
   });
 
   for (const [, path = "", block = ""] of annotated) {
@@ -396,6 +396,33 @@ describe("the README's examples run", () => {
   it("latticegate/jwks: jwt.verify with a remote set", async () => {
     const { verifyAccessToken } = await import("../examples/kit/remote-jwks.js");
     expect((await verifyAccessToken(await kit.tokenFor("user-123"))).sub).toBe("user-123");
+  });
+
+  it("telemetry: the authenticator counts with the global meter of the OpenTelemetry API", async () => {
+    const { metrics } = await import("@opentelemetry/api");
+    const { AggregationTemporality, InMemoryMetricExporter, MeterProvider, PeriodicExportingMetricReader } =
+      await import("@opentelemetry/sdk-metrics");
+    const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+    const reader = new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 3_600_000 });
+    const provider = new MeterProvider({ readers: [reader] });
+    metrics.setGlobalMeterProvider(provider);
+    try {
+      const { auth } = await import("../examples/kit/telemetry.js");
+      const token = await kit.tokenFor("user-123");
+      expect((await auth.authenticate(new Headers({ authorization: `Bearer ${token}` }))).claims.sub).toBe("user-123");
+      await reader.forceFlush();
+      const names = (exporter.getMetrics().at(-1)?.scopeMetrics ?? []).flatMap((scope) =>
+        scope.metrics.map((metric) => metric.descriptor.name),
+      );
+      expect(names.sort()).toEqual([
+        "latticegate.jwks.fetches",
+        "latticegate.verification.duration",
+        "latticegate.verifications",
+      ]);
+    } finally {
+      metrics.disable();
+      await provider.shutdown();
+    }
   });
 
   it("key rotation: no token is refused at any step, and the switch needs no refetch", async () => {
