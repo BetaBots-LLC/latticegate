@@ -35,11 +35,12 @@ maturity label means.
   and no install script.
 - `latticegate/testing`: the adapter kit. `createAdapterFixture`,
   `adapterCases(fixture)` and `checkAdapter({ fixture, send })` publish the
-  46 requests every adapter must answer correctly, so that an adapter for
+  48 requests every adapter must answer correctly, so that an adapter for
   any framework can be held to the same bar. The requests cover header
   spellings and malformations, two `Authorization` fields, a token in the
   URL, bad tokens, scopes, every method, a value planted before the adapter,
-  and a JWK Set outage. The runner works with any test runner: it resolves
+  a body that the server cannot parse (a request without a token must be
+  refused before its body is parsed), and a JWK Set outage. The runner works with any test runner: it resolves
   to a report and asserts nothing itself
   ([#31](https://github.com/BetaBots-LLC/latticegate/issues/31)).
 - The recipe [Write an adapter](docs/recipes/write-an-adapter.md): an
@@ -56,6 +57,48 @@ maturity label means.
   it, PEM key files), shows how to accept both kinds of token during the
   change, and how much tokens grow. Every "after" block runs in CI
   ([#28](https://github.com/BetaBots-LLC/latticegate/issues/28)).
+- `latticegate/sveltekit`, `latticegate/h3`, `latticegate/astro` and
+  `latticegate/react-router`: `requireAuth` for SvelteKit 3 (a `handle`
+  hook, `event.locals.auth`), H3 2 and 1 (middleware, and
+  `auth.protect(fn)` for Nitro and Nuxt server routes), Astro 7
+  (`onRequest`, `context.locals.auth`) and React Router 8 in framework mode
+  (`auth.protect(fn)` for loaders and actions, `auth.middleware`). Same
+  options, typed claims, start-up check and answers as the other adapters.
+  Each is held to the adapter kit through the framework's own request
+  handling. Two framework limits are documented and asserted by the tests:
+  SvelteKit's CSRF check answers some requests without a token with 403
+  before any hook runs, and Astro on Node.js sees only the first of two
+  `Authorization` fields
+  ([#29](https://github.com/BetaBots-LLC/latticegate/issues/29)).
+- `latticegate-tower`: a new `exchange` feature, the RFC 8693 token exchange
+  in Rust (`TokenExchange`, `Upstream` presets for Clerk, Auth0, Supabase
+  Auth and OpenID Connect, `TokenEndpoint` for axum and Tower). It verifies
+  an identity provider's classical, quantum-vulnerable token (RS256, ES256
+  or EdDSA; verification only,
+  [ADR 0006](docs/decisions/0006-token-exchange-accepts-classical-signatures.md))
+  and mints a new, short-lived ML-DSA token in exchange, with the same
+  checks, error codes and HTTP answers as `latticegate/exchange`. The
+  provider's sign-in stays classical. Needs Rust 1.87. Both languages run
+  the same 100 cases, and a differential test sends the same requests to
+  both; what still differs is in [docs/parity.md](docs/parity.md)
+  ([#33](https://github.com/BetaBots-LLC/latticegate/issues/33)).
+- `latticegate-jose`: an `AccessTokenIssuer` can serve several audiences
+  (call `.audience(..)` once for each), and `sign_with` with `IssueOptions`
+  chooses the audience, the lifetime or the time of issue of one token.
+- Quick starts on the website, one per framework at
+  `/docs/start/<framework>` (every npm adapter, and axum): install, where
+  the tokens come from (your own sign-in, Clerk, Auth0, Supabase, Better
+  Auth or any OpenID Connect provider), the protected route, its test, and
+  what a refused request gets. They are generated from tested files, and
+  the site's build check confirms that every code block matches one. A
+  "Choose your stack" picker leads to them from the landing page, and code
+  blocks that show one framework have tabs for the others
+  ([#27](https://github.com/BetaBots-LLC/latticegate/issues/27)).
+- [What changes for you](docs/what-changes.md): post-quantum signatures in
+  one screen, for people new to them.
+- Tested examples for testing Fastify, Koa, Elysia, NestJS, SvelteKit, H3,
+  Astro and React Router routes, and for exchanging Auth0, Supabase and
+  OpenID Connect tokens (`packages/latticegate/examples/kit/`).
 
 ### Changed
 
@@ -68,6 +111,27 @@ maturity label means.
   Elysia, NestJS) are tested through the published adapter kit, which adds
   every method, the planted value and Hono on `@hono/node-server` to every
   run.
+- `latticegate/fastify`: `requireAuth` is an `onRequest` hook, and
+  `authPlugin` and `auth.plugin` add it in `onRequest`. A request without a
+  token now gets 401 instead of Fastify's 415 or 400, and its body is never
+  parsed. Give it to routes as `{ onRequest: auth }`. `{ preHandler: auth }`
+  from 0.1 still compiles and protects the route, but runs after body
+  parsing ([#59](https://github.com/BetaBots-LLC/latticegate/issues/59)).
+- The NestJS guard and Elysia's `derive` cannot refuse before the framework
+  parses the body: NestJS on Fastify answers 415 or 400 and on Express 400
+  for JSON that does not parse; Elysia answers 400 for such JSON on a route
+  that reads its body. Their documentation now says so, and for NestJS
+  shows how to put `latticegate/fastify` or `latticegate/express` in front
+  ([#60](https://github.com/BetaBots-LLC/latticegate/issues/60)).
+- `latticegate-jose`: a second `.audience(..)` on the builder of an
+  `AccessTokenIssuer` adds an audience instead of being an error; with
+  several audiences, `sign` refuses to guess and `sign_with` chooses one.
+- The provider presets of the token exchange are data shared by both
+  languages (`crates/tower/src/exchange/presets.json`); the npm presets are
+  generated from it, with no change to their API.
+- Error messages of the token exchange no longer contain C1 controls, line
+  or paragraph separators, or bidirectional controls taken from token
+  values. Codes are unchanged.
 
 ## [0.1.1] - 2026-12-07
 
