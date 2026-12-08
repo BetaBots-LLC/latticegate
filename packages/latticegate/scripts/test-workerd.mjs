@@ -2,7 +2,9 @@
 // Cloudflare Workers test: bundles a Worker that imports "latticegate" with
 // Wrangler (which must pick the "workerd" export condition and import the
 // .wasm file as a compiled module) and runs it locally in workerd
-// (`wrangler dev`), then calls it over HTTP.
+// (`wrangler dev`), then calls it over HTTP. The Worker also runs
+// latticegate/client: one refresh for refused requests, a body sent again,
+// no token to another origin, a redirect there refused.
 //
 // Wrangler is large and not a devDependency. Point WRANGLER at a wrangler
 // binary (for example one installed with `npm install wrangler` in a
@@ -43,6 +45,24 @@ writeFileSync(
 writeFileSync(
   join(project, "worker.js"),
   `import { info, jwk, jwt, mlkem } from "latticegate";
+import { createAuthFetch } from "latticegate/client";
+async function client() {
+  const seen = [];
+  const fake = async (request) => {
+    const authorization = request.headers.get("authorization");
+    seen.push(new URL(request.url).origin + " " + (authorization ?? "-") + " " + (await request.text()));
+    if (request.url.endsWith("/away")) return new Response(null, { status: 302, headers: { location: "https://elsewhere.example/" } });
+    if (authorization === "Bearer new") return new Response("ok");
+    return new Response(null, { status: 401, headers: { "www-authenticate": 'Bearer error="invalid_token"' } });
+  };
+  let refreshes = 0;
+  const api = createAuthFetch({ origins: ["https://api.example.com"], getToken: () => "old", refresh: async () => { refreshes += 1; return "new"; }, fetch: fake });
+  const statuses = (await Promise.all([1, 2, 3].map((i) => api("https://api.example.com/o", { method: "POST", body: "b" + i })))).map((r) => r.status);
+  await api("https://elsewhere.example/x");
+  let redirect = "followed";
+  try { await api("https://api.example.com/away"); } catch (error) { redirect = error.code; }
+  return { statuses, refreshes, redirect, bodies: seen.filter((s) => s.includes("Bearer new")).map((s) => s.split(" ").at(-1)).sort(), elsewhere: seen.filter((s) => s.startsWith("https://elsewhere.example")) };
+}
 export default {
   async fetch() {
     const privateKey = await jwk.generate("ML-DSA-65");
@@ -53,7 +73,7 @@ export default {
     const k = await mlkem.generateKeyPair();
     const e = await mlkem.encapsulate(k.algorithm, k.publicKey);
     const s = await mlkem.decapsulate(k.algorithm, k.privateKey, e.ciphertext);
-    return Response.json({ sub: claims.sub, kem: s.every((b, i) => b === e.sharedSecret[i]), backend: (await info()).backend });
+    return Response.json({ sub: claims.sub, kem: s.every((b, i) => b === e.sharedSecret[i]), backend: (await info()).backend, client: await client() });
   },
 };
 `,
@@ -100,6 +120,17 @@ try {
 check(
   result?.sub === "worker" && result.kem === true && result.backend === "wasm",
   `workerd runs the Worker: JWT and ML-KEM round trips (${body})`,
+);
+check(
+  JSON.stringify(result?.client) ===
+    JSON.stringify({
+      statuses: [200, 200, 200],
+      refreshes: 1,
+      redirect: "ERR_CLIENT_REDIRECT_REFUSED",
+      bodies: ["b1", "b2", "b3"],
+      elsewhere: ["https://elsewhere.example - "],
+    }),
+  `workerd runs latticegate/client: one refresh, bodies sent again, no token elsewhere, a redirect refused (${JSON.stringify(result?.client)})`,
 );
 const version = execFileSync(wrangler, ["--version"], { encoding: "utf8" }).trim();
 rmSync(work, { recursive: true, force: true });

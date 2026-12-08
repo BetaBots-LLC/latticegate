@@ -66,6 +66,11 @@ export type ErrorCode =
   | "ERR_EXCHANGE_SCOPE"
   | "ERR_EXCHANGE_TOKEN_KIND"
   | "ERR_EXCHANGE_DENIED"
+  // Calling an API (latticegate/client)
+  | "ERR_CLIENT_TOKEN_FAILED"
+  | "ERR_CLIENT_REFRESH_FAILED"
+  | "ERR_CLIENT_BODY_NOT_REPLAYABLE"
+  | "ERR_CLIENT_REDIRECT_REFUSED"
   // Runtime
   | "ERR_RANDOM_SOURCE"
   | "ERR_WASM_LOAD"
@@ -89,6 +94,9 @@ export type ErrorCode =
  *   RFC 8693 request. Nothing was verified.
  * - `unavailable`: the issuer's JWK Set could not be fetched or used.
  *   Nothing about the token was decided; answer 503 and retry later.
+ * - `client`: `latticegate/client` could not complete a call to an API:
+ *   `getToken` or `refresh` failed, a body could not be sent again, or a
+ *   redirect was refused.
  * - `random`: the runtime's random source failed.
  * - `runtime`: the WebAssembly module could not be loaded.
  * - `internal`: a bug; please report it.
@@ -102,6 +110,7 @@ export type ErrorKind =
   | "signature"
   | "request"
   | "unavailable"
+  | "client"
   | "random"
   | "runtime"
   | "internal";

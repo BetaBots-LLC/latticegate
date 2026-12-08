@@ -178,3 +178,15 @@ Deliberate differences:
 | Other cases | `classical` (a header naming RS256), `algorithm` (ML-DSA-44 or -87) | `token_without_scope` | each side covers what its users asked for; both are cheap to add to the other |
 | The keys | `fetch`, the JWK Set at `<issuer>/.well-known/jwks.json` | `jwk_set()` | the TypeScript verifier fetches keys through a remote set even in tests |
 | The adapter kit: the requests every adapter must answer correctly | `createAdapterFixture`, `adapterCases` and `checkAdapter`, for an adapter of any framework | none: the one Rust adapter is `AuthLayer`, which any Tower stack uses as it is | adapters for other frameworks are written in TypeScript; a Rust kit can follow the first Rust adapter that is not a Tower layer |
+
+## Calling an API: `latticegate/client`
+
+TypeScript only. `createAuthFetch` (attach the token to listed origins,
+follow redirects only to them, refresh it once for every refused request) and
+`readAuthFailure` have no Rust counterpart: the Rust crates verify and issue
+tokens, and a Rust service that calls another sets the header on its own
+HTTP client ([ADR 0010](decisions/0010-a-client-fetch-in-the-npm-package.md)).
+It reads the answers both middlewares give alike: a 401 with
+`WWW-Authenticate: Bearer error="invalid_token"` is what `AuthLayer` and
+`requireAuth` send for a token that fails verification, so the client
+refreshes against either.

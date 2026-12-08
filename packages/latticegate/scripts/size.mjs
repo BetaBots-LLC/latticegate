@@ -6,7 +6,8 @@
 // `import "latticegate"` loads (dist/node.js and every module it imports),
 // and for each auth-kit subpath what it adds on top of that. The kit's
 // modules import the root through "#platform", so a subpath always costs
-// the root plus its own row.
+// the root plus its own row. latticegate/client is the exception: it loads
+// neither the root nor the WebAssembly module, so its row is all it loads.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -73,3 +74,10 @@ for (const subpath of [
   const [raw, gz] = size(own);
   console.log(`| \`latticegate/${subpath}\`: in addition (${own.join(", ")}) | +${fmt(raw)} | +${fmt(gz)} |`);
 }
+const client = [...closure("client.js")];
+if (client.some((f) => f.startsWith("wasm/") || f === "node.js"))
+  throw new Error("latticegate/client loads the root entry");
+const [clientRaw, clientGz] = size(client);
+console.log(
+  `| \`latticegate/client\` alone (${client.join(", ")}; no root entry, no glue, no module) | ${fmt(clientRaw)} | ${fmt(clientGz)} |`,
+);

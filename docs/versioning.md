@@ -47,6 +47,10 @@ These are API; changing them is a breaking change:
   New codes may be added in a minor release.
 - **HTTP answers of the middleware**: which status and `WWW-Authenticate`
   value a kind of failure gets.
+- **Where `latticegate/client` sends the token**: which origins get it, which
+  redirects it follows with it, and which answers make it call `refresh`
+  ([ADR 0010](decisions/0010-a-client-fetch-in-the-npm-package.md)). Sending
+  the token anywhere new is a breaking change, never a fix.
 - **The command-line tool**: commands, flags, exit statuses, and the members
   of `--json` output. New members may be added.
 - **Formats that leave the process**: token and JWK encodings (fixed by

@@ -8,14 +8,17 @@
 //      kit subpath (latticegate/jwks, /issuer, /session, /auth, /hono,
 //      /express, /fastify, /tanstack-start, /koa, /elysia, /nestjs,
 //      /sveltekit, /h3, /astro, /react-router, /exchange, /better-auth,
-//      /testing) resolves, unexported paths are
+//      /testing, /client) resolves, unexported paths are
 //      refused, and the root entry loads none of the kit's modules;
+//      latticegate/client imports nothing but its error class: no
+//      WebAssembly, no "#platform", no other module of the package;
 //   3. the package and every kit subpath work when imported by name from
 //      Node.js, Deno and Bun (each runtime that is installed; missing ones
 //      are reported, not faked), with no framework installed (an exchange of
 //      a fake provider's ES256 token, the test issuer and a hand-written
 //      claims schema among them); latticegate/better-auth,
 //      which needs Better Auth at run time, works where it is installed;
+//      latticegate/client attaches, refreshes and refuses as documented;
 //   4. TypeScript consumers type-check with moduleResolution NodeNext and
 //      Bundler: the root and the framework-free subpaths (the exchange
 //      included) with full library checking, the adapters (typed claims of
@@ -25,7 +28,10 @@
 //      ssr.noExternal: true, which copies no .wasm file) still loads the
 //      module from the installed package, and where the package is not
 //      installed fails with ERR_WASM_LOAD and a message naming the fix, and
-//      works after init() with the bytes.
+//      works after init() with the bytes;
+//   6. a browser app that imports only latticegate/client (vite build)
+//      emits no .wasm file and none of the module's code, and its size is
+//      printed.
 // Run `pnpm build` first. Usage: node scripts/test-exports.mjs [--keep]
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -43,6 +49,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const keep = process.argv.includes("--keep");
@@ -91,6 +98,7 @@ const expected = [
     "browser",
     "claims",
     "classical",
+    "client",
     "astro",
     "elysia",
     "errors",
@@ -212,6 +220,7 @@ const KIT = [
   "exchange",
   "better-auth",
   "testing",
+  "client",
 ];
 for (const subpath of KIT) {
   for (const conditions of [[], ["workerd"], ["browser"], ["deno"], ["bun"]]) {
@@ -254,6 +263,25 @@ check(
   resolveWith("latticegate/dist/index.js", []).includes("ERR_PACKAGE_PATH_NOT_EXPORTED"),
   "internal files are not exported",
 );
+// latticegate/client loads no WebAssembly: its whole import graph is itself and the error class.
+const clientGraph = new Set();
+const walkClient = (file) => {
+  if (clientGraph.has(file)) return;
+  clientGraph.add(file);
+  const text = readFileSync(join(installed, "dist", file), "utf8");
+  check(
+    !/["']#platform["']|wasm\/|\.wasm|loader\.js/.test(text),
+    `dist/${file} (latticegate/client) names no WebAssembly`,
+  );
+  for (const [, target] of text.matchAll(/(?:from|import)\s*"\.\/([\w/-]+\.js)"/g)) walkClient(target);
+  check(!/(?:from|import)\s*"(?!\.\/)[^"]+"/.test(text.replace(/^\s*\*.*$/gm, "")), `dist/${file} imports no package`);
+};
+walkClient("client.js");
+check(
+  JSON.stringify([...clientGraph].sort()) === JSON.stringify(["client.js", "errors.js"]),
+  `latticegate/client loads only client.js and errors.js (${[...clientGraph].join(", ")})`,
+);
+
 // What bundlers see: the export map's condition order, browser first in "browser" builds.
 const exportsMap = exportsMap0();
 const pick = (conditions) =>
@@ -369,6 +397,27 @@ const adapterKit = report.ok ? report.results.length : report.summary;
 console.log(JSON.stringify({ sub: ok.claims.sub, statuses, session: read?.data.n, adapters: [hono, express, fastify, start, koa, elysia, nestjs, sveltekit, h3, astro, reactRouter].map((m) => typeof m.requireAuth).join(","), plugin: typeof fastify.authPlugin, exchanged, smallOrder, org, refusedClaims, guard, adapterKit }));
 `,
 );
+writeFileSync(
+  join(project, "client-smoke.mjs"),
+  `import { createAuthFetch, readAuthFailure } from "latticegate/client";
+const seen = [];
+const fake = async (request) => {
+  const authorization = request.headers.get("authorization");
+  seen.push(new URL(request.url).origin + " " + (authorization ?? "-"));
+  if (request.url.endsWith("/away")) return new Response(null, { status: 302, headers: { location: "https://elsewhere.example/" } });
+  if (authorization === "Bearer new") return Response.json({ ok: true });
+  return Response.json({ error: "invalid_token", message: "The access token is not valid." }, { status: 401, headers: { "www-authenticate": 'Bearer error="invalid_token"' } });
+};
+let refreshes = 0;
+const api = createAuthFetch({ origins: ["https://api.example.com"], getToken: () => "old", refresh: async () => { refreshes += 1; return "new"; }, fetch: fake });
+const statuses = (await Promise.all([1, 2, 3, 4, 5].map((i) => api("https://api.example.com/o?" + i, { method: "POST", body: "b" })))).map((r) => r.status);
+await api("https://elsewhere.example/x");
+let redirect = "followed";
+try { await api("https://api.example.com/away"); } catch (error) { redirect = error.code; }
+const refusal = await readAuthFailure(await createAuthFetch({ origins: ["https://api.example.com"], getToken: () => "x", fetch: fake })("https://api.example.com/o"));
+console.log(JSON.stringify({ statuses, refreshes, leaked: seen.filter((s) => s.startsWith("https://elsewhere.example") && !s.endsWith(" -")).length, elsewhere: seen.filter((s) => s.startsWith("https://elsewhere.example")).length, redirect, error: refusal?.error }));
+`,
+);
 const runtimes = [
   ["node", ["smoke.mjs"]],
   ["deno", ["run", "--allow-read", "--allow-env", "smoke.mjs"]],
@@ -396,6 +445,26 @@ for (const [runtime, args] of runtimes) {
       result.decision === "denied" &&
       result.backend === "wasm",
     `${runtime} (${version}) imports "latticegate" (${result?.entry ?? "?"}), signs, verifies, encapsulates`,
+  );
+  const clientOut = run(
+    runtime,
+    args.map((a) => (a === "smoke.mjs" ? "client-smoke.mjs" : a)),
+    { cwd: project },
+  );
+  let client = null;
+  try {
+    client = JSON.parse(clientOut.stdout.trim().split("\n").at(-1));
+  } catch {
+    console.log(clientOut.stdout, clientOut.stderr);
+  }
+  check(
+    JSON.stringify(client?.statuses) === "[200,200,200,200,200]" &&
+      client.refreshes === 1 &&
+      client.leaked === 0 &&
+      client.elsewhere === 1 &&
+      client.redirect === "ERR_CLIENT_REDIRECT_REFUSED" &&
+      client.error === "invalid_token",
+    `${runtime} imports latticegate/client: one refresh for five refused requests, no token to another origin, a redirect there refused, a refusal read (${clientOut.status === 0 ? "ran" : clientOut.stderr.split("\n")[0]})`,
   );
   const kitArgs = args.map((a) => (a === "smoke.mjs" ? "kit-smoke.mjs" : a));
   const kitOut = run(runtime, kitArgs, { cwd: project });
@@ -468,6 +537,31 @@ export async function handle(request: RequestLike): Promise<string | undefined> 
 }
 const sessions = createSessionManager<{ userId: string }>({ secret: env.SECRET, store: createMemorySessionStore() });
 export const user = async (request: Request) => ((await sessions.read(request)) as Session<{ userId: string }> | null)?.data.userId;
+`,
+);
+writeFileSync(
+  join(project, "consumer-client.ts"),
+  `import { type AuthFailureInfo, type AuthFetch, createAuthFetch, readAuthFailure } from "latticegate/client";
+import { LatticegateError } from "latticegate";
+let token: string | null = null;
+const api: AuthFetch = createAuthFetch({
+  origins: ["https://api.example.com", new URL("http://localhost:3000")],
+  getToken: () => token,
+  refresh: async () => (token = "new"),
+  maxReplayBytes: 65_536,
+});
+export async function orders(): Promise<unknown> {
+  try {
+    const response = await api("https://api.example.com/orders", { method: "POST", body: JSON.stringify({ n: 1 }) });
+    const refusal: AuthFailureInfo | null = await readAuthFailure(response);
+    if (refusal?.error === "insufficient_scope") return refusal.scopes;
+    return await response.json();
+  } catch (error) {
+    if (error instanceof LatticegateError && error.code === "ERR_CLIENT_REFRESH_FAILED" && error.kind === "client") return null;
+    throw error;
+  }
+}
+export const asFetch: typeof fetch = api;
 `,
 );
 writeFileSync(
@@ -652,6 +746,7 @@ for (const [module, moduleResolution] of [
       "",
       "consumer.ts",
       "consumer-kit.ts",
+      "consumer-client.ts",
     ],
     { cwd: project },
   );
@@ -816,6 +911,42 @@ const mismatched = run("node", ["server.js"], { cwd: other });
 check(
   mismatched.status !== 0 && mismatched.stderr.includes("ERR_WASM_LOAD"),
   "an installed latticegate of another version is not used",
+);
+
+// 6. A browser app that imports only latticegate/client.
+console.log("> browser bundle of latticegate/client alone (vite build)");
+mkdirSync(join(project, "client-app"));
+writeFileSync(
+  join(project, "client-app/main.js"),
+  `import { createAuthFetch, readAuthFailure } from "latticegate/client";
+let token = null;
+export const api = createAuthFetch({ origins: ["https://api.example.com"], getToken: () => token, refresh: async () => (token = await (await fetch("/session/token", { method: "POST" })).text()) });
+window.api = api;
+window.readAuthFailure = readAuthFailure;
+`,
+);
+writeFileSync(
+  join(project, "vite.client.config.mjs"),
+  `export default { logLevel: "warn", build: { outDir: "client-dist", emptyOutDir: true, rollupOptions: { input: "client-app/main.js" } } };\n`,
+);
+const clientBuild = run(vite, ["build", "--config", "vite.client.config.mjs"], { cwd: project });
+check(
+  clientBuild.status === 0,
+  `vite build of the client app${clientBuild.status === 0 ? "" : `: ${clientBuild.stderr}`}`,
+);
+const clientFiles = readdirSync(join(project, "client-dist"), { recursive: true }).map(String);
+const clientJs = clientFiles.filter((f) => f.endsWith(".js")).map((f) => readFileSync(join(project, "client-dist", f)));
+const clientText = Buffer.concat(clientJs).toString("utf8");
+check(
+  !clientFiles.some((f) => f.endsWith(".wasm")) &&
+    !/AGFzbQ|latticegate_bg|__wbindgen|wbg_|WebAssembly\.instantiate|setDefaultLoader/.test(clientText) &&
+    clientText.includes("invalid_token"),
+  "the client app's bundle holds latticegate/client, and no .wasm, no wasm-bindgen glue, no module loader",
+);
+const clientBytes = clientJs.reduce((n, b) => n + b.length, 0);
+const clientGzip = gzipSync(Buffer.concat(clientJs), { level: 9 }).length;
+notes.push(
+  `a browser app importing only latticegate/client: ${clientBytes} bytes of minified JavaScript, ${clientGzip} gzip -9, no .wasm`,
 );
 
 if (!keep) rmSync(work, { recursive: true, force: true });

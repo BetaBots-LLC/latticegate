@@ -70,6 +70,7 @@ export const docsManifest: DocsGroup[] = [
       recipe("protect-an-axum-api"),
       recipe("issue-and-verify"),
       recipe("service-to-service"),
+      recipe("call-an-api"),
       recipe("exchange-clerk-token"),
       recipe("exchange-auth0-token"),
       recipe("exchange-supabase-token"),
@@ -132,6 +133,7 @@ export const docsManifest: DocsGroup[] = [
       decision("0007-data-independent-timing-on-aarch64"),
       decision("0008-command-line-tool-on-npm-and-binstall"),
       decision("0009-starter-create-latticegate"),
+      decision("0010-a-client-fetch-in-the-npm-package"),
     ],
   },
 ];

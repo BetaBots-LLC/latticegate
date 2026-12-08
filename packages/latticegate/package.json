@@ -116,6 +116,10 @@
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
     },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    },
     "./latticegate.wasm": "./dist/wasm/latticegate_bg.wasm",
     "./package.json": "./package.json"
   },
