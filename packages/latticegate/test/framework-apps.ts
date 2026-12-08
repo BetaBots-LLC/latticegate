@@ -4,9 +4,11 @@
 
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** What the apps read from the test process. */
@@ -145,20 +147,24 @@ export async function astroApp() {
   // vite-plugin-astro-server's configureServer), for Vitest's own use of Astro's Vite config.
   const vitest = process.env.VITEST;
   delete process.env.VITEST;
-  const cache = `${appsDir}astro/.astro/run-${process.pid}-${randomUUID()}`;
+  // Outside the app's folder: a cache that appears and disappears inside it, made by another test
+  // file that runs at the same time, is a change in the folder this server serves.
+  const cache = mkdtempSync(join(tmpdir(), "latticegate-astro-"));
   let server: { address: AddressInfo; stop(): Promise<void> };
   try {
     server = await dev({
       root: `${appsDir}astro`,
       configFile: false,
       // Caches of their own, so that test files that run at the same time do not share one.
-      cacheDir: `${cache}/astro`,
+      cacheDir: join(cache, "astro"),
       logLevel: "silent",
       server: { host: "127.0.0.1", port: 0 },
       devToolbar: { enabled: false },
       telemetry: false,
       // Vite's dev server answers OPTIONS itself (its CORS middleware), before Astro; a built app does not.
-      vite: { cacheDir: `${cache}/vite`, server: { cors: false } },
+      // No file watching: nothing changes while a test runs, and a restart in the middle of a
+      // request closes its connection.
+      vite: { cacheDir: join(cache, "vite"), server: { cors: false, watch: null } },
     });
   } finally {
     if (vitest !== undefined) process.env.VITEST = vitest;
@@ -166,8 +172,11 @@ export async function astroApp() {
   return {
     port: server.address.port,
     close: async () => {
-      await server.stop();
-      rmSync(cache, { recursive: true, force: true });
+      try {
+        await server.stop();
+      } finally {
+        rmSync(cache, { recursive: true, force: true });
+      }
     },
   };
 }
