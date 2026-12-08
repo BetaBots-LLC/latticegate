@@ -23,7 +23,7 @@ import { dirname, join, relative } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { main, packageManager } from "../src/main.js";
+import { commands, main, packageManager, readmeText } from "../src/main.js";
 
 const packageDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const bin = join(packageDir, "bin/create-latticegate.js");
@@ -382,4 +382,29 @@ test("the README names every framework and the dependency it is found by", () =>
     assert.ok(readme.includes(`| \`${framework.dependency}\` |`), framework.dependency);
     assert.ok(readme.includes(`(${framework.quickStart})`), framework.quickStart);
   }
+});
+
+test("a new app's README: every placeholder filled, the package manager's commands, the app's URL", () => {
+  for (const framework of templates.frameworks.filter((f) => f.app)) {
+    for (const [name, cmd] of Object.entries(commands)) {
+      const url = `http://localhost:${framework.defaultPort}`;
+      const text = readmeText({ name: "shop", framework, cmd, url });
+      assert.doesNotMatch(text, /\{\{/, `${framework.id}, ${name}`);
+      assert.match(text, /^# shop\n/);
+      assert.ok(text.includes(`A ${framework.name} app`), framework.id);
+      assert.ok(text.includes(framework.quickStart), framework.id);
+      assert.ok(text.includes(`\n${cmd.create}  `), `${framework.id}, ${name}: ${cmd.create}`);
+      assert.ok(text.includes(`$(${cmd.quiet} token)" ${url}/api/orders\n`), `${framework.id}, ${name}`);
+      assert.match(text, /Not in 0\.1\.1/);
+    }
+  }
+  // Written into a new app, next to the other files, and never over a README that is there.
+  const dir = folder({ "README.md": "# mine\n" });
+  const out = starter(dir, ["--framework", "koa", "--no-install"]);
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(readFileSync(join(dir, "README.md"), "utf8"), "# mine\n");
+  assert.match(out.stdout, /Already there, left as it is: README\.md/);
+  const empty = folder();
+  assert.equal(starter(empty, ["--framework", "koa", "--no-install"]).status, 0);
+  assert.match(readFileSync(join(empty, "README.md"), "utf8"), /curl -i http:\/\/localhost:3000\/api\/orders\n/);
 });

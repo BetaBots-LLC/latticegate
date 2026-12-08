@@ -81,8 +81,12 @@ A new app also gets `package.json`, `tsconfig.json`, `.gitignore`, the
 framework's own files that serve the JWK Set route and the protected route
 on one port (`src/server.ts` for Hono, Express, Fastify, Koa, Elysia and H3;
 the routes and config of TanStack Start, SvelteKit, Astro and React Router;
-`src/main.ts` for NestJS), and `src/latticegate/token.ts`, which prints a
-token to try the route with (`npm run token`).
+`src/main.ts` for NestJS), `src/latticegate/token.ts`, which prints a
+token to try the route with (`npm run token`), and a `README.md` with the
+commands above and what the two requests print (left alone if the folder
+has one). What it makes for each framework but TanStack Start is in the
+repository's [`examples/`](https://github.com/BetaBots-LLC/latticegate/tree/main/examples)
+folder, as it writes it, without the key.
 
 In an existing project, mount the two routes yourself: serve `jwksRoute()`
 at `/.well-known/jwks.json` and use the `requireAuth` of `orders.ts` on your

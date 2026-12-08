@@ -11,16 +11,19 @@ itself, or to .gitattributes (which decides the bytes of every file a
 checkout writes, on Windows above all), turns on everything.
 
 Areas:
-  rust        the Rust workspace: lint, tests, MSRV, dependency policy
+  rust        the Rust workspace (with its member examples/axum): lint, tests, MSRV,
+              dependency policy
   primitives  what the assurance jobs check: constant-time, no_std, interop,
               vendored vectors
   long        the slow known-answer runs (SHA-3 large data, a million ML-KEM cases)
-  js          the npm packages, the example, the recipes, the parity of the
+  js          the npm packages, the examples, the recipes, the parity of the
               token exchange with latticegate-tower, and the starter, whose
-              templates are made from site/start.manifest.ts
+              templates are made from site/start.manifest.ts and whose output
+              examples/<framework>/ must be (checked, then installed and tested)
   site        the website (site/) and everything it is built from: every
-              Markdown file, llms.txt, the version, and the examples and
-              profiles the landing page quotes
+              Markdown file, llms.txt, the version, the examples and profiles
+              the landing page quotes, and examples/axum, which the axum
+              quick start shows
 """
 
 import re
@@ -31,6 +34,7 @@ EVERYTHING = r"^\.github/(workflows/ci\.yml|actions/)|^scripts/ci-areas\.py$|^\.
 RULES = {
     "rust": [
         r"^crates/",
+        r"^examples/axum/",
         r"^bindings/",
         r"^Cargo\.(toml|lock)$",
         r"^deny\.toml$",
@@ -69,6 +73,7 @@ RULES = {
         r"^pnpm-(lock|workspace)\.yaml$",
         r"^crates/policy/profiles/",
         r"^crates/tower/examples/",
+        r"^examples/axum/",
         r"^packages/latticegate/(package\.json|examples/)",
         r"^skills/",
     ],

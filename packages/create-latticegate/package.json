@@ -39,6 +39,8 @@
     "test": "node --test test/*.test.mjs",
     "test:e2e": "node test/e2e.mjs",
     "templates": "node scripts/build-templates.mjs",
-    "templates:check": "node scripts/build-templates.mjs --check"
+    "templates:check": "node scripts/build-templates.mjs --check",
+    "examples": "node scripts/build-examples.mjs",
+    "examples:check": "node scripts/build-examples.mjs --check"
   }
 }

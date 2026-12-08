@@ -41,6 +41,8 @@ export type Framework = {
   protect: { file: string; text: string };
   /** The test of that route: a tested file, and how to run it. */
   test: { file: string; text: string };
+  /** Where the page's code runs as a whole app: a sentence, with links to its folder under examples/. */
+  example?: string;
 };
 
 export type Provider = {
@@ -109,6 +111,18 @@ export const languages: Record<
 
 const kit = (name: string) => `packages/latticegate/examples/kit/${name}.ts`;
 
+const REPOSITORY = "https://github.com/BetaBots-LLC/latticegate";
+
+/**
+ * An npm example: examples/<id>, what `npm create latticegate` writes into an empty folder
+ * (packages/create-latticegate/scripts/build-examples.mjs), outside the pnpm workspace, so that it
+ * also opens in StackBlitz. The link follows StackBlitz's documented form for a folder of a
+ * GitHub repository: https://stackblitz.com/github/<owner>/<repo>/tree/<branch>/<path>. The note
+ * goes at the release that publishes what the examples need (docs/releasing.md).
+ */
+const runnable = (id: string) =>
+  `This page as a whole app, with your own sign-in as the issuer, its test and a README: [examples/${id}](${REPOSITORY}/tree/main/examples/${id}) on GitHub, or [open it in StackBlitz](https://stackblitz.com/github/BetaBots-LLC/latticegate/tree/main/examples/${id}), an editor in the browser, where \`npm create latticegate\` in the terminal makes the signing key that \`npm run dev\` needs. **Not in 0.1.1:** the example needs latticegate 0.2.0, which is not released yet; until then it runs in the repository's CI.`;
+
 const vitest =
   "`createTestIssuer` from `latticegate/testing` signs real ML-DSA tokens with a key that exists only in the test process, and gives the middleware under test its options: no identity provider, no network. Build the app from its auth options, as here, and run the file with [Vitest](https://vitest.dev).";
 
@@ -124,6 +138,7 @@ export const frameworks: Framework[] = [
       text: '`requireAuth` from `latticegate/hono` is middleware: put it in front of the routes it protects. The handler reads the verified token with `c.get("auth")`.',
     },
     test: { file: kit("testing-hono"), text: vitest },
+    example: runnable("hono"),
   },
   {
     id: "express",
@@ -136,6 +151,7 @@ export const frameworks: Framework[] = [
       text: "`requireAuth` from `latticegate/express` is middleware for Express 5 or 4: mount it on the path it protects. The handler reads the verified token from `req.auth`.",
     },
     test: { file: kit("testing-express"), text: vitest },
+    example: runnable("express"),
   },
   {
     id: "fastify",
@@ -148,6 +164,7 @@ export const frameworks: Framework[] = [
       text: "`requireAuth` from `latticegate/fastify` is an `onRequest` hook for Fastify 5: give it to each route it protects, or register `authPlugin` for a whole scope. It runs before Fastify parses the body, so a request without a token gets 401 whatever it sends. The handler reads the verified token from `request.auth`.",
     },
     test: { file: kit("testing-fastify"), text: vitest },
+    example: runnable("fastify"),
   },
   {
     id: "tanstack-start",
@@ -163,6 +180,7 @@ export const frameworks: Framework[] = [
       file: kit("testing-tanstack-start"),
       text: `${vitest} \`runRequestMiddleware\` runs the middleware against a \`Request\` the way Start runs it, without a running app.`,
     },
+    example: "A complete sign-in flow around this middleware, with sessions and tests: [examples/tanstack-start-auth](../../examples/tanstack-start-auth/README.md), which runs inside the repository.",
   },
   {
     id: "koa",
@@ -175,6 +193,7 @@ export const frameworks: Framework[] = [
       text: "`requireAuth` from `latticegate/koa` is middleware for Koa 3 or 2: the middleware after it runs only for a verified request, and finds the token in `ctx.state.auth`.",
     },
     test: { file: kit("testing-koa"), text: vitest },
+    example: runnable("koa"),
   },
   {
     id: "elysia",
@@ -187,6 +206,7 @@ export const frameworks: Framework[] = [
       text: "`requireAuth` from `latticegate/elysia` returns the function you give to `.derive()`: the handlers registered after it get `auth`, typed. Routes registered before it stay public.",
     },
     test: { file: kit("testing-elysia"), text: vitest },
+    example: runnable("elysia"),
   },
   {
     id: "nestjs",
@@ -199,6 +219,7 @@ export const frameworks: Framework[] = [
       text: "`requireAuth` from `latticegate/nestjs` is a guard, on the Express or the Fastify platform: `@UseGuards(auth)` on a controller or a handler, or `app.useGlobalGuards(auth)` for every route. `auth.from(req)` returns the verified token.",
     },
     test: { file: kit("testing-nestjs"), text: vitest },
+    example: runnable("nestjs"),
   },
   {
     id: "sveltekit",
@@ -214,6 +235,7 @@ export const frameworks: Framework[] = [
       file: kit("testing-sveltekit"),
       text: "`createTestIssuer` from `latticegate/testing` signs real ML-DSA tokens with a key that exists only in the test process, and gives the hook under test its options: no identity provider, no network. The test calls the hook as SvelteKit does, with the request, its `locals` and `resolve`; run the file with [Vitest](https://vitest.dev).",
     },
+    example: runnable("sveltekit"),
   },
   {
     id: "h3",
@@ -226,6 +248,7 @@ export const frameworks: Framework[] = [
       text: "**Not in 0.1.1:** `latticegate/h3` comes in 0.2.0; with 0.1.1, follow [Protect an API in any framework](../recipes/any-framework.md). `requireAuth` from `latticegate/h3` is middleware for H3 2 and H3 1: `app.use(auth)` for every route after it, or, in a Nitro or Nuxt server route, `export default defineEventHandler(auth.protect((event, token) => ...))`, where the handler receives the verified token. `auth.from(event)` gives it in a handler behind the middleware.",
     },
     test: { file: kit("testing-h3"), text: vitest },
+    example: runnable("h3"),
   },
   {
     id: "astro",
@@ -241,6 +264,7 @@ export const frameworks: Framework[] = [
       file: kit("testing-astro"),
       text: "`createTestIssuer` from `latticegate/testing` signs real ML-DSA tokens with a key that exists only in the test process, and gives the middleware under test its options: no identity provider, no network. The test calls the middleware as Astro does, with the request, its `locals` and `next`; run the file with [Vitest](https://vitest.dev).",
     },
+    example: runnable("astro"),
   },
   {
     id: "react-router",
@@ -256,6 +280,7 @@ export const frameworks: Framework[] = [
       file: kit("testing-react-router"),
       text: "`createTestIssuer` from `latticegate/testing` signs real ML-DSA tokens with a key that exists only in the test process, and gives the loader under test its options: no identity provider, no network. The test calls the loader as React Router does, with the request; a refused request makes it throw the answer. Run the file with [Vitest](https://vitest.dev).",
     },
+    example: runnable("react-router"),
   },
   {
     id: "axum",
@@ -263,13 +288,14 @@ export const frameworks: Framework[] = [
     language: "rust",
     package: "latticegate-tower",
     protect: {
-      file: "crates/tower/examples/axum_api.rs",
-      text: "`AuthLayer` from `latticegate-tower` is a Tower layer: put it in front of your routes with `.layer(auth)`. The `Auth` extractor hands each handler the verified token. This program takes its tokens from the [TanStack Start example](../../examples/tanstack-start-auth/README.md) on port 3030; yours names your issuer.",
+      file: "examples/axum/src/main.rs",
+      text: "`AuthLayer` from `latticegate-tower` is a Tower layer: put it in front of your routes with `.layer(auth)`, and every request it refuses is answered before your handler runs. The `Auth` extractor hands each handler the verified token. This program is also its own issuer, so that it runs alone: `AccessTokenIssuer` signs tokens with the key that `cargo run -- keygen` makes, and `ServeJwks` publishes its public key, where the layer fetches it. In production the issuer is your sign-in (step 2), and the layer names its URL.",
     },
     test: {
-      file: "crates/tower/tests/example_testing.rs",
-      text: "`TestIssuer` signs real ML-DSA tokens with a key that exists only in the test process. It needs the crate's `testing` feature: enable it in `[dev-dependencies]`, never in `[dependencies]` ([details](../../crates/tower/README.md#test-your-routes-feature-testing)). Run the file with `cargo test`.",
+      file: "examples/axum/tests/orders.rs",
+      text: "`TestIssuer` signs real ML-DSA tokens with a key that exists only in the test process, and gives the routes a layer that trusts that key alone. It needs the crate's `testing` feature: enable it in `[dev-dependencies]`, never in `[dependencies]` ([details](../../crates/tower/README.md#test-your-routes-feature-testing)). The test includes the program's routes from `src/main.rs`; in a crate with a library, import them instead. Run it with `cargo test`.",
     },
+    example: `This page as a program, with its own issuer, its test and a README: [examples/axum](${REPOSITORY}/tree/main/examples/axum) on GitHub (a member of the repository's Cargo workspace: \`cargo test -p latticegate-example-axum\`). A browser-based editor that runs Node.js cannot build it; clone the repository, or copy the folder.`,
   },
 ];
 

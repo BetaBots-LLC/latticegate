@@ -83,24 +83,68 @@ export function packageManager(dir, env) {
 }
 
 // `bun test` would run Bun's own test runner, not the test script.
-const commands = {
-  npm: { install: ["npm", "install"], run: (s) => `npm run ${s}`, test: "npm test", quiet: "npm run -s", exec: "npx" },
+export const commands = {
+  npm: {
+    install: ["npm", "install"],
+    run: (s) => `npm run ${s}`,
+    test: "npm test",
+    quiet: "npm run -s",
+    exec: "npx",
+    create: "npm create latticegate",
+  },
   pnpm: {
     install: ["pnpm", "install"],
     run: (s) => `pnpm ${s}`,
     test: "pnpm test",
     quiet: "pnpm -s",
     exec: "pnpm exec",
+    create: "pnpm create latticegate",
   },
-  yarn: { install: ["yarn", "install"], run: (s) => `yarn ${s}`, test: "yarn test", quiet: "yarn -s", exec: "yarn" },
+  yarn: {
+    install: ["yarn", "install"],
+    run: (s) => `yarn ${s}`,
+    test: "yarn test",
+    quiet: "yarn -s",
+    exec: "yarn",
+    create: "yarn create latticegate",
+  },
   bun: {
     install: ["bun", "install"],
     run: (s) => `bun run ${s}`,
     test: "bun run test",
     quiet: "bun run --silent",
     exec: "bunx",
+    create: "bun create latticegate",
   },
 };
+
+/**
+ * The README of a new app: apps/_common/README.md with its placeholders filled. Its shell block is
+ * what test/e2e.mjs runs: the commands, then each curl command followed by a comment that says
+ * what it prints: the protocol and status code (the reason phrase varies by server), and after
+ * " ... " the last line, the body.
+ */
+export function readmeText({ name, framework, cmd, url }) {
+  const steps = [
+    [cmd.install.join(" "), ""],
+    [cmd.create, "makes the development signing key in .latticegate/, if it is not there"],
+    [cmd.test, "the route's test, with tokens from latticegate/testing"],
+    [cmd.run("dev"), `serves ${url}; then, in another terminal:`],
+  ];
+  const width = Math.max(...steps.map(([command]) => command.length)) + 2;
+  const commands = [
+    ...steps.map(([command, comment]) => (comment ? `${command.padEnd(width)}# ${comment}` : command)),
+    `curl -i ${url}/api/orders`,
+    '# HTTP/1.1 401 ... {"error":"unauthorized","message":"Authentication required."}',
+    `curl -i -H "Authorization: Bearer $(${cmd.quiet} token)" ${url}/api/orders`,
+    '# HTTP/1.1 200 ... {"user":"user-123"}',
+  ].join("\n");
+  return templates.readme.text
+    .replaceAll("{{name}}", name)
+    .replaceAll("{{framework}}", framework.name)
+    .replaceAll("{{commands}}", commands)
+    .replaceAll("{{quickStart}}", framework.quickStart);
+}
 
 /** latticegate as installed in the project, or null. */
 function installedLatticegate(dir) {
@@ -349,6 +393,11 @@ async function run(io, say) {
     for (const [path, text] of Object.entries(app.files)) {
       if (path !== token) add(path, text, app.describe[path] ?? "");
     }
+    add(
+      "README.md",
+      readmeText({ name: audienceFrom(folderName), framework, cmd, url }),
+      "how to run it, and what the two requests print",
+    );
   }
   const ignore = gitignoreChange(dir, app ? app.gitignore : [IGNORE_LINE]);
   const pkgChanges = pkg ? packageChanges(pkg, latticegate) : [];

@@ -10,7 +10,8 @@
 //     src/transform.js says, at run time, and this script checks that its rules still apply);
 //   - for an empty folder, the minimal app of each framework: apps/<id>/ (app.json and files/),
 //     with apps/_common/, and the versions of its dependencies: the ones this repository tests
-//     with (packages/latticegate and examples/tanstack-start-auth), or apps/versions.json.
+//     with (packages/latticegate and examples/tanstack-start-auth), or apps/versions.json;
+//   - the README of a new app, apps/_common/README.md, with placeholders the starter fills.
 //
 // A file of the manifest that a test does not run, or that has no readme region, fails here, as it
 // fails the site's build. The output depends only on these files.
@@ -90,6 +91,20 @@ function tree(directory) {
 
 const appsDir = join(packageDir, "apps");
 const common = tree(join(appsDir, "_common"));
+
+// The README of a new app: apps/_common/README.md, whose placeholders the starter fills at run time
+// (the commands are made for the project's package manager; test/e2e.mjs runs them).
+const README_SOURCE = "packages/create-latticegate/apps/_common/README.md";
+const README_PLACEHOLDERS = ["{{name}}", "{{framework}}", "{{commands}}", "{{quickStart}}"];
+const readme = { source: README_SOURCE, text: common["README.md"] ?? "" };
+for (const placeholder of README_PLACEHOLDERS) {
+  if (!readme.text.includes(placeholder)) fail(`${README_SOURCE} has no ${placeholder}`);
+}
+for (const [placeholder] of readme.text.matchAll(/\{\{[^}]*\}\}/g)) {
+  if (!README_PLACEHOLDERS.includes(placeholder)) {
+    fail(`${README_SOURCE}: ${placeholder} is not a placeholder the starter fills (${README_PLACEHOLDERS.join(", ")})`);
+  }
+}
 const KEYS = new Set([
   "dir",
   "dependencies",
@@ -169,6 +184,7 @@ const templates = {
     "Written by scripts/build-templates.mjs from site/start.manifest.ts, the tested files it names and apps/. Do not edit: run `node scripts/build-templates.mjs`.",
   site: SITE,
   issuer,
+  readme,
   frameworks: npm.map((framework) => {
     if (!framework.dependency) {
       fail(

@@ -10,7 +10,14 @@
 //      without a token with 401, and with a token from the app's issuer (`npm run -s token`) with
 //      200 and the token's subject;
 //   5. running the starter a second time changes nothing (every file outside node_modules and .git,
-//      byte for byte and mode) and says so.
+//      byte for byte and mode) and says so;
+//   6. the app's README.md: its commands are the ones run above (the install, the starter again,
+//      the test, the dev server), and its two curl commands, run as written while the dev server
+//      runs, print what the comment under each says;
+//   7. examples/<framework> of the repository, where there is one (scripts/build-examples.mjs):
+//      it is exactly what the packed starter writes into an empty folder with --no-install, and,
+//      copied out and given this app's node_modules (the packed latticegate), the README's starter
+//      line makes its key and its own test passes.
 //
 // And once, in an existing Hono project: the framework is detected from package.json, a file that
 // is already there is left as it is, .gitignore and package.json get only their additions, and the
@@ -32,12 +39,14 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { checkedIn, differences, exampleArgs, exampleIds, tree } from "../scripts/build-examples.mjs";
 
 const packageDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const latticegateDir = join(packageDir, "../latticegate");
@@ -77,14 +86,16 @@ function run(command, args, options = {}) {
   return new Promise((resolve) => {
     const child = spawn(command, args, { env: npmEnv, shell: !unix, ...options });
     let output = "";
+    let stdout = "";
     child.stdout?.on("data", (chunk) => {
       output += chunk;
+      stdout += chunk;
     });
     child.stderr?.on("data", (chunk) => {
       output += chunk;
     });
     if (options.input !== undefined) child.stdin.end(options.input);
-    child.on("close", (status) => resolve({ status, output }));
+    child.on("close", (status) => resolve({ status, output, stdout }));
   });
 }
 
@@ -197,6 +208,54 @@ function check(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+/**
+ * The shell block of an app's README: its commands (without their comments), and each curl command
+ * with what the comment under it says it prints: the protocol and status code, and after " ... " the
+ * last line.
+ */
+function readmeScript(text) {
+  const block = /```sh\n([\s\S]*?)\n```/.exec(text)?.[1];
+  check(block !== undefined, `the README has no sh block:\n${text}`);
+  const commands = [];
+  const requests = [];
+  const lines = block.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.startsWith("curl ")) {
+      const said = lines[i + 1] ?? "";
+      check(said.startsWith("# "), `the README says nothing under ${line}`);
+      const [status, last] = said.slice(2).split(" ... ");
+      requests.push({ command: line, status, last });
+      i += 1;
+    } else {
+      commands.push(line.replace(/\s+#.*$/, ""));
+    }
+  }
+  return { commands, requests };
+}
+
+/** Runs a README's curl command as written, in the app's folder; checks what it prints. */
+async function request(dir, { command, status, last }) {
+  const result = await run("sh", ["-c", command], { cwd: dir });
+  check(result.status === 0, `${command} exited with ${result.status}:\n${result.output}`);
+  // Standard output only: what a terminal shows (curl writes its progress meter to standard error
+  // when its output is not a terminal).
+  const lines = result.stdout.split(/\r?\n/).filter((line) => line !== "");
+  const statusLine = lines[0]?.split(" ").slice(0, 2).join(" ");
+  check(statusLine === status, `${command} printed ${lines[0]}, not ${status} as the README says:\n${result.output}`);
+  if (last !== undefined) {
+    check(lines.at(-1) === last, `${command} printed ${lines.at(-1)} last, not ${last} as the README says`);
+  }
+}
+
+/** Writes { path: text } into a new folder. */
+function writeTree(dir, files) {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+}
+
 async function scenario(framework, index) {
   const dir = join(work, framework.id);
   mkdirSync(dir);
@@ -235,13 +294,57 @@ async function scenario(framework, index) {
   });
   check(!status.includes(".latticegate"), `git would commit the key:\n${status}`);
 
+  // The README's commands are those this scenario runs: the install (the starter ran it), the
+  // starter again (it finds the key there, and changes nothing), the test and the dev server.
+  const readme = readmeScript(readFileSync(join(dir, "README.md"), "utf8"));
+  check(
+    JSON.stringify(readme.commands) ===
+      JSON.stringify(["npm install", "npm create latticegate", "npm test", "npm run dev"]),
+    `the README's commands are not the ones this test runs: ${readme.commands.join("; ")}`,
+  );
+  check(
+    readme.requests.length === 2 && readme.requests.every((r) => r.command.includes(`${url}/api/orders`)),
+    "the README does not show the two requests",
+  );
+
   await step("test", async () => {
     const test = await run("npm", ["test"], { cwd: dir });
     check(test.status === 0, `npm test failed:\n${test.output}`);
   });
 
+  if (exampleIds.includes(framework.id)) {
+    await step("example", async () => {
+      // examples/<id> is what the packed starter writes into an empty folder.
+      const fresh = join(work, "fresh", framework.id);
+      mkdirSync(fresh, { recursive: true });
+      const made = await create(fresh, exampleArgs(framework.id));
+      check(made.status === 0, `the starter exited with ${made.status} for the example:\n${made.output}`);
+      const current = checkedIn(framework.id);
+      const found = differences(framework.id, current, tree(fresh));
+      check(
+        found.length === 0,
+        `${found.join("\n")}\nRun node packages/create-latticegate/scripts/build-examples.mjs and commit the result.`,
+      );
+      // Copied out, with this app's node_modules (the packed latticegate and the same dependencies):
+      // the README's starter line makes the key, and the folder's own test passes.
+      const copy = join(work, "example", framework.id);
+      writeTree(copy, current);
+      symlinkSync(join(dir, "node_modules"), join(copy, "node_modules"), "dir");
+      const before = snapshot(copy);
+      const key = await create(copy, []);
+      check(key.status === 0 && key.output.includes("Made the signing key"), `npm create latticegate:\n${key.output}`);
+      const after = snapshot(copy);
+      check(after[".latticegate/issuer.env"] !== undefined, "the README's starter line made no key file");
+      delete after[".latticegate/issuer.env"];
+      check(JSON.stringify(before) === JSON.stringify(after), "the README's starter line changed the example");
+      const test = await run("npm", ["test"], { cwd: copy });
+      check(test.status === 0, `npm test failed in examples/${framework.id}:\n${test.output}`);
+    });
+  }
+
   await step("server", async () => {
     await withServer(dir, port, async () => {
+      if (unix) for (const said of readme.requests) await request(dir, said);
       const jwks = await fetch(`${url}/.well-known/jwks.json`);
       const set = await jwks.json();
       check(set.keys?.[0]?.kid === key.kid, "the JWK Set does not hold the app's key");
@@ -269,6 +372,12 @@ async function scenario(framework, index) {
     const again = await create(dir, args);
     check(again.status === 0, `the second run exited with ${again.status}:\n${again.output}`);
     check(again.output.includes("Nothing to do"), `the second run did not say it had nothing to do:\n${again.output}`);
+    // The README's line, without arguments: the project is found from package.json.
+    const readmeLine = await create(dir, []);
+    check(
+      readmeLine.status === 0 && readmeLine.output.includes("Nothing to do"),
+      `npm create latticegate, as the README has it:\n${readmeLine.output}`,
+    );
     const after = snapshot(dir);
     check(JSON.stringify(before) === JSON.stringify(after), "the second run changed a file");
   });
@@ -341,7 +450,7 @@ if (values.keep) console.log(`kept ${work}`);
 else rmSync(work, { recursive: true, force: true, maxRetries: 5 });
 console.log(
   failed === 0
-    ? `e2e: ${selected.length} frameworks and an existing project passed in ${seconds(started)}`
+    ? `e2e: ${selected.length} frameworks (${selected.filter((f) => exampleIds.includes(f.id)).length} with an example) and an existing project passed in ${seconds(started)}`
     : `e2e: ${failed} failed (${seconds(started)})`,
 );
 process.exit(failed === 0 ? 0 : 1);

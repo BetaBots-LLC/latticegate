@@ -9,7 +9,8 @@ name: ci
 #                          js / ...          npm packages (the command-line launcher on
 #                                            Linux, macOS and Windows), example, recipes,
 #                                            token-exchange parity with Rust, the starter
-#                                            (an app per framework, run end to end)
+#                                            (an app per framework, run end to end) and
+#                                            the examples it makes (examples/<framework>)
 #                          site              the website and the files it is built from
 #   Push to main,        everything, including the slow known-answer runs.
 #   weekly, by hand
@@ -464,13 +465,18 @@ jobs:
           pnpm --filter latticegate-mcp lint
 
   # The starter, `npm create latticegate` (packages/create-latticegate, ADR
-  # 0009). Its templates must be what the quick starts' tested examples make.
-  # Then, for each framework, the packed starter makes an app in an empty
-  # folder with this repository's packed latticegate: the app's test passes,
-  # it type-checks, the key is mode 0600 and ignored by git, its dev server
-  # answers 401 without a token and 200 with one, and a second run changes
-  # nothing. npm installs each framework from the registry: about 30 s with a
-  # warm npm cache, a few minutes cold.
+  # 0009). Its templates must be what the quick starts' tested examples make,
+  # and examples/<framework>/ what it writes into an empty folder. Then, for
+  # each framework, the packed starter makes an app in an empty folder with
+  # this repository's packed latticegate: the app's test passes, it
+  # type-checks, the key is mode 0600 and ignored by git, its dev server
+  # answers 401 without a token and 200 with one, the two curl commands of
+  # its README print what the README says, and a second run changes nothing.
+  # Each examples/<framework>/ is checked against the packed starter's
+  # output, then gets that app's node_modules and runs its own test. npm
+  # installs each framework from the registry: about 30 s with a warm npm
+  # cache, a few minutes cold. (The Rust example, examples/axum, is a member
+  # of the Cargo workspace: `rust / test` runs its test.)
   js-starter:
     name: js / starter
     needs: js-build
@@ -483,13 +489,15 @@ jobs:
           download-build: "true"
       - name: The templates are what the tested examples make
         run: node packages/create-latticegate/scripts/build-templates.mjs --check
+      - name: The examples are what the starter writes
+        run: node packages/create-latticegate/scripts/build-examples.mjs --check
       # No dependencies of its own: it uses the Biome that packages/latticegate installs.
       - name: Lint
         working-directory: packages/create-latticegate
         run: ../latticegate/node_modules/.bin/biome check .
       - name: Dry run, refusals, prompt, additions and the key (no network)
         run: pnpm --filter create-latticegate test
-      - name: An app per framework, from an empty folder, run end to end
+      - name: An app per framework, from an empty folder, run end to end; each example's own test
         run: pnpm --filter create-latticegate test:e2e
 
   # ------------------------------------------------------------------ site

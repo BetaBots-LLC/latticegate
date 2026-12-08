@@ -108,6 +108,7 @@ const frameworkPage = (root: string, framework: Framework): StartPage => {
     "",
     `The same quick start for ${listJoin(others)}.`,
     "",
+    ...(framework.example ? [framework.example, ""] : []),
     step("1. Install, and make a signing key"),
     "",
     `<!-- from: ${posix.relative(DIR, install.from)} -->`,

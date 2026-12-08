@@ -96,9 +96,12 @@ byte.
 What is not from an example is the minimal app (`apps/<framework>/`): the
 server entry, or the framework's config and route files, which mount the
 issuer's JWK Set route and the protected route on one port, a `token` script
-to try the route, `package.json` and `tsconfig.json`. These files contain no
-authentication logic of their own: they import `jwksRoute`, `tokenFor` and
-`requireAuth` from the files above. They are tested by running them (below).
+to try the route, `package.json` and `tsconfig.json`, and a `README.md`
+(from `apps/_common/README.md`, with the commands for the project's package
+manager and the two `curl` commands with what they print). These files
+contain no authentication logic of their own: they import `jwksRoute`,
+`tokenFor` and `requireAuth` from the files above. They are tested by
+running them, the README's commands included (below).
 
 ### 3. It never overwrites a file
 
@@ -201,8 +204,26 @@ colour, no emoji, no spinner. A refusal says what to do next.
   repository. The app's test passes, the app type-checks, `git check-ignore`
   ignores the key, which has mode 0600, the app's dev server answers 401
   without a token and 200 with one from `npm run token`, and a second run
-  changes no file. Once more in an existing Hono project. CI runs it in the
-  `js / starter` job.
+  changes no file. The README's commands are the ones it runs, and its two
+  `curl` commands, run as written, print what the README says. Once more in
+  an existing Hono project. CI runs it in the `js / starter` job.
+
+### 9. Its output is the repository's examples
+
+`examples/<framework>/` (issue 26) is, for each npm framework with a
+minimal app, exactly what the starter writes into an empty folder named
+after it with `--no-install`: no key, nothing git ignores. People read an
+example on GitHub, copy it, or open it in a browser-based editor; the
+repository gets no third copy of the quick starts' code.
+`scripts/build-examples.mjs` writes them, and `--check`, in CI, fails when
+one differs. They are outside the pnpm workspace and name `latticegate`
+`^<the workspace version>`, as a project of a user would, so a copied folder
+works; `scripts/check-release-version.py` checks the version, and a release
+writes them again. The end-to-end test compares each with the packed
+starter's output, gives a copy of it the node_modules of the app it just
+made (the packed `latticegate`), and runs the README's starter line (which
+makes the key) and its own test. TanStack Start has none: its example is
+`examples/tanstack-start-auth`, the complete sign-in flow.
 
 ## Alternatives considered
 

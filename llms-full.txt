@@ -2995,7 +2995,9 @@ configured yourself (it must still be post-quantum only).
 
 `examples/axum_api.rs` is the same API as a runnable program, wired to the
 TanStack Start example of this repository as its issuer; `tests/axum.rs`
-runs it.
+runs it. The repository's [`examples/axum`](https://github.com/BetaBots-LLC/latticegate/tree/main/examples/axum)
+is a whole program with its own issuer, a test and a README: the
+[axum quick start](https://latticegate.dev/docs/start/axum).
 
 ### Common additions
 

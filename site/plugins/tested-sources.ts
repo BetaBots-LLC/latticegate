@@ -12,6 +12,10 @@
 //   crates/<crate>/tests/<name>.rs               an integration test: `cargo test` runs it; shown whole
 //   crates/<crate>/examples/<name>.rs            a test under crates/<crate>/tests/ includes it with
 //                                                 #[path = "../examples/<name>.rs"]; shown whole
+//   examples/<example>/tests/<name>.rs           an integration test of a workspace member (the Cargo
+//                                                 workspace lists examples/axum): shown whole
+//   examples/<example>/src/main.rs               a test under examples/<example>/tests/ includes it
+//                                                 with #[path = "../src/main.rs"]; shown whole
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -19,6 +23,8 @@ import { join, posix } from "node:path";
 const KIT = /^packages\/latticegate\/examples\/kit\/([\w-]+)\.ts$/;
 const RUST_TEST = /^crates\/([\w-]+)\/tests\/[\w-]+\.rs$/;
 const RUST_EXAMPLE = /^crates\/([\w-]+)\/examples\/([\w-]+)\.rs$/;
+const EXAMPLE_TEST = /^examples\/[\w-]+\/tests\/[\w-]+\.rs$/;
+const EXAMPLE_MAIN = /^examples\/([\w-]+)\/src\/main\.rs$/;
 
 const read = (root: string, path: string) => readFileSync(join(root, path), "utf8");
 
@@ -49,8 +55,21 @@ export const testedBy = (root: string, path: string): string => {
     if (runner) return posix.join(directory, runner);
     throw new Error(`${path}: no test under ${directory} includes it (${marker}), so nothing runs it.`);
   }
+  if (EXAMPLE_TEST.test(path)) return path;
+  const main = EXAMPLE_MAIN.exec(path);
+  if (main) {
+    const directory = `examples/${main[1]}/tests`;
+    const marker = '#[path = "../src/main.rs"]';
+    const runner = existsSync(join(root, directory))
+      ? readdirSync(join(root, directory))
+          .filter((name) => name.endsWith(".rs"))
+          .find((name) => read(root, posix.join(directory, name)).includes(marker))
+      : undefined;
+    if (runner) return posix.join(directory, runner);
+    throw new Error(`${path}: no test under ${directory} includes it (${marker}), so nothing runs it.`);
+  }
   throw new Error(
-    `${path} is not a kind of file this site knows to be tested: use an example under packages/latticegate/examples/kit/ that a test imports, a Rust integration test, or a Rust example that one includes (site/plugins/tested-sources.ts).`,
+    `${path} is not a kind of file this site knows to be tested: use an example under packages/latticegate/examples/kit/ that a test imports, a Rust integration test, or a Rust example or example program that one includes (site/plugins/tested-sources.ts).`,
   );
 };
 

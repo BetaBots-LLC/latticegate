@@ -168,9 +168,18 @@ tags.
    `python3 scripts/check-release-version.py vx.y.z` checks all of it.
    Then take out what marked the release's contents as unreleased: the
    "Not in …" notes in the READMEs, recipes and quick starts
-   (`grep -rn "Not in 0\." --include="*.md" --include="start.manifest.ts" .`),
+   (`grep -rn "Not in 0\." --include="*.md" --include="start.manifest.ts" .`;
+   the quick starts' note on the examples is in `runnable` in
+   `site/start.manifest.ts`, and the READMEs of `examples/<framework>/`
+   are generated, so take the note out of their template,
+   `packages/create-latticegate/apps/_common/README.md`, not out of them),
    and the names in `unreleasedAdapters` in `site/src/content/facts.ts`, so
-   that the home page lists the new adapters. The home page's install list
+   that the home page lists the new adapters. Then write the starter's
+   templates and the examples again, which also gives the examples the new
+   version of `latticegate`
+   (`node packages/create-latticegate/scripts/build-templates.mjs && node packages/create-latticegate/scripts/build-examples.mjs`;
+   `check-release-version.py` fails until they name it), and set the new
+   version of `latticegate-tower` in `examples/axum/Cargo.toml`. The home page's install list
    is the code block under "Install" in `README.md`: a command that the
    release makes work moves from the "Not in …" note below it into the
    block. `npm create latticegate` goes first, so that the home page and the
