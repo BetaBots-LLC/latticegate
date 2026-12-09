@@ -1,12 +1,15 @@
 //! The `Authorization` header of latticegate-tower's `AuthLayer`: bearer
 //! credential extraction (RFC 6750, Section 2.1; RFC 9110, Sections 5.5 and
 //! 11.6.2) and the verification of the token it finds, through the public
-//! Tower service.
+//! Tower service and through `AuthLayer::authenticate_values`, the
+//! framework-neutral entry point that latticegate-actix and the gRPC forms
+//! use. Both reach the one parser, `crates/tower/src/bearer.rs`.
 //!
 //! Input: one byte that selects how many `Authorization` fields the request
 //! has (byte % 3); for two, the next byte says where the rest is split.
-//! The rest is the field value(s), as raw bytes (inputs that `http` itself
-//! refuses as a header value are skipped: no client can send them).
+//! The rest is the field value(s), as raw bytes. `authenticate_values` gets
+//! every input; the Tower service only those that `http` accepts as header
+//! values (no client of an `http` server can send the others).
 //!
 //! Checked beyond "no panic": an independent reading of the RFC grammar
 //! here (one field; visible ASCII, space and tab; `Bearer`, any case;
@@ -146,6 +149,27 @@ fuzz_target!(|data: &[u8]| {
             vec![first, second]
         }
     };
+    let f = &*FIXTURES;
+    let expected = expected(&values);
+
+    // The framework-neutral entry point, on the raw lines.
+    *f.last.lock().expect("not poisoned") = None;
+    let direct = fixtures::block_on(f.layer.authenticate_values(values.iter().copied()));
+    let reported = f.last.lock().expect("not poisoned").take();
+    let status = direct
+        .as_ref()
+        .map_or_else(Rejection::status, |_| StatusCode::OK);
+    match &direct {
+        Ok(_) => assert!(reported.is_none(), "{reported:?}"),
+        Err(rejection) => assert_eq!(
+            reported.as_ref().map(Rejection::code),
+            Some(rejection.code()),
+            "the hook gets the refusal that is returned"
+        ),
+    }
+    check(&expected, &f.valid, &values, direct.err(), status);
+
+    // The Tower service, on a request `http` can carry.
     let mut request = Request::new(());
     for value in &values {
         let Ok(value) = HeaderValue::from_bytes(value) else {
@@ -153,15 +177,23 @@ fuzz_target!(|data: &[u8]| {
         };
         request.headers_mut().append(AUTHORIZATION, value);
     }
-
-    let f = &*FIXTURES;
     *f.last.lock().expect("not poisoned") = None;
     let response = fixtures::block_on(f.layer.layer(Protected).call(request))
         .expect("the service cannot fail");
     let rejection = f.last.lock().expect("not poisoned").take();
-    let status = response.status();
+    check(&expected, &f.valid, &values, rejection, response.status());
+});
 
-    match expected(&values) {
+/// The answer the grammar predicts, given the refusal reported to the hook
+/// (or returned) and the status of the answer.
+fn check(
+    expected: &Expected<'_>,
+    valid: &[String],
+    values: &[&[u8]],
+    rejection: Option<Rejection>,
+    status: StatusCode,
+) {
+    match expected {
         Expected::Missing => {
             assert!(
                 matches!(rejection, Some(Rejection::MissingCredentials)),
@@ -183,7 +215,7 @@ fuzz_target!(|data: &[u8]| {
             );
             assert_eq!(status, StatusCode::BAD_REQUEST);
         }
-        Expected::Token(token) if f.valid.iter().any(|valid| valid == token) => {
+        Expected::Token(token) if valid.iter().any(|valid| valid == token) => {
             assert!(
                 rejection.is_none(),
                 "a valid token was refused: {rejection:?}"
@@ -198,4 +230,4 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(status, StatusCode::UNAUTHORIZED);
         }
     }
-});
+}

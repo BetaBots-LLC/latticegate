@@ -47,6 +47,11 @@ exchange = ["latticegate-jose/classical", "dep:sha2", "dep:http-body", "dep:byte
 # are in docs/telemetry.md. Nothing is recorded unless the application
 # installs a `metrics` recorder or a `tracing` subscriber.
 telemetry = ["dep:tracing", "dep:metrics"]
+# gRPC with tonic 0.14 (ADR 0013): `AuthInterceptor`, a tonic interceptor for
+# keys held in memory, and `GrpcAuthLayer`, the Tower layer that answers
+# refusals as gRPC statuses (for a remote JWK Set). tonic without its default
+# features: its `Request`, `Status` and metadata types only, no transport.
+tonic = ["dep:tonic"]
 
 [dependencies]
 latticegate-jose = { path = "../jose", version = "0.1.1" }
@@ -94,6 +99,11 @@ http-body = { version = "1", optional = true }
 tracing = { version = "0.1.44", optional = true, default-features = false, features = ["std"] }
 metrics = { version = "0.25.1", optional = true, default-features = false }
 
+# Behind `tonic`: no default features, so no transport (hyper, h2), no
+# router (axum) and no code generation. 0.14.5 is the newest tonic that builds
+# with Rust 1.85 (0.14.6 and later need 1.88); later 0.14 releases work too.
+tonic = { version = "0.14.5", optional = true, default-features = false }
+
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
 tokio = { version = "1.43", features = ["macros", "rt", "rt-multi-thread", "net", "time", "test-util", "io-util", "sync"] }
@@ -105,6 +115,12 @@ tokio-rustls = { version = "0.26.2", default-features = false, features = ["aws_
 # tests/telemetry.rs: a recording `metrics` recorder and `tracing` subscriber.
 metrics = { version = "0.25.1", default-features = false }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+# tests/grpc.rs and the README's gRPC examples: a real tonic server and client
+# over a loopback socket, with the generated code of the gRPC health service
+# (tonic-health) as the protected service.
+tonic = { version = "0.14.5", default-features = false, features = ["transport", "router", "codegen"] }
+tonic-health = { version = "0.14.5", default-features = false }
+tokio-stream = { version = "0.1.16", default-features = false, features = ["net"] }
 
 [[example]]
 name = "axum_api"
@@ -125,6 +141,16 @@ required-features = ["exchange"]
 [[test]]
 name = "telemetry"
 required-features = ["telemetry"]
+
+# The shared adapter cases (tests/adapter_cases/) through axum, on a socket.
+[[test]]
+name = "adapters"
+required-features = ["axum"]
+
+# The shared adapter cases through a tonic server and client, on a socket.
+[[test]]
+name = "grpc"
+required-features = ["tonic"]
 
 # The README's TestIssuer example, verbatim (tests/testing.rs checks the copy).
 [[test]]

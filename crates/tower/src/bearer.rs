@@ -10,14 +10,19 @@
 //! Only the header is read. A token in the query string or the body
 //! (RFC 6750, Sections 2.2 and 2.3) is never looked at: it ends up in logs
 //! and caches.
+//!
+//! This is the one reading of the header: the Tower layer, the actix-web
+//! adapter (`latticegate-actix`, through
+//! [`AuthLayer::authenticate_values`](crate::AuthLayer::authenticate_values))
+//! and the gRPC forms (feature `tonic`) all call [`extract`].
 
-use http::HeaderMap;
 use http::header::AUTHORIZATION;
+use http::{HeaderMap, HeaderValue};
 
 use crate::MalformedCredentials;
 
 /// What the `Authorization` header holds.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Credential<'a> {
     /// A syntactically valid bearer token.
     Bearer(&'a str),
@@ -29,16 +34,38 @@ pub(crate) enum Credential<'a> {
     Malformed(MalformedCredentials),
 }
 
-/// Reads the bearer token, borrowing it from the header (no allocation).
-pub(crate) fn extract(headers: &HeaderMap) -> Credential<'_> {
-    let mut values = headers.get_all(AUTHORIZATION).iter();
-    let Some(value) = values.next() else {
+impl<'a> Credential<'a> {
+    /// The token, if the header held a well-formed bearer credential.
+    pub(crate) fn token(self) -> Option<&'a str> {
+        match self {
+            Self::Bearer(token) => Some(token),
+            _ => None,
+        }
+    }
+}
+
+/// Reads the bearer token from the `Authorization` field lines of an
+/// `http` request.
+pub(crate) fn from_headers(headers: &HeaderMap) -> Credential<'_> {
+    extract(
+        headers
+            .get_all(AUTHORIZATION)
+            .iter()
+            .map(HeaderValue::as_bytes),
+    )
+}
+
+/// Reads the bearer token from the values of every `Authorization` field
+/// line of a request, in the order received, borrowing it from them (no
+/// allocation).
+pub(crate) fn extract<'a>(values: impl IntoIterator<Item = &'a [u8]>) -> Credential<'a> {
+    let mut values = values.into_iter();
+    let Some(bytes) = values.next() else {
         return Credential::Missing;
     };
     if values.next().is_some() {
         return Credential::Malformed(MalformedCredentials::MultipleAuthorizationHeaders);
     }
-    let bytes = value.as_bytes();
     if !bytes
         .iter()
         .all(|&byte| byte == b' ' || byte == b'\t' || byte.is_ascii_graphic())
@@ -82,7 +109,7 @@ fn is_b64token_char(byte: u8) -> bool {
 mod tests {
     use http::{HeaderMap, HeaderValue};
 
-    use super::{Credential, MalformedCredentials, extract};
+    use super::{Credential, MalformedCredentials, from_headers};
 
     fn one(value: &[u8]) -> HeaderMap {
         let mut headers = HeaderMap::new();
@@ -91,6 +118,30 @@ mod tests {
             HeaderValue::from_bytes(value).expect("valid header bytes"),
         );
         headers
+    }
+
+    fn extract(headers: &HeaderMap) -> Credential<'_> {
+        from_headers(headers)
+    }
+
+    #[test]
+    fn values_are_read_as_header_lines_are() {
+        use super::extract as values;
+        assert_eq!(values([]), Credential::Missing);
+        assert_eq!(values([&b"Bearer abc"[..]]), Credential::Bearer("abc"));
+        assert_eq!(
+            values([&b"Bearer abc"[..], b"Bearer abc"]),
+            Credential::Malformed(MalformedCredentials::MultipleAuthorizationHeaders)
+        );
+        assert_eq!(
+            values([&b"Bearer \xff"[..]]),
+            Credential::Malformed(MalformedCredentials::NotVisibleAscii)
+        );
+        // Bytes that `http` refuses in a header value: still refused.
+        assert_eq!(
+            values([&b"Bearer a\r\nb"[..]]),
+            Credential::Malformed(MalformedCredentials::NotVisibleAscii)
+        );
     }
 
     #[test]

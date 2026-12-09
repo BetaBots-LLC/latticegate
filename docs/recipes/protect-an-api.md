@@ -14,8 +14,11 @@ The tokens come from an issuer made with `createIssuer`
 access tokens with `typ: "at+jwt"` and serves its public keys
 ([Publish a JWK Set](publish-jwks.md)).
 
-What the client gets, in every framework and in the Rust layer
-([Protect an axum API](protect-an-axum-api.md)). The response never says
+What the client gets, in every framework and in the Rust adapters
+([Protect an axum API](protect-an-axum-api.md),
+[Protect an actix-web API](protect-an-actix-web-api.md); a gRPC server
+answers with the matching gRPC statuses:
+[Protect a gRPC service](protect-a-grpc-service.md)). The response never says
 why; the reason, an `ERR_*` code, goes to `onError` for your log:
 
 | Request | Status | `WWW-Authenticate` | `onError` code |

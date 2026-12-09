@@ -17,7 +17,7 @@ This file is for AI assistants writing code that uses latticegate. If you are ch
 - Tokens: `jwt.sign(claims, privateJwk)` and `jwt.verify(token, publicKeys, options)`. `options` must contain `algorithms`, `issuer`, and either `audience` or `anyAudience: true`. They come from the verifier's own configuration, never from the token.
 - The default and recommended signature algorithm is `"ML-DSA-65"`. Algorithm names are exactly `"ML-DSA-44"`, `"ML-DSA-65"`, `"ML-DSA-87"`, `"ML-KEM-512"`, `"ML-KEM-768"`, `"ML-KEM-1024"`.
 - Await every call into the npm package: everything that signs, verifies, generates or fetches returns a Promise, and so does `createIssuer`. `jwt.verify` and `mldsa.verify` reject on failure; they never resolve to `false`. Do not write `if (jwt.verify(...))`. (The configuration factories `createAuthenticator`, `createRemoteJwkSet`, `createSessionManager` and `requireAuth` are synchronous so they fail at start-up; awaiting them is harmless.)
-- To protect an API, use the middleware (`requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa`, `/elysia`, `/nestjs`, and from 0.2.0 `/sveltekit`, `/h3`, `/astro` or `/react-router`, or `AuthLayer` from the Rust crate `latticegate-tower`) instead of calling `jwt.verify` in each handler. It answers 400 for a malformed `Authorization` header, 401 for a missing or invalid token, 403 for a missing scope and 503 when the issuer's keys cannot be fetched, and never says why in the response; read `error.code` in `onError`.
+- To protect an API, use the middleware (`requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa`, `/elysia`, `/nestjs`, and from 0.2.0 `/sveltekit`, `/h3`, `/astro` or `/react-router`, or `AuthLayer` from the Rust crate `latticegate-tower`; from 0.2.0 also `AuthMiddleware` from `latticegate-actix` for actix-web, and `auth.grpc()` of `latticegate-tower`'s `tonic` feature for a gRPC server) instead of calling `jwt.verify` in each handler. It answers 400 for a malformed `Authorization` header, 401 for a missing or invalid token, 403 for a missing scope and 503 when the issuer's keys cannot be fetched, and never says why in the response; read `error.code` in `onError`.
 - Access tokens carry `typ: "at+jwt"` (RFC 9068). `createIssuer` issues them that way and the middleware requires it; a token made with plain `jwt.sign` needs `{ type: "at+jwt" }` to pass the middleware.
 - Catch `LatticegateError` and branch on `error.code` (for example `"ERR_JWT_EXPIRED"`), never on the message text. Only `ERR_JWT_SIGNATURE_INVALID` and `ERR_SIGNATURE_INVALID` mean possible forgery.
 - Times are seconds since 1970, not milliseconds. `expiresIn` is in seconds (default 300, at most 86400). `clockTolerance` is in seconds (default 60, at most 600).
@@ -136,7 +136,7 @@ latticegate <command> --json  # every command can print exactly one JSON object 
 Every crate and every npm package share one version number (0.1.0 is the first).
 
 - TypeScript and JavaScript: `npm install latticegate` (or `pnpm add latticegate`, `yarn add latticegate`, `bun add latticegate`, `deno add npm:latticegate`). Node.js 20 or later.
-- Rust: `cargo add latticegate-jose` (tokens); likewise `latticegate-tower` (axum and Tower middleware, features `axum`, `fetch` and, for `[dev-dependencies]`, `testing`), `latticegate` (core), `latticegate-policy` (profiles). In `Cargo.toml`: `latticegate-jose = "0.1"`, or with features `latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }`. API documentation: `https://docs.rs/<crate>`, for example https://docs.rs/latticegate-jose.
+- Rust: `cargo add latticegate-jose` (tokens); likewise `latticegate-tower` (axum and Tower middleware, features `axum`, `fetch`, from 0.2.0 `tonic` and, for `[dev-dependencies]`, `testing`), `latticegate-actix` (actix-web middleware, feature `fetch`; from 0.2.0, Rust 1.89), `latticegate` (core), `latticegate-policy` (profiles). In `Cargo.toml`: `latticegate-jose = "0.1"`, or with features `latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }`. API documentation: `https://docs.rs/<crate>`, for example https://docs.rs/latticegate-jose.
 - Command line: `cargo install latticegate-cli --locked` (the binary is `latticegate`), or a prebuilt archive for Linux, macOS or Windows from https://github.com/BetaBots-LLC/latticegate/releases.
 - Command line without a Rust toolchain (not in 0.1.1; from the next release): `npx latticegate-cli doctor`, or `npm install --save-dev latticegate-cli` and then `npx latticegate …` (the npm package `latticegate` is the library and does not contain the tool); `cargo binstall latticegate-cli`; Homebrew with the formula `latticegate.rb` attached to each GitHub release. Linux binaries are static (musl): any distribution, Alpine included.
 - MCP server for assistants: `npx -y latticegate-mcp`.
@@ -151,6 +151,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Keep Clerk, Auth0, Supabase Auth, WorkOS, Firebase Authentication, Amazon Cognito, Microsoft Entra ID, Okta, Keycloak or another OpenID Connect provider: `createTokenExchange` from `latticegate/exchange` at the edge (`exchange(token, { audience })`, or `handler` as an RFC 8693 token endpoint); Better Auth: `postQuantumTokens` from `latticegate/better-auth`.
 - Issue and verify single tokens yourself: `jwt` (TypeScript) or `latticegate-jose` (Rust).
 - Protect a Rust HTTP service (axum, Tower, hyper): `latticegate-tower`: `AuthLayer::builder().issuer(..).audience(..).jwks(RemoteJwks::new(url)?).build()?`, then `.layer(auth)` and the `Auth` extractor in handlers.
+- Protect an actix-web service (from 0.2.0): `latticegate-actix`: `AuthMiddleware::builder()` with the same options, then `.wrap(auth.clone())` on a scope and the `Auth` extractor in handlers; it refuses before the body is read. A tonic gRPC server (from 0.2.0): feature `tonic` of `latticegate-tower`, `Server::builder().layer(auth.grpc())`; refusals are `UNAUTHENTICATED`, `PERMISSION_DENIED` or `UNAVAILABLE` with the code in the `latticegate-error-code` metadata. The interceptor `auth.interceptor()?` is for keys held in memory only: it cannot wait for a `RemoteJwks`.
 - Issue tokens in Rust: `AccessTokenIssuer::builder().issuer(..).audience(..).key(SigningKey::from_jwk(&jwk)?).build()?`, then `issuer.sign(&AccessClaims::new(user_id))` (add `.client_id(..)` when the token is for an OAuth client); it sets `iss`, `aud`, `iat`, `exp` and `jti` itself and refuses claims that name them. Serve `issuer.jwk_set()` with `ServeJwks::new(&set)?` (`latticegate-tower`, feature `axum`). Do not hand-build access tokens with `sign_jwt_with_header`: it checks nothing. Test protected routes with `TestIssuer` (`latticegate-tower`, feature `testing`, dev-dependencies only); real layers refuse its tokens.
 - Test routes protected by `requireAuth` (TypeScript): `createTestIssuer` from `latticegate/testing`, with the middleware built from `issuer.authenticatorOptions()`.
 - Write `requireAuth` for a framework the package does not ship, or test one written elsewhere: a few lines over `createAuthenticator`, held to the requests every adapter of the package passes with the adapter kit, `createAdapterFixture()` and `checkAdapter({ fixture, send })` from `latticegate/testing` (in tests only); assert `report.ok`. The recipe "Write an adapter" shows it.
@@ -169,6 +170,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - npm package guide and API reference (TypeScript): `packages/latticegate/README.md`
 - Rust tokens: latticegate-jose, including the migration verifier: `crates/jose/README.md`
 - Rust API middleware: latticegate-tower (AuthLayer for axum and Tower, RemoteJwks): `crates/tower/README.md`
+- Rust actix-web middleware: latticegate-actix (AuthMiddleware, the Auth extractor): `crates/actix/README.md`
 - Rust core: latticegate (algorithms chosen at run time, PKCS#8/SPKI, hybrids): `crates/latticegate/README.md`
 - Command-line tool: latticegate: `crates/cli/README.md`
 - Policy profiles: `docs/profiles.md`
@@ -181,6 +183,8 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Recipe: Require and type the claims your API relies on: `docs/recipes/typed-claims.md`
 - Recipe: Test protected routes: `docs/recipes/test-protected-routes.md`
 - Recipe: Protect an axum API: `docs/recipes/protect-an-axum-api.md`
+- Recipe: Protect an actix-web API: `docs/recipes/protect-an-actix-web-api.md`
+- Recipe: Protect a gRPC service (tonic): `docs/recipes/protect-a-grpc-service.md`
 - Recipe: Issue and verify a token: `docs/recipes/issue-and-verify.md`
 - Recipe: Call an API with the token: `docs/recipes/call-an-api.md`
 - Recipe: Call one service from another: `docs/recipes/service-to-service.md`
@@ -3048,7 +3052,10 @@ Protect an HTTP service with post-quantum bearer tokens: one Tower layer
 that reads `Authorization: Bearer <token>`, verifies the token as an ML-DSA
 JWT ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964)) against the
 issuer's published keys, and lets the request through only if every check
-passes. For axum, tonic-style stacks and plain hyper services. The token
+passes. For axum, tonic (gRPC, feature `tonic`) and plain hyper services;
+for actix-web, the crate
+[`latticegate-actix`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/actix)
+is an adapter over this one. The token
 checks are those of [`latticegate-jose`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose); this crate adds the HTTP
 side and a remote JWK Set cache, and (feature `exchange`) the RFC 8693 token
 exchange: it verifies an identity provider's classical (quantum-vulnerable)
@@ -3308,6 +3315,117 @@ async fn check(auth: &AuthLayer, headers: &HeaderMap) -> Response<String> {
     }
 }
 ```
+
+For a framework with its own request types, `auth.authenticate_values(lines)`
+takes the values of the request's `Authorization` header lines as bytes, in
+the order they arrived, and returns the `VerifiedToken` or the `Rejection`:
+the same reading of the header, the same checks, hook and telemetry. Answer
+with the status and headers of `rejection.response()`; `rejection.code()` is
+the stable error code. `latticegate-actix` is that adapter for actix-web.
+
+## gRPC with tonic (feature `tonic`)
+
+> [!note] Not in 0.1.1
+> The `tonic` feature, `authenticate_values` and `Rejection::code` come in
+> 0.2.0.
+
+```toml
+[dependencies]
+latticegate-tower = { version = "0.2", features = ["tonic", "fetch"] }
+tonic = "0.14"
+```
+
+The same checks, with every refusal answered as a gRPC status, in two
+forms. `auth.grpc()` is a Tower layer for a tonic server; it waits for the
+issuer's JWK Set without blocking, so it is the form to use with
+`RemoteJwks`, and it works with every key source:
+
+```rust,no_run
+use latticegate_tower::{AuthLayer, RemoteJwks, VerifiedToken};
+use tonic::transport::Server;
+use tonic::{Request, Status};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let auth = AuthLayer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .require_scopes(["orders:read"])
+        .jwks(RemoteJwks::new("https://id.example.com/.well-known/jwks.json")?)
+        .on_reject(|rejection| eprintln!("refused: {} ({rejection})", rejection.code()))
+        .build()?;
+    let (_, health) = tonic_health::server::health_reporter(); // your services
+    Server::builder()
+        .layer(auth.grpc()) // in front of every service of the server
+        .add_service(health)
+        .serve("0.0.0.0:50051".parse()?)
+        .await?;
+    Ok(())
+}
+
+// In your service's methods: the token the layer verified.
+fn subject<T>(request: &Request<T>) -> Result<String, Status> {
+    let token = request
+        .extensions()
+        .get::<VerifiedToken>()
+        .ok_or_else(|| Status::internal("server misconfiguration"))?;
+    Ok(token.claims.sub.clone().unwrap_or_default())
+}
+```
+
+`auth.interceptor()?` is a tonic interceptor, for one service, and only for
+keys held in memory (`.key(..)`, `.key_set(..)`, `.verifier(..)`):
+
+```rust
+use latticegate_tower::AuthLayer;
+use latticegate_tower::jose::{Algorithm, SigningKey};
+use tonic::service::interceptor::InterceptedService;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let issuer_key = SigningKey::generate(Algorithm::MlDsa65)?; // your issuer's public key, from configuration
+    let auth = AuthLayer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .key(issuer_key.verifying_key())
+        .build()?;
+    let (_, health) = tonic_health::server::health_reporter(); // your service
+    let protected = InterceptedService::new(health, auth.interceptor()?);
+    // Server::builder().add_service(protected).serve(addr)
+    let _ = protected;
+    Ok(())
+}
+```
+
+**Why the interceptor is for keys held in memory.** tonic calls an
+interceptor as a synchronous function: it cannot await, so it cannot fetch
+the JWK Set, wait for a fetch in progress, refresh a set about to expire, or
+refetch when a token names a new key. Answering from a cached set and
+refusing whenever a fetch is needed would refuse valid tokens at start-up,
+at every expiry and at every key rotation. So `interceptor()` refuses a
+layer with a `RemoteJwks` (a `ConfigError` at start-up, saying to use
+`auth.grpc()`), and `auth.grpc()`, whose future can wait, is the form for a
+remote set.
+
+Both read the token from the ASCII `authorization` metadata exactly as the
+layer reads the `Authorization` header; binary `authorization-bin` metadata
+is refused, as a second header is. The verified token is in the request's
+extensions; a refused call never reaches the service:
+
+| Situation | gRPC status | Metadata |
+| --- | --- | --- |
+| No token, another scheme, a malformed or binary credential, an invalid token | `UNAUTHENTICATED` | `latticegate-error-code: ERR_BEARER_*` or `ERR_JWT_*` |
+| A valid token without a required scope | `PERMISSION_DENIED` | `latticegate-error-code: ERR_INSUFFICIENT_SCOPE` |
+| The issuer's keys cannot be fetched or used | `UNAVAILABLE` | `latticegate-error-code: ERR_JWKS_*`, `retry-after: <seconds>` |
+
+The status message is a fixed sentence per row that says what the client
+should do; it never contains the token, a claim or a key ID
+(`rejection.grpc_status()` builds it, `ERROR_CODE_METADATA` names the
+entry). The plain `AuthLayer` also works in front of a tonic server
+(`Server::builder().layer(auth)`), but it answers with HTTP statuses, which
+the tonic client maps (401 to `UNAUTHENTICATED`, 403 to `PERMISSION_DENIED`,
+503 to `UNAVAILABLE`, but 400, a malformed header, to `INTERNAL`), without
+the error code, and it does not look at `authorization-bin`: use
+`auth.grpc()`.
 
 ## Issue tokens
 
@@ -3703,6 +3821,7 @@ fn jwks() -> Result<RemoteJwks, ConfigError> {
 | `testing` | off | `TestIssuer`, for testing protected routes. No dependency; for `[dev-dependencies]` only. |
 | `telemetry` | off | Metrics and spans of every verification and JWK Set fetch ([Telemetry](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/tower/README.md#telemetry-feature-telemetry)): `metrics` 0.25 and `tracing` 0.1 (without default features), facades only. |
 | `exchange` | off | The RFC 8693 token exchange (module `exchange`): `latticegate-jose`'s verification-only `classical` feature (RustCrypto `rsa` and `p256`, `ed25519-dalek`), `sha2` (the identifier `on_exchange` receives) and `http-body` (the endpoint's bounded body read), all already in the tree. Needs Rust 1.87. |
+| `tonic` | off | `GrpcAuthLayer` (`auth.grpc()`), `AuthInterceptor` (`auth.interceptor()`) and `Rejection::grpc_status`, through tonic 0.14 without its default features: its `Request`, `Status` and metadata types, with no transport (no hyper server, h2 or axum); it adds `base64`, `http-body`, `http-body-util`, `percent-encoding`, `pin-project`, `sync_wrapper`, `tokio-stream` and `tracing`. Tested with tonic 0.14.5, the newest that builds with Rust 1.85; later 0.14 releases work too. |
 
 Always present: `latticegate-jose`, `http`, `tower-layer`/`tower-service`,
 `serde_json`, `futures-util` (one shared fetch), `arc-swap` (the current
@@ -3716,7 +3835,7 @@ request waiting for it is dropped; on another executor, with your own
 
 1.85, with every feature but `exchange` (`cargo +1.85.0 check -p
 latticegate-tower --lib` with no feature, `fetch`, `axum`, `testing`,
-`telemetry`, and all of these; `metrics` 0.25 itself needs 1.85); 1.87 with `exchange`, as with `latticegate-jose`'s
+`telemetry`, `tonic`, and all of these; `metrics` 0.25 itself needs 1.85); 1.87 with `exchange`, as with `latticegate-jose`'s
 `classical` feature it enables. The default `Timer`
 needs a Tokio runtime with its timer enabled, as `#[tokio::main]` sets up;
 without one, see [Key rotation](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/tower/README.md#key-rotation-and-what-happens-during-it).
@@ -3734,6 +3853,9 @@ without one, see [Key rotation](https://raw.githubusercontent.com/BetaBots-LLC/l
 | `tests/messages.rs` | Every rejection, key-set error and configuration error names the safe fix first; a setting that weakens a check appears only in a sentence that says "only"; an answer to a request never mentions switching a check off |
 | `tests/testing.rs`, `tests/example_testing.rs` (features `testing`, `axum`) | Every `TestIssuer` helper gets the status and rejection it documents; every token is marked; expired tokens stay expired at the largest leeway; tokens of another `TestIssuer` are refused; the README example runs, and its copy above matches the file |
 | `tests/axum.rs` (features `axum`, `fetch`) | `examples/axum_api.rs` through its router; the extractor without the layer (500, empty body, the explanation in the response extensions); typed claims |
+| `tests/adapter_cases/` | The requests every Rust adapter must answer alike, in one place: a valid token, no header, another scheme, two headers, malformed values, non-ASCII bytes, a token in the query string, tampered, wrong audience, wrong issuer, expired, a JWT that is not an access token, a missing scope, a key-set outage, a `VerifiedToken` planted by other middleware, every HTTP method, and for gRPC `authorization-bin`; the expected status, challenge, `Retry-After`, `Cache-Control`, empty body, error code and gRPC status. `tests/adapters.rs`, `tests/grpc.rs` and `latticegate-actix`'s `tests/adapters.rs` run them |
+| `tests/adapters.rs` (feature `axum`) | The shared cases through axum, served by `axum::serve` on a loopback socket and sent byte for byte by an HTTP/1.1 client, and through `authenticate_values` |
+| `tests/grpc.rs` (feature `tonic`) | The shared cases through a real tonic server and client over a loopback socket, with `auth.grpc()` and with the interceptor; the interceptor refusing a `RemoteJwks`; the plain `AuthLayer` in front of tonic (HTTP statuses as the tonic client maps them); the gRPC answer of each kind of refusal |
 | Unit tests | Header syntax, URL rules and redaction, same-origin redirects, the locked cache decision against a fetch that completes in between, scope challenges that cannot be injected |
 | `tests/exchange_cases.rs` (feature `exchange`) | The token-exchange cases shared with the npm package, `tests/exchange-cases/cases.json` (145 cases, 1,222 steps of which 1,220 are requests, the preset descriptions, 74 configuration mistakes and the table of restricting claims), made by `tests/exchange-cases/generate.mjs` from the TypeScript tests. The file holds no compact JWS: secret scanners, GitHub's and those of anyone who vendors this crate, would read a token whose `iss` is a real provider's as a leaked credential, so each token is stored in parts (its header and payload JSON texts and its signature, in the table `tokens`) and put back by the tests before a case runs. The cases cover algorithm confusion (HMAC keyed with the provider's public key in every encoding, `none`, other algorithms), the JOSE envelope, every provider's token kinds, claims and times, the exp cap, scopes, audiences, `map_claims` limits, restricting claims, actors, replay identifiers, key-set rules (weak, lying, private, small-order and off-curve keys), outages, and every way an HTTP request can be wrong |
 | `tests/exchange.rs` (features `exchange`, `axum`) | The endpoint and `ServeJwks` mounted in axum, with an `AuthLayer` behind them; an endless body stopped near the limit; a body that never arrives; hooks that read the provider's claims; `on_error` with the request head; the provider's keys usable by no post-quantum verifier; seeded mutations of provider tokens |
@@ -3785,6 +3907,309 @@ For this crate:
 Apache-2.0 OR MIT.
 
 <!-- END crates/tower/README.md -->
+
+<!-- BEGIN crates/actix/README.md -->
+<!-- Rust actix-web middleware: latticegate-actix (AuthMiddleware, the Auth extractor); source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/actix/README.md -->
+
+# latticegate-actix
+
+Protect an [actix-web](https://actix.rs) service with post-quantum bearer
+tokens: middleware that reads `Authorization: Bearer <token>`, verifies the
+token as an ML-DSA JWT ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964))
+against the issuer's published keys, and lets the request through only if
+every check passes, and an extractor, `Auth`, that hands the verified token
+to your handler.
+
+It is an adapter over [`latticegate-tower`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/tower),
+the crate of `AuthLayer` (Tower and axum). The reading of the header, the
+checks and their order, the answers, the error codes, the JWK Set cache and
+the telemetry are that crate's, not a copy: a request gets the same answer
+from either, and both pass the same test cases.
+
+> [!warning] Status: experimental and unaudited
+> Token verification is done by [`latticegate-jose`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose) on top of
+> [`latticegate-mldsa`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mldsa) (FIPS 204, tested against the NIST ACVP,
+> Wycheproof and CCTV vectors). None of it has been reviewed by a third
+> party, and none of it is FIPS 140-3 validated. See
+> [docs/compliance.md](https://latticegate.dev/docs/concepts/compliance).
+
+## Five-minute start
+
+```toml
+[dependencies]
+latticegate-actix = { version = "0.2", features = ["fetch"] }
+actix-web = "4.21"
+```
+
+Or run `cargo add latticegate-actix --features fetch`. The API documentation
+is on [docs.rs](https://docs.rs/latticegate-actix). Rust 1.89 or later
+([why](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/actix/README.md#minimum-rust-version)).
+
+```rust,no_run
+use actix_web::{App, HttpServer, web};
+use latticegate_actix::{Auth, AuthMiddleware, RemoteJwks};
+
+#[actix_web::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // 1. Whose tokens you accept, and who you are.
+    let auth = AuthMiddleware::builder()
+        .issuer("https://id.example.com") // the exact `iss` of the tokens
+        .audience("orders-api") // this service; tokens for others are refused
+        .jwks(RemoteJwks::new("https://id.example.com/.well-known/jwks.json")?)
+        // Why a request was refused: for your log, never sent to the client.
+        .on_reject(|rejection| eprintln!("refused: {} ({rejection})", rejection.code()))
+        .build()?;
+
+    // 2. Put the middleware in front of your routes. Every worker shares its key set.
+    HttpServer::new(move || {
+        App::new().service(
+            web::scope("/api")
+                .wrap(auth.clone())
+                .route("/orders", web::get().to(orders)),
+        )
+    })
+    .bind(("0.0.0.0", 3000))?
+    .run()
+    .await?;
+    Ok(())
+}
+
+// 3. Read the verified token. The handler only runs for valid tokens.
+async fn orders(Auth(token): Auth) -> String {
+    format!("orders of {}", token.claims.sub.unwrap_or_default())
+}
+```
+
+That is the whole configuration. `AuthMiddleware::builder()` has the
+options of `AuthLayerBuilder`, under the same names and with the same
+defaults: `require_scopes([..])`, `claims::<MyClaims>()`, `require_type(..)`,
+`allow(..)`, `leeway(..)`, `key(..)` or `key_set(..)` for static keys,
+`verifier(..)`, `on_reject(..)`, and the options that weaken a default by
+name (`any_audience()`, `any_type()`). An `AuthLayer` you already have
+becomes middleware with `AuthMiddleware::from(layer)`. The tokens must be
+OAuth access tokens (`typ` header `at+jwt`, RFC 9068) signed by the issuer
+with ML-DSA: `AccessTokenIssuer` of `latticegate-jose` (re-exported as
+`latticegate_actix::jose`) or `createIssuer` of the npm package issue them.
+
+## What the client sees
+
+The middleware answers by itself, before your handler runs and before
+anything reads the request body, in every case but success, with
+`Cache-Control: no-store` and an empty body. The reason goes to
+`on_reject`, with its stable error code (`rejection.code()`, the codes of
+the [error reference](https://latticegate.dev/docs/reference/errors)).
+
+| Situation | Status | Headers | `rejection.code()` |
+| --- | --- | --- | --- |
+| No `Authorization` header, or another scheme (`Basic` …) | 401 | `WWW-Authenticate: Bearer` | `ERR_BEARER_MISSING` |
+| Two `Authorization` headers | 400 | `WWW-Authenticate: Bearer error="invalid_request"` | `ERR_BEARER_MULTIPLE` |
+| An empty token, whitespace or a character outside `b64token` in it, non-ASCII bytes | 400 | `WWW-Authenticate: Bearer error="invalid_request"` | `ERR_BEARER_MALFORMED` |
+| A malformed or forged token, an unknown key, another issuer, audience or `typ`, expired, a classical algorithm or `none` | 401 | `WWW-Authenticate: Bearer error="invalid_token"` | `ERR_JWT_*` |
+| A valid token without a required scope | 403 | `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"` | `ERR_INSUFFICIENT_SCOPE` |
+| The issuer's keys cannot be fetched or used | 503 | `Retry-After: <seconds>` | `ERR_JWKS_UNAVAILABLE`, `ERR_JWKS_INVALID` |
+| `Auth` in a route with neither the middleware nor its app data | 500, empty body | — | `MissingAuthMiddleware` in the response extensions, for your logs |
+
+These are the answers of `AuthLayer`, made by the same function. A token in
+the query string or the body is never read. A refused `POST` gets 401 even
+with a content type or a body that the handler's `Json` extractor would
+refuse with 400 or 415: the body is not read at all.
+
+## The extractor without the middleware
+
+`Auth` behind the middleware takes the token the middleware verified.
+Without it, `Auth` verifies the request itself, with the middleware
+registered as app data, and answers a refusal exactly as the middleware
+does:
+
+```rust
+use actix_web::http::StatusCode;
+use actix_web::test::{TestRequest, call_service, init_service};
+use actix_web::{App, web};
+use latticegate_actix::jose::{AccessClaims, AccessTokenIssuer, Algorithm, SigningKey};
+use latticegate_actix::{Auth, AuthMiddleware};
+
+async fn orders(Auth(token): Auth) -> String {
+    format!("orders of {}", token.claims.sub.unwrap_or_default())
+}
+
+#[actix_web::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The issuer; the middleware usually has .jwks(RemoteJwks::new(url)?) instead of .key(..).
+    let issuer = AccessTokenIssuer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .key(SigningKey::generate(Algorithm::MlDsa65)?)
+        .build()?;
+    let auth = AuthMiddleware::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .key(issuer.verifying_key())
+        .build()?;
+
+    // No .wrap(..): the handler's `Auth` finds the configuration in the app data.
+    let app = init_service(App::new().app_data(auth).route("/orders", web::get().to(orders))).await;
+
+    let token = issuer.sign(&AccessClaims::new("user-123"))?;
+    let request = TestRequest::get()
+        .uri("/orders")
+        .insert_header(("authorization", format!("Bearer {token}")))
+        .to_request();
+    assert_eq!(call_service(&app, request).await.status(), StatusCode::OK);
+    let anonymous = TestRequest::get().uri("/orders").to_request();
+    let refused = call_service(&app, anonymous).await;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    let challenge = refused.headers().get("www-authenticate").map(|value| value.as_bytes());
+    assert_eq!(challenge, Some(&b"Bearer"[..]));
+    Ok(())
+}
+```
+
+The extractor runs among the handler's extractors, after routing: put `Auth`
+first in the handler's arguments, so that a refused request is answered
+before a body extractor reads the body. The middleware refuses before all
+of that, which is why it is the form to use for a scope of routes.
+
+Neither form takes as verified a `VerifiedToken` that other middleware put
+into the request extensions: `Auth` reads a value only this crate can make.
+The middleware also inserts the `VerifiedToken` itself into the extensions,
+as `AuthLayer` does, replacing any value planted before it.
+
+Your own claims type: build the middleware with `.claims::<MyClaims>()` and
+extract `Auth<MyClaims>`; a token whose claims do not fit is refused like
+any invalid token. A per-handler scope check is
+`token.has_scope("orders:write")`.
+
+## Test your routes (feature `testing`)
+
+`TestIssuer` tests protected routes without an identity provider or a
+network: a fresh ML-DSA key held in memory, valid tokens, the failure cases
+worth testing, and a layer that trusts that key and nothing else
+(`AuthMiddleware::from(issuer.layer())`). Every token it signs carries the
+claim `latticegate_test_token: true`, and every middleware not built from a
+`TestIssuer` refuses it. Enable the feature in `[dev-dependencies]` only.
+
+```toml
+[dev-dependencies]
+latticegate-actix = { version = "0.2", features = ["testing"] }
+```
+
+A test file, `tests/orders.rs` (it runs as `tests/example_testing.rs` in
+this crate):
+
+<!-- tested: tests/example_testing.rs -->
+```rust,ignore
+//! The protected routes, tested with tokens from a TestIssuer.
+
+use actix_web::http::StatusCode;
+use actix_web::test::{TestRequest, call_service, init_service};
+use actix_web::{App, web};
+use latticegate_actix::jose::AccessClaims;
+use latticegate_actix::{Auth, AuthMiddleware, TestIssuer};
+
+// The application: its routes behind the middleware it is given. In production,
+// the middleware has `.jwks(RemoteJwks::new(..)?)`; in tests, the TestIssuer's key.
+fn api(auth: AuthMiddleware) -> impl FnOnce(&mut web::ServiceConfig) {
+    move |config| {
+        config.service(
+            web::scope("/api")
+                .wrap(auth)
+                .route("/orders", web::get().to(orders)),
+        );
+    }
+}
+
+async fn orders(Auth(token): Auth) -> String {
+    format!("orders of {}", token.claims.sub.unwrap_or_default())
+}
+
+#[actix_web::test]
+async fn orders_need_a_valid_token_with_the_scope() {
+    let issuer = TestIssuer::new("https://id.example.com", "orders-api");
+    let layer = issuer.layer_builder().require_scopes(["orders:read"]);
+    let auth = AuthMiddleware::from(layer.build().expect("a valid layer"));
+    let app = init_service(App::new().configure(api(auth))).await;
+    let claims = AccessClaims::new("user-123").scope("orders:read");
+    let get = |token: &str| {
+        TestRequest::get()
+            .uri("/api/orders")
+            .insert_header(("authorization", format!("Bearer {token}")))
+            .to_request()
+    };
+
+    let response = call_service(&app, get(&issuer.token(&claims))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let refused = [
+        issuer.expired_token(&claims),
+        issuer.wrong_audience_token(&claims),
+        issuer.wrong_issuer_token(&claims),
+        issuer.tampered_token(&claims),
+    ];
+    for token in refused {
+        let response = call_service(&app, get(&token)).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let without_scope = issuer.token_without_scope(&claims, "orders:read");
+    let response = call_service(&app, get(&without_scope)).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+```
+
+## The JWK Set and the runtime
+
+`RemoteJwks` is `latticegate-tower`'s, with its rules: https only, one
+fetch shared by every waiting request, a 5-minute cache with an early
+refresh, at most one refetch per 30 seconds for an unknown key ID, a
+5-second timeout, size and key-count limits, and 503 for every request when
+the keys cannot be had
+([Key rotation](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/tower#key-rotation-and-what-happens-during-it)).
+actix-web runs each worker on a Tokio runtime, so the default timer and the
+built-in client (feature `fetch`) work as they are; a fetch runs on the
+worker that needed it and completes even if the request that started it
+goes away. Build the middleware once, before `HttpServer::new`, and clone it
+into the closure: the workers then share one cache and one fetch.
+
+## Features
+
+| Feature | Default | Adds |
+| --- | --- | --- |
+| `fetch` | off | `RemoteJwks::new` and `HttpsFetcher`: `latticegate-tower`'s built-in HTTPS client (hyper 1 as an HTTP/1.1 client, rustls 0.23 with aws-lc-rs, TLS 1.3 only, X25519MLKEM768 offered first). Without it this crate pulls in no HTTP client and no TLS library; give `RemoteJwks` a `JwksFetcher`, or use static keys. |
+| `testing` | off | `TestIssuer`, for testing protected routes. No dependency; for `[dev-dependencies]` only. |
+| `telemetry` | off | Metrics and spans of every verification and JWK Set fetch, the same as `AuthLayer` records ([telemetry reference](https://latticegate.dev/docs/reference/telemetry)). |
+| `dit` | off | Data-independent timing on AArch64 around signing (`latticegate-jose`'s `dit`). |
+
+Always present: `latticegate-tower` without its features (its core:
+`latticegate-jose`, `http` 1, `tower-layer` and `tower-service`, which are
+trait definitions without dependencies, `futures-util`, `arc-swap`, `tokio`
+with `time` and `rt`), and `actix-web` 4 without its default features. No
+hyper, h2, rustls or axum unless `fetch` asks for the client.
+
+## Minimum Rust version
+
+1.89, above the 1.85 of the other latticegate crates: every actix-web
+release that builds with an older compiler has open security advisories
+(actix-web before 4.18.2, actix-http before 3.21.3, and `time` before
+0.3.47, which actix-web depends on), and their fixed releases need Rust 1.88
+or 1.89. The crate requires actix-web 4.21 or later and `time` 0.3.47 or
+later, so that no resolution can pick an affected release. The decision is
+[ADR 0013](https://latticegate.dev/docs/project/decisions/0013-actix-web-and-tonic).
+
+## Testing
+
+| Suite | What it checks |
+| --- | --- |
+| `tests/adapters.rs` | The cases every Rust adapter of `AuthLayer` runs (`crates/tower/tests/adapter_cases/`, shared with the axum and tonic tests), through an actix-web `HttpServer` on a loopback socket, with the middleware and with the extractor alone: no header, another scheme, two headers, malformed values, non-ASCII bytes, a token in the query string, tampered, wrong audience, wrong issuer, expired, a JWT that is not an access token, a missing scope, a key-set outage, a `VerifiedToken` planted by other middleware, every method; status, `WWW-Authenticate`, `Retry-After`, `Cache-Control`, an empty body, the handler not called, the code reported to `on_reject`. Then a refused `POST` with an unknown content type or malformed JSON (401, not the body extractor's answer), a body announced and never sent (answered without waiting for it), typed claims, and the extractor without any configuration (500) |
+| `tests/example_testing.rs`, `tests/readme.rs` | The README's `TestIssuer` example runs, and its copy above matches the file |
+| README | The other Rust blocks compile and run as doctests |
+
+```sh
+cargo test -p latticegate-actix --all-features
+```
+
+## Licence
+
+Apache-2.0 OR MIT.
+
+<!-- END crates/actix/README.md -->
 
 <!-- BEGIN crates/latticegate/README.md -->
 <!-- Rust core: latticegate (algorithms chosen at run time, PKCS#8/SPKI, hybrids); source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/latticegate/README.md -->
@@ -5919,8 +6344,10 @@ token from a request.
 not a valid bearer credential (RFC 6750, Section 2.1): no token after the
 scheme; whitespace, a comma, a quote or another character outside the
 `b64token` syntax in the token (`=` is allowed only at its end); a tab
-between `Bearer` and the token; or bytes that are not visible ASCII.
-Nothing was verified.
+between `Bearer` and the token; or bytes that are not visible ASCII. A gRPC
+request to `latticegate-tower`'s gRPC forms (feature `tonic`) that carries
+binary `authorization-bin` metadata gets this code too, with the status
+`UNAUTHENTICATED`. Nothing was verified.
 
 **Most likely cause:** a client that sends `Bearer ` with an empty value, a
 token wrapped in quotes, a token with a line break or a space in it, or a
@@ -6269,6 +6696,12 @@ The token exchange of `latticegate-tower` (feature `exchange`) returns an
 `ERR_INTERNAL`), and `kind()` its kind: the two implementations refuse the
 same provider tokens and requests with the same codes.
 
+The middleware of `latticegate-tower` (`AuthLayer`, its gRPC forms) and of
+`latticegate-actix` reports each refusal to `on_reject` as a `Rejection`
+whose `code()` is the code of this page (`ERR_BEARER_*`, `ERR_JWT_*`,
+`ERR_INSUFFICIENT_SCOPE`, `ERR_JWKS_*`); the gRPC forms also send it to the
+client, in the metadata entry `latticegate-error-code`.
+
 `latticegate_jose::Error::kind()` returns the same kinds for the token
 errors (`Malformed`, `Key`, `Policy`, `Signature`, `Configuration`,
 `Random`). In Rust, match on the variant or on `kind()`, not on the
@@ -6457,6 +6890,8 @@ production secrets yet ([compliance.md](https://raw.githubusercontent.com/BetaBo
 | [Require and type the claims your API relies on](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/typed-claims.md) | Refuse tokens without the claims your routes read, and type them, with a zod, valibot or any Standard Schema (`claims`). |
 | [Test protected routes](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/test-protected-routes.md) | Test routes behind `requireAuth` with real tokens and no identity provider (`createTestIssuer`, `latticegate/testing`). |
 | [Protect an axum API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-axum-api.md) | The same in Rust: `AuthLayer` from `latticegate-tower` for axum and any Tower stack, and `AccessTokenIssuer` with `ServeJwks` on the issuer's side. |
+| [Protect an actix-web API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-actix-web-api.md) | The same for actix-web (from 0.2.0): `AuthMiddleware` and the `Auth` extractor from `latticegate-actix`, refusing before the body is read. |
+| [Protect a gRPC service (tonic)](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-a-grpc-service.md) | The same for a tonic server (from 0.2.0, feature `tonic` of `latticegate-tower`): `auth.grpc()`, refusals as `UNAUTHENTICATED`, `PERMISSION_DENIED` or `UNAVAILABLE` with the error code in the metadata, and the interceptor for keys held in memory. |
 | [Issue and verify a token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/issue-and-verify.md) | Issue ML-DSA access tokens on your auth server with `createIssuer`. |
 | [Call an API with the token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/call-an-api.md) | Attach the access token to the API's origin and no other, refresh it once for every refused request, and read a refusal (`createAuthFetch`, `latticegate/client`), in a browser or on a server. |
 | [Call one service from another](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/service-to-service.md) | Send a token from the issuer with a call between services; the callee requires audience and scopes. |
@@ -6527,8 +6962,11 @@ The tokens come from an issuer made with `createIssuer`
 access tokens with `typ: "at+jwt"` and serves its public keys
 ([Publish a JWK Set](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/publish-jwks.md)).
 
-What the client gets, in every framework and in the Rust layer
-([Protect an axum API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-axum-api.md)). The response never says
+What the client gets, in every framework and in the Rust adapters
+([Protect an axum API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-axum-api.md),
+[Protect an actix-web API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-actix-web-api.md); a gRPC server
+answers with the matching gRPC statuses:
+[Protect a gRPC service](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-a-grpc-service.md)). The response never says
 why; the reason, an `ERR_*` code, goes to `onError` for your log:
 
 | Request | Status | `WWW-Authenticate` | `onError` code |
@@ -7705,6 +8143,8 @@ TypeScript middleware does ([Protect an API](https://raw.githubusercontent.com/B
 malformed `Authorization` header, 401 for a missing or invalid token, 403
 for a missing scope, 503 when the keys cannot be fetched, always with an
 empty body and `Cache-Control: no-store`; the reason goes to `on_reject`.
+For actix-web, see [Protect an actix-web API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-actix-web-api.md);
+for gRPC answers in a tonic server, [Protect a gRPC service](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-a-grpc-service.md).
 
 `Cargo.toml` (`fetch` is the built-in HTTPS client for `RemoteJwks`;
 `axum` is the `Auth` extractor):
@@ -7891,6 +8331,347 @@ Every setting that weakens a default says so in its name: `any_audience()`,
 | 500 with an empty body | `MissingAuthLayer` | A route uses `Auth` without the layer in front of it. |
 
 <!-- END docs/recipes/protect-an-axum-api.md -->
+
+<!-- BEGIN docs/recipes/protect-an-actix-web-api.md -->
+<!-- Recipe: Protect an actix-web API; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-actix-web-api.md -->
+
+# Protect an actix-web API
+
+**Use it when** an [actix-web](https://actix.rs) service must accept only
+post-quantum access tokens. The crate `latticegate-actix` gives you
+middleware, `AuthMiddleware`, that reads `Authorization: Bearer <token>`,
+verifies the ML-DSA token (RFC 9964) against the issuer's published keys
+(`RemoteJwks`: fetched, cached and refreshed), requires `typ: "at+jwt"`,
+issuer, audience, expiry and your scopes, and answers every refused request
+itself, before your handler runs and before the body is read; and an
+extractor, `Auth`, that hands the verified token to the handler. It is an
+adapter over `latticegate-tower`'s `AuthLayer`: the same checks, the same
+answers and the same error codes as the axum layer
+([Protect an axum API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-axum-api.md)) and the TypeScript
+middleware ([Protect an API](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md)): 400 for a malformed
+`Authorization` header, 401 for a missing or invalid token, 403 for a
+missing scope, 503 when the keys cannot be fetched, always with
+`Cache-Control: no-store` and an empty body; the reason goes to `on_reject`.
+
+**Not in 0.1.1:** `latticegate-actix` is new in 0.2.0.
+
+`Cargo.toml` (`fetch` is the built-in HTTPS client for `RemoteJwks`; the
+crate needs Rust 1.89, because every actix-web release for older compilers
+has open security advisories):
+
+```toml
+latticegate-actix = { version = "0.2", features = ["fetch"] }
+actix-web = "4.21"
+```
+
+## The API
+
+```rust
+use actix_web::http::StatusCode;
+use actix_web::test::{TestRequest, call_service, init_service};
+use actix_web::{App, HttpResponse, web};
+use latticegate_actix::jose::{AccessClaims, AccessTokenIssuer, Algorithm, Claims, SigningKey};
+use latticegate_actix::{Auth, AuthMiddleware, RemoteJwks};
+
+/// What a production service builds: the issuer's keys from its JWK Set URL.
+fn auth_middleware() -> Result<AuthMiddleware, Box<dyn std::error::Error>> {
+    Ok(AuthMiddleware::builder()
+        .issuer("https://id.example.com") // the exact `iss` of the tokens
+        .audience("orders-api") // this service; tokens for others are refused
+        .require_scopes(["orders:read"]) // otherwise 403
+        .jwks(RemoteJwks::new("https://id.example.com/.well-known/jwks.json")?)
+        // The reason and its stable code, for your log only.
+        .on_reject(|rejection| eprintln!("refused: {} ({rejection})", rejection.code()))
+        .build()?)
+}
+
+/// The routes, behind the middleware they are given.
+fn api(auth: AuthMiddleware) -> impl FnOnce(&mut web::ServiceConfig) {
+    move |config| {
+        config.service(
+            web::scope("/api")
+                .wrap(auth)
+                .route("/orders", web::get().to(orders))
+                .route("/orders", web::post().to(create)),
+        );
+    }
+}
+
+/// Runs only for a valid token.
+async fn orders(Auth(token): Auth) -> String {
+    format!("orders of {}", token.claims.sub.unwrap_or_default())
+}
+
+async fn create(Auth(token): Auth, order: web::Json<serde_json::Value>) -> HttpResponse {
+    let user = token.claims.sub.unwrap_or_default();
+    HttpResponse::Created().json(serde_json::json!({ "user": user, "order": order.into_inner() }))
+}
+
+#[actix_web::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Building the production middleware fetches nothing; the first request does.
+    let _production = App::new().configure(api(auth_middleware()?));
+
+    // Try it without a network: an issuer, and the middleware given its public key directly.
+    let private_jwk = SigningKey::generate(Algorithm::MlDsa65)?.to_jwk(); // from your secret store
+    let issuer = AccessTokenIssuer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .key(SigningKey::from_jwk(&private_jwk)?)
+        .build()?;
+    let test_auth = AuthMiddleware::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .require_scopes(["orders:read"])
+        .key(issuer.verifying_key())
+        .build()?;
+    let app = init_service(App::new().configure(api(test_auth))).await;
+
+    let good = issuer.sign(&AccessClaims::new("user-123").scope("orders:read"))?;
+    let no_scope = issuer.sign(&AccessClaims::new("user-123").scope("orders:write"))?;
+    // The same key signing a plain JWT (typ "JWT", like an ID token): not an access token.
+    let id_token = SigningKey::from_jwk(&private_jwk)?
+        .sign_jwt(&Claims::new("https://id.example.com", "user-123", "orders-api"))?;
+    let cases = [
+        (Some(format!("Bearer {good}")), StatusCode::OK),
+        (None, StatusCode::UNAUTHORIZED),
+        (Some(format!("Bearer {good} extra")), StatusCode::BAD_REQUEST),
+        (Some(format!("Bearer {id_token}")), StatusCode::UNAUTHORIZED),
+        (Some(format!("Bearer {no_scope}")), StatusCode::FORBIDDEN),
+    ];
+    for (authorization, expected) in cases {
+        let mut request = TestRequest::get().uri("/api/orders");
+        if let Some(value) = authorization {
+            request = request.insert_header(("authorization", value));
+        }
+        let response = call_service(&app, request.to_request()).await;
+        assert_eq!(response.status(), expected);
+        println!("{} {:?}", response.status(), response.headers().get("www-authenticate"));
+    }
+
+    // A POST without a token is refused before its body is read: 401, not the 400 of `Json`.
+    let unread = TestRequest::post()
+        .uri("/api/orders")
+        .insert_header(("content-type", "application/json"))
+        .set_payload("{ not json")
+        .to_request();
+    assert_eq!(call_service(&app, unread).await.status(), StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+```
+
+Serve it with `HttpServer::new(move || App::new().configure(api(auth.clone())))`,
+with `auth` built once before it: every worker then shares one key cache
+and one fetch. The [crate README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/actix/README.md) has the
+table of answers and the five-minute start.
+
+## The extractor without the middleware
+
+`Auth` behind `AuthMiddleware` takes the token the middleware verified.
+Without the middleware, register it as app data and `Auth` verifies the
+request itself, with the same answers:
+`App::new().app_data(auth.clone()).route("/orders", web::get().to(orders))`.
+Put `Auth` first among the handler's arguments, so that a refused request is
+answered before a body extractor reads the body. Neither form takes a
+`VerifiedToken` that other middleware put into the request extensions for a
+verified token.
+
+## Testing
+
+The `testing` feature (in `[dev-dependencies]` only) gives `TestIssuer`:
+valid, expired, wrong-audience, wrong-issuer, tampered and scope-less tokens,
+and a layer that trusts them, which becomes middleware with
+`AuthMiddleware::from(issuer.layer())`
+([Test your routes](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/actix/README.md#test-your-routes-feature-testing)).
+
+## What can go wrong
+
+| Symptom | `Rejection` (in `on_reject`) | Fix |
+| --- | --- | --- |
+| 401 for every token from your issuer | `InvalidToken(TypeMismatch)`, `ERR_JWT_TYPE_MISMATCH` | Issue access tokens: `typ: "at+jwt"` (`AccessTokenIssuer`, `createIssuer`). |
+| 503 with `Retry-After` | `KeysUnavailable`, `ERR_JWKS_UNAVAILABLE` | The service cannot fetch the JWK Set: check the URL (https) and the network path. |
+| 403 | `InsufficientScope`, `ERR_INSUFFICIENT_SCOPE` | The token's `scope` claim lacks a required scope. |
+| 500 with an empty body | none: `MissingAuthMiddleware` in the response extensions | A route uses `Auth` with neither the middleware in front of it nor `.app_data(auth)`, or with another claims type than the middleware's. |
+| `cargo` refuses to build the crate | — | It needs Rust 1.89 or later. |
+| `build()` fails at start-up | `ConfigError` | The message names the contradiction (no audience, a classical algorithm, an http URL to a remote host). |
+
+<!-- END docs/recipes/protect-an-actix-web-api.md -->
+
+<!-- BEGIN docs/recipes/protect-a-grpc-service.md -->
+<!-- Recipe: Protect a gRPC service (tonic); source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-a-grpc-service.md -->
+
+# Protect a gRPC service (tonic)
+
+**Use it when** a [tonic](https://github.com/hyperium/tonic) gRPC server
+must accept only post-quantum access tokens. The `tonic` feature of
+`latticegate-tower` gives `AuthLayer` two gRPC forms: `auth.grpc()`, a Tower
+layer for the server, and `auth.interceptor()`, a tonic interceptor. Both
+read the token from the `authorization` metadata exactly as the HTTP layer
+reads the `Authorization` header, verify it with the same checks, put the
+verified token in the request's extensions, and refuse with a gRPC status:
+`UNAUTHENTICATED` (no, malformed or invalid token), `PERMISSION_DENIED` (a
+missing scope) or `UNAVAILABLE` (the issuer's keys cannot be fetched), with
+the stable error code in the metadata entry `latticegate-error-code`. The
+message never contains the token or a claim; the reason goes to
+`on_reject`.
+
+**Not in 0.1.1:** the `tonic` feature is new in 0.2.0.
+
+`Cargo.toml` (`fetch` is the built-in HTTPS client for `RemoteJwks`):
+
+```toml
+latticegate-tower = { version = "0.2", features = ["tonic", "fetch"] }
+tonic = "0.14"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+## The server
+
+`auth.grpc()` waits for the issuer's JWK Set without blocking: it is the
+form to use with `RemoteJwks`, and it works with every key source.
+
+```rust
+use latticegate_tower::jose::{AccessClaims, AccessTokenIssuer, Algorithm, SigningKey};
+use latticegate_tower::{AuthLayer, ERROR_CODE_METADATA, RemoteJwks, VerifiedToken};
+use tokio_stream::wrappers::TcpListenerStream;
+use tonic::transport::{Endpoint, Server};
+use tonic::{Code, Request, Response, Status};
+use tonic_health::pb::health_check_response::ServingStatus;
+use tonic_health::pb::health_client::HealthClient;
+use tonic_health::pb::health_server::{Health, HealthServer};
+use tonic_health::pb::{HealthCheckRequest, HealthCheckResponse};
+
+/// What a production server builds: the issuer's keys from its JWK Set URL.
+fn auth_layer() -> Result<AuthLayer, Box<dyn std::error::Error>> {
+    Ok(AuthLayer::builder()
+        .issuer("https://id.example.com") // the exact `iss` of the tokens
+        .audience("orders-api") // this service; tokens for others are refused
+        .require_scopes(["orders:read"]) // otherwise PERMISSION_DENIED
+        .jwks(RemoteJwks::new("https://id.example.com/.well-known/jwks.json")?)
+        // The reason and its stable code, for your log only.
+        .on_reject(|rejection| eprintln!("refused: {} ({rejection})", rejection.code()))
+        .build()?)
+}
+
+/// Your service. Here the trait that tonic generated for the gRPC health
+/// service (tonic-health) stands in for the one it generates from your .proto.
+struct Orders;
+
+#[tonic::async_trait]
+impl Health for Orders {
+    async fn check(
+        &self,
+        request: Request<HealthCheckRequest>,
+    ) -> Result<Response<HealthCheckResponse>, Status> {
+        // Runs only for a valid token; the layer put it in the extensions.
+        let token = request
+            .extensions()
+            .get::<VerifiedToken>()
+            .ok_or_else(|| Status::internal("server misconfiguration"))?;
+        println!("called by {}", token.claims.sub.as_deref().unwrap_or("?"));
+        Ok(Response::new(HealthCheckResponse { status: ServingStatus::Serving as i32 }))
+    }
+
+    type WatchStream = tokio_stream::Empty<Result<HealthCheckResponse, Status>>;
+
+    async fn watch(
+        &self,
+        _request: Request<HealthCheckRequest>,
+    ) -> Result<Response<Self::WatchStream>, Status> {
+        Err(Status::unimplemented("not in this example"))
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Building the production layer fetches nothing; the first call does.
+    let _production = auth_layer()?.grpc();
+
+    // Try it without an identity provider: an issuer, and the layer given its public key.
+    let issuer = AccessTokenIssuer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .key(SigningKey::generate(Algorithm::MlDsa65)?) // SigningKey::from_jwk(..) from your secret store
+        .build()?;
+    let auth = AuthLayer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .require_scopes(["orders:read"])
+        .key(issuer.verifying_key())
+        .build()?;
+
+    // A real server and client on a loopback port.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let server = Server::builder()
+        .layer(auth.grpc()) // in front of every service of the server
+        .add_service(HealthServer::new(Orders))
+        .serve_with_incoming(TcpListenerStream::new(listener));
+    tokio::spawn(server);
+    let channel = Endpoint::from_shared(format!("http://{address}"))?.connect().await?;
+    let mut client = HealthClient::new(channel);
+
+    let good = issuer.sign(&AccessClaims::new("user-123").scope("orders:read"))?;
+    let no_scope = issuer.sign(&AccessClaims::new("user-123").scope("orders:write"))?;
+    let cases = [
+        (Some(good), Code::Ok),
+        (None, Code::Unauthenticated),
+        (Some("not-a-token".to_owned()), Code::Unauthenticated),
+        (Some(no_scope), Code::PermissionDenied),
+    ];
+    for (token, expected) in cases {
+        let mut request = Request::new(HealthCheckRequest::default());
+        if let Some(token) = token {
+            request.metadata_mut().insert("authorization", format!("Bearer {token}").parse()?);
+        }
+        let code = match client.check(request).await {
+            Ok(_) => Code::Ok,
+            Err(status) => {
+                // The stable code, for the client's logs; the message says what to do.
+                let error_code = status.metadata().get(ERROR_CODE_METADATA);
+                println!("{:?} {error_code:?}: {}", status.code(), status.message());
+                status.code()
+            }
+        };
+        assert_eq!(code, expected);
+    }
+    Ok(())
+}
+```
+
+## The interceptor, for keys held in memory
+
+tonic calls an interceptor as a synchronous function, so it cannot wait for
+a JWK Set to be fetched, refreshed or refetched for a new key. The
+interceptor is therefore only for a layer whose keys are held in memory
+(`.key(..)`, `.key_set(..)` or `.verifier(..)`); `auth.interceptor()` refuses
+a layer with a `RemoteJwks` at start-up, with a message that names
+`auth.grpc()`.
+
+```rust no-run
+use tonic::service::interceptor::InterceptedService;
+
+let protected = InterceptedService::new(HealthServer::new(Orders), auth.interceptor()?);
+Server::builder().add_service(protected).serve(address).await?;
+```
+
+Its answers are those of `auth.grpc()`. The plain HTTP layer,
+`Server::builder().layer(auth)`, works too, but answers with HTTP statuses
+that the tonic client maps (a malformed header becomes `INTERNAL`), without
+the error code: use `auth.grpc()`.
+
+## What can go wrong
+
+| Symptom | Code (`latticegate-error-code`) | Fix |
+| --- | --- | --- |
+| `UNAUTHENTICATED` for every token from your issuer | `ERR_JWT_TYPE_MISMATCH` | Issue access tokens: `typ: "at+jwt"` (`AccessTokenIssuer`, `createIssuer`). |
+| `UNAUTHENTICATED` although the client sends a token | `ERR_BEARER_MISSING`, `ERR_BEARER_MALFORMED` | Send ASCII metadata `authorization: Bearer <token>`, once; not `authorization-bin`. |
+| `UNAVAILABLE` with `retry-after` | `ERR_JWKS_UNAVAILABLE` | The server cannot fetch the JWK Set: check the URL (https) and the network path. |
+| `PERMISSION_DENIED` | `ERR_INSUFFICIENT_SCOPE` | The token's `scope` claim lacks a required scope. |
+| `auth.interceptor()` fails at start-up | `ConfigError` | The layer has a `RemoteJwks`: use `Server::builder().layer(auth.grpc())`. |
+| `INTERNAL` "server misconfiguration" from your service | — | The service runs without the layer or the interceptor in front of it. |
+
+<!-- END docs/recipes/protect-a-grpc-service.md -->
 
 <!-- BEGIN docs/recipes/issue-and-verify.md -->
 <!-- Recipe: Issue and verify a token; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/issue-and-verify.md -->

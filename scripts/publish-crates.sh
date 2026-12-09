@@ -35,6 +35,7 @@ CRATES=(
   latticegate
   latticegate-jose
   latticegate-tower
+  latticegate-actix
   latticegate-cli
 )
 

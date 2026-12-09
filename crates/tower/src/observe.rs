@@ -7,7 +7,6 @@ pub(crate) use crate::telemetry::{FetchProbe, VerificationProbe, describe};
 
 #[cfg(not(feature = "telemetry"))]
 mod off {
-    use http::HeaderMap;
     use latticegate_jose::Algorithm;
 
     use crate::remote::FetchReason;
@@ -26,7 +25,7 @@ mod off {
         pub(crate) fn accepted(self, _algorithm: Algorithm) {}
 
         #[inline(always)]
-        pub(crate) fn refused(self, _rejection: &Rejection, _headers: &HeaderMap) {}
+        pub(crate) fn refused(self, _rejection: &Rejection, _token: Option<&str>) {}
     }
 
     /// Records nothing.

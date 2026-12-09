@@ -50,6 +50,15 @@ Deliberate differences:
 
 ## Verifying a request: `requireAuth` / `createAuthenticator` and `AuthLayer`
 
+The Rust side has three adapters over one core (`latticegate-tower`,
+[ADR 0013](decisions/0013-actix-web-and-tonic.md)): `AuthLayer` for Tower
+and axum, `AuthMiddleware` and `Auth` of `latticegate-actix` for actix-web,
+and the gRPC forms of the `tonic` feature (`auth.grpc()` and
+`auth.interceptor()`). They share the reading of the header
+(`AuthLayer::authenticate_values`), the checks, the error codes
+(`Rejection::code`) and the telemetry, and the same request cases run
+against all three (`crates/tower/tests/adapter_cases/`).
+
 The same: the bearer-token rules of RFC 6750 (one `Authorization: Bearer`
 header, `b64token`, no token in the URL); the answer to every kind of
 failure (400, 401, 403 with `insufficient_scope` and the required scopes,
@@ -60,17 +69,24 @@ token carrying `latticegate_test_token`, whatever its value, refused as an
 invalid token (`ERR_JWT_TEST_TOKEN`, `Rejection::TestToken`) unless the
 verifier was built by the test helpers; error advice that names the safe fix
 first and a setting that widens the verifier only for when this service's
-configuration is the mistake.
+configuration is the mistake; the same error codes in `onError` and
+`on_reject`.
 
 Deliberate differences:
 
-| Behaviour | TypeScript | Rust | Why |
-| --- | --- | --- | --- |
-| Response bodies | a short JSON body that names no reason | empty | JavaScript frameworks expect a body; neither says why |
-| A broken configuration at request time | 500 with `{"error":"server_error"}` | an empty 500 | as above |
-| Typed, validated claims | a `claims` Standard Schema (zod, valibot, arktype) | your own `Deserialize` claims type | each language's way of describing data |
-| An `Authorization` value over 16,448 characters | refused before parsing (`ERR_JWT_TOO_LARGE`, 401) | the server's own header limits apply | Node.js accepts headers of up to 16 KiB by default; Rust servers set their own limits |
-| A link to the error reference | `error.docs` | none | the reference documents the npm codes |
+| Behaviour | TypeScript | Rust: Tower and axum | Rust: actix-web | Rust: tonic | Why |
+| --- | --- | --- | --- | --- | --- |
+| Response bodies | a short JSON body that names no reason | empty | empty | none: a gRPC status (trailers only) with a fixed message per kind of refusal that names no value from the request | JavaScript frameworks expect a body; gRPC has statuses instead; none says why |
+| How a refusal is answered | 400, 401, 403, 503 with `WWW-Authenticate` or `Retry-After` | the same | the same (the core's answer, copied into actix-web's response) | `UNAUTHENTICATED` for 400 and 401, `PERMISSION_DENIED` for 403, `UNAVAILABLE` (with `retry-after` metadata) for 503 | gRPC's status codes for the same cases; there is no challenge header in gRPC |
+| The error code sent to the client | none | none | none | the metadata entry `latticegate-error-code` | RFC 6750 fixes what an HTTP client is told; a gRPC client has no challenge to tell the cases apart |
+| Where the token is read | the `Authorization` header | the same | the same | the ASCII `authorization` metadata; `authorization-bin` is refused as a second header is | gRPC carries headers as metadata, and binary metadata is a second channel |
+| A key set fetched over the network | `jwksUri` | `RemoteJwks` | `RemoteJwks` | `RemoteJwks` with `auth.grpc()`; the interceptor takes keys held in memory only | a tonic interceptor is synchronous and cannot wait for a fetch |
+| Refusing before the body is read | the adapters that hook in before parsing (Fastify `onRequest`, Elysia `onRequest`, NestJS `auth.middleware`) | the layer runs before the service | the middleware; the `Auth` extractor alone runs among the handler's extractors | the layer and the interceptor run before the message is decoded | each framework's order of hooks |
+| A broken configuration at request time | 500 with `{"error":"server_error"}` | an empty 500 (`MissingAuthLayer`) | an empty 500 (`MissingAuthMiddleware`) | `interceptor()` refuses a remote key set at start-up | as above |
+| Typed, validated claims | a `claims` Standard Schema (zod, valibot, arktype) | your own `Deserialize` claims type | the same | the same | each language's way of describing data |
+| An `Authorization` value over 16,448 characters | refused before parsing (`ERR_JWT_TOO_LARGE`, 401) | the server's own header limits apply | the same | the same | Node.js accepts headers of up to 16 KiB by default; Rust servers set their own limits |
+| A link to the error reference | `error.docs` | none | none | none | the reference documents the npm codes |
+| Minimum runtime | Node.js 20 | Rust 1.85 | Rust 1.89 | Rust 1.85 | every actix-web release for an older compiler has open security advisories |
 
 ## Fetching keys: `createRemoteJwkSet` and `RemoteJwks`
 
@@ -206,7 +222,7 @@ Deliberate differences:
 | A failure | the call rejects with a `LatticegateError` | the method panics, as test helpers do | each language's convention for test code |
 | Other cases | `classical` (a header naming RS256), `algorithm` (ML-DSA-44 or -87) | `token_without_scope` | each side covers what its users asked for; both are cheap to add to the other |
 | The keys | `fetch`, the JWK Set at `<issuer>/.well-known/jwks.json` | `jwk_set()` | the TypeScript verifier fetches keys through a remote set even in tests |
-| The adapter kit: the requests every adapter must answer correctly | `createAdapterFixture`, `adapterCases` and `checkAdapter`, for an adapter of any framework | none: the one Rust adapter is `AuthLayer`, which any Tower stack uses as it is | adapters for other frameworks are written in TypeScript; a Rust kit can follow the first Rust adapter that is not a Tower layer |
+| The adapter kit: the requests every adapter must answer correctly | `createAdapterFixture`, `adapterCases` and `checkAdapter`, for an adapter of any framework | the cases of `crates/tower/tests/adapter_cases/`, which the axum, actix-web and tonic adapters run; not published | the Rust adapters live in this repository; a public kit can follow when someone writes one outside it |
 
 ## Calling an API: `latticegate/client`
 

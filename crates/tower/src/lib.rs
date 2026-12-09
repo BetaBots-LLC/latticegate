@@ -83,6 +83,20 @@
 //!   each, with the OpenTelemetry names the npm package uses. Attribute
 //!   values come from closed sets only: never the token, a claim, a key or a
 //!   message.
+//! * `tonic`: gRPC with tonic 0.14 ([`GrpcAuthLayer`], [`AuthInterceptor`]):
+//!   the same checks, with refusals answered as `UNAUTHENTICATED`,
+//!   `PERMISSION_DENIED` or `UNAVAILABLE` and the stable error code in the
+//!   metadata entry [`ERROR_CODE_METADATA`]. tonic without default features
+//!   (no transport). The interceptor is for keys held in memory; with a
+//!   remote JWK Set, use the layer ([`AuthLayer::grpc`]).
+//!
+//! # Other frameworks
+//!
+//! [`AuthLayer::authenticate_values`] is the framework-neutral form of the
+//! layer: the `Authorization` header lines in, the [`VerifiedToken`] or the
+//! [`Rejection`] (with [`Rejection::response`], [`Rejection::code`] and,
+//! with `tonic`, [`Rejection::grpc_status`]) out. The actix-web adapter,
+//! the crate `latticegate-actix`, is built on it.
 //!
 //! [Tower]: https://docs.rs/tower
 //! [axum]: https://docs.rs/axum
@@ -98,6 +112,8 @@ mod error;
 pub mod exchange;
 #[cfg(feature = "fetch")]
 mod fetch;
+#[cfg(feature = "tonic")]
+mod grpc;
 #[cfg(feature = "axum")]
 mod jwks;
 mod layer;
@@ -120,6 +136,8 @@ pub use crate::axum::{Auth, MissingAuthLayer};
 pub use crate::error::ConfigError;
 #[cfg(feature = "fetch")]
 pub use crate::fetch::{HttpsFetcher, MAX_RESPONSE_HEAD_LEN};
+#[cfg(feature = "tonic")]
+pub use crate::grpc::{AuthInterceptor, ERROR_CODE_METADATA, GrpcAuthLayer};
 #[cfg(feature = "axum")]
 pub use crate::jwks::{JWKS_CACHE_CONTROL, JWKS_CONTENT_TYPE, ServeJwks};
 pub use crate::layer::{AuthLayer, AuthLayerBuilder, AuthService, DEFAULT_TYPE, ResponseFuture};
@@ -140,7 +158,8 @@ pub use crate::token::{TEST_TOKEN_CLAIM, VerifiedToken};
     feature = "fetch",
     feature = "testing",
     feature = "exchange",
-    feature = "telemetry"
+    feature = "telemetry",
+    feature = "tonic"
 ))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;

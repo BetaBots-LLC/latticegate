@@ -92,7 +92,8 @@ latticegate doctor     # will these tokens fit through my cookies, proxies and l
 
 **Protect an API** ([five-minute guide](packages/latticegate/README.md#protect-an-api-in-five-minutes)):
 one middleware call for Hono, Express, Fastify, TanStack Start, Koa, Elysia
-or NestJS, or a Tower layer for axum ([`latticegate-tower`](crates/tower)).
+or NestJS, or a Tower layer for axum ([`latticegate-tower`](crates/tower));
+from 0.2.0 also tonic gRPC servers and actix-web ([`latticegate-actix`](crates/actix)).
 
 ```ts
 import { requireAuth } from "latticegate/hono";
@@ -137,6 +138,7 @@ kinds of token during the change.
 | [`latticegate`](crates/latticegate) | Algorithm chosen at run time, PKIX keys (RFC 9881, RFC 9935), hybrids X25519MLKEM768 (RFC 10024) and X-Wing behind a feature |
 | [`latticegate-jose`](crates/jose) | RFC 9964 JWS, JWT and JWK; `AccessTokenIssuer` for access tokens; a verifier that accepts classical and post-quantum tokens side by side during migration |
 | [`latticegate-tower`](crates/tower) | Tower and axum middleware: admits only requests with a valid ML-DSA bearer token, keeps the issuer's JWK Set fresh, answers 400, 401, 403 or 503 as RFC 6750 describes; `ServeJwks` for the issuer's keys; `TestIssuer` (feature `testing`) to test protected routes |
+| [`latticegate-actix`](crates/actix) | The same checks and answers for actix-web (from 0.2.0): `AuthMiddleware` and the `Auth` extractor, over `latticegate-tower`'s core; gRPC servers (tonic) use `latticegate-tower`'s feature `tonic` |
 | [`latticegate-policy`](crates/policy) | Profiles as versioned data — `cnsa2-strict`, `cnsa2-transitional`, `nist-default`, `eu-hybrid`, `pq-web`, `compat` — with dates and sources ([docs/profiles.md](docs/profiles.md)) |
 | [`latticegate` CLI](crates/cli) | Keys, signatures, tokens, profiles, and `doctor` for token sizes |
 | [`latticegate` on npm](packages/latticegate) | The same API in TypeScript, built to WebAssembly, plus the auth kit: `latticegate/issuer`, `/jwks`, `/session`, `/auth`, middleware for Hono, Express, Fastify, TanStack Start, Koa, Elysia and NestJS (SvelteKit, H3, Astro and React Router from 0.2.0; and [any other framework](docs/recipes/any-framework.md)), typed claims with any Standard Schema, `/testing` to test protected routes and [to test an adapter you write](docs/recipes/write-an-adapter.md), `/exchange` for Clerk, Auth0, Supabase and OpenID Connect tokens, and `/better-auth`. The same behaviour as the Rust kit: [docs/parity.md](docs/parity.md) |

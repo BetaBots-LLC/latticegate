@@ -1,0 +1,69 @@
+[package]
+name = "latticegate-actix"
+description = "Post-quantum bearer-token authentication for actix-web: middleware and an extractor that verify ML-DSA (RFC 9964) JWTs from a static key or a remote JWK Set, with the checks and answers of latticegate-tower's AuthLayer. Unaudited."
+version.workspace = true
+edition.workspace = true
+# actix-web releases without open advisories need Rust 1.89 (ADR 0013); the
+# other crates of the workspace keep 1.85.
+rust-version = "1.89"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+categories = ["authentication", "web-programming::http-server", "cryptography"]
+keywords = ["jwt", "actix-web", "post-quantum", "ml-dsa", "authentication"]
+readme = "README.md"
+# The tests include the adapter cases of latticegate-tower
+# (crates/tower/tests/adapter_cases/), which are not in this package; they
+# run in the repository, not from the published crate.
+include = ["src/**/*.rs", "Cargo.toml", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
+
+[features]
+default = []
+# The built-in HTTPS client for RemoteJwks (`RemoteJwks::new`, `HttpsFetcher`):
+# latticegate-tower's `fetch` (hyper as an HTTP/1.1 client over rustls with
+# aws-lc-rs, TLS 1.3 only). Without it, this crate pulls in no HTTP client
+# and no TLS library: bring a `JwksFetcher`, or use static keys.
+fetch = ["latticegate-tower/fetch"]
+# `TestIssuer`, for testing protected routes. For `[dev-dependencies]` only.
+testing = ["latticegate-tower/testing"]
+# Metrics and spans of every verification and JWK Set fetch (ADR 0011).
+telemetry = ["latticegate-tower/telemetry"]
+# Data-independent timing on AArch64 around signing (ADR 0007).
+dit = ["latticegate-tower/dit"]
+
+[dependencies]
+# The core: the header reading, the verification, the answers, the error
+# codes, the key-set cache and the telemetry (ADR 0013). Without default
+# features: no hyper, no rustls, no axum unless a feature above asks.
+latticegate-tower = { path = "../tower", version = "0.1.1", default-features = false }
+# actix-web's own HTTP stack and runtime, confined to this crate (ADR 0005,
+# ADR 0013). No default features: the middleware and the extractor need none
+# of them (macros, compression, cookies, HTTP/2, WebSockets). 4.21 is the
+# first release that requires an actix-http without open advisories (3.22;
+# RUSTSEC-2026-0446, -0447, -0448, -0455, -0552, -0553, -0554 affect the
+# releases before), and it needs Rust 1.89.
+actix-web = { version = "4.21", default-features = false }
+# Not used here: a floor for actix-web's own dependency on `time`, whose
+# releases before 0.3.47 have an open advisory (RUSTSEC-2026-0009) and which
+# actix-web requires only as "0.3". Without it, a resolver that prefers
+# versions for Rust 1.85 (this workspace's other crates) picks 0.3.45.
+time = { version = "0.3.47", default-features = false }
+serde = { workspace = true }
+
+[dev-dependencies]
+latticegate-tower = { path = "../tower", version = "0.1.1", features = ["testing"] }
+actix-web = { version = "4.21", default-features = false, features = ["macros"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# tests/adapters.rs: the HTTP/1.1 client of the shared adapter cases.
+tokio = { version = "1.43", features = ["macros", "rt", "net", "io-util", "sync", "time"] }
+http = "1.1"
+
+# The README's TestIssuer example, verbatim (tests/readme.rs checks the copy).
+[[test]]
+name = "example_testing"
+required-features = ["testing"]
+
+[lints]
+workspace = true

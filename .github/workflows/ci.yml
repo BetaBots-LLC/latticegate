@@ -47,6 +47,9 @@ env:
   # The optional `classical` feature (RS256, ES256 and EdDSA verification for
   # migrations) depends on the `rsa` crate, which needs a newer compiler.
   MSRV_CLASSICAL: "1.87.0"
+  # latticegate-actix: every actix-web release for an older compiler has open
+  # security advisories (ADR 0013).
+  MSRV_ACTIX: "1.89.0"
   # The fuzz targets (fuzz/) need a nightly compiler (for the sanitizer);
   # this one is pinned by date, cargo-fuzz by version. Change them
   # deliberately, and run fuzz/planted-panics.sh when you do.
@@ -211,12 +214,16 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Everything except the `classical` feature builds with the MSRV
         run: |
-          cargo "+$MSRV" check --workspace --lib --bins --locked
+          cargo "+$MSRV" check --workspace --exclude latticegate-actix --lib --bins --locked
           cargo "+$MSRV" check -p latticegate -p latticegate-cli --lib --bins --locked --features hybrid
           cargo "+$MSRV" check -p latticegate-mlkem -p latticegate-mldsa -p latticegate-slhdsa --lib --locked --features hazmat,dit
-          cargo "+$MSRV" check -p latticegate-tower --lib --locked --features fetch,axum,testing,telemetry
+          cargo "+$MSRV" check -p latticegate-tower --lib --locked --features fetch,axum,testing,telemetry,tonic
       - name: All features, `classical` included, build with its own MSRV
-        run: cargo "+$MSRV_CLASSICAL" check --workspace --lib --bins --locked --all-features
+        run: cargo "+$MSRV_CLASSICAL" check --workspace --exclude latticegate-actix --lib --bins --locked --all-features
+      - name: latticegate-actix, with every feature, builds with its own MSRV
+        run: |
+          rustup toolchain install "$MSRV_ACTIX" --profile minimal
+          cargo "+$MSRV_ACTIX" check -p latticegate-actix --lib --locked --all-features
 
   rust-deny:
     name: rust / dependency policy

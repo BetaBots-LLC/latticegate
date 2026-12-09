@@ -52,6 +52,7 @@ export const docsManifest: DocsGroup[] = [
     entries: [
       { source: "packages/latticegate/README.md", slug: "guides/javascript", title: "JavaScript and TypeScript" },
       { source: "crates/tower/README.md", slug: "guides/axum", title: "Rust: Tower and axum" },
+      { source: "crates/actix/README.md", slug: "guides/actix-web", title: "Rust: actix-web" },
       { source: "crates/jose/README.md", slug: "guides/rust-tokens", title: "Rust: tokens and keys" },
       { source: "crates/latticegate/README.md", slug: "guides/rust-core", title: "Rust: algorithms and hybrids" },
       { source: "crates/policy/README.md", slug: "guides/rust-policy", title: "Rust: policy engine" },
@@ -68,6 +69,8 @@ export const docsManifest: DocsGroup[] = [
       { ...recipe("typed-claims"), title: "Typed, validated claims" },
       recipe("test-protected-routes"),
       recipe("protect-an-axum-api"),
+      recipe("protect-an-actix-web-api"),
+      recipe("protect-a-grpc-service"),
       recipe("issue-and-verify"),
       recipe("service-to-service"),
       recipe("call-an-api"),
@@ -139,6 +142,7 @@ export const docsManifest: DocsGroup[] = [
       decision("0010-a-client-fetch-in-the-npm-package"),
       decision("0011-telemetry"),
       decision("0012-slh-dsa"),
+      decision("0013-actix-web-and-tonic"),
     ],
   },
 ];

@@ -20,6 +20,7 @@ number.
 | What | Where | Name |
 | --- | --- | --- |
 | Rust crates (13) | [crates.io](https://crates.io) | `latticegate`, `latticegate-jose`, `latticegate-tower`, `latticegate-policy`, `latticegate-cli`, `latticegate-mlkem`, `latticegate-mldsa`, `latticegate-slhdsa` (not in 0.1.1), `latticegate-keccak`, `latticegate-ct`, `latticegate-ct-grind`, `latticegate-dit`, `latticegate-rng` |
+| Rust crate for actix-web (new in 0.2.0; [first release by hand](#the-first-release-of-latticegate-actix)) | [crates.io](https://crates.io) | `latticegate-actix` |
 | API documentation for the crates | [docs.rs](https://docs.rs) | built automatically after each crates.io release |
 | JavaScript package | [npm](https://www.npmjs.com) | `latticegate` |
 | MCP server | npm, then the [MCP Registry](https://registry.modelcontextprotocol.io) | `latticegate-mcp` / `io.github.BetaBots-LLC/latticegate` |
@@ -63,7 +64,7 @@ maintainer's machine:
 git switch main && git pull            # the commit to release, with CI green
 python3 scripts/check-release-version.py v0.1.0
 
-scripts/publish-crates.sh --dry-run    # packages and builds all 13 crates, uploads nothing
+scripts/publish-crates.sh --dry-run    # packages and builds all 14 crates, uploads nothing
 scripts/publish-npm.sh --dry-run       # builds, packs and lists the tarballs, uploads nothing
 
 scripts/publish-crates.sh --execute    # about ten minutes: each crate waits for the previous one
@@ -142,13 +143,38 @@ installs `latticegate@^0.2.0` from npm, and `npm test` passes. Set up its
 trusted publisher (below). The version published by hand has no provenance
 statement; from the next release on the workflow publishes it with one.
 
+### The first release of latticegate-actix
+
+`latticegate-actix` is new in 0.2.0, after the other crates had their first
+release. crates.io lets a workflow publish only a crate that already exists,
+and the release workflow's `scripts/publish-crates.sh --execute` publishes
+the crates in dependency order: it would publish those before
+`latticegate-actix` (which comes right after `latticegate-tower`), then stop
+at it. So publish every crate's 0.2.0 by hand, from the commit to release,
+before tagging, as for the first release:
+
+```sh
+git switch main && git pull               # the commit to release, with CI green
+python3 scripts/check-release-version.py v0.2.0
+scripts/publish-crates.sh --pending       # every crate: 0.2.0 is on crates.io for none of them
+scripts/publish-crates.sh --dry-run
+cargo login                               # a token with the scopes publish-new and publish-update, expiring in a few days
+scripts/publish-crates.sh --execute       # all of them, latticegate-actix included
+```
+
+Then tag and push as usual: the workflow's crates job finds nothing pending
+and asks crates.io for nothing. Add `latticegate-actix`'s trusted publisher
+(below) and delete the token. Any other crate new in the same release is
+published by the same commands. `latticegate-actix` needs Rust 1.89 (ADR
+0013); the release workflow's compiler is newer.
+
 ### Trusted publishing (no stored tokens)
 
 After the first release, tell each registry to accept releases from this
 repository's `release.yml` workflow. Nothing secret is stored in GitHub: the
 registries check the workflow's signed identity.
 
-- **crates.io**, for each of the 12 crates: the crate's page → Settings →
+- **crates.io**, for each of the 14 crates: the crate's page → Settings →
   Trusted Publishing → Add. Repository owner `BetaBots-LLC`, repository
   `latticegate`, workflow `release.yml`, environment `release`.
 - **npm**, for `latticegate`, `latticegate-mcp`, `create-latticegate`, `latticegate-cli`,

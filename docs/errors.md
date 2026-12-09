@@ -942,8 +942,10 @@ token from a request.
 not a valid bearer credential (RFC 6750, Section 2.1): no token after the
 scheme; whitespace, a comma, a quote or another character outside the
 `b64token` syntax in the token (`=` is allowed only at its end); a tab
-between `Bearer` and the token; or bytes that are not visible ASCII.
-Nothing was verified.
+between `Bearer` and the token; or bytes that are not visible ASCII. A gRPC
+request to `latticegate-tower`'s gRPC forms (feature `tonic`) that carries
+binary `authorization-bin` metadata gets this code too, with the status
+`UNAUTHENTICATED`. Nothing was verified.
 
 **Most likely cause:** a client that sends `Bearer ` with an empty value, a
 token wrapped in quotes, a token with a line break or a space in it, or a
@@ -1291,6 +1293,12 @@ The token exchange of `latticegate-tower` (feature `exchange`) returns an
 `as_str()` (`ERR_JWT_*`, `ERR_JWKS_*`, `ERR_EXCHANGE_*`, `ERR_CONFIGURATION`,
 `ERR_INTERNAL`), and `kind()` its kind: the two implementations refuse the
 same provider tokens and requests with the same codes.
+
+The middleware of `latticegate-tower` (`AuthLayer`, its gRPC forms) and of
+`latticegate-actix` reports each refusal to `on_reject` as a `Rejection`
+whose `code()` is the code of this page (`ERR_BEARER_*`, `ERR_JWT_*`,
+`ERR_INSUFFICIENT_SCOPE`, `ERR_JWKS_*`); the gRPC forms also send it to the
+client, in the metadata entry `latticegate-error-code`.
 
 `latticegate_jose::Error::kind()` returns the same kinds for the token
 errors (`Malformed`, `Key`, `Policy`, `Signature`, `Configuration`,

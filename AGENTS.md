@@ -52,7 +52,8 @@ task with the same API shape in Rust, the CLI and TypeScript.
 | `crates/mlkem`, `crates/mldsa`, `crates/slhdsa` | The primitives (FIPS 203, FIPS 204, FIPS 205 with the SHAKE parameter sets), `no_std` |
 | `crates/latticegate` | Run-time algorithm choice, PKIX keys, hybrids behind `hybrid` |
 | `crates/jose` | RFC 9964 JWS/JWT/JWK and the migration verifier |
-| `crates/tower` | Tower and axum bearer-token layer, remote JWK Set cache; the only crate with an async runtime, HTTP and TLS (ADR 0005) |
+| `crates/tower` | Tower and axum bearer-token layer, its gRPC forms (feature `tonic`), and the core every adapter uses (`AuthLayer::authenticate_values`, `Rejection`); remote JWK Set cache; with `crates/actix`, the only crates with an async runtime, HTTP and TLS (ADR 0005, ADR 0013) |
+| `crates/actix` | `latticegate-actix`: actix-web middleware and extractor over `crates/tower`'s core; actix-web's HTTP stack stays here; needs Rust 1.89 (ADR 0013). The request cases every Rust adapter runs are `crates/tower/tests/adapter_cases/` |
 | `crates/policy` | Profiles as data (`profiles/*.toml`), decision engine, size budgets |
 | `crates/cli` | The `latticegate` binary |
 | `bindings/wasm`, `packages/latticegate` | WebAssembly bindings and the npm package |
