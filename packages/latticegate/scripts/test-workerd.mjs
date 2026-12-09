@@ -2,7 +2,10 @@
 // Cloudflare Workers test: bundles a Worker that imports "latticegate" with
 // Wrangler (which must pick the "workerd" export condition and import the
 // .wasm file as a compiled module) and runs it locally in workerd
-// (`wrangler dev`), then calls it over HTTP. The Worker also runs
+// (`wrangler dev`), then calls it over HTTP, and reports which parameter
+// sets ran on workerd's own WebCrypto (decision record 0014). Set
+// WORKERD_MODERN_ALGORITHMS=1 to turn on its webcrypto_modern_algorithms
+// compatibility flag. The Worker also runs
 // latticegate/client: one refresh for refused requests, a body sent again,
 // no token to another origin, a redirect there refused.
 //
@@ -40,7 +43,9 @@ execFileSync("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", "
 });
 writeFileSync(
   join(project, "wrangler.toml"),
-  'name = "latticegate-test"\nmain = "worker.js"\ncompatibility_date = "2026-11-01"\n',
+  `name = "latticegate-test"\nmain = "worker.js"\ncompatibility_date = "2026-11-01"\n${
+    process.env.WORKERD_MODERN_ALGORITHMS === "1" ? 'compatibility_flags = ["webcrypto_modern_algorithms"]\n' : ""
+  }`,
 );
 writeFileSync(
   join(project, "worker.js"),
@@ -73,7 +78,9 @@ export default {
     const k = await mlkem.generateKeyPair();
     const e = await mlkem.encapsulate(k.algorithm, k.publicKey);
     const s = await mlkem.decapsulate(k.algorithm, k.privateKey, e.ciphertext);
-    return Response.json({ sub: claims.sub, kem: s.every((b, i) => b === e.sharedSecret[i]), backend: (await info()).backend, client: await client() });
+    const i = await info();
+    const paths = Object.entries(i.primitives).map(([name, p]) => name + " " + p.path + ": " + p.reason).join("; ");
+    return Response.json({ sub: claims.sub, kem: s.every((b, i) => b === e.sharedSecret[i]), backend: i.backend, paths, client: await client() });
   },
 };
 `,
@@ -118,9 +125,12 @@ try {
   console.log(body ?? log);
 }
 check(
-  result?.sub === "worker" && result.kem === true && result.backend === "wasm",
-  `workerd runs the Worker: JWT and ML-KEM round trips (${body})`,
+  result?.sub === "worker" && result.kem === true && ["wasm", "runtime", "mixed"].includes(result.backend),
+  `workerd runs the Worker: JWT and ML-KEM round trips (backend ${result?.backend})`,
 );
+// Where ML-DSA and ML-KEM ran (decision record 0014): reported, not assumed. Without the
+// webcrypto_modern_algorithms compatibility flag workerd has neither; with it, its self-test decides.
+console.log(`       paths: ${result?.paths}`);
 check(
   JSON.stringify(result?.client) ===
     JSON.stringify({

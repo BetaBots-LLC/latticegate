@@ -137,6 +137,17 @@ jobs:
       - run: cargo doc --workspace --no-deps --all-features --locked
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: latticegate-jose's hazmat-external-signature API is absent from the default build (and the check fails when it is present)
+        working-directory: crates/jose/tools/no-hazmat
+        run: |
+          cargo test --doc --locked
+          # With the feature on, each compile-fail test must fail (its code compiles).
+          set -o pipefail
+          if cargo test --doc --locked --features hazmat-external-signature 2>&1 | tee hazmat.log; then
+            echo "the compile-fail tests passed with the feature on: they do not test what they claim" >&2
+            exit 1
+          fi
+          grep -q "0 passed; 4 failed" hazmat.log
 
   # Windows: the checkout keeps LF line endings (.gitattributes), and the
   # steps run in bash, as in the release workflow. What differs on Windows
@@ -545,6 +556,14 @@ jobs:
         with:
           download-build: "true"
       - run: pnpm --filter latticegate test
+        # The whole suite on each path of decision record 0014: Node.js's own
+        # ML-DSA and ML-KEM here, latticegate's WebAssembly in the next step.
+        env:
+          LATTICEGATE_CRYPTO: runtime
+      - name: The same suite with ML-DSA and ML-KEM in WebAssembly only
+        run: pnpm --filter latticegate test
+        env:
+          LATTICEGATE_CRYPTO: wasm
       - run: pnpm --filter latticegate typecheck
       - run: pnpm --filter latticegate lint
       - name: The packed tarball works by name, on every export

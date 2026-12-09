@@ -1,5 +1,16 @@
 //! The migration verifier: trusted issuers, an explicit algorithm
 //! allow-list, a migration phase, claim validation and metering.
+//!
+//! With the `hazmat-external-signature` feature (off by default, and not for
+//! applications) it also has [`Verifier::verify_external`], which makes
+//! every check but the ML-DSA verification of the signature and leaves that
+//! to the caller. It exists for the WebAssembly bindings of the npm package,
+//! which run that one operation in the JavaScript runtime's own
+//! implementation (decision record 0014). [`ExternalVerification::finish`]
+//! believes the verdict it is given: `true` must be the result of
+//! ML-DSA.Verify over exactly the public key, message and signature of
+//! [`SignatureCheck`]; anything else, `finish(true)` above all, accepts
+//! forged tokens.
 
 use core::fmt;
 use std::collections::HashMap;
@@ -293,6 +304,21 @@ impl Verifier {
     }
 
     fn verify_inner<C: DeserializeOwned>(&self, token: &str) -> Result<Verified<C>, Error> {
+        self.verify_with(token, |key, signing_input, signature| match key {
+            TrustedKey::PostQuantum(key) => key.verify(signing_input, signature),
+            TrustedKey::Classical(key) => key
+                .verify(signing_input, signature)
+                .map_err(|_| Error::InvalidSignature),
+        })
+    }
+
+    /// Every check of [`verify_as`](Self::verify_as), in its order, with the
+    /// signature checked by `check_signature` (step 6).
+    fn verify_with<C, F>(&self, token: &str, check_signature: F) -> Result<Verified<C>, Error>
+    where
+        C: DeserializeOwned,
+        F: FnOnce(&TrustedKey, &[u8], &[u8]) -> Result<(), Error>,
+    {
         let compact = jws::parse_compact(token, self.max_token_len)?;
         let header = compact.header;
         let alg = header
@@ -331,13 +357,7 @@ impl Verifier {
                     issuer: crate::error::sanitize(issuer),
                 })?;
         let key = select_key(keys, alg, header.key_id())?;
-        let signing_input = compact.signing_input.as_bytes();
-        match key {
-            TrustedKey::PostQuantum(key) => key.verify(signing_input, &compact.signature)?,
-            TrustedKey::Classical(key) => key
-                .verify(signing_input, &compact.signature)
-                .map_err(|_| Error::InvalidSignature)?,
-        }
+        check_signature(key, compact.signing_input.as_bytes(), &compact.signature)?;
         jwt::validate(&claims, &self.validation, self.clock.now())?;
         let key_id = key.kid().map(str::to_owned);
         let claims: C = serde_json::from_value(Value::Object(claims))
@@ -386,6 +406,148 @@ impl Verifier {
     #[must_use]
     pub fn allowed_algorithms(&self) -> &[Algorithm] {
         &self.allowed
+    }
+
+    /// **Hazardous: for the WebAssembly bindings, not for applications;
+    /// use [`verify`](Self::verify).** Every check of
+    /// [`verify_as`](Self::verify_as), in its order, except that the ML-DSA
+    /// verification of step 6 is left to the caller, who runs it in another
+    /// implementation (decision record 0014). Nothing returned here says
+    /// that a token is valid until [`ExternalVerification::finish`] is given
+    /// the true result of that verification.
+    ///
+    /// The checks before the signature run here and return their error as
+    /// [`verify_as`](Self::verify_as) would. If they pass, the result holds
+    /// the [`SignatureCheck`] to perform and the outcome of every check
+    /// after it; [`ExternalVerification::finish`] combines that outcome with
+    /// the caller's verdict, so that the order of the checks, and therefore
+    /// which error a bad token gets, is the same as here. A classical key is
+    /// checked here, and the result then needs no verdict. Not counted in
+    /// [`metrics`](Self::metrics).
+    ///
+    /// # Errors
+    ///
+    /// As [`verify_as`](Self::verify_as), for the checks before the
+    /// signature.
+    #[cfg(feature = "hazmat-external-signature")]
+    pub fn verify_external<C: DeserializeOwned>(
+        &self,
+        token: &str,
+    ) -> Result<ExternalVerification<C>, Error> {
+        let mut check = None;
+        let if_valid = self.verify_with(token, |key, signing_input, signature| match key {
+            TrustedKey::PostQuantum(key) => {
+                check = Some(SignatureCheck {
+                    algorithm: key.algorithm(),
+                    public_key: key.to_bytes(),
+                    message: signing_input.to_vec(),
+                    signature: signature.to_vec(),
+                });
+                Ok(())
+            }
+            TrustedKey::Classical(key) => key
+                .verify(signing_input, signature)
+                .map_err(|_| Error::InvalidSignature),
+        });
+        match check {
+            Some(check) => Ok(ExternalVerification {
+                check: Some(check),
+                if_valid,
+            }),
+            // An earlier check failed, or the key was classical and checked here.
+            None => if_valid.map(|verified| ExternalVerification {
+                check: None,
+                if_valid: Ok(verified),
+            }),
+        }
+    }
+}
+
+/// The ML-DSA verification a caller of [`Verifier::verify_external`] must
+/// perform: `ML-DSA.Verify(public_key, message, signature, ctx = "")`
+/// (FIPS 204, Algorithm 3; RFC 9964, Section 5 fixes the empty context).
+/// Only [`Verifier::verify_external`] makes one.
+#[cfg(feature = "hazmat-external-signature")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[must_use = "a token is not verified until this signature is checked and its verdict passed to ExternalVerification::finish"]
+pub struct SignatureCheck {
+    algorithm: Algorithm,
+    public_key: Vec<u8>,
+    message: Vec<u8>,
+    signature: Vec<u8>,
+}
+
+#[cfg(feature = "hazmat-external-signature")]
+impl SignatureCheck {
+    /// The ML-DSA parameter set: the header's `alg`, which is also the key's.
+    #[must_use]
+    pub fn algorithm(&self) -> Algorithm {
+        self.algorithm
+    }
+
+    /// The encoded public key the verifier selected (FIPS 204 `pk`).
+    #[must_use]
+    pub fn public_key(&self) -> &[u8] {
+        &self.public_key
+    }
+
+    /// The JWS signing input, `BASE64URL(header) || '.' || BASE64URL(payload)`.
+    #[must_use]
+    pub fn message(&self) -> &[u8] {
+        &self.message
+    }
+
+    /// The decoded signature, of any length (a wrong length does not verify).
+    #[must_use]
+    pub fn signature(&self) -> &[u8] {
+        &self.signature
+    }
+}
+
+/// What [`Verifier::verify_external`] returns: the signature check to
+/// perform, and, kept inside until [`finish`](Self::finish), the outcome of
+/// the checks that follow it. Only [`Verifier::verify_external`] makes one.
+#[cfg(feature = "hazmat-external-signature")]
+#[derive(Debug)]
+#[must_use = "the token is not verified: check the signature and call finish with the verdict"]
+pub struct ExternalVerification<C> {
+    check: Option<SignatureCheck>,
+    if_valid: Result<Verified<C>, Error>,
+}
+
+#[cfg(feature = "hazmat-external-signature")]
+impl<C> ExternalVerification<C> {
+    /// The ML-DSA verification to perform, or `None` if the signature was
+    /// already checked (a classical key).
+    #[must_use]
+    pub fn signature_check(&self) -> Option<&SignatureCheck> {
+        self.check.as_ref()
+    }
+
+    /// The result of verification given the verdict of the
+    /// [`SignatureCheck`]: [`Error::InvalidSignature`] if it was `false`,
+    /// otherwise the outcome of the checks that follow the signature. The
+    /// verdict is ignored when there was no check to perform.
+    ///
+    /// **`signature_valid` is believed.** It must be the result of
+    /// ML-DSA.Verify (FIPS 204, Algorithm 3, empty context) over exactly the
+    /// public key, message and signature that
+    /// [`signature_check`](Self::signature_check) returned, made by a
+    /// correct implementation. Passing `true` for any other reason, or a
+    /// result over other bytes, makes this accept forged tokens: the
+    /// [`Verified`] it returns then proves nothing. It exists for the
+    /// WebAssembly bindings (decision record 0014); applications use
+    /// [`Verifier::verify`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidSignature`], or the first check after the signature
+    /// that failed.
+    pub fn finish(self, signature_valid: bool) -> Result<Verified<C>, Error> {
+        match self.check {
+            Some(_) if !signature_valid => Err(Error::InvalidSignature),
+            _ => self.if_valid,
+        }
     }
 }
 

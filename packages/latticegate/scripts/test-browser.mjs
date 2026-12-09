@@ -15,8 +15,9 @@
 //      sent again over HTTP/1.1, a redirect refused, no WebAssembly loaded.
 //
 // In each page the package generates keys, signs and verifies a JWT,
-// encapsulates, and, where Chrome has WebCrypto ML-DSA / ML-KEM, cross-checks
-// against it in both directions.
+// encapsulates, reports which parameter sets run on Chrome's own WebCrypto
+// (decision record 0014), and, where Chrome has WebCrypto ML-DSA / ML-KEM,
+// cross-checks against it in both directions.
 //
 // Usage: node scripts/test-browser.mjs [--keep]   (run `pnpm build` first)
 // CHROME_PATH overrides the browser executable.
@@ -76,7 +77,9 @@ export async function runChecks(lg) {
   const step = (name, ok, detail) => out.steps.push({ name, ok: !!ok, detail });
   try {
     const info = await lg.info();
-    step("info", info.backend === "wasm" && info.maturity.includes("unaudited"), info.maturity);
+    out.paths = Object.entries(info.primitives).map(([name, p]) => name + " " + p.path).join(", ");
+    out.implementation = Object.values(info.primitives).find((p) => p.path === "runtime")?.implementation;
+    step("info", ["wasm", "runtime", "mixed"].includes(info.backend) && info.maturity.includes("unaudited"), info.backend + ": " + out.paths);
     const privateKey = await lg.jwk.generate("ML-DSA-65");
     const publicKey = await lg.jwk.toPublic(privateKey);
     const token = await lg.jwt.sign({ iss: "https://id.example.com", sub: "user-123", aud: "orders-api" }, privateKey);
@@ -100,6 +103,14 @@ export async function runChecks(lg) {
     } catch {}
     out.nativeWebCrypto = native;
     if (native) {
+      // Decision record 0014: where the browser has them and they pass the self-test, its own ML-DSA and ML-KEM run.
+      for (const alg of ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]) {
+        step(alg + " runs on the browser's own implementation", info.primitives[alg].path === "runtime", info.primitives[alg].reason);
+      }
+      for (const alg of ["ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"]) {
+        const p = info.primitives[alg];
+        step(alg + ": " + p.path + " (" + p.reason.slice(0, 90) + ")", p.path === "runtime" || p.path === "wasm");
+      }
       for (const alg of ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]) {
         const ours = await lg.mldsa.generateKeyPair(alg);
         const nk = await subtle.importKey("raw-seed", ours.privateKey, { name: alg }, true, ["sign"]);
@@ -216,6 +227,7 @@ function report(label, result) {
     return;
   }
   for (const s of result.steps) check(s.ok, `${label}: ${s.name}${s.detail ? ` (${s.detail})` : ""}`);
+  console.log(`    paths: ${result.paths}${result.implementation ? ` (${result.implementation})` : ""}`);
   if (!result.nativeWebCrypto)
     console.log(`    note: ${label}: this Chrome has no WebCrypto ML-DSA; native cross-check skipped`);
 }

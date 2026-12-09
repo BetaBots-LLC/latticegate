@@ -3,8 +3,8 @@
 // under test from globalThis.latticegateTest, which a test sets before it sends a request.
 
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -139,7 +139,35 @@ export async function sveltekitApp() {
  * The Astro app, run by Astro's development server (`dev()` from "astro") in this process: its
  * middleware and endpoints render on demand, over a real socket.
  */
+/**
+ * One Astro development server on the test app at a time, across test files (which Vitest runs
+ * side by side): two servers on one app folder share its `.astro` folder, and one of them
+ * occasionally ended the other's in-flight request ("transport was disconnected"). A folder made
+ * with mkdir is the lock; a lock older than two minutes was left by a run that died and is taken.
+ */
+async function astroLock(): Promise<() => void> {
+  const lock = join(
+    tmpdir(),
+    `latticegate-astro-${createHash("sha256").update(appsDir).digest("hex").slice(0, 16)}.lock`,
+  );
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      return () => rmSync(lock, { recursive: true, force: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { recursive: true, force: true });
+      } catch {
+        // The holder released it between the two calls: try again at once.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
+
 export async function astroApp() {
+  const unlock = await astroLock();
   const { dev } = (await untyped("astro")) as {
     dev(config: object): Promise<{ address: AddressInfo; stop(): Promise<void> }>;
   };
@@ -166,6 +194,10 @@ export async function astroApp() {
       // request closes its connection.
       vite: { cacheDir: join(cache, "vite"), server: { cors: false, watch: null } },
     });
+  } catch (error) {
+    rmSync(cache, { recursive: true, force: true });
+    unlock();
+    throw error;
   } finally {
     if (vitest !== undefined) process.env.VITEST = vitest;
   }
@@ -176,6 +208,7 @@ export async function astroApp() {
         await server.stop();
       } finally {
         rmSync(cache, { recursive: true, force: true });
+        unlock();
       }
     },
   };

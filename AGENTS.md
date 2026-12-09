@@ -91,6 +91,7 @@ node --test packages/cli/test/launcher.test.mjs   # the launcher of latticegate-
 pnpm install
 pnpm --filter latticegate build           # needs the wasm32-unknown-unknown Rust target
 pnpm --filter latticegate test
+LATTICEGATE_CRYPTO=wasm pnpm --filter latticegate test   # again with ML-DSA and ML-KEM in WebAssembly only (ADR 0014); CI runs =runtime and =wasm
 pnpm --filter tanstack-start-auth test
 pnpm --filter latticegate-site test       # builds the website and checks every page, link and companion file
 node packages/create-latticegate/scripts/build-templates.mjs   # after changing a quick start's example, site/start.manifest.ts or apps/

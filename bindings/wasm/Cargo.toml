@@ -22,7 +22,10 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 latticegate = { path = "../../crates/latticegate", version = "0.1.1" }
-latticegate-jose = { path = "../../crates/jose", version = "0.1.1" }
+# `hazmat-external-signature`: the split of JWT signing and verification around the
+# ML-DSA operation, which the npm package may run in the JavaScript
+# runtime's own cryptography (decision record 0014).
+latticegate-jose = { path = "../../crates/jose", version = "0.1.1", features = ["hazmat-external-signature"] }
 latticegate-policy = { path = "../../crates/policy", version = "0.1.1" }
 wasm-bindgen = "=0.2.130"
 js-sys = "=0.3.107"

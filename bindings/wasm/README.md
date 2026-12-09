@@ -20,7 +20,7 @@ hand-written TypeScript is the supported API.
 | Module | What it holds |
 | --- | --- |
 | `prims` | ML-DSA and ML-KEM by parameter-set name; seeds only (ADR 0004) |
-| `tokens` | JWK import/export and thumbprints, JWT sign and verify, with option checks phrased for JavaScript callers |
+| `tokens` | JWK import/export and thumbprints, JWT sign and verify, with option checks phrased for JavaScript callers; and the same split around the ML-DSA operation for the runtime path of ADR 0014 (`jwt_verify_prepare`, `jwt_sign_prepare`, `jws_finish`, `jwk_private_prepare`, `key_pair_mismatch_error`): every check stays here, only the primitive runs in the JavaScript runtime, and the seed of a private JWK never crosses |
 | `policy` | Policy decisions, token size budgets, profile summaries |
 | `info` | The backend description reported by `info()` |
 | `js` | The `#[wasm_bindgen]` exports: conversions only |

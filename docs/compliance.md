@@ -47,6 +47,26 @@ toolkit is designed to run on top of such a module through its backend
 interface ([ADR 0002](decisions/0002-first-party-primitives-with-a-backend-seam.md));
 that backend is planned, not yet implemented.
 
+## The npm package and the runtime's own implementation
+
+Where a JavaScript runtime has ML-DSA or ML-KEM in its own WebCrypto and
+passes a known-answer self-test, the npm package runs those operations there
+([ADR 0014](decisions/0014-runtime-cryptography-in-javascript.md)). That
+code belongs to the runtime (OpenSSL in Node.js, BoringSSL in Chrome and
+Cloudflare Workers, aws-lc-rs in Deno). The wording that holds for it:
+
+- "Runs in the runtime's own implementation, after it reproduced NIST ACVP
+  and Wycheproof known answers and latticegate's own results at first use."
+- "Not reviewed by this project."
+- Whatever the runtime's own documentation says about its timing or its
+  validation, attributed to that runtime. A certificate covers one exact
+  build in a stated mode; this package does not determine whether the
+  runtime it runs in is that build or in that mode, so `info().validated`
+  stays `false` on this path too.
+
+Not: "FIPS validated", "constant-time" or "audited" about the runtime path,
+and nothing that suggests this project vouches for the runtime's code.
+
 ## What the standards require, and where it is handled
 
 The primitives implement the requirements that fall to an implementation and

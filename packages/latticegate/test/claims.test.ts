@@ -638,11 +638,21 @@ describe("review fixes A4, A5, A8, A9, A10 and the surviving mutants", () => {
     const token = await issuer.tokenFor({ sub: "u" });
     vi.useFakeTimers();
     try {
-      const never = handWritten(() => new Promise<never>(() => undefined));
+      // The 5 seconds start when the schema is called: wait for that (the signature check before it may
+      // run in the runtime's own ML-DSA, which completes outside the timers faked here).
+      let called: () => void = () => undefined;
+      const schemaCalled = new Promise<void>((resolve) => {
+        called = resolve;
+      });
+      const never = handWritten(() => {
+        called();
+        return new Promise<never>(() => undefined);
+      });
       const pending = verify(token, never).then(
         () => undefined,
         (error: unknown) => error as LatticegateError,
       );
+      await schemaCalled;
       await vi.advanceTimersByTimeAsync(4999);
       let settled = false;
       void pending.then(() => {

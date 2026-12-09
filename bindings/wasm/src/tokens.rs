@@ -9,7 +9,8 @@
 use base64ct::{Base64UrlUnpadded, Encoding};
 use latticegate_jose::jws::Header;
 use latticegate_jose::{
-    Algorithm, FixedClock, Issuer, JwkSet, MAX_LEEWAY_SECS, SigningKey, Verifier, VerifyingKey,
+    Algorithm, DetachedSigningKey, FixedClock, Issuer, JwkSet, MAX_LEEWAY_SECS, SigningKey,
+    Verified, Verifier, VerifyingKey,
 };
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
@@ -200,12 +201,7 @@ pub fn jwk_from_key_pair(
     let mut key = SigningKey::from_seed(alg, &seed)?;
     if let Some(public_key) = public_key {
         if key.verifying_key().to_bytes() != public_key {
-            return Err(BindingError::new(
-                "ERR_INVALID_PRIVATE_KEY",
-                "key",
-                "publicKey is not the public key of privateKey; pass the pair returned by \
-                 mldsa.generateKeyPair, or leave publicKey out",
-            ));
+            return Err(key_pair_mismatch_error());
         }
     }
     if let Some(kid) = kid_option(kid)? {
@@ -425,6 +421,18 @@ pub fn jwt_sign(
     typ: Option<&str>,
 ) -> Result<String, BindingError> {
     let key = signing_key_from_jwk(private_jwk)?;
+    let (header, claims) = jwt_header_and_claims(claims_json, now, expires_in, typ)?;
+    Ok(key.sign_jwt_with_header(&header, &claims)?)
+}
+
+/// The claims as [`jwt_sign`] signs them and its header, after every check
+/// of the claims and options, in [`jwt_sign`]'s order.
+fn jwt_header_and_claims(
+    claims_json: &str,
+    now: i64,
+    expires_in: Option<i64>,
+    typ: Option<&str>,
+) -> Result<(Header, Map<String, Value>), BindingError> {
     let mut claims = parse_object(claims_json, "the claims")?;
     check_claim_types(&claims)?;
     if claims.contains_key("exp") {
@@ -460,7 +468,170 @@ pub fn jwt_sign(
         }
         header = header.with_type(typ);
     }
-    Ok(key.sign_jwt_with_header(&header, &claims)?)
+    Ok((header, claims))
+}
+
+/// A JWT whose ML-DSA signature is to be made elsewhere (the JavaScript
+/// runtime's own implementation; decision record 0014).
+pub struct PreparedSignature {
+    /// The canonical algorithm name.
+    pub algorithm: &'static str,
+    /// The public key the private JWK names (`pub`), which the signer must
+    /// derive from its seed before signing (RFC 9964, Section 7.4).
+    pub public_key: Vec<u8>,
+    /// The exact bytes to sign, with the empty context; or the first check
+    /// of the claims and options that failed, which [`jwt_sign`] reports
+    /// only after the checks of the seed.
+    pub signing_input: Result<String, BindingError>,
+    /// [`jwt_sign`]'s error where `priv` is not canonical base64url of 32
+    /// bytes.
+    pub seed_error: BindingError,
+    /// [`jwt_sign`]'s error where the seed's public key is not `pub`.
+    pub mismatch_error: BindingError,
+}
+
+/// Every check of [`jwt_sign`] that does not need the seed, and the bytes to
+/// sign. `private_jwk` is the private JWK with the value of `priv` replaced
+/// (by the empty string): the seed never crosses. The checks of the key
+/// that need no seed fail here, as in [`jwt_sign`]; then the caller checks,
+/// in this order, that the real `priv` is canonical base64url of 32 bytes
+/// (else [`PreparedSignature::seed_error`]) and that its public key is
+/// [`PreparedSignature::public_key`] (else
+/// [`PreparedSignature::mismatch_error`]); then a failed check of the claims
+/// is [`PreparedSignature::signing_input`]'s error; otherwise the caller
+/// signs it with hedged ML-DSA and the empty context and passes the
+/// signature to [`jws_finish`]. That is [`jwt_sign`]'s order, so a bad
+/// request gets [`jwt_sign`]'s error without the seed.
+///
+/// # Errors
+///
+/// As [`jwt_sign`], for the checks of the key that need no seed.
+pub fn jwt_sign_prepare(
+    private_jwk: &str,
+    claims_json: &str,
+    now: i64,
+    expires_in: Option<i64>,
+    typ: Option<&str>,
+) -> Result<PreparedSignature, BindingError> {
+    let key = detached_signing_key_from_jwk(private_jwk)?;
+    let signing_input =
+        jwt_header_and_claims(claims_json, now, expires_in, typ).and_then(|(header, claims)| {
+            let unsigned = key.prepare_jwt(&header, &claims)?;
+            Ok(String::from_utf8_lossy(unsigned.signing_input()).into_owned())
+        });
+    let public = key.public_key();
+    Ok(PreparedSignature {
+        algorithm: public.algorithm().name(),
+        public_key: public.to_bytes(),
+        signing_input,
+        seed_error: DetachedSigningKey::seed_error().into(),
+        mismatch_error: DetachedSigningKey::mismatch_error().into(),
+    })
+}
+
+/// A private JWK checked without its seed, for the JWK functions of the
+/// runtime path (decision record 0014).
+pub struct DetachedKeyInfo {
+    /// The canonical algorithm name.
+    pub algorithm: &'static str,
+    /// The public key the JWK names (`pub`).
+    pub public_key: Vec<u8>,
+    /// The key ID: the JWK's `kid`, or its RFC 9964 thumbprint.
+    pub kid: String,
+    /// [`jwk_to_public`]'s result.
+    pub public_jwk: String,
+    /// [`jwk_thumbprint`]'s result.
+    pub thumbprint: String,
+    /// The error where `priv` is not canonical base64url of 32 bytes.
+    pub seed_error: BindingError,
+    /// The error where the seed's public key is not `pub`.
+    pub mismatch_error: BindingError,
+}
+
+/// [`jwk_to_public`], [`jwk_to_key_pair`] and [`jwk_thumbprint`] of a private
+/// JWK without its seed: every check that needs no seed, in their order,
+/// and their results. `private_jwk` has the value of `priv` replaced; the
+/// caller checks the seed (else [`DetachedKeyInfo::seed_error`]) and its
+/// public key (else [`DetachedKeyInfo::mismatch_error`]), as those
+/// functions do next.
+///
+/// # Errors
+///
+/// As those functions, for the checks that need no seed.
+pub fn jwk_private_prepare(private_jwk: &str) -> Result<DetachedKeyInfo, BindingError> {
+    let key = detached_signing_key_from_jwk(private_jwk)?;
+    let public = key.public_key();
+    Ok(DetachedKeyInfo {
+        algorithm: public.algorithm().name(),
+        public_key: public.to_bytes(),
+        kid: public.kid().to_owned(),
+        public_jwk: public.to_jwk(),
+        thumbprint: public.thumbprint(),
+        seed_error: DetachedSigningKey::seed_error().into(),
+        mismatch_error: DetachedSigningKey::mismatch_error().into(),
+    })
+}
+
+/// [`jwk_from_key_pair`]'s error where the public key given is not the
+/// seed's.
+#[must_use]
+pub fn key_pair_mismatch_error() -> BindingError {
+    BindingError::new(
+        "ERR_INVALID_PRIVATE_KEY",
+        "key",
+        "publicKey is not the public key of privateKey; pass the pair returned by \
+         mldsa.generateKeyPair, or leave publicKey out",
+    )
+}
+
+/// [`signing_key_from_jwk`] without the seed: the binding's own refusal of
+/// a public JWK, then every check of `DetachedSigningKey::from_jwk`.
+fn detached_signing_key_from_jwk(jwk: &str) -> Result<DetachedSigningKey, BindingError> {
+    if let Ok(map) = parse_jwk_map(jwk) {
+        if !map.contains_key("priv") {
+            return Err(BindingError::new(
+                "ERR_JWK_INVALID",
+                "key",
+                "this is a public JWK (no priv member); signing needs the private JWK from \
+                 jwk.generate()",
+            ));
+        }
+    }
+    Ok(DetachedSigningKey::from_jwk(jwk)?)
+}
+
+/// The compact JWS for a signing input from [`jwt_sign_prepare`] and the
+/// signature made over it: `signing_input || '.' || BASE64URL(signature)`.
+///
+/// # Errors
+///
+/// `ERR_UNKNOWN_ALGORITHM` for an algorithm that is not ML-DSA;
+/// `ERR_INTERNAL` if the signature does not have the length FIPS 204
+/// prescribes (a bug in the signer).
+pub fn jws_finish(
+    algorithm: &str,
+    signing_input: &str,
+    signature: &[u8],
+) -> Result<String, BindingError> {
+    let alg = jose_algorithm(algorithm)?;
+    let expected = alg.signature_len().unwrap_or(0);
+    if signature.len() != expected {
+        return Err(BindingError::new(
+            "ERR_INTERNAL",
+            "internal",
+            format!(
+                "the signer returned {} bytes for an {alg} signature of {expected}; this is a bug \
+                 in latticegate or in the runtime's cryptography, please report it",
+                signature.len()
+            ),
+        ));
+    }
+    let encoded = Base64UrlUnpadded::encode_string(signature);
+    let mut token = String::with_capacity(signing_input.len() + 1 + encoded.len());
+    token.push_str(signing_input);
+    token.push('.');
+    token.push_str(&encoded);
+    Ok(token)
 }
 
 /// Options of [`jwt_verify`], as JSON from the JavaScript wrapper.
@@ -678,6 +849,11 @@ pub fn jwt_verify(
         .map_err(|error| BindingError::configuration(format!("invalid verify options: {error}")))?;
     let verifier = verifier_for(keys_json, &options)?;
     let verified = verifier.verify_as::<Map<String, Value>>(token)?;
+    Ok(verified_json(token, verified))
+}
+
+/// The JSON [`jwt_verify`] returns for a token that passed.
+fn verified_json(token: &str, verified: Verified<Map<String, Value>>) -> String {
     // The header was parsed and checked by the verifier; decode the
     // (canonical, verified) first part again to hand all of it back.
     let header = token
@@ -686,7 +862,7 @@ pub fn jwt_verify(
         .and_then(|part| Base64UrlUnpadded::decode_vec(part).ok())
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .unwrap_or(Value::Null);
-    Ok(json!({
+    json!({
         "claims": Value::Object(verified.claims),
         "header": header,
         "algorithm": verified.algorithm.name(),
@@ -694,5 +870,74 @@ pub fn jwt_verify(
         "issuer": verified.issuer,
         "keyId": verified.key_id,
     })
-    .to_string())
+    .to_string()
+}
+
+/// The ML-DSA verification [`jwt_verify_prepare`] leaves to the caller:
+/// `ML-DSA.Verify(public_key, message, signature, ctx = "")`.
+pub struct PendingCheck {
+    /// The canonical algorithm name: the header's `alg`, which is the key's.
+    pub algorithm: &'static str,
+    /// The public key the verifier selected.
+    pub public_key: Vec<u8>,
+    /// The JWS signing input.
+    pub message: Vec<u8>,
+    /// The decoded signature.
+    pub signature: Vec<u8>,
+}
+
+/// What [`jwt_verify_prepare`] returns: the check to perform and what
+/// [`jwt_verify`] would return for either verdict.
+pub struct PreparedVerification {
+    /// The signature check, or `None` if the core has already checked the
+    /// signature (a classical key; never in this build), as
+    /// `signature_checked` says.
+    pub check: Option<PendingCheck>,
+    /// `true` only when the core itself checked the signature and no check
+    /// is left: the one case in which `if_valid` holds without a verdict.
+    pub signature_checked: bool,
+    /// [`jwt_verify`]'s result if the signature verifies: the JSON, or the
+    /// first check after the signature that failed.
+    pub if_valid: Result<String, BindingError>,
+    /// [`jwt_verify`]'s error if the signature does not verify
+    /// (`ERR_JWT_SIGNATURE_INVALID`).
+    pub if_invalid: BindingError,
+}
+
+/// [`jwt_verify`] with the ML-DSA verification of the signature left to the
+/// caller (the JavaScript runtime's own implementation; decision record
+/// 0014). The checks before the signature run here and fail as in
+/// [`jwt_verify`]; the checks after it run here too, and their outcome is
+/// returned for the caller to use only if the signature verifies. So the
+/// one thing decided outside is the verdict of the primitive, and the order
+/// of the checks, and which error a bad token gets, are [`jwt_verify`]'s.
+///
+/// # Errors
+///
+/// As [`jwt_verify`], for the options and the checks before the signature.
+pub fn jwt_verify_prepare(
+    token: &str,
+    keys_json: &str,
+    options_json: &str,
+) -> Result<PreparedVerification, BindingError> {
+    let options: VerifyOptions = serde_json::from_str(options_json)
+        .map_err(|error| BindingError::configuration(format!("invalid verify options: {error}")))?;
+    let verifier = verifier_for(keys_json, &options)?;
+    let pending = verifier.verify_external::<Map<String, Value>>(token)?;
+    let check = pending.signature_check().map(|check| PendingCheck {
+        algorithm: check.algorithm().name(),
+        public_key: check.public_key().to_vec(),
+        message: check.message().to_vec(),
+        signature: check.signature().to_vec(),
+    });
+    let if_valid = pending
+        .finish(true)
+        .map(|verified| verified_json(token, verified))
+        .map_err(BindingError::from);
+    Ok(PreparedVerification {
+        signature_checked: check.is_none(),
+        check,
+        if_valid,
+        if_invalid: latticegate_jose::Error::InvalidSignature.into(),
+    })
 }

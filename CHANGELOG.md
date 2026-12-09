@@ -224,6 +224,26 @@ maturity label means.
   `auth.onRequest`, for `.onRequest()` before `.derive(auth)`, does the same
   for Elysia. Both early forms pass all 48 cases of the adapter kit
   ([#60](https://github.com/BetaBots-LLC/latticegate/issues/60)).
+- npm: where the JavaScript runtime has ML-DSA or ML-KEM in WebCrypto and
+  passes a known-answer self-test at first use, `mldsa`, `mlkem`,
+  `jwk.generate`, `jwt.sign` and `jwt.verify` run the primitive there
+  (Node.js 24.7 or later, Chrome); elsewhere, or if anything disagrees with
+  the Rust core, WebAssembly as before. Same API, results and errors. The
+  core keeps every check, and a token is accepted only on a verdict that is
+  exactly true. Seeds do not enter WebAssembly memory on that path, refusals
+  included (except a call the runtime threw on, or a JWK whose `priv` cannot
+  be cut out of its text). The runtime's `crypto.subtle` functions are
+  captured before the self-test. `init({ crypto: "auto" | "wasm" |
+  "runtime" })` and `LATTICEGATE_CRYPTO` force a path; forced `runtime` runs
+  the primitive there or fails the call with `ERR_CONFIGURATION`. No claim
+  is made about the runtime's implementation
+  ([ADR 0014](docs/decisions/0014-runtime-cryptography-in-javascript.md),
+  [#38](https://github.com/BetaBots-LLC/latticegate/issues/38)).
+- npm: `info()` adds `crypto` and, per parameter set, `primitives` (the path
+  in use, the implementation, the reason, the self-test).
+- `latticegate-jose`: a feature `hazmat-external-signature`, for the
+  WebAssembly bindings and not for applications (`Verifier::verify_external`,
+  `DetachedSigningKey`, `jws::UnsignedJws`).
 
 ### Changed
 
@@ -250,6 +270,11 @@ maturity label means.
   answer.
 - The npm package answers an SLH-DSA algorithm name with
   `ERR_ALGORITHM_NOT_ENABLED` instead of `ERR_UNKNOWN_ALGORITHM`.
+- npm: `info().backend` can now be `"runtime"`, `"none"` or `"mixed"` as well
+  as `"wasm"` (a wider type for TypeScript callers that switch on it).
+- `latticegate-jose`: a `VerifyingKey` is expanded at its first verification,
+  not at import; import accepts and refuses the same keys with the same
+  errors.
 - `latticegate-jose`: a second `.audience(..)` on the builder of an
   `AccessTokenIssuer` adds an audience instead of being an error; with
   several audiences, `sign` refuses to guess and `sign_with` chooses one.

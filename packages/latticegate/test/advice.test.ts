@@ -194,20 +194,26 @@ describe("the verifier's own messages (from the WebAssembly binding) give the sa
     const options = { algorithms: ["ML-DSA-65" as const], issuer: "https://id", audience: "orders" };
     const sign = (claims: Record<string, unknown>, key = key65, type = "at+jwt") =>
       jwt.sign({ iss: "https://id", aud: "orders", sub: "u", ...claims }, key, { type });
+    // Each promise gets a handler at once: signing may wait for the runtime's own ML-DSA, and a
+    // rejection without a handler until then would be reported as unhandled.
+    const handled = (promise: Promise<unknown>) => {
+      promise.catch(() => undefined);
+      return promise;
+    };
     const cases: [string, Promise<unknown>][] = [
-      ["ERR_JWT_ALGORITHM_NOT_ALLOWED", jwt.verify(await sign({}, key44), keys, options)],
-      ["ERR_CONFIGURATION", jwt.verify(await sign({}), await jwk.toPublic(key44), options)],
-      ["ERR_JWT_TYPE_MISMATCH", jwt.verify(await sign({}, key65, "JWT"), keys, { ...options, typ: "at+jwt" })],
-      ["ERR_JWT_AUDIENCE_MISMATCH", jwt.verify(await sign({ aud: "billing" }), keys, options)],
-      ["ERR_JWT_UNKNOWN_ISSUER", jwt.verify(await sign({ iss: "https://other" }), keys, options)],
-      ["ERR_JWT_KEY_NOT_FOUND", jwt.verify(await sign({}, await jwk.generate()), keys, options)],
+      ["ERR_JWT_ALGORITHM_NOT_ALLOWED", handled(jwt.verify(await sign({}, key44), keys, options))],
+      ["ERR_CONFIGURATION", handled(jwt.verify(await sign({}), await jwk.toPublic(key44), options))],
+      ["ERR_JWT_TYPE_MISMATCH", handled(jwt.verify(await sign({}, key65, "JWT"), keys, { ...options, typ: "at+jwt" }))],
+      ["ERR_JWT_AUDIENCE_MISMATCH", handled(jwt.verify(await sign({ aud: "billing" }), keys, options))],
+      ["ERR_JWT_UNKNOWN_ISSUER", handled(jwt.verify(await sign({ iss: "https://other" }), keys, options))],
+      ["ERR_JWT_KEY_NOT_FOUND", handled(jwt.verify(await sign({}, await jwk.generate()), keys, options))],
       [
         "ERR_JWT_TOO_LARGE",
-        jwt.verify(await sign({ pad: "x".repeat(2000) }), keys, { ...options, maxTokenLength: 1000 }),
+        handled(jwt.verify(await sign({ pad: "x".repeat(2000) }), keys, { ...options, maxTokenLength: 1000 })),
       ],
       [
         "ERR_CONFIGURATION",
-        jwt.verify(await sign({}), keys, { algorithms: ["ML-DSA-65"], issuer: "https://id" } as never),
+        handled(jwt.verify(await sign({}), keys, { algorithms: ["ML-DSA-65"], issuer: "https://id" } as never)),
       ],
     ];
     for (const [code, promise] of cases) {

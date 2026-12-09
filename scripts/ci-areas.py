@@ -71,6 +71,8 @@ RULES = {
         r"^site/start\.manifest\.ts$",
         r"^site/plugins/tested-sources\.ts$",
         r"^docs/telemetry\.(json|md)$",
+        # The npm package embeds self-test vectors from these (decision record 0014).
+        r"^vectors/(acvp/ML-(DSA|KEM)-|wycheproof/mlkem_|PINS\.txt$)",
     ],
     "site": [
         r"^site/",

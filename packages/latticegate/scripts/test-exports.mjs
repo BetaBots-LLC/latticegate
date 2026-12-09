@@ -99,6 +99,7 @@ const expected = [
     "claims",
     "classical",
     "client",
+    "crypto-mode",
     "astro",
     "elysia",
     "errors",
@@ -116,6 +117,7 @@ const expected = [
     "jwk",
     "jwks",
     "jwt",
+    "jwt-split",
     "keycache",
     "keysource",
     "koa",
@@ -125,7 +127,11 @@ const expected = [
     "nestjs",
     "node",
     "policy",
+    "primitives",
+    "private-key",
     "react-router",
+    "seed",
+    "selftest-vectors",
     "session",
     "sveltekit",
     "tanstack-start",
@@ -315,7 +321,8 @@ const d = await mldsa.generateKeyPair("ML-DSA-87");
 const ok = await mldsa.verify("ML-DSA-87", d.publicKey, "x", await mldsa.sign("ML-DSA-87", d.privateKey, "x"));
 const decision = await policy.check("pq-web", "ES256", "verify");
 const i = await info();
-console.log(JSON.stringify({ entry: import.meta.resolve("latticegate").replace(/^.*latticegate\\//, ""), sub: claims.sub, kem: s.every((b, j) => b === e.sharedSecret[j]), ok, decision: decision.decision, backend: i.backend }));
+const paths = Object.entries(i.primitives).map(([name, p]) => name + " " + p.path).join(", ");
+console.log(JSON.stringify({ entry: import.meta.resolve("latticegate").replace(/^.*latticegate\\//, ""), sub: claims.sub, kem: s.every((b, j) => b === e.sharedSecret[j]), ok, decision: decision.decision, backend: i.backend, crypto: i.crypto, paths, implementation: Object.values(i.primitives).find((p) => p.path === "runtime")?.implementation }));
 `,
 );
 writeFileSync(
@@ -446,8 +453,26 @@ for (const [runtime, args] of runtimes) {
       result.kem === true &&
       result.ok === true &&
       result.decision === "denied" &&
-      result.backend === "wasm",
+      ["wasm", "runtime", "mixed"].includes(result.backend) &&
+      result.crypto === "auto",
     `${runtime} (${version}) imports "latticegate" (${result?.entry ?? "?"}), signs, verifies, encapsulates`,
+  );
+  // Where ML-DSA and ML-KEM ran (decision record 0014): reported, not assumed.
+  console.log(
+    `       ${runtime}: backend ${result?.backend}; ${result?.paths}${result?.implementation ? ` (${result.implementation})` : ""}`,
+  );
+  notes.push(`${runtime} ${version}: ${result?.backend} (${result?.paths})`);
+  // The switch, from the environment: LATTICEGATE_CRYPTO=wasm forces WebAssembly everywhere.
+  const forced = run(runtime, args, { cwd: project, env: { ...process.env, LATTICEGATE_CRYPTO: "wasm" } });
+  let forcedResult = null;
+  try {
+    forcedResult = JSON.parse(forced.stdout.trim().split("\n").at(-1));
+  } catch {
+    console.log(forced.stdout, forced.stderr);
+  }
+  check(
+    forcedResult?.crypto === "wasm" && forcedResult.backend === "wasm" && forcedResult.ok === true,
+    `${runtime} reads LATTICEGATE_CRYPTO=wasm: every parameter set runs in WebAssembly (${forcedResult?.backend ?? forced.stderr.split("\n")[0]})`,
   );
   const clientOut = run(
     runtime,

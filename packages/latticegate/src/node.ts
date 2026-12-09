@@ -17,11 +17,17 @@
  * If neither exists, the error says how to fix the build or to call
  * `init()` with the bytes.
  *
+ * It also reads `LATTICEGATE_CRYPTO` (`auto`, `wasm` or `runtime`), which
+ * chooses where ML-DSA and ML-KEM run, as `init({ crypto })` does. Deno is
+ * asked only if it already grants the variable (`--allow-env`), so that it
+ * never prompts.
+ *
  * @module
  */
 
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { ENVIRONMENT_VARIABLE, setEnvironmentPath } from "./crypto-mode.js";
 import { LatticegateError } from "./errors.js";
 import { version } from "./info.js";
 import { setDefaultLoader } from "./loader.js";
@@ -92,6 +98,27 @@ async function load(): Promise<Uint8Array> {
   }
 }
 
+/** `LATTICEGATE_CRYPTO`, if this process may read it without asking. */
+function environmentPath(): string | undefined {
+  const g = globalThis as {
+    Deno?: {
+      env?: { get(name: string): string | undefined };
+      permissions?: { querySync?(descriptor: { name: "env"; variable: string }): { state: string } };
+    };
+    process?: { env?: Record<string, string | undefined> };
+  };
+  try {
+    if (g.Deno !== undefined) {
+      const status = g.Deno.permissions?.querySync?.({ name: "env", variable: ENVIRONMENT_VARIABLE });
+      return status?.state === "granted" ? g.Deno.env?.get(ENVIRONMENT_VARIABLE) : undefined;
+    }
+    return g.process?.env?.[ENVIRONMENT_VARIABLE];
+  } catch {
+    return undefined;
+  }
+}
+
 setDefaultLoader(load);
+setEnvironmentPath(environmentPath());
 
 export * from "./index.js";

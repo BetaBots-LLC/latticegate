@@ -114,6 +114,11 @@ pub use verifier::{
     DEFAULT_LEEWAY_SECS, Issuer, MAX_LEEWAY_SECS, Metrics, MigrationPhase, Verified, Verifier,
     VerifierBuilder,
 };
+#[cfg(feature = "hazmat-external-signature")]
+pub use {
+    jwk::DetachedSigningKey,
+    verifier::{ExternalVerification, SignatureCheck},
+};
 
 /// Compiles and runs the README examples as doctests.
 #[cfg(doctest)]

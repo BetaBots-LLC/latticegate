@@ -13,6 +13,7 @@
 import { applyClaimsSchema, type ClaimsOf, type ClaimsSchema, claimsSchemaOption } from "./claims.js";
 import { invalidArgument, LatticegateError } from "./errors.js";
 import type { JwkSet, JwsAlgorithm, PrivateJwk, PublicJwk } from "./jwk.js";
+import { onRuntimePath, signSplit, verifyInCore, verifySplit } from "./jwt-split.js";
 import {
   acceptsTestTokens,
   CLASSICAL_KEYS_REFUSED,
@@ -22,8 +23,7 @@ import {
   type RemoteJwkSet,
   TEST_TOKEN_CLAIM,
 } from "./keysource.js";
-import { epochSeconds, integer, json, jsonText, knownOptions, runWithSecretText, text } from "./util.js";
-import { jwtSign, jwtVerify } from "./wasm/latticegate.js";
+import { epochSeconds, integer, json, jsonText, knownOptions, text } from "./util.js";
 
 /** JWT claims (RFC 7519, Section 4.1). Times are seconds since 1970-01-01. */
 export interface JwtClaims {
@@ -162,7 +162,9 @@ export async function sign(claims: JwtClaims, privateKey: PrivateJwk | string, o
   const expiresIn =
     options?.expiresIn === undefined ? undefined : BigInt(integer(options.expiresIn, "options.expiresIn"));
   const type = options?.type === undefined ? undefined : text(options.type, "options.type");
-  return runWithSecretText(key, (keyBytes) => jwtSign(keyBytes, claimsJson, now, expiresIn, type));
+  // On the runtime path the core checks the JWK without its seed and builds the bytes to sign; the
+  // runtime checks the seed's public key and signs; the core assembles the token (decision record 0014).
+  return signSplit(key, claimsJson, now, expiresIn, type);
 }
 
 const SIGN_OPTIONS = ["expiresIn", "type", "currentDate"] as const;
@@ -320,8 +322,11 @@ export async function verify(
     },
     "options",
   );
-  const verifyWith = (keyText: string) =>
-    runWithSecretText(keyText, (keyBytes) => JSON.parse(jwtVerify(token, keyBytes, optionsJson)) as VerifiedJwt);
+  const allowed = options.algorithms;
+  const verifyWith = async (keyText: string): Promise<VerifiedJwt> =>
+    (await onRuntimePath(allowed))
+      ? verifySplit(token, keyText, optionsJson)
+      : verifyInCore(token, keyText, optionsJson);
   const verified = await verifyWithKeys(source, keys, verifyWith);
   // After every other check, so that only a token a trusted key really signed is reported as a test token.
   if (Object.hasOwn(verified.claims, TEST_TOKEN_CLAIM) && !acceptsTestTokens(publicKeys)) {

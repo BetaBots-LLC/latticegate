@@ -7,7 +7,21 @@ describe("info", () => {
   it("states the backend, maturity and limits", async () => {
     await init();
     const result = await info();
-    expect(result.backend).toBe("wasm");
+    // Where ML-DSA and ML-KEM run depends on the switch and the runtime (decision record 0014):
+    // backend sums up the per-algorithm paths; the paths themselves are tested in crypto-path.test.ts.
+    const paths = Object.values(result.primitives).map((entry) => entry.path);
+    expect(Object.keys(result.primitives)).toEqual([
+      "ML-DSA-44",
+      "ML-DSA-65",
+      "ML-DSA-87",
+      "ML-KEM-512",
+      "ML-KEM-768",
+      "ML-KEM-1024",
+    ]);
+    expect(result.backend).toBe(new Set(paths).size === 1 ? paths[0] : "mixed");
+    expect(result.crypto).toBe(process.env.LATTICEGATE_CRYPTO || "auto");
+    if (process.env.LATTICEGATE_CRYPTO === "wasm") expect(result.backend).toBe("wasm");
+    for (const entry of Object.values(result.primitives)) expect(entry.reason.length).toBeGreaterThan(10);
     expect(result.implementation).toBe("latticegate-rust");
     expect(result.maturity).toBe("experimental — unaudited");
     expect(result.audited).toBe(false);
@@ -26,6 +40,7 @@ describe("info", () => {
       "server or in a platform authenticator",
       "hybrid post-quantum TLS",
       "getRandomValues at the time of each call",
+      "which latticegate has not reviewed",
     ]) {
       expect(all).toContain(phrase);
     }

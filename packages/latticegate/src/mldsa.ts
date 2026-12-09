@@ -6,6 +6,11 @@
  * of WebCrypto's `raw-seed`. Signing is hedged: every signature mixes in
  * fresh randomness from `crypto.getRandomValues`.
  *
+ * Each call runs in the JavaScript runtime's own ML-DSA where it has the
+ * parameter set and passed latticegate's known-answer self-test, and in
+ * latticegate's WebAssembly build otherwise, with the same results and the
+ * same errors; `info().primitives` says which (decision record 0014).
+ *
  * For tokens, use {@link jwt} and {@link jwk} instead: they choose the
  * encodings and checks for you.
  *
@@ -13,6 +18,7 @@
  */
 
 import { LatticegateError } from "./errors.js";
+import { onPath, type RuntimeApi, runtimeCrypto } from "./primitives.js";
 import { type BytesLike, bytes, bytesLike, knownOptions, run, text } from "./util.js";
 import { mldsaGenerate, mldsaPublicKey, mldsaSign, mldsaVerify } from "./wasm/latticegate.js";
 
@@ -60,6 +66,15 @@ export interface SignatureOptions {
 
 const EMPTY = new Uint8Array(0);
 
+/**
+ * Whether the runtime path takes these inputs: a parameter set by its exact
+ * name, and keys, signatures and contexts of the lengths FIPS 204 allows.
+ * Anything else goes to the core, which refuses it with its own error.
+ */
+function sized(name: string, field: "publicKey" | "signature" | "privateKey", value: Uint8Array): boolean {
+  return Object.hasOwn(sizes, name) && sizes[name as MlDsaAlgorithm][field] === value.length;
+}
+
 function contextOf(options: SignatureOptions | undefined): Uint8Array {
   // A misspelt `context` must not silently mean "no context": that would
   // undo the separation the context is for.
@@ -81,14 +96,22 @@ function contextOf(options: SignatureOptions | undefined): Uint8Array {
  */
 export async function generateKeyPair(algorithm: MlDsaAlgorithm = defaultAlgorithm): Promise<MlDsaKeyPair> {
   const name = text(algorithm, "algorithm");
-  return run(() => mldsaGenerate(name) as MlDsaKeyPair);
+  return onPath(
+    name,
+    Object.hasOwn(sizes, name) ? (api) => runtimeCrypto.mldsaGenerate(api, name) as Promise<MlDsaKeyPair> : undefined,
+    () => run(() => mldsaGenerate(name) as MlDsaKeyPair),
+  );
 }
 
 /** Derives the public key from a 32-byte seed (FIPS 204, Algorithm 6). */
 export async function getPublicKey(algorithm: MlDsaAlgorithm, privateKey: Uint8Array): Promise<Uint8Array> {
   const name = text(algorithm, "algorithm");
   const seed = bytes(privateKey, "privateKey");
-  return run(() => mldsaPublicKey(name, seed));
+  return onPath(
+    name,
+    sized(name, "privateKey", seed) ? (api) => runtimeCrypto.mldsaPublicKey(api, name, seed) : undefined,
+    () => run(() => mldsaPublicKey(name, seed)),
+  );
 }
 
 /**
@@ -105,7 +128,11 @@ export async function sign(
   const seed = bytes(privateKey, "privateKey");
   const data = bytesLike(message, "message");
   const context = contextOf(options);
-  return run(() => mldsaSign(name, seed, data, context));
+  const onRuntime =
+    sized(name, "privateKey", seed) && context.length <= 255
+      ? (api: RuntimeApi) => runtimeCrypto.mldsaSign(api, name, seed, data, context)
+      : undefined;
+  return onPath(name, onRuntime, () => run(() => mldsaSign(name, seed, data, context)), { context });
 }
 
 /**
@@ -148,7 +175,18 @@ export async function verify(
   const data = bytesLike(message, "message");
   const sig = bytes(signature, "signature");
   const context = contextOf(options);
-  const valid = await run(() => mldsaVerify(name, key, data, sig, context));
+  // The core's order: the name, the context's length, the key's length; then a signature of the
+  // wrong length is simply invalid (FIPS 204, Algorithm 3), which needs neither implementation.
+  const checked = Object.hasOwn(sizes, name) && context.length <= 255 && sized(name, "publicKey", key);
+  const valid =
+    checked && !sized(name, "signature", sig)
+      ? false
+      : await onPath(
+          name,
+          checked ? (api) => runtimeCrypto.mldsaVerify(api, name, key, data, sig, context) : undefined,
+          () => run(() => mldsaVerify(name, key, data, sig, context)),
+          { context },
+        );
   if (valid !== true) {
     throw new LatticegateError(
       "ERR_SIGNATURE_INVALID",
