@@ -126,16 +126,17 @@ Four rules hold for every piece, and decide what gets built next:
 
 - SvelteKit, Nuxt / H3, Astro and React Router (done on `main`;
   [#29](https://github.com/BetaBots-LLC/latticegate/issues/29)); actix-web
-  and tonic in Rust
-  ([#30](https://github.com/BetaBots-LLC/latticegate/issues/30)).
+  (`latticegate-actix`) and tonic (a feature of `latticegate-tower`) in Rust
+  (done on `main`;
+  [#30](https://github.com/BetaBots-LLC/latticegate/issues/30)).
 - The adapter kit: the request cases every adapter must pass, published, so
   that adapters can live outside this repository. Done on `main`
   ([#31](https://github.com/BetaBots-LLC/latticegate/issues/31)).
 - Fastify refuses an unauthenticated request before its body is parsed
   (done on `main`;
-  [#59](https://github.com/BetaBots-LLC/latticegate/issues/59)). The NestJS
-  guard and Elysia cannot yet
-  ([#60](https://github.com/BetaBots-LLC/latticegate/issues/60)).
+  [#59](https://github.com/BetaBots-LLC/latticegate/issues/59)), and NestJS
+  and Elysia have an early form that does the same (done on `main`;
+  [#60](https://github.com/BetaBots-LLC/latticegate/issues/60)).
 
 ### 3. Every identity provider
 
@@ -202,8 +203,12 @@ Four rules hold for every piece, and decide what gets built next:
   evidence supports it
   ([#45](https://github.com/BetaBots-LLC/latticegate/issues/45)).
 - **SLH-DSA (FIPS 205)**, a signature scheme that does not rest on lattices.
-  Algorithm agility is only real if there is something to move to
-  ([#46](https://github.com/BetaBots-LLC/latticegate/issues/46)).
+  Algorithm agility is only real if there is something to move to. Done on
+  `main` for the SHAKE parameter sets, for detached signatures
+  ([ADR 0012](decisions/0012-slh-dsa.md),
+  [#46](https://github.com/BetaBots-LLC/latticegate/issues/46)). ML-DSA's
+  pre-hashed signing gets the same safe default
+  ([#66](https://github.com/BetaBots-LLC/latticegate/issues/66)).
 
 Done on `main`: a client-side `fetch` that attaches the token only to
 listed origins and refreshes it once, `latticegate/client`

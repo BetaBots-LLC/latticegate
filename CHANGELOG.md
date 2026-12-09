@@ -176,6 +176,54 @@ maturity label means.
   ([docs/fuzzing.md](docs/fuzzing.md),
   [#44](https://github.com/BetaBots-LLC/latticegate/issues/44)). An OpenSSF
   Scorecard workflow publishes its result.
+- `latticegate-slhdsa`: SLH-DSA (FIPS 205) in safe, allocation-free, `no_std`
+  Rust, for the six SHAKE parameter sets (SLH-DSA-SHAKE-128s, -128f, -192s,
+  -192f, -256s, -256f). Seeds as private keys, with a checked import of the
+  FIPS 205 key; hedged pure and pre-hashed signing with context strings; the
+  `dit` feature. Tested against every NIST ACVP SHAKE case of both revisions
+  (1,248), compared with RustCrypto `slh-dsa`, `fips205`, Cloudflare CIRCL
+  and OpenSSL through Node.js, checked under Valgrind and for divisions,
+  fuzzed, and checked for secrets left on the stack. Signatures are 7,856 to
+  49,856 bytes: this is for detached signatures, not for tokens. The
+  SLH-DSA-SHA2 parameter sets are not implemented
+  ([ADR 0012](docs/decisions/0012-slh-dsa.md),
+  [#46](https://github.com/BetaBots-LLC/latticegate/issues/46)).
+- `latticegate` and `latticegate-cli`: a feature `slh-dsa`, off by default
+  in the library and built into the released binaries. The six sets are
+  `SignatureAlgorithm` values beside ML-DSA; keys in files follow RFC 9909;
+  `latticegate keygen --alg SLH-DSA-SHAKE-128s`, `sign` and `verify` work,
+  with a warning that the "s" sets sign slowly. There is no JOSE form: no
+  SLH-DSA identifier is registered, so `jwk` and every `jwt` command refuse
+  such a key and say to use ML-DSA for tokens. Not in the npm package.
+- Every policy profile says what it allows for SLH-DSA, with the sentence of
+  its source quoted: `nist-default`, `pq-web` and `compat` allow all six
+  sets, `eu-hybrid` the 192 and 256 sets, and the two CNSA 2.0 profiles
+  none. SLH-DSA never appears in a token budget.
+- `sign_prehashed` and `verify_prehashed` of `latticegate-slhdsa` refuse a
+  pre-hash function weaker than the parameter set (`Error::PreHashTooWeak`).
+- `latticegate-actix`: actix-web middleware (`AuthMiddleware`) and an
+  extractor (`Auth<C>`) with the checks, answers and error codes of
+  `AuthLayer`. It refuses before the body is read and never takes a planted
+  token as verified. Needs Rust 1.89, because every actix-web release that
+  builds with 1.85 has open advisories
+  ([ADR 0013](docs/decisions/0013-actix-web-and-tonic.md),
+  [#30](https://github.com/BetaBots-LLC/latticegate/issues/30)).
+- `latticegate-tower`: a feature `tonic` for gRPC. `auth.grpc()` is a Tower
+  layer for a tonic server; `auth.interceptor()` is for keys held in memory
+  only. Refusals map to `UNAUTHENTICATED`, `PERMISSION_DENIED` and
+  `UNAVAILABLE`, with the error code in the metadata entry
+  `latticegate-error-code`. `authorization-bin` is refused.
+- `AuthLayer::authenticate_values()`, the entry point that every Rust
+  adapter uses, and `Rejection::code()`, the stable error code. Recipes
+  [Protect an actix-web API](docs/recipes/protect-an-actix-web-api.md) and
+  [Protect a gRPC service](docs/recipes/protect-a-grpc-service.md).
+- `latticegate/nestjs`: `auth.middleware`, for `app.use()` in `main.ts`,
+  refuses a request without a valid token before Nest parses its body, on
+  Express and on Fastify; the guard takes the token it verified, never a
+  value on the request, so controllers need no change. `latticegate/elysia`:
+  `auth.onRequest`, for `.onRequest()` before `.derive(auth)`, does the same
+  for Elysia. Both early forms pass all 48 cases of the adapter kit
+  ([#60](https://github.com/BetaBots-LLC/latticegate/issues/60)).
 
 ### Changed
 
@@ -194,12 +242,14 @@ maturity label means.
   parsed. Give it to routes as `{ onRequest: auth }`. `{ preHandler: auth }`
   from 0.1 still compiles and protects the route, but runs after body
   parsing ([#59](https://github.com/BetaBots-LLC/latticegate/issues/59)).
-- The NestJS guard and Elysia's `derive` cannot refuse before the framework
-  parses the body: NestJS on Fastify answers 415 or 400 and on Express 400
-  for JSON that does not parse; Elysia answers 400 for such JSON on a route
-  that reads its body. Their documentation now says so, and for NestJS
-  shows how to put `latticegate/fastify` or `latticegate/express` in front
-  ([#60](https://github.com/BetaBots-LLC/latticegate/issues/60)).
+- The guard form of `latticegate/nestjs` and the `derive` form of
+  `latticegate/elysia` cannot refuse before the framework parses the body
+  (NestJS on Fastify answers 415 or 400, on Express 400 for JSON that does
+  not parse; Elysia answers 400 for such JSON on a route that reads its
+  body). Their documentation says so, and the early forms above are the
+  answer.
+- The npm package answers an SLH-DSA algorithm name with
+  `ERR_ALGORITHM_NOT_ENABLED` instead of `ERR_UNKNOWN_ALGORITHM`.
 - `latticegate-jose`: a second `.audience(..)` on the builder of an
   `AccessTokenIssuer` adds an audience instead of being an error; with
   several audiences, `sign` refuses to guess and `sign_with` chooses one.
