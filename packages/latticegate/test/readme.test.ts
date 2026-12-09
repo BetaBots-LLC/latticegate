@@ -298,7 +298,8 @@ describe("the README's examples run", () => {
       globalThis.latticegateTest = undefined;
       await app.close();
     }
-  });
+    // Waits its turn for the Astro test app (one development server at a time).
+  }, 30_000);
 
   it("step 3, React Router: the loader, in React Router's own request handler (test/apps/react-router)", async () => {
     const { loader } = await import("../examples/kit/react-router.js");
