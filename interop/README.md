@@ -1,18 +1,19 @@
 ---
 title: Cross-implementation tests
 status: living document
-date: 2026-12-04
+date: 2026-12-08
 ---
 
 # Cross-implementation tests
 
-Evidence, re-runnable by anyone, that `latticegate-mlkem` (FIPS 203) and
-`latticegate-mldsa` (FIPS 204) compute the same bytes and reach the same
-verdicts as independently written implementations, on tens of thousands of
-inputs per run.
+Evidence, re-runnable by anyone, that `latticegate-mlkem` (FIPS 203),
+`latticegate-mldsa` (FIPS 204) and `latticegate-slhdsa` (FIPS 205, the six
+SHAKE parameter sets) compute the same bytes and reach the same verdicts as
+independently written implementations, on tens of thousands of inputs per
+run (SLH-DSA, whose signing takes up to a second, on a few hundred).
 
 ```sh
-scripts/interop.sh                               # everything, about 2 minutes
+scripts/interop.sh                               # everything, a few minutes
 LATTICEGATE_INTEROP_SCALE=20 scripts/interop.sh  # 20 times as many cases
 ```
 
@@ -42,7 +43,7 @@ side really is independent.
 
 ## What is compared with what
 
-### Rust oracles (`src/mlkem.rs`, `src/mldsa.rs`)
+### Rust oracles (`src/mlkem.rs`, `src/mldsa.rs`, `src/slhdsa.rs`)
 
 Called in-process. Every case `i` of suite `mlkem768` (and so on) draws its
 inputs from `SHAKE256("latticegate-interop/v1" ‖ 0 ‖ suite ‖ 0 ‖ LE64(i))`
@@ -54,7 +55,8 @@ CARGO_TARGET_DIR=target/interop cargo run --release \
     --manifest-path interop/Cargo.toml -- rust --only mlkem768 --case 1234
 ```
 
-Cases 0 and 1 use all-zero and all-0xff seeds, messages and randomness.
+Cases 0 and 1 use all-zero and all-0xff seeds, messages and randomness
+(for SLH-DSA: the seed SK.seed ‖ SK.prf ‖ PK.seed and the addrnd).
 
 The exception is a row that involves AWS-LC's own randomness (key pairs it
 generates, its encapsulations and its signatures; `aws-lc-rs` cannot take
@@ -107,7 +109,36 @@ forgery), refused every context longer than 255 bytes, used the same
 pre-hash OIDs and digest lengths as the harness's table, and that signing an
 external μ gives the same signature as signing the message.
 
-### Go standard library (`go/main.go`)
+**SLH-DSA**, the six SHAKE parameter sets (suites `slhdsa-shake-128s` …
+`slhdsa-shake-256f`; latticegate does not implement the SHA2 sets), against
+RustCrypto `slh-dsa` and `fips205`. An "s" signature takes about a second and
+one case signs 18 times, so the default is **40 cases per "f" set and
+4 per "s" set**. These suites run on a pool of threads beside the ML-KEM and
+ML-DSA suites; every case writes its own report, and the reports are merged
+in case order.
+
+| Operation | What must agree |
+| --- | --- |
+| `keygen(SK.seed, SK.prf, PK.seed)` | public key and 4n-byte private key SK.seed ‖ SK.prf ‖ PK.seed ‖ PK.root, byte for byte (Algorithm 18) |
+| private-key check, valid and mutated keys | the check of Section 3.1 (PK.root recomputed from SK.seed and PK.seed) on the valid key and on one with a bit flipped in SK.seed, SK.prf, PK.seed or PK.root (by case); only an SK.prf change passes, since nothing else depends on SK.prf. fips205 makes the same check on import; RustCrypto (and circl and Node, below) import any 4n bytes, so their verdict is whether a signature made with the key verifies under the key's own public part, which fails exactly when PK.root does not match |
+| sign deterministic (opt_rand = PK.seed), empty context and 1–255-byte contexts | signature; messages of 0 bytes to 8 KiB |
+| sign hedged with an injected addrnd | signature, through each oracle's own hedged path (RustCrypto `try_sign_with_context` with `Some(addrnd)`, fips205 `try_sign_with_rng`) |
+| `slh_sign_internal(M′, addrnd)` | signature (Algorithm 19): deterministic in even cases, with an addrnd in odd ones; both oracles also verify it through their internal verification |
+| verification of latticegate's signatures | every oracle accepts (3 pure signatures and 1 internal one per case) |
+| latticegate verifies the oracle's signatures | each oracle signs with an addrnd that latticegate never used |
+| verify verdict, mutated signature | one bit flipped in R, in the FORS signature, in the hypertree signature and in the last byte (the top XMSS authentication path); the signature truncated by 1 to n bytes and extended by 1 to n bytes. Every verifier must reject all of them |
+| verify verdict, wrong message, context, key or mode | a valid signature checked against the message with one bit flipped, a changed context (a byte added, removed or flipped), the public key with one bit flipped in PK.seed or in PK.root, and a HashSLH-DSA signature checked as a pure one. Every verifier must reject all of them |
+| context longer than 255 bytes | 256–555-byte contexts: signing (pure and HashSLH-DSA) must fail on every side, and every verifier must reject the signature of `ctx[w..] ‖ M` under `ctx[..w]`, `w = |ctx| mod 256`, made by RustCrypto through `slh_sign_internal` (the harness checks that it is valid there) |
+| HashSLH-DSA | signature (deterministic in even cases, an injected addrnd in odd ones) and verification both ways with fips205, over all 12 pre-hash functions (rotating), with the OID and digest from the harness's own table (`harness_digest` in `src/slhdsa.rs`, the table used for HashML-DSA); RustCrypto `slh-dsa` 0.2.0 has no HashSLH-DSA |
+
+Row "FIPS 205 expectation (checked by the harness)" records that latticegate
+rejected every mutated signature and wrong input (an accepted one would be a
+forgery), refused every context longer than 255 bytes, accepted exactly the
+private keys that Section 3.1 accepts, and used the harness's pre-hash OIDs
+and digest lengths. One case reproduces alone with
+`latticegate-interop rust --only slhdsa-shake-128s --case N`.
+
+### Go standard library and circl (`go/main.go`, `go/slhdsa.go`)
 
 `crypto/mlkem` with `crypto/mlkem/mlkemtest` (Go 1.26), ML-KEM-768 and
 ML-KEM-1024, through JSON case files in both directions:
@@ -123,16 +154,56 @@ Go 1.26 has no ML-KEM-512, and **ML-DSA is not in the public standard library
 of Go 1.26**; the program reports both as not supported and does not reach
 into `crypto/internal`.
 
+**SLH-DSA** through Cloudflare circl's `sign/slhdsa` (`go/slhdsa.go`; circl
+v1.6.5 is the program's only direct dependency outside the standard
+library, pinned in `go/go.mod` and `go/go.sum`), the six SHAKE sets, 8 cases
+per "f" set and 2 per "s" set in each direction:
+
+* latticegate → Go: circl derives the key pair from the seed (`GenerateKey`
+  reads SK.seed, SK.prf and PK.seed from the reader, in that order) and
+  compares the public and the 4n-byte private key; it recomputes the
+  deterministic signature, the hedged signature with the same addrnd
+  (`SignRandomized`) and the deterministic HashSLH-DSA signature byte for
+  byte, computing PH(M) itself with Go's `crypto/sha256`, `crypto/sha512` and
+  `crypto/sha3` (and circl's SHAKE), verifies them, and gives its verdicts on
+  the mutated signatures and inputs and on the mutated private key;
+* Go → latticegate: key pairs from `GenerateKey` with `crypto/rand`, the same
+  three signatures, mutations of circl's signature and a mutated private
+  key, all with circl's verdicts; latticegate recomputes every value.
+
 ### Node.js (`node/interop.mjs`)
 
-`node:crypto` (Node 26, OpenSSL 3.5), all three parameter sets of both
-algorithms, same file format in both directions. Keys travel as seeds
+`node:crypto` (Node 26, OpenSSL 3.5), all three parameter sets of ML-KEM and
+ML-DSA and the six SHAKE sets of SLH-DSA, same file format in both
+directions. Keys travel as seeds
 (`raw-seed`) and raw public keys (`raw-public`). Node cannot encapsulate or
 sign deterministically, so in the Node → latticegate direction the
 encapsulations and signatures are random and latticegate decapsulates and
 verifies them; in the other direction Node decapsulates latticegate's
 ciphertexts and verifies its deterministic signatures, with empty and
 non-empty contexts, and reports its verdicts on mutated keys and signatures.
+
+SLH-DSA keys have no seed format in Node. Node imports latticegate's public
+key as SPKI and its 4n-byte private key as PKCS#8 (a `OneAsymmetricKey` whose
+privateKey OCTET STRING holds the raw 4n bytes), both DER-encoded by the
+script with the RFC 9909 OIDs 2.16.840.1.101.3.4.3.26 to .31; row "SPKI and
+PKCS#8 DER of its keys = RFC 9909 encoding" checks that OpenSSL's own export
+of the same raw keys is byte-identical. In the latticegate → Node direction
+Node verifies the deterministic and the hedged signature, signs with
+latticegate's private key and verifies that signature under latticegate's
+public key (which holds only if PK.root is the root that SK.seed and PK.seed
+generate), and gives its verdicts on the mutations and on the mutated
+private key. Node imports any 4n bytes without the Section 3.1 check
+(checked: a key with one PK.root bit flipped imports, and its signatures do
+not verify), so its verdict on a private key is sign-then-verify, as for
+RustCrypto and circl. In the Node → latticegate direction Node generates key
+pairs and exports the 4n-byte private key (`raw-private`); latticegate
+derives the key pair from its first 3n bytes and must reproduce both keys
+byte for byte, then verifies Node's hedged signatures and recomputes the
+mutation and private-key verdicts. Node cannot sign SLH-DSA
+deterministically or with an injected addrnd (`crypto.sign` does not expose
+OpenSSL's deterministic mode: two signatures of the same message differ),
+and has no HashSLH-DSA; those rows are `n/s`.
 
 ## Versions tested
 
@@ -144,9 +215,12 @@ non-empty contexts, and reports its verdicts on mutated keys and signatures.
 | Cryspen `libcrux-ml-dsa` | 0.0.12 | feature `acvp` (Sign_internal); portable code only |
 | integritychain `fips203` | 0.5.0 | |
 | integritychain `fips204` | 0.5.0 | feature `acvp-internal` |
+| RustCrypto `slh-dsa` | 0.2.0 | default features; `slh_keygen_internal`, `slh_sign_internal` and `slh_verify_internal` are public but `doc(hidden)` ("for KAT validation") |
+| integritychain `fips205` | 0.5.0 | feature `acvp-internal` (`sign_internal`, `verify_internal`) |
+| Cloudflare circl | v1.6.5 | Go module, `sign/slhdsa`; pinned in `go/go.mod` and `go/go.sum`, with golang.org/x/crypto v0.54.0 and golang.org/x/sys v0.47.0 as indirect dependencies |
 | `aws-lc-rs` | 1.19.0, `aws-lc-sys` 0.47.0 | ML-DSA through the now-stable `aws_lc_rs::signature` API (the `unstable::signature` module is a deprecated alias in 1.19.0; the `unstable` feature is not enabled) |
-| Go | go1.26.0 darwin/arm64 | `crypto/mlkem`, `crypto/mlkem/mlkemtest` |
-| Node.js | v26.13.0 with OpenSSL 3.5.9 | `node:crypto` |
+| Go | go1.26.0 darwin/arm64 | `crypto/mlkem`, `crypto/mlkem/mlkemtest`; `crypto/sha256`, `crypto/sha512`, `crypto/sha3` for the HashSLH-DSA pre-hashes |
+| Node.js | v26.13.0 with OpenSSL 3.5.9 | `node:crypto` (ML-KEM, ML-DSA, SLH-DSA) |
 
 The Rust oracles are pinned with `=` in [Cargo.toml](Cargo.toml), and
 [Cargo.lock](Cargo.lock) is committed. This package has its own empty
@@ -177,6 +251,12 @@ Q5).
   verified in this work beyond the research report's description).
 * **Node.js** uses OpenSSL's ML-KEM and ML-DSA. Its lineage (in particular
   whether OpenSSL's ML-KEM derives from BoringSSL's) was not verified here.
+* **SLH-DSA**: RustCrypto `slh-dsa`, `fips205` and circl are three
+  separately written code bases (two in Rust with different structure, one
+  in Go), and OpenSSL's SLH-DSA (through Node.js) is a fourth; where each
+  comes from beyond its own repository was not verified here.
+  latticegate-slhdsa was written from the text of FIPS 205 and shares no
+  code with any of them.
 
 So the strongest evidence is agreement among implementations that are known
 to be separate code bases (RustCrypto, fips203/fips204, Go, libcrux); AWS-LC
@@ -253,7 +333,7 @@ from the saved case file rather than from a seed.
 
 | Variable | Effect |
 | --- | --- |
-| `LATTICEGATE_INTEROP_SCALE=N` | multiplies every case count (default: 5000 ML-KEM and 1000 ML-DSA cases per parameter set for the Rust oracles, 200 and 100 per set in the file exchange, 200 cases per set from Go and Node) |
+| `LATTICEGATE_INTEROP_SCALE=N` | multiplies every case count (default: 5000 ML-KEM and 1000 ML-DSA cases per parameter set for the Rust oracles, 200 and 100 per set in the file exchange, 200 cases per set from Go and Node; SLH-DSA: 40 cases per "f" set and 4 per "s" set for the Rust oracles, 8 and 2 in each direction of the file exchange) |
 | `LATTICEGATE_INTEROP_ACCUMULATED_MILLION=1` | adds the 1 000 000-iteration accumulated digests |
 | `LATTICEGATE_INTEROP_SKIP="go node"` | skips a toolchain that is not installed (otherwise its absence is an error) |
 
@@ -263,20 +343,23 @@ The individual steps:
 cd interop
 cargo run --release -- rust [--only SUITE] [--case N] [--out FILE]
 cargo run --release -- emit --out cases.json
-(cd go && go run . check ../cases.json go-results.json && go run . emit go-cases.json 200)
+(cd go && go run . check ../cases.json go-results.json && go run . emit go-cases.json 200 8 2)
 node node/interop.mjs check cases.json node-results.json
 cargo run --release -- check --input go/go-cases.json --out go-emitted.json
 cargo run --release -- matrix go-results.json go-emitted.json
 ```
 
 `cargo test` (from this directory) runs the same suites at small case
-counts (including the 24 boundary cases of every ML-KEM suite and all
-Wycheproof verify vectors), plus tests that the exchange path can fail
+counts (including the 24 boundary cases of every ML-KEM suite, all
+Wycheproof verify vectors, and two cases of every SLH-DSA "f" set and one of
+every "s" set), plus tests that the exchange path can fail
 (corrupted expected values must be reported, malformed entries count as
 disagreements), fixed-input witnesses for the rejection paths of
 `tests/targeted_rejections.rs`, and a randomized test that feeds arbitrary
-bytes, arbitrary field contents and extreme counts to every parser of case
-and results files.
+bytes, arbitrary field contents (SLH-DSA mutation edits included) and
+extreme counts to every parser of case and results files. A test also checks
+that the Go program and the Node script use the SLH-DSA row names and
+parameter tables of `src/slhdsa.rs`.
 
 ## Mutation check
 
@@ -302,13 +385,19 @@ Result on 2026-12-04 (aarch64-apple-darwin, default case counts, about
 
 Before the review fixes of 2026-12-04, the ŝ, line-9, OID, context-length
 and z-norm mutants passed a full default run with no disagreement. Eight
-mutants are a sample, not a proof that every one-line bug is caught.
+mutants are a sample, not a proof that every one-line bug is caught. There
+is no SLH-DSA mutant yet; the script copies `crates/slhdsa` only because the
+harness depends on it.
 
 ## Current matrix
 
 Produced by `scripts/interop.sh` with the default case counts on
-2026-12-04 (aarch64-apple-darwin, rustc 1.96.0, go1.26.0, Node v26.13.0 with
-OpenSSL 3.5.9), in about two minutes. Last line of the run: "No disagreements (866783 agreeing cases in 449 rows)."
+2026-12-08 (aarch64-apple-darwin, rustc 1.96.0, go1.26.0, Node v26.13.0 with
+OpenSSL 3.5.9, circl v1.6.5), in 374 seconds on a machine that was running
+another build at the same time (load average about 90; the ML-KEM and ML-DSA
+part took about two minutes on an idle machine on 2026-12-04, and the
+SLH-DSA suites run beside it on a thread pool, 67 seconds here). Last line
+of the run: "No disagreements (878453 agreeing cases in 797 rows)."
 (each count is one comparison; the reasons for every `n/s` and the note on
 `doc` are printed below the matrix by the script and summarised in this
 README). Go and Node counts add both directions of the exchange.
@@ -501,6 +590,84 @@ verify verdict, Wycheproof ML-DSA verify vectors
   Wycheproof expected result (C2SP vectors)        ok 180     ok 210     ok 241
 all ML-DSA operations
   Go standard library (go1.26.0)                   n/s        n/s        n/s
+
+SLH-DSA (operation / other implementation)        SHAKE-128s  SHAKE-128f  SHAKE-192s  SHAKE-192f  SHAKE-256s  SHAKE-256f
+keygen(SK.seed, SK.prf, PK.seed): public key
+  RustCrypto slh-dsa 0.2.0                        ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  fips205 0.5.0                                   ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  Cloudflare circl v1.6.5 sign/slhdsa (go1.26.0)  ok 4        ok 16       ok 4        ok 16       ok 4        ok 16
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    ok 2        ok 8        ok 2        ok 8        ok 2        ok 8
+keygen(SK.seed, SK.prf, PK.seed): 4n-byte private key
+  RustCrypto slh-dsa 0.2.0                        ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  fips205 0.5.0                                   ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  Cloudflare circl v1.6.5 sign/slhdsa (go1.26.0)  ok 4        ok 16       ok 4        ok 16       ok 4        ok 16
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    ok 2        ok 8        ok 2        ok 8        ok 2        ok 8
+private-key check verdict (valid and mutated 4n-byte keys)
+  RustCrypto slh-dsa 0.2.0                        ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  fips205 0.5.0                                   ok 8        ok 80       ok 8        ok 80       ok 8        ok 80
+  FIPS 205 expectation (checked by the harness)   ok 8        ok 80       ok 8        ok 80       ok 8        ok 80
+  Cloudflare circl v1.6.5 sign/slhdsa (go1.26.0)  ok 4        ok 16       ok 4        ok 16       ok 4        ok 16
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    ok 4        ok 16       ok 4        ok 16       ok 4        ok 16
+sign deterministic, empty context
+  RustCrypto slh-dsa 0.2.0                        ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  fips205 0.5.0                                   ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  Cloudflare circl v1.6.5 sign/slhdsa (go1.26.0)  ok 2        ok 8        ok 2        ok 8        ok 2        ok 8
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    n/s         n/s         n/s         n/s         n/s         n/s
+sign deterministic, 1-255 byte context
+  RustCrypto slh-dsa 0.2.0                        ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  fips205 0.5.0                                   ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  Cloudflare circl v1.6.5 sign/slhdsa (go1.26.0)  ok 2        ok 8        ok 2        ok 8        ok 2        ok 8
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    n/s         n/s         n/s         n/s         n/s         n/s
+sign hedged with injected addrnd
+  RustCrypto slh-dsa 0.2.0                        ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  fips205 0.5.0                                   ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  Cloudflare circl v1.6.5 sign/slhdsa (go1.26.0)  ok 4        ok 16       ok 4        ok 16       ok 4        ok 16
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    n/s         n/s         n/s         n/s         n/s         n/s
+slh_sign_internal(M', addrnd or PK.seed)
+  RustCrypto slh-dsa 0.2.0                        ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  fips205 0.5.0                                   ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+verifies latticegate signatures
+  RustCrypto slh-dsa 0.2.0                        ok 16       ok 160      ok 16       ok 160      ok 16       ok 160
+  fips205 0.5.0                                   ok 16       ok 160      ok 16       ok 160      ok 16       ok 160
+  Cloudflare circl v1.6.5 sign/slhdsa (go1.26.0)  ok 4        ok 16       ok 4        ok 16       ok 4        ok 16
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    ok 4        ok 16       ok 4        ok 16       ok 4        ok 16
+latticegate verifies its signatures
+  RustCrypto slh-dsa 0.2.0                        ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  fips205 0.5.0                                   ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  Cloudflare circl v1.6.5 sign/slhdsa (go1.26.0)  ok 4        ok 16       ok 4        ok 16       ok 4        ok 16
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    ok 2        ok 8        ok 2        ok 8        ok 2        ok 8
+latticegate rejects mutated signatures and wrong inputs
+  FIPS 205 expectation (checked by the harness)   ok 76       ok 544      ok 76       ok 544      ok 76       ok 544
+verify verdict, mutated signature (R, FORS, HT, last byte, truncated, extended)
+  RustCrypto slh-dsa 0.2.0                        ok 24       ok 240      ok 24       ok 240      ok 24       ok 240
+  fips205 0.5.0                                   ok 24       ok 240      ok 24       ok 240      ok 24       ok 240
+  Cloudflare circl v1.6.5 sign/slhdsa (go1.26.0)  ok 24       ok 96       ok 24       ok 96       ok 24       ok 96
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    ok 24       ok 96       ok 24       ok 96       ok 24       ok 96
+verify verdict, wrong message, context, key or mode
+  RustCrypto slh-dsa 0.2.0                        ok 16       ok 160      ok 16       ok 160      ok 16       ok 160
+  fips205 0.5.0                                   ok 16       ok 160      ok 16       ok 160      ok 16       ok 160
+  Cloudflare circl v1.6.5 sign/slhdsa (go1.26.0)  ok 12       ok 48       ok 12       ok 48       ok 12       ok 48
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    ok 12       ok 48       ok 12       ok 48       ok 12       ok 48
+HashSLH-DSA OID and digest length
+  FIPS 205 expectation (checked by the harness)   ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+HashSLH-DSA sign (deterministic or injected addrnd)
+  RustCrypto slh-dsa 0.2.0                        n/s         n/s         n/s         n/s         n/s         n/s
+  fips205 0.5.0                                   ok 4        ok 40       ok 4        ok 40       ok 4        ok 40
+  Cloudflare circl v1.6.5 sign/slhdsa (go1.26.0)  ok 4        ok 16       ok 4        ok 16       ok 4        ok 16
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    n/s         n/s         n/s         n/s         n/s         n/s
+HashSLH-DSA verify, both directions
+  RustCrypto slh-dsa 0.2.0                        n/s         n/s         n/s         n/s         n/s         n/s
+  fips205 0.5.0                                   ok 8        ok 80       ok 8        ok 80       ok 8        ok 80
+  Cloudflare circl v1.6.5 sign/slhdsa (go1.26.0)  ok 4        ok 16       ok 4        ok 16       ok 4        ok 16
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    n/s         n/s         n/s         n/s         n/s         n/s
+context longer than 255 bytes: sign fails, verify rejects
+  RustCrypto slh-dsa 0.2.0                        ok 8        ok 80       ok 8        ok 80       ok 8        ok 80
+  fips205 0.5.0                                   ok 12       ok 120      ok 12       ok 120      ok 12       ok 120
+  FIPS 205 expectation (checked by the harness)   ok 16       ok 160      ok 16       ok 160      ok 16       ok 160
+SPKI and PKCS#8 DER of its keys = RFC 9909 encoding
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    ok 2        ok 8        ok 2        ok 8        ok 2        ok 8
+signs with latticegate's private key; verifies under its public key
+  Node.js v26.13.0 node:crypto (OpenSSL 3.5.9)    ok 2        ok 8        ok 2        ok 8        ok 2        ok 8
 ```
 
 ## Not covered
@@ -538,6 +705,23 @@ through fixed vectors:
 * **libcrux**: no external μ; HashML-DSA with SHAKE128 only; its SIMD
   backends (AVX2, Neon) are not enabled, so only the portable code is
   compared. **RustCrypto `ml-dsa`**: no HashML-DSA.
+* **SLH-DSA**: only the six SHAKE parameter sets (latticegate has no SHA2
+  sets). The case counts are small (4 per "s" set by default), so the
+  evidence is broad in operations but thin in inputs;
+  `LATTICEGATE_INTEROP_SCALE` multiplies it. Signing is compared only
+  through its output, and a mutated signature is rejected through the final
+  PK.root comparison or the length check (SLH-DSA verification has no other
+  check), so the mutation rows show that each verifier recomputes the whole
+  hypertree, not which step would catch a subtler error. Private keys of the
+  wrong length, and public keys or signatures of a wrong length other than
+  the truncated and extended signatures, are not compared. No SLH-DSA mutant
+  in `mutants.sh` yet.
+* **RustCrypto `slh-dsa`**: no HashSLH-DSA, and no PK.root check when it
+  imports a private key (its verdict is sign-then-verify). **circl** and
+  **Node.js** make no PK.root check either. **Node.js**: no SLH-DSA seed
+  import, no deterministic or injected-randomness signing, no HashSLH-DSA;
+  its key derivation is compared only in the Node → latticegate direction.
 * **Platforms.** The matrix below was produced on aarch64-apple-darwin only.
 * **Encodings** above the primitives (PKCS#8, SPKI, JWK, COSE) are out of
-  scope here.
+  scope here, apart from the SLH-DSA SPKI and PKCS#8 that Node imports and
+  whose bytes are compared with OpenSSL's export.

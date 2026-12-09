@@ -53,7 +53,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Instant;
 
-use http::HeaderMap;
 use latticegate_jose::{Algorithm, Error as JoseError, Verified, Verifier};
 use metrics::Unit;
 use serde::de::DeserializeOwned;
@@ -61,9 +60,9 @@ use serde_json::Value;
 use tracing::Span;
 use tracing::field::Empty;
 
-use crate::bearer::{self, Credential};
+use crate::rejection::{JWKS_INVALID, JWKS_UNAVAILABLE, jose_code, key_set_code};
 use crate::remote::FetchReason;
-use crate::{KeySetError, MalformedCredentials, Rejection};
+use crate::{KeySetError, Rejection};
 
 /// Counter: token verifications, one per request a layer authenticates
 /// (and one per call of [`verify`]).
@@ -191,8 +190,6 @@ pub const DURATION_BUCKETS_MICROS: [u64; 15] = [
 ];
 
 const OTHER: &str = "other";
-const JWKS_UNAVAILABLE: &str = "ERR_JWKS_UNAVAILABLE";
-const JWKS_INVALID: &str = "ERR_JWKS_INVALID";
 
 const VERIFICATIONS_DESCRIPTION: &str = "Token verifications, one per request the middleware \
                                          authenticates, by outcome, algorithm, algorithm class \
@@ -270,68 +267,6 @@ pub(crate) fn algorithm_class(name: &str) -> &'static str {
         "unknown"
     } else {
         "classical"
-    }
-}
-
-/// The code of a token error, as the npm package's WebAssembly binding
-/// names the same `latticegate_jose::Error`.
-pub(crate) fn jose_code(error: &JoseError) -> &'static str {
-    match error {
-        JoseError::TokenTooLarge { .. } => "ERR_JWT_TOO_LARGE",
-        JoseError::Malformed(_) => "ERR_JWT_MALFORMED",
-        JoseError::InvalidClaim(_) => "ERR_JWT_INVALID_CLAIM",
-        JoseError::InvalidKey(_) => "ERR_JWK_INVALID",
-        JoseError::AlgorithmNotAllowed { .. } => "ERR_JWT_ALGORITHM_NOT_ALLOWED",
-        JoseError::CriticalHeaderNotSupported { .. } => "ERR_JWT_CRITICAL_HEADER",
-        JoseError::UnencodedPayloadNotSupported => "ERR_JWT_UNENCODED_PAYLOAD",
-        JoseError::TypeMismatch => "ERR_JWT_TYPE_MISMATCH",
-        JoseError::UnknownIssuer { .. } => "ERR_JWT_UNKNOWN_ISSUER",
-        JoseError::KeyNotFound { .. } => "ERR_JWT_KEY_NOT_FOUND",
-        JoseError::AmbiguousKey { .. } => "ERR_JWT_AMBIGUOUS_KEY",
-        JoseError::MissingClaim(_) => "ERR_JWT_MISSING_CLAIM",
-        JoseError::AudienceMismatch => "ERR_JWT_AUDIENCE_MISMATCH",
-        JoseError::Expired { .. } => "ERR_JWT_EXPIRED",
-        JoseError::NotYetValid { .. } => "ERR_JWT_NOT_YET_VALID",
-        JoseError::IssuedInFuture { .. } => "ERR_JWT_ISSUED_IN_FUTURE",
-        JoseError::InvalidSignature => "ERR_JWT_SIGNATURE_INVALID",
-        JoseError::Configuration(_) => "ERR_CONFIGURATION",
-        JoseError::Random => "ERR_RANDOM_SOURCE",
-        _ => "ERR_INTERNAL",
-    }
-}
-
-/// The code of a key-set failure: `ERR_JWKS_INVALID` for an answer that is
-/// not a usable set, `ERR_JWKS_UNAVAILABLE` for no usable answer.
-pub(crate) fn key_set_code(error: &KeySetError) -> &'static str {
-    match error {
-        KeySetError::BodyTooLarge { .. }
-        | KeySetError::InvalidDocument(_)
-        | KeySetError::TooManyKeys { .. }
-        | KeySetError::PrivateKeyMaterial { .. }
-        | KeySetError::NoPostQuantumKey { .. }
-        | KeySetError::Unusable(_) => JWKS_INVALID,
-        KeySetError::NotLoaded
-        | KeySetError::NoRuntime
-        | KeySetError::TimedOut { .. }
-        | KeySetError::Fetch(_)
-        | KeySetError::Status(_)
-        | KeySetError::Redirect { .. }
-        | KeySetError::RedirectRefused { .. } => JWKS_UNAVAILABLE,
-    }
-}
-
-/// The code of a refusal of the layer.
-pub(crate) fn rejection_code(rejection: &Rejection) -> &'static str {
-    match rejection {
-        Rejection::MissingCredentials | Rejection::OtherScheme => "ERR_BEARER_MISSING",
-        Rejection::MalformedCredentials(MalformedCredentials::MultipleAuthorizationHeaders) => {
-            "ERR_BEARER_MULTIPLE"
-        }
-        Rejection::MalformedCredentials(_) => "ERR_BEARER_MALFORMED",
-        Rejection::InvalidToken(error) => jose_code(error),
-        Rejection::TestToken => "ERR_JWT_TEST_TOKEN",
-        Rejection::InsufficientScope { .. } => "ERR_INSUFFICIENT_SCOPE",
-        Rejection::KeysUnavailable { error, .. } => key_set_code(error),
     }
 }
 
@@ -431,22 +366,16 @@ impl VerificationProbe {
         self.record("accepted", algorithm_name(Some(algorithm.name())), None);
     }
 
-    /// A refusal: the algorithm is read (unverified) from the request's token.
-    pub(crate) fn refused(self, rejection: &Rejection, headers: &HeaderMap) {
-        let alg = match bearer::extract(headers) {
-            Credential::Bearer(token) => header_algorithm(token),
-            _ => None,
-        };
+    /// A refusal: the algorithm is read (unverified) from the request's
+    /// bearer token, if it had a well-formed one.
+    pub(crate) fn refused(self, rejection: &Rejection, token: Option<&str>) {
+        let alg = token.and_then(header_algorithm);
         let outcome = if rejection.status() == http::StatusCode::SERVICE_UNAVAILABLE {
             "unavailable"
         } else {
             "refused"
         };
-        self.record(
-            outcome,
-            algorithm_name(alg),
-            Some(rejection_code(rejection)),
-        );
+        self.record(outcome, algorithm_name(alg), Some(rejection.code()));
     }
 
     fn record(self, outcome: &'static str, name: &'static str, code: Option<&'static str>) {

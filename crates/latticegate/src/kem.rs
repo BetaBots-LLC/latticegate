@@ -144,6 +144,10 @@ impl KemAlgorithm {
                 algorithm: algorithm.name(),
                 expected: "key-encapsulation",
             }),
+            Known::SignatureDisabled { name, .. } => Err(Error::WrongAlgorithmKind {
+                algorithm: name,
+                expected: "key-encapsulation",
+            }),
         }
     }
 

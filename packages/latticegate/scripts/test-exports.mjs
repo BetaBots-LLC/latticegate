@@ -397,7 +397,7 @@ const report = await checkAdapter({ fixture, send: async (request) => {
   catch (error) { return { ...kitAuth.failure(error), auth: undefined }; }
 } });
 const adapterKit = report.ok ? report.results.length : report.summary;
-console.log(JSON.stringify({ sub: ok.claims.sub, statuses, session: read?.data.n, adapters: [hono, express, fastify, start, koa, elysia, nestjs, sveltekit, h3, astro, reactRouter].map((m) => typeof m.requireAuth).join(","), plugin: typeof fastify.authPlugin, exchanged, smallOrder, org, refusedClaims, guard, adapterKit }));
+console.log(JSON.stringify({ sub: ok.claims.sub, statuses, session: read?.data.n, adapters: [hono, express, fastify, start, koa, elysia, nestjs, sveltekit, h3, astro, reactRouter].map((m) => typeof m.requireAuth).join(","), plugin: typeof fastify.authPlugin, early: [typeof nestjs.requireAuth({ issuer: "https://id.example.com", audience: "api", keys }).middleware, typeof elysia.requireAuth({ issuer: "https://id.example.com", audience: "api", keys }).onRequest].join(","), exchanged, smallOrder, org, refusedClaims, guard, adapterKit }));
 `,
 );
 writeFileSync(
@@ -483,13 +483,14 @@ for (const [runtime, args] of runtimes) {
       kit.session === 1 &&
       kit.adapters === Array(11).fill("function").join(",") &&
       kit.plugin === "function" &&
+      kit.early === "function,function" &&
       kit.exchanged === "x" &&
       kit.smallOrder === "ERR_JWKS_INVALID" &&
       kit.org === "acme" &&
       kit.refusedClaims === "ERR_JWT_CLAIMS_REJECTED" &&
       kit.guard === "ERR_CONFIGURATION" &&
       kit.adapterKit === 48,
-    `${runtime} imports every kit subpath without the frameworks and runs issuer, remote JWK Set, authenticator, sessions, a token exchange (a small-order Ed25519 key refused), the test issuer (refused outside a test run), a claims schema and the adapter kit (${kit?.adapterKit ?? "?"})`,
+    `${runtime} imports every kit subpath without the frameworks (the early forms of NestJS and Elysia among them) and runs issuer, remote JWK Set, authenticator, sessions, a token exchange (a small-order Ed25519 key refused), the test issuer (refused outside a test run), a claims schema and the adapter kit (${kit?.adapterKit ?? "?"})`,
   );
 }
 
@@ -569,7 +570,7 @@ export const asFetch: typeof fetch = api;
 );
 writeFileSync(
   join(project, "consumer-adapters.ts"),
-  `import { type INestApplication, UseGuards } from "@nestjs/common";
+  `import { type INestApplication, type MiddlewareConsumer, UseGuards } from "@nestjs/common";
 import { createMiddleware, createServerFn } from "@tanstack/react-start";
 import { Elysia } from "elysia";
 import express from "express";
@@ -616,6 +617,13 @@ export const el = new Elysia().derive(elysiaAuth(options)).get("/api/x", ({ auth
 declare const nest: INestApplication;
 nest.useGlobalGuards(nestAuth(options));
 export const guarded = UseGuards(nestAuth(options));
+// The early form (#60): auth.middleware for app.use() or consumer.apply(), and the same object as the guard.
+const nestEarly = nestAuth(options);
+nest.use(nestEarly.middleware);
+nest.use("/api", nestEarly.middleware);
+nest.useGlobalGuards(nestEarly);
+export const configure = (consumer: MiddlewareConsumer) => consumer.apply(nestEarly.middleware).forRoutes("api");
+export const earlyGuarded = UseGuards(nestEarly);
 export const handle: Handle = sveltekitAuth(options);
 export const sequenced: Handle = sequence(sveltekitAuth(options), ({ event, resolve }) => resolve(event));
 const h3Middleware = h3Auth(options);
@@ -644,6 +652,15 @@ export const kt = new Koa().use(koaTyped).use((ctx) => {
   ctx.body = org + koaTyped.from(ctx).claims.org;
 });
 export const et = new Elysia().derive(elysiaAuth(typed)).get("/api/x", ({ auth }) => auth.claims.org);
+// The early form (#60): auth.onRequest in .onRequest(), for every request or for a path prefix, then .derive(auth).
+const elysiaEarly = elysiaAuth(typed);
+export const ee = new Elysia()
+  .onRequest(elysiaEarly.onRequest)
+  .onRequest(async (context) => {
+    if (new URL(context.request.url).pathname.startsWith("/api/")) return elysiaEarly.onRequest(context);
+  })
+  .derive(elysiaEarly)
+  .post("/api/x", ({ auth, body }) => auth.claims.org + String(body));
 const nestTyped = nestAuth(typed);
 export const nestOrg = (req: object): string => nestTyped.from(req).claims.org;
 const sveltekitTyped = sveltekitAuth(typed);

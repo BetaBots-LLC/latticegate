@@ -542,3 +542,51 @@ fn rsa_modulus_outside_the_accepted_range_is_rejected() {
         Err(SizeError::RsaModulus { min: 2048, .. })
     ));
 }
+
+/// SLH-DSA is never a token algorithm: the token budget of every profile
+/// leaves it out, whatever the profile permits for detached signatures, and
+/// `check_detached` puts its signature against the same limits instead.
+#[test]
+fn slh_dsa_is_detached_only_and_would_not_fit_as_a_token() {
+    for name in latticegate_policy::BUILTIN_NAMES {
+        let report = check_token(
+            &builtin(name).unwrap(),
+            &spec(Transport::Bearer),
+            date("2026-12-04"),
+        )
+        .unwrap();
+        assert!(
+            report
+                .sizes
+                .iter()
+                .all(|s| !s.algorithm.name.starts_with("SLH-DSA")),
+            "{name}"
+        );
+    }
+    let small = lookup("SLH-DSA-SHAKE-128s").unwrap();
+    let report = size::check_detached(small, &spec(Transport::Bearer)).unwrap();
+    assert_eq!(report.signature_bytes, 7_856);
+    assert_eq!(report.public_key_bytes, 32);
+    // A compact JWS with a 7,856-byte signature: over 10 KB of base64url.
+    assert!(report.as_token.token_bytes > base64url_len(7_856));
+    let exceeded: Vec<String> = report
+        .findings()
+        .iter()
+        .filter_map(|c| match &c.source {
+            CheckSource::Limit(limit) => Some(limit.id.to_string()),
+            CheckSource::Profile { .. } => None,
+        })
+        .collect();
+    assert!(
+        !exceeded.is_empty(),
+        "the smallest set already exceeds limits"
+    );
+    // The largest set exceeds strictly more of them.
+    let large = lookup("SLH-DSA-SHAKE-256f").unwrap();
+    let large_report = size::check_detached(large, &spec(Transport::Bearer)).unwrap();
+    assert!(large_report.findings().len() >= report.findings().len());
+    assert_eq!(large_report.signature_bytes, 49_856);
+    // Not for token algorithms, and not for DPoP (which embeds a JWK).
+    assert!(size::check_detached(lookup("ML-DSA-65").unwrap(), &spec(Transport::Bearer)).is_err());
+    assert!(size::check_detached(small, &spec(Transport::Dpop)).is_err());
+}

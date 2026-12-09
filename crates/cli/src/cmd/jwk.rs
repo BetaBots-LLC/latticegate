@@ -33,6 +33,9 @@ fn ml_dsa_public(
         }
     };
     match public {
+        keys::PublicKey::Sig { key, .. } if key.algorithm().is_slh_dsa() => {
+            Err(keys::no_jose_for_slh_dsa(key.algorithm()))
+        }
         keys::PublicKey::Sig { key, kid } => Ok((key, kid, warnings)),
         keys::PublicKey::Kem(k) => Err(CliError::input(
             "wrong-key-kind",

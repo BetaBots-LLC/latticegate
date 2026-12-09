@@ -1,12 +1,14 @@
 /**
- * NestJS guard: post-quantum bearer tokens for a NestJS app, on the
- * Express or the Fastify platform.
+ * NestJS: post-quantum bearer tokens for a NestJS app, on the Express or the
+ * Fastify platform, as a guard and a middleware that refuses before the body
+ * is parsed.
  *
  * ```ts
  * import { requireAuth } from "latticegate/nestjs";
  *
  * export const auth = requireAuth({ issuer, audience: "orders-api", jwksUri });
  *
+ * app.use(auth.middleware); // main.ts, before app.listen(): refuses before Nest parses the body
  * app.useGlobalGuards(auth); // every route; or @UseGuards(auth) on a controller or a handler
  * // In a handler: auth.from(req).claims.sub, with @Req() req
  * ```
@@ -24,19 +26,27 @@
  * `response.headersSent`, Fastify: `reply.sent`) or it will try to answer
  * twice.
  *
- * **The body is parsed before any guard.** Nest runs guards inside the
- * route handler, after the platform has parsed the body, and a guard
- * cannot run earlier. A request without a token whose body does not parse
- * gets the platform's answer instead of 401 (Fastify: 415 for a content
- * type it has no parser for, 400 for JSON that does not parse; Express:
- * 400 for JSON that does not parse), and the body of a request the guard
- * would refuse is parsed. To refuse before the body is parsed, put this
- * package's adapter for the platform in front of Nest's body parsing
- * instead of the guard: on Fastify, `await app.register(authPlugin, options)`
- * from `latticegate/fastify`; on Express, create the app with
- * `bodyParser: false`, then `app.use(requireAuth(options))` from
- * `latticegate/express` and `app.useBodyParser("json")`. Both set
- * `request.auth` for every route.
+ * **For routes that take a body, add `auth.middleware`.** Nest runs guards
+ * inside the route handler, after the platform has parsed the body: with
+ * the guard form alone, a request without a token whose body does not
+ * parse gets the platform's answer instead of 401 (Fastify: 415 for a
+ * content type it has no parser for, 400 for JSON that does not parse;
+ * Express: 400 for JSON that does not parse), and the body of a request the
+ * guard would refuse is parsed. `auth.middleware` is Nest middleware that
+ * refuses such a request first, with the same answers: register it with
+ * `app.use(auth.middleware)` in `main.ts` before `app.listen()` (or
+ * `app.use("/api", auth.middleware)` for one path), where it runs before
+ * Nest's body parsing on both platforms. A request it lets through reaches
+ * the guard, which takes the token it verified (never a value on the
+ * request) instead of verifying it again, so a controller written for the
+ * guard needs no change; a route with the guard where the middleware did
+ * not run is still verified by the guard itself. In a module's
+ * `configure(consumer)`, `consumer.apply(auth.middleware)` also runs before
+ * the body is parsed on Fastify, but on Express after Nest's body parsers,
+ * which Nest registers before the middleware of modules. With CORS, call
+ * `app.enableCors()` before `app.use(auth.middleware)` (a preflight carries
+ * no token); on Express, Nest applies the `cors` option of
+ * `NestFactory.create` only when the app starts, after it.
  *
  * Options and answers are those of `createAuthenticator` (`latticegate/auth`).
  * Imports only types from `@nestjs/common`: answering with Nest's own
@@ -70,26 +80,55 @@ declare global {
   }
 }
 
-/** What {@link requireAuth} returns: a NestJS guard, with `ready()` and `from(req)`. */
+/**
+ * Nest middleware, a function: what {@link NestAuthGuard.middleware} is, for
+ * `app.use()` in `main.ts` (or `consumer.apply()` in a module).
+ */
+export type NestAuthMiddleware = (req: object, res: object, next: (error?: unknown) => void) => void;
+
+/** What {@link requireAuth} returns: a NestJS guard, with `middleware`, `ready()` and `from(req)`. */
 export type NestAuthGuard<C> = CanActivate &
   Pick<Authenticator, "ready"> & {
     /** Lets the request through (`true`) or answers it and stops it (`false`). */
     canActivate(context: ExecutionContext): Promise<boolean>;
     /**
-     * The verified token of a request this guard let through (the request
-     * of `@Req()`), typed with the `claims` schema's output. Throws
-     * `ERR_CONFIGURATION` for a request it did not authenticate (the route
-     * is not behind it), so a route cannot read claims that nobody verified.
+     * Nest middleware that refuses a request without a valid token before
+     * the platform parses its body, with the guard's answers:
+     * `app.use(auth.middleware)` in `main.ts`, before `app.listen()`, on
+     * Express or Fastify (`app.use("/api", auth.middleware)` for one path).
+     * The guard then takes the token it verified instead of verifying the
+     * request again, and `from(req)` returns it.
+     */
+    readonly middleware: NestAuthMiddleware;
+    /**
+     * The verified token of a request this guard, or its middleware, let
+     * through (the request of `@Req()`), typed with the `claims` schema's
+     * output. Throws `ERR_CONFIGURATION` for a request neither authenticated
+     * (the route is not behind them), so a route cannot read claims that
+     * nobody verified.
      */
     from(request: object): AuthResult<C>;
   };
 
-/** The request the guard sees: Express's `req`, or Fastify's `request` with the Node.js request in `raw`. */
+/**
+ * The request the guard sees: Express's `req`, or Fastify's `request` with the Node.js request in `raw`; and
+ * the one the middleware sees: Express's `req`, or on Fastify that Node.js request.
+ */
 interface RequestLike {
   readonly headers: HeaderRecord;
   readonly headersDistinct?: { readonly [name: string]: readonly string[] | undefined };
   readonly raw?: unknown;
   auth?: AuthResult;
+}
+
+/** The Node.js response Nest middleware receives (Express's `res` is one), where the middleware writes a refusal. */
+interface NodeResponseWriter {
+  statusCode: number;
+  readonly headersSent?: boolean;
+  readonly writableEnded?: boolean;
+  readonly destroyed?: boolean;
+  setHeader(name: string, value: string): unknown;
+  end(body: string): unknown;
 }
 
 /** The Node.js response under the platform's response object. */
@@ -119,13 +158,16 @@ interface ExpressResponseLike extends NodeResponseLike {
  * sets `request.auth` to the verified token; with a `claims` schema, read
  * the typed token with `auth.from(req)`. Refused requests get the JSON
  * answer of `latticegate/auth` (401, 400, 403 or 503); the handler, its
- * pipes and its interceptors do not run.
+ * pipes and its interceptors do not run. `auth.middleware` refuses them
+ * before the platform parses the body, and hands the guard the token it
+ * verified.
  */
 export function requireAuth<S extends ClaimsSchema | undefined = undefined>(
   options: AuthenticatorOptions<S>,
 ): NestAuthGuard<ClaimsOf<S>> {
   const authenticator = createAuthenticator(options);
-  // The requests this guard let through, and their tokens: only these answer from().
+  // The requests this guard or its middleware let through, keyed by the Node.js request (the one object both
+  // see), and their tokens: only these answer from(), and only these the guard takes without verifying again.
   const verified = new WeakMap<object, AuthResult<ClaimsOf<S>>>();
   const canActivate = async (context: ExecutionContext): Promise<boolean> => {
     const type = context.getType<string>();
@@ -137,37 +179,91 @@ export function requireAuth<S extends ClaimsSchema | undefined = undefined>(
     }
     const http = context.switchToHttp();
     const request = http.getRequest<RequestLike>();
+    const node = nodeRequest(request);
+    // The token the middleware verified for this very request, if it ran: never a value found on the request.
+    const early = verified.get(node);
     // A value planted by an earlier middleware or guard never survives: cleared now, set only on success.
     delete request.auth;
     let auth: AuthResult<ClaimsOf<S>>;
-    try {
-      auth = await authenticator.authenticate(nodeRequest(request));
-    } catch (error) {
-      await answer(http.getResponse<unknown>(), authenticator.failure(error));
-      // The answer is sent: false stops Nest here, and its exception layer only ends the response.
-      return false;
+    if (early !== undefined) {
+      auth = early;
+    } else {
+      // The middleware did not run for this request (or is not used): the guard verifies it itself.
+      try {
+        auth = await authenticator.authenticate(node);
+      } catch (error) {
+        await answer(http.getResponse<unknown>(), authenticator.failure(error));
+        // The answer is sent: false stops Nest here, and its exception layer only ends the response.
+        return false;
+      }
     }
     request.auth = auth as AuthResult;
-    verified.set(request, auth);
+    verified.set(node, auth);
     return true;
   };
+  const middleware: NestAuthMiddleware = (req, res, next) => {
+    // Express's req, or on Fastify the Node.js request (Fastify's request.raw, which the guard looks up).
+    const incoming = req as RequestLike;
+    if (
+      typeof incoming !== "object" ||
+      incoming === null ||
+      typeof incoming.headers !== "object" ||
+      typeof (res as Partial<NodeResponseWriter>).setHeader !== "function" ||
+      typeof next !== "function"
+    ) {
+      configurationError(
+        "auth.middleware is Nest middleware: register it with app.use(auth.middleware) in main.ts, before " +
+          "app.listen(), and keep auth itself as the guard (@UseGuards(auth) or app.useGlobalGuards(auth))",
+      );
+    }
+    const key = nodeRequest(incoming);
+    // A value planted by an earlier middleware never survives: cleared now, set only on success.
+    delete incoming.auth;
+    authenticator
+      .authenticate(key)
+      .then(
+        (auth) => {
+          incoming.auth = auth as AuthResult;
+          verified.set(key, auth);
+          next();
+        },
+        (error: unknown) => {
+          // Answered here, before the platform reads the body: neither the parser nor the route runs.
+          refuse(res as NodeResponseWriter, authenticator.failure(error));
+        },
+      )
+      .catch(next);
+  };
   const from = (request: object): AuthResult<ClaimsOf<S>> =>
-    verified.get(request) ??
+    verified.get(nodeRequest(request as RequestLike)) ??
     configurationError(
-      "auth.from(req) was called for a request this guard did not authenticate: put the route behind it " +
-        "(app.useGlobalGuards(auth), or @UseGuards(auth) on its controller or handler), and pass the request of @Req()",
+      "auth.from(req) was called for a request neither this guard nor its middleware authenticated: put the route " +
+        "behind it (app.useGlobalGuards(auth), or @UseGuards(auth) on its controller or handler, and " +
+        "app.use(auth.middleware) in main.ts), and pass the request of @Req()",
     );
   // `await guard.ready()` at start-up fails there on a configuration that refuses every request.
-  return { canActivate, ready: authenticator.ready, from };
+  return { canActivate, middleware, ready: authenticator.ready, from };
 }
 
 /**
  * The Node.js request, where its `headersDistinct` keeps repeated headers
- * apart: Fastify's `request.raw`; Express's `req` is one already.
+ * apart: Fastify's `request.raw`; Express's `req`, and the request Nest
+ * middleware gets on either platform, is one already.
  */
 function nodeRequest(request: RequestLike): RequestLike {
+  if (typeof request !== "object" || request === null) return request;
   const raw = request.raw as Partial<RequestLike> | undefined;
   return typeof raw === "object" && raw !== null && typeof raw.headers === "object" ? (raw as RequestLike) : request;
+}
+
+/** Writes the refusal to the Node.js response Nest middleware receives, on either platform. */
+function refuse(res: NodeResponseWriter, { status, headers, body }: AuthFailure): void {
+  // Something else may have answered meanwhile (a timeout middleware), or the client may be gone.
+  if (res.headersSent === true || res.writableEnded === true || res.destroyed === true) return;
+  res.statusCode = status;
+  for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
+  res.setHeader("content-type", "application/json; charset=utf-8");
+  res.end(JSON.stringify(body));
 }
 
 /** Sends the refusal through the platform's own response object, then waits until it has gone out. */

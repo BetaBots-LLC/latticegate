@@ -52,8 +52,8 @@ the same arguments, standard input and output, and exit status. Nothing runs
 at install time and nothing is downloaded at run time.
 
 Each binary is the same file as in the GitHub release archive for its
-target, built with the `hybrid` and `classical` features (both stay off
-until a command asks for them). The packages are published from the
+target, built with the `hybrid`, `classical` and `slh-dsa` features (each
+stays off until a command asks for it). The packages are published from the
 repository's release workflow with npm provenance (`npm audit signatures`
 checks it), and each archive has a build attestation
 (`gh attestation verify <archive> --repo BetaBots-LLC/latticegate`). Why it

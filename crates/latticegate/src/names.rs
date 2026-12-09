@@ -6,8 +6,16 @@ use crate::Error;
 /// Every algorithm name this crate knows, in any build, with what it is.
 #[derive(Clone, Copy)]
 pub(crate) enum Known {
-    /// A signature algorithm available in every build.
+    /// A signature algorithm available in this build.
     Signature(crate::SignatureAlgorithm),
+    /// A signature algorithm whose feature is off in this build.
+    #[cfg_attr(feature = "slh-dsa", allow(dead_code))]
+    SignatureDisabled {
+        /// Canonical name.
+        name: &'static str,
+        /// The Cargo feature that enables it.
+        feature: &'static str,
+    },
     /// A key-encapsulation algorithm available in this build.
     Kem(crate::KemAlgorithm),
     /// A key-encapsulation algorithm whose feature is off in this build.
@@ -25,7 +33,7 @@ impl Known {
         match self {
             Self::Signature(algorithm) => algorithm.name(),
             Self::Kem(algorithm) => algorithm.name(),
-            Self::KemDisabled { name, .. } => name,
+            Self::KemDisabled { name, .. } | Self::SignatureDisabled { name, .. } => name,
         }
     }
 }
@@ -36,6 +44,15 @@ fn known() -> Vec<Known> {
         .iter()
         .map(|&a| Known::Signature(a))
         .collect();
+    #[cfg(not(feature = "slh-dsa"))]
+    all.extend(
+        crate::sig::SLH_DSA_NAMES
+            .iter()
+            .map(|&name| Known::SignatureDisabled {
+                name,
+                feature: "slh-dsa",
+            }),
+    );
     all.extend(crate::KemAlgorithm::ALL.iter().map(|&a| Known::Kem(a)));
     #[cfg(not(feature = "hybrid"))]
     {

@@ -2,9 +2,10 @@
 
 Post-quantum signatures and key establishment for Rust applications that
 pick their algorithms from configuration: ML-DSA (FIPS 204) and ML-KEM
-(FIPS 203) behind one set of types, the X25519MLKEM768 and X-Wing hybrids
-implemented exactly as specified, PKCS#8 and SubjectPublicKeyInfo key files,
-and a report of what is actually running.
+(FIPS 203) behind one set of types, SLH-DSA (FIPS 205) beside ML-DSA behind
+the `slh-dsa` feature, the X25519MLKEM768 and X-Wing hybrids implemented
+exactly as specified, PKCS#8 and SubjectPublicKeyInfo key files, and a
+report of what is actually running.
 
 > [!warning] Status: experimental — unaudited
 > The cryptography underneath ([`latticegate-mldsa`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mldsa),
@@ -18,9 +19,11 @@ and a report of what is actually running.
 [dependencies]
 latticegate = "0.1"                                          # ML-DSA, ML-KEM
 # latticegate = { version = "0.1", features = ["hybrid"] }   # + X25519MLKEM768, X-Wing
+# latticegate = { version = "0.1", features = ["slh-dsa"] }  # + SLH-DSA (detached signatures)
 ```
 
-Or run `cargo add latticegate` (`--features hybrid` for the hybrids). The
+Or run `cargo add latticegate` (`--features hybrid` for the hybrids,
+`--features slh-dsa` for SLH-DSA). The
 API documentation is on [docs.rs](https://docs.rs/latticegate).
 
 ## Sign and verify
@@ -115,6 +118,51 @@ A modified ciphertext of the right length does not cause an error: ML-KEM
 returns an unrelated secret (implicit rejection), so a mismatch shows up
 when the secrets are used.
 
+## Hash-based signatures (feature `slh-dsa`)
+
+SLH-DSA (FIPS 205) is a signature whose security rests on SHAKE256 alone,
+not on a lattice problem: the one to move to if ML-DSA's assumptions fail.
+It pays with signatures of 7,856 to 49,856 bytes and slow signing, so it is
+for signatures made rarely and kept long (releases, firmware, documents),
+never for tokens: no JOSE or COSE identifier is registered for it, and
+`latticegate-jose` has none. Read [when SLH-DSA is the right choice, and
+when its size rules it out](https://latticegate.dev/docs/project/decisions/0012-slh-dsa#4-when-slh-dsa-is-the-right-choice-and-when-its-size-rules-it-out)
+before choosing it. With the feature, the six SHAKE parameter sets are
+`SignatureAlgorithm` values like the ML-DSA ones:
+
+```rust
+use latticegate::{SignatureAlgorithm, SigningKey, VerifyingKey};
+
+fn main() -> Result<(), latticegate::Error> {
+    // "f" (fast) sets sign in tens of milliseconds; "s" (small) sets make
+    // smaller signatures and take about a second.
+    let algorithm: SignatureAlgorithm = "SLH-DSA-SHAKE-128f".parse()?;
+    let key = SigningKey::generate(algorithm)?;
+    let release = b"contents of release-1.0.tar.gz";
+    let signature = key.sign(release, b"acme-release-v1")?;
+    assert_eq!(signature.len(), 17_088);
+
+    // Keys as RFC 9909 specifies: PKCS#8 holds the 4n-byte FIPS 205 key,
+    // which begins with the seed; import recomputes PK.root and refuses a
+    // key whose PK.root does not match.
+    let private_pem = key.to_pkcs8_pem()?;
+    let public_pem = key.verifying_key().to_public_key_pem();
+    let restored = SigningKey::from_pkcs8_pem(algorithm, private_pem.as_str())?;
+    let verifier = VerifyingKey::from_public_key_pem(algorithm, &public_pem)?;
+    assert_eq!(restored.verifying_key(), verifier);
+    verifier.verify(release, b"acme-release-v1", &signature)?;
+    Ok(())
+}
+```
+
+SLH-DSA keys have no external μ (`sign_mu` fails with
+`Error::OperationNotSupported`), and pre-hash signing refuses a digest weaker
+than the set (FIPS 205, Section 10.2). Every key operation and signature
+needs at least 40 KiB of stack, plus twice the signature for signing (see
+[`latticegate-slhdsa`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/slhdsa)).
+Without the feature, an SLH-DSA name or key file is refused with
+`Error::AlgorithmNotEnabled`, which names the feature.
+
 ## Hybrid key exchange (feature `hybrid`)
 
 ```rust
@@ -172,8 +220,17 @@ arbitrary KEMs.
 | `ML-KEM-1024` (CNSA 2.0) | KEM | 1568 | 1568 | 32 | 64-byte seed | FIPS 203 |
 | `X25519MLKEM768` | hybrid, TLS only | 1216 | 1120 | 64 (key-schedule input) | none (ephemeral) | RFC 10024 |
 | `X-Wing` | hybrid KEM | 1216 | 1120 | 32 | 32-byte seed | draft-connolly-cfrg-xwing-kem-11 |
+| `SLH-DSA-SHAKE-128s` | signature, `slh-dsa` | 32 | 7856 | — | 48-byte seed; PKCS#8 holds 64 | FIPS 205, RFC 9909 |
+| `SLH-DSA-SHAKE-128f` | signature, `slh-dsa` | 32 | 17088 | — | 48-byte seed; PKCS#8 holds 64 | FIPS 205, RFC 9909 |
+| `SLH-DSA-SHAKE-192s` | signature, `slh-dsa` | 48 | 16224 | — | 72-byte seed; PKCS#8 holds 96 | FIPS 205, RFC 9909 |
+| `SLH-DSA-SHAKE-192f` | signature, `slh-dsa` | 48 | 35664 | — | 72-byte seed; PKCS#8 holds 96 | FIPS 205, RFC 9909 |
+| `SLH-DSA-SHAKE-256s` | signature, `slh-dsa` | 64 | 29792 | — | 96-byte seed; PKCS#8 holds 128 | FIPS 205, RFC 9909 |
+| `SLH-DSA-SHAKE-256f` | signature, `slh-dsa` | 64 | 49856 | — | 96-byte seed; PKCS#8 holds 128 | FIPS 205, RFC 9909 |
 
-Sizes in bytes. Names are exact; a near miss such as `"mldsa65"` fails with
+Sizes in bytes. Signing speed, as the `latticegate-slhdsa` README measures
+it: ML-DSA well under a millisecond; SLH-DSA 25 to 83 ms for the "f" sets
+and half a second to a second for the "s" sets, verification a few
+milliseconds or less. Names are exact; a near miss such as `"mldsa65"` fails with
 a suggestion (`did you mean "ML-DSA-65"?`). The defaults are ML-DSA-65 (this
 project's choice; FIPS 204 names none) and ML-KEM-768 (FIPS 203, Section 8).
 
@@ -251,6 +308,7 @@ CARGO_TARGET_DIR=target/latticegate cargo test -p latticegate          # without
 | `tests/kem.rs` | Round trips for every KEM in the build; byte-identical keys, ciphertexts and secrets to the typed `latticegate-mlkem` keys; implicit rejection; the §7.2 modulus check; expanded-key import | `latticegate-mlkem` |
 | `tests/xwing.rs` | The three test vectors of the draft (Appendix C) and its X.509 example (Appendix D, our export is byte-identical); differential test against RustCrypto `x-wing` 0.1 | draft-connolly-cfrg-xwing-kem-11; `x-wing` |
 | `tests/x25519mlkem768.rs` | Client share, server share and secret recomputed from RustCrypto `ml-kem` 0.3 and `x25519-dalek`; all-zero X25519 rejection with three low-order points on both sides; length and §7.2 checks | independent recomputation (no official vectors exist that we could find) |
+| `tests/slh_dsa.rs` | With `slh-dsa`: FIPS 205 Table 2 sizes; round trips through seed, PKCS#8, SPKI and PEM for every set; byte-identical keys and signatures to the typed `latticegate-slhdsa` keys; the RFC 9909 examples (SHA-2, refused; the DER layout with a SHAKE identifier); keys and signatures made by OpenSSL 3.5.9 (our export is byte-identical); the key check (SK.seed, PK.seed, PK.root; SK.prf cannot be checked); ML-DSA/SLH-DSA confusion refused both ways; no external μ; pre-hash strength. Without it: names and keys name the feature | FIPS 205, RFC 9909, `latticegate-slhdsa`, OpenSSL 3.5.9 |
 | `tests/pkix.rs` | Every example key of RFC 9881 and RFC 9935 Appendix C (seed, expanded, both, public; our exports are byte-identical), the inconsistent keys of Appendix C.4 (all rejected), hand-built malformed structures (including extra elements inside every nested SEQUENCE), refusal of keys of an unexpected algorithm | RFC 9881, RFC 9935 |
 | `tests/robustness.rs` | Random bytes, random PEM and mutations of valid encodings into every parser; every single-bit flip of every DER header is rejected or read as a different algorithm | — |
 | `tests/backend.rs` | The report's maturity and claims; every dependency in `Cargo.toml` appears as a component | `Cargo.toml` |

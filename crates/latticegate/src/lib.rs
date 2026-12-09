@@ -30,6 +30,14 @@
 //! # Ok::<(), latticegate::Error>(())
 //! ```
 //!
+//! # Hash-based signatures (SLH-DSA, FIPS 205)
+//!
+//! With the `slh-dsa` feature, the same types sign and verify with the six
+//! SHAKE parameter sets of SLH-DSA, `SLH-DSA-SHAKE-128s` to
+//! `SLH-DSA-SHAKE-256f`: keys in PKCS#8 and SubjectPublicKeyInfo as RFC 9909
+//! specifies, detached signatures of 7,856 to 49,856 bytes. They have no
+//! JOSE form. See the README, "When SLH-DSA is the right choice".
+//!
 //! # Establish a shared secret (ML-KEM, FIPS 203)
 //!
 //! See [`DecapsulationKey`] and [`EncapsulationKey`]; with the `hybrid`
@@ -48,8 +56,10 @@
 //!   `*_any_algorithm` importers, one level down, accept any parameter set
 //!   and leave the check to the caller.
 //! - Private keys are seeds (ADR 0004): `to_seed`, and PKCS#8 export in seed
-//!   form. Expanded keys can be imported, with full validation, but not
-//!   exported.
+//!   form. Expanded ML-DSA keys can be imported, with full validation, but
+//!   not exported. SLH-DSA has no seed-only PKCS#8 form: RFC 9909 stores
+//!   the 4n-byte FIPS 205 key, which begins with the seed; export writes it
+//!   and import recomputes PK.root before accepting it.
 //! - Secret values ([`SigningKey`], [`DecapsulationKey`], [`SharedSecret`],
 //!   [`SecretBytes`], [`SecretString`]) are zeroized on drop, cannot be
 //!   cloned or compared with `==`, and do not print their contents.
@@ -59,6 +69,10 @@
 //! - `hybrid` (off by default): X25519MLKEM768 (RFC 10024) and X-Wing
 //!   (draft-connolly-cfrg-xwing-kem-11, **draft-pinned**: the wire format may
 //!   change with a later revision of the draft). Adds `x25519-dalek`.
+//! - `slh-dsa` (off by default): SLH-DSA (FIPS 205), the six SHAKE parameter
+//!   sets, as [`SignatureAlgorithm`] values. Adds `latticegate-slhdsa`.
+//! - `dit` (off by default): sets the AArch64 `DIT` bit around operations
+//!   on secret data (decision record 0007).
 
 pub mod backend;
 mod error;
@@ -78,7 +92,8 @@ pub use secret::{SecretBytes, SecretString};
 pub use sig::{SignatureAlgorithm, SigningKey, VerifyingKey};
 
 /// Compiles and runs the README examples as doctests (they include the
-/// hybrid example, so only with the `hybrid` feature).
-#[cfg(all(doctest, feature = "hybrid"))]
+/// hybrid and SLH-DSA examples, so only with the `hybrid` and `slh-dsa`
+/// features).
+#[cfg(all(doctest, feature = "hybrid", feature = "slh-dsa"))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;

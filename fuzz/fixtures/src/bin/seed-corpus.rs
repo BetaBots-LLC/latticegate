@@ -1,6 +1,7 @@
 //! Writes the seed corpus of every fuzz target, from the vendored vectors
-//! (Wycheproof, the RFC examples, the token-exchange cases, the built-in
-//! policy profiles) and from valid objects made here with the fixed keys.
+//! (Wycheproof, NIST ACVP SLH-DSA, the RFC examples, the token-exchange
+//! cases, the built-in policy profiles) and from valid objects made here
+//! with the fixed keys.
 //!
 //!     cargo run --manifest-path fuzz/Cargo.toml -p latticegate-fuzz-fixtures \
 //!         --bin seed-corpus [-- <directory>]
@@ -299,6 +300,102 @@ fn mldsa(corpus: &mut Corpus) {
     }
 }
 
+/// The six SHAKE sets of the `slhdsa` target, in the order of its selector.
+const SLHDSA_SETS: [&str; 6] = [
+    "SLH-DSA-SHAKE-128s",
+    "SLH-DSA-SHAKE-128f",
+    "SLH-DSA-SHAKE-192s",
+    "SLH-DSA-SHAKE-192f",
+    "SLH-DSA-SHAKE-256s",
+    "SLH-DSA-SHAKE-256f",
+];
+
+/// Seeds of the `slhdsa` target, from the vendored ACVP vectors (the
+/// filtered SHAKE files of vectors/acvp/): verifying keys and private keys
+/// from keyGen, and up to six external pure verification cases per set from
+/// sigVer (valid ones and each kind of modification), plus changes to the
+/// fixed signatures the target makes at build time.
+fn slhdsa(corpus: &mut Corpus) {
+    let set_index = |name: &str| {
+        SLHDSA_SETS
+            .iter()
+            .position(|set| *set == name)
+            .unwrap_or_else(|| panic!("{name}: not a SHAKE set"))
+    };
+    let selector = |set: usize, mode: usize| u8::try_from(set + 6 * mode).expect("small");
+    let keygen = json_file("vectors/acvp/SLH-DSA-keyGen-FIPS205/internalProjection.json");
+    for group in groups(&keygen) {
+        let name = group["parameterSet"].as_str().expect("parameterSet");
+        let set = set_index(name);
+        for test in group["tests"].as_array().expect("tests").iter().take(2) {
+            let id = &test["tcId"];
+            add(
+                corpus,
+                "slhdsa",
+                format!("{name}-vk-tc{id}"),
+                with_prefix(&[selector(set, 0)], &field(test, "pk")),
+            );
+            // Private-key import runs for the fast sets only (mode 3).
+            if name.ends_with('f') {
+                add(
+                    corpus,
+                    "slhdsa",
+                    format!("{name}-sk-tc{id}"),
+                    with_prefix(&[selector(set / 2, 3)], &field(test, "sk")),
+                );
+            }
+        }
+    }
+    let sigver = json_file("vectors/acvp/SLH-DSA-sigVer-FIPS205/internalProjection.json");
+    let mut cases = [0usize; 6];
+    for group in groups(&sigver) {
+        if group["signatureInterface"] != "external" || group["preHash"] != "pure" {
+            continue;
+        }
+        let name = group["parameterSet"].as_str().expect("parameterSet");
+        let set = set_index(name);
+        for test in group["tests"].as_array().expect("tests") {
+            let message = field(test, "message");
+            let context = test
+                .get("context")
+                .map_or_else(Vec::new, |_| field(test, "context"));
+            if cases[set] >= 6 || message.len() > 255 || context.len() > 255 {
+                continue;
+            }
+            cases[set] += 1;
+            let mut input = vec![selector(set, 1)];
+            input.extend_from_slice(&field(test, "pk"));
+            input.push(u8::try_from(context.len()).expect("checked"));
+            input.extend_from_slice(&context);
+            input.push(u8::try_from(message.len()).expect("checked"));
+            input.extend_from_slice(&message);
+            input.extend_from_slice(&field(test, "signature"));
+            let id = &test["tcId"];
+            add(corpus, "slhdsa", format!("{name}-verify-tc{id}"), input);
+        }
+    }
+    for (fast, name) in ["128f", "192f", "256f"].into_iter().enumerate() {
+        add(
+            corpus,
+            "slhdsa",
+            format!("{name}-changes-none"),
+            vec![selector(fast, 2)],
+        );
+        add(
+            corpus,
+            "slhdsa",
+            format!("{name}-changes-one"),
+            vec![selector(fast, 2), 0, 0, 1],
+        );
+        add(
+            corpus,
+            "slhdsa",
+            format!("{name}-changes-two"),
+            vec![selector(fast, 2), 0x40, 0, 0x80, 0, 40, 0xff],
+        );
+    }
+}
+
 fn mlkem(corpus: &mut Corpus) {
     for (set, bits) in ["512", "768", "1024"].into_iter().enumerate() {
         let selector = |mode: usize| u8::try_from(set + 3 * mode).expect("small");
@@ -390,7 +487,7 @@ fn mlkem(corpus: &mut Corpus) {
 
 fn pkix(corpus: &mut Corpus) {
     let mut pem_files = Vec::new();
-    for directory in ["rfc9881", "rfc9935", "xwing"] {
+    for directory in ["rfc9881", "rfc9909", "rfc9935", "xwing"] {
         let path = repository()
             .join("crates/latticegate/tests/data")
             .join(directory);
@@ -409,7 +506,7 @@ fn pkix(corpus: &mut Corpus) {
         }
     }
     for (directory, name, text) in &pem_files {
-        let kem = *directory != "rfc9881";
+        let kem = !matches!(*directory, "rfc9881" | "rfc9909");
         let public = name.contains("public");
         let mode = u8::from(public) + 2 * u8::from(kem);
         add(
@@ -478,6 +575,32 @@ fn pkix(corpus: &mut Corpus) {
             "pkix",
             format!("fixed-spki-pem-{bits}"),
             with_prefix(&[5], key.verifying_key().to_public_key_pem().as_bytes()),
+        );
+    }
+    // SLH-DSA (RFC 9909): one fixed key per set, DER and PEM.
+    for algorithm in SignatureAlgorithm::ALL.iter().filter(|a| a.is_slh_dsa()) {
+        let name = algorithm.name();
+        let key = CoreSigningKey::from_seed(*algorithm, &vec![7; algorithm.seed_len()])
+            .expect("a seed");
+        let der = key.to_pkcs8_der().expect("an SLH-DSA key exports");
+        add(
+            corpus,
+            "pkix",
+            format!("fixed-pkcs8-{name}"),
+            with_prefix(&[0], der.as_bytes()),
+        );
+        add(
+            corpus,
+            "pkix",
+            format!("fixed-spki-{name}"),
+            with_prefix(&[1], &key.verifying_key().to_public_key_der()),
+        );
+        let pem = key.to_pkcs8_pem().expect("an SLH-DSA key exports");
+        add(
+            corpus,
+            "pkix",
+            format!("fixed-pkcs8-pem-{name}"),
+            with_prefix(&[4], pem.as_str().as_bytes()),
         );
     }
     for algorithm in [
@@ -690,6 +813,7 @@ fn main() {
     jws(&mut corpus);
     jwk(&mut corpus);
     mldsa(&mut corpus);
+    slhdsa(&mut corpus);
     mlkem(&mut corpus);
     pkix(&mut corpus);
     bearer(&mut corpus);

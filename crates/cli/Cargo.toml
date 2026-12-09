@@ -47,6 +47,11 @@ default = []
 # DRAFT-PINNED: the wire format may change with a later revision). Off by
 # default.
 hybrid = ["latticegate/hybrid"]
+# SLH-DSA (FIPS 205), the six SHAKE parameter sets, for detached signatures
+# (`keygen`, `sign`, `verify`; PEM keys as RFC 9909 specifies). Off by
+# default. Not for JSON Web Tokens: no JOSE identifier is registered for
+# SLH-DSA, so `jwt` and `jwk` refuse SLH-DSA keys.
+slh-dsa = ["latticegate/slh-dsa"]
 # Verification-only classical JWS algorithms (ES256, Ed25519, EdDSA, RS256,
 # PS256) for `jwt verify --accept-classical` during a migration. Off by
 # default: every algorithm it adds is quantum-vulnerable and is reported as

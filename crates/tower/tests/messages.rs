@@ -160,6 +160,7 @@ fn rejections_put_the_safe_fix_first_and_never_suggest_switching_a_check_off() {
         MalformedCredentials::EmptyToken,
         MalformedCredentials::WhitespaceInToken,
         MalformedCredentials::InvalidCharacter,
+        MalformedCredentials::BinaryAuthorization,
     ] {
         // The reason alone says what to do, too.
         assert_safe_advice(&why.to_string());
@@ -175,6 +176,18 @@ fn rejections_put_the_safe_fix_first_and_never_suggest_switching_a_check_off() {
         assert_safe_advice(&message);
         for word in SWITCH_OFF {
             assert!(!message.contains(word), "{rejection:?}: {message}");
+        }
+        // The gRPC answer's message is for the client: the same rules.
+        #[cfg(feature = "tonic")]
+        {
+            let status = rejection.grpc_status();
+            assert_safe_advice(status.message());
+            for word in SWITCH_OFF {
+                assert!(
+                    !status.message().contains(word),
+                    "{rejection:?}: {status:?}"
+                );
+            }
         }
     }
 }
@@ -259,6 +272,20 @@ fn configuration_errors_put_the_safe_fix_first() {
     }
     #[cfg(not(feature = "axum"))]
     let _ = JwkSet::new();
+    #[cfg(feature = "tonic")]
+    {
+        let jwks = RemoteJwks::builder("https://id.example.com/jwks")
+            .fetcher(common::FakeFetcher::serving(String::new()))
+            .build()
+            .expect("a remote key set");
+        let remote = AuthLayer::builder()
+            .issuer(ISSUER)
+            .audience(AUDIENCE)
+            .jwks(jwks)
+            .build()
+            .expect("a layer");
+        messages.push(config_error(remote.interceptor()));
+    }
     for message in &messages {
         assert_safe_advice(message);
     }

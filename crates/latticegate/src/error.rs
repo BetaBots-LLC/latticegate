@@ -125,6 +125,14 @@ pub enum Error {
         /// The encoding that was requested.
         encoding: &'static str,
     },
+    /// The algorithm does not define the requested operation (for example,
+    /// SLH-DSA has no external message representative μ).
+    OperationNotSupported {
+        /// The canonical name of the algorithm.
+        algorithm: &'static str,
+        /// What was asked for, and why it does not exist.
+        operation: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -182,9 +190,19 @@ impl fmt::Display for Error {
                  (RFC 9881 Section 8.2, RFC 9935 Section 8)",
             ),
             Self::InvalidSignature => f.write_str("signature verification failed"),
-            Self::ContextTooLong => {
-                f.write_str("context string is longer than 255 bytes (FIPS 204, Section 5.2)")
-            }
+            Self::ContextTooLong => f.write_str(
+                "context string is longer than 255 bytes (FIPS 204, Section 5.2; FIPS 205, \
+                 Section 10.2)",
+            ),
+            Self::WeakPreHash {
+                algorithm,
+                required_bits,
+            } if algorithm.starts_with("SLH-DSA") => write!(
+                f,
+                "pre-hash function is too weak for {algorithm}: FIPS 205 Section 10.2 needs at \
+                 least {required_bits} bits of collision and second-preimage strength; use \
+                 SHA-512 or SHAKE256, or sign the message itself with pure SLH-DSA"
+            ),
             Self::WeakPreHash {
                 algorithm,
                 required_bits,
@@ -220,6 +238,14 @@ impl fmt::Display for Error {
                 algorithm,
                 encoding,
             } => write!(f, "{algorithm} has no {encoding} encoding"),
+            Self::OperationNotSupported {
+                algorithm,
+                operation,
+            } => write!(
+                f,
+                "{algorithm} does not support {operation}; sign and verify the message itself \
+                 with `sign` and `verify`"
+            ),
         }
     }
 }
@@ -240,6 +266,22 @@ impl From<latticegate_mlkem::Error> for Error {
             latticegate_mlkem::Error::RandomSource => Self::RandomSource,
             latticegate_mlkem::Error::InvalidEncapsulationKey => Self::InvalidEncapsulationKey,
             latticegate_mlkem::Error::PairwiseConsistency => Self::PairwiseConsistency,
+            _ => Self::InvalidPrivateKey,
+        }
+    }
+}
+
+#[cfg(feature = "slh-dsa")]
+impl From<latticegate_slhdsa::Error> for Error {
+    /// Maps the primitive's errors. Length and pre-hash errors are checked
+    /// by the callers first, which know what the input was; this conversion
+    /// is the fallback.
+    fn from(error: latticegate_slhdsa::Error) -> Self {
+        match error {
+            latticegate_slhdsa::Error::Random => Self::RandomSource,
+            latticegate_slhdsa::Error::ContextTooLong => Self::ContextTooLong,
+            latticegate_slhdsa::Error::Verification => Self::InvalidSignature,
+            latticegate_slhdsa::Error::PairwiseConsistency => Self::PairwiseConsistency,
             _ => Self::InvalidPrivateKey,
         }
     }

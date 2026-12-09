@@ -1,5 +1,6 @@
-# Cross-implementation (differential) tests of latticegate-mlkem and
-# latticegate-mldsa against independently written implementations.
+# Cross-implementation (differential) tests of latticegate-mlkem,
+# latticegate-mldsa and latticegate-slhdsa against independently written
+# implementations.
 #
 # A standalone package with its own empty [workspace] table and its own
 # Cargo.lock: the oracle libraries below must never enter the dependency graph
@@ -22,7 +23,7 @@ edition = "2024"
 rust-version = "1.85"
 publish = false
 license = "Apache-2.0 OR MIT"
-description = "Differential tests of latticegate-mlkem and latticegate-mldsa against independent ML-KEM and ML-DSA implementations. Not published."
+description = "Differential tests of latticegate-mlkem, latticegate-mldsa and latticegate-slhdsa against independent ML-KEM, ML-DSA and SLH-DSA implementations. Not published."
 
 [workspace]
 
@@ -33,6 +34,9 @@ description = "Differential tests of latticegate-mlkem and latticegate-mldsa aga
 # of anything else, so the feature cannot leak into an application build.
 latticegate-mlkem = { path = "../crates/mlkem", features = ["hazmat"] }
 latticegate-mldsa = { path = "../crates/mldsa", features = ["hazmat"] }
+# `hazmat`: deterministic signing and slh_sign_internal / slh_verify_internal
+# (FIPS 205, Section 9), which a byte-exact comparison needs.
+latticegate-slhdsa = { path = "../crates/slhdsa", features = ["hazmat"] }
 
 # Oracles. Exact versions: a silent upgrade would change what was compared.
 ml-kem = { version = "=0.3.4", features = ["hazmat"] }
@@ -42,6 +46,11 @@ libcrux-ml-dsa = { version = "=0.0.12", features = ["acvp"] }
 fips203 = { version = "=0.5.0" }
 fips204 = { version = "=0.5.0", features = ["acvp-internal"] }
 aws-lc-rs = { version = "=1.19.0" }
+# SLH-DSA oracles (FIPS 205). RustCrypto `slh-dsa` exposes slh_keygen_internal
+# and slh_sign_internal (doc(hidden), "for KAT validation") and takes opt_rand
+# directly; `fips205` needs `acvp-internal` for its internal functions.
+slh-dsa = { version = "=0.2.0" }
+fips205 = { version = "=0.5.0", features = ["acvp-internal"] }
 # fips203/fips204 take their injected randomness through rand_core 0.6.
 rand_core_06 = { package = "rand_core", version = "=0.6.4" }
 # ml-dsa 0.1.2 takes injected randomness through rand_core 0.10.

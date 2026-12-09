@@ -1260,3 +1260,30 @@ fn errors_name_their_kind_and_say_what_to_do() {
         other => panic!("{other:?}"),
     }
 }
+
+/// The two SLH-DSA names of draft-ietf-cose-sphincs-plus-11 (2026-11-19),
+/// which no RFC or IANA registration defines for JOSE, are refused like
+/// any unknown algorithm, before any key is looked up, whatever the
+/// signature's size (7,856 bytes is an SLH-DSA-SHAKE-128s signature).
+#[test]
+fn slh_dsa_draft_names_are_refused_like_any_unknown_algorithm() {
+    for alg in ["SLH-DSA-SHA2-128s", "SLH-DSA-SHAKE-128s"] {
+        for signature_len in [0, 32, 7_856] {
+            let token = format!(
+                "{}.{}.{}",
+                b64(format!(r#"{{"alg":"{alg}","typ":"JWT"}}"#).as_bytes()),
+                b64(claims_json("").as_bytes()),
+                b64(&vec![0u8; signature_len])
+            );
+            let error = err(verifier().verify(&token));
+            assert_eq!(error.kind(), ErrorKind::Policy, "{alg}");
+            assert_eq!(
+                error,
+                Error::AlgorithmNotAllowed {
+                    algorithm: alg.into()
+                },
+                "{alg}"
+            );
+        }
+    }
+}

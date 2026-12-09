@@ -28,6 +28,11 @@ pub enum MalformedCredentials {
     /// A character outside the `b64token` syntax (for example a comma, a
     /// quote, or `=` other than trailing padding).
     InvalidCharacter,
+    /// A gRPC request with binary `authorization-bin` metadata (feature
+    /// `tonic`): the token is read from ASCII `authorization` metadata only,
+    /// and a second, binary credential is refused as a second
+    /// `Authorization` header is.
+    BinaryAuthorization,
 }
 
 impl fmt::Display for MalformedCredentials {
@@ -52,6 +57,10 @@ impl fmt::Display for MalformedCredentials {
             Self::InvalidCharacter => {
                 "the bearer token contains a character outside the b64token syntax; the client \
                  must send the token exactly as issued, without quotes, commas or other additions"
+            }
+            Self::BinaryAuthorization => {
+                "the gRPC request carries binary authorization-bin metadata; the client must send \
+                 the token only as ASCII metadata, `authorization: Bearer <token>`"
             }
         })
     }
@@ -183,6 +192,94 @@ impl Rejection {
             );
         }
         response
+    }
+
+    /// The stable error code of this refusal: the code the npm package's
+    /// middleware gives the same request (`ERR_BEARER_MISSING`,
+    /// `ERR_JWT_EXPIRED`, `ERR_INSUFFICIENT_SCOPE`, `ERR_JWKS_UNAVAILABLE`
+    /// …), documented in the error reference
+    /// (<https://latticegate.dev/docs/reference/errors>). Codes are stable
+    /// API; the `Display` text may improve. The gRPC answers (feature
+    /// `tonic`) carry it in the metadata entry `latticegate-error-code`; the
+    /// HTTP answers carry no code (RFC 6750 says what the client may be
+    /// told), so log it from [`on_reject`](crate::AuthLayerBuilder::on_reject).
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::MissingCredentials | Self::OtherScheme => "ERR_BEARER_MISSING",
+            Self::MalformedCredentials(MalformedCredentials::MultipleAuthorizationHeaders) => {
+                "ERR_BEARER_MULTIPLE"
+            }
+            Self::MalformedCredentials(_) => "ERR_BEARER_MALFORMED",
+            Self::InvalidToken(error) => jose_code(error),
+            Self::TestToken => "ERR_JWT_TEST_TOKEN",
+            Self::InsufficientScope { .. } => "ERR_INSUFFICIENT_SCOPE",
+            Self::KeysUnavailable { error, .. } => key_set_code(error),
+        }
+    }
+
+    /// Whole seconds until a new attempt to get the keys is allowed, for a
+    /// [`KeysUnavailable`](Self::KeysUnavailable) refusal: the value of
+    /// `Retry-After`.
+    #[cfg(feature = "tonic")]
+    pub(crate) fn retry_after_secs(&self) -> Option<u64> {
+        match self {
+            Self::KeysUnavailable { retry_after, .. } => Some(retry_after_secs(*retry_after)),
+            _ => None,
+        }
+    }
+}
+
+/// `ERR_JWKS_UNAVAILABLE`: no usable answer from the issuer.
+pub(crate) const JWKS_UNAVAILABLE: &str = "ERR_JWKS_UNAVAILABLE";
+/// `ERR_JWKS_INVALID`: an answer that is not a usable JWK Set.
+pub(crate) const JWKS_INVALID: &str = "ERR_JWKS_INVALID";
+
+/// The code of a token error, as the npm package's WebAssembly binding
+/// names the same `latticegate_jose::Error`.
+pub(crate) fn jose_code(error: &latticegate_jose::Error) -> &'static str {
+    use latticegate_jose::Error as JoseError;
+    match error {
+        JoseError::TokenTooLarge { .. } => "ERR_JWT_TOO_LARGE",
+        JoseError::Malformed(_) => "ERR_JWT_MALFORMED",
+        JoseError::InvalidClaim(_) => "ERR_JWT_INVALID_CLAIM",
+        JoseError::InvalidKey(_) => "ERR_JWK_INVALID",
+        JoseError::AlgorithmNotAllowed { .. } => "ERR_JWT_ALGORITHM_NOT_ALLOWED",
+        JoseError::CriticalHeaderNotSupported { .. } => "ERR_JWT_CRITICAL_HEADER",
+        JoseError::UnencodedPayloadNotSupported => "ERR_JWT_UNENCODED_PAYLOAD",
+        JoseError::TypeMismatch => "ERR_JWT_TYPE_MISMATCH",
+        JoseError::UnknownIssuer { .. } => "ERR_JWT_UNKNOWN_ISSUER",
+        JoseError::KeyNotFound { .. } => "ERR_JWT_KEY_NOT_FOUND",
+        JoseError::AmbiguousKey { .. } => "ERR_JWT_AMBIGUOUS_KEY",
+        JoseError::MissingClaim(_) => "ERR_JWT_MISSING_CLAIM",
+        JoseError::AudienceMismatch => "ERR_JWT_AUDIENCE_MISMATCH",
+        JoseError::Expired { .. } => "ERR_JWT_EXPIRED",
+        JoseError::NotYetValid { .. } => "ERR_JWT_NOT_YET_VALID",
+        JoseError::IssuedInFuture { .. } => "ERR_JWT_ISSUED_IN_FUTURE",
+        JoseError::InvalidSignature => "ERR_JWT_SIGNATURE_INVALID",
+        JoseError::Configuration(_) => "ERR_CONFIGURATION",
+        JoseError::Random => "ERR_RANDOM_SOURCE",
+        _ => "ERR_INTERNAL",
+    }
+}
+
+/// The code of a key-set failure: `ERR_JWKS_INVALID` for an answer that is
+/// not a usable set, `ERR_JWKS_UNAVAILABLE` for no usable answer.
+pub(crate) fn key_set_code(error: &KeySetError) -> &'static str {
+    match error {
+        KeySetError::BodyTooLarge { .. }
+        | KeySetError::InvalidDocument(_)
+        | KeySetError::TooManyKeys { .. }
+        | KeySetError::PrivateKeyMaterial { .. }
+        | KeySetError::NoPostQuantumKey { .. }
+        | KeySetError::Unusable(_) => JWKS_INVALID,
+        KeySetError::NotLoaded
+        | KeySetError::NoRuntime
+        | KeySetError::TimedOut { .. }
+        | KeySetError::Fetch(_)
+        | KeySetError::Status(_)
+        | KeySetError::Redirect { .. }
+        | KeySetError::RedirectRefused { .. } => JWKS_UNAVAILABLE,
     }
 }
 

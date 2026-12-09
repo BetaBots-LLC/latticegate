@@ -4,14 +4,15 @@
 import { Elysia } from "elysia";
 import { requireAuth } from "latticegate/elysia";
 
+const auth = requireAuth({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+  scopes: ["orders:read"],
+});
+
 export const app = new Elysia()
-  .derive(
-    requireAuth({
-      issuer: "https://id.example.com",
-      audience: "orders-api",
-      jwksUri: "https://id.example.com/.well-known/jwks.json",
-      scopes: ["orders:read"],
-    }),
-  )
+  .onRequest(auth.onRequest) // every request of this app: refused before Elysia parses a body
+  .derive(auth) // the handlers after it get auth, typed
   .get("/api/orders", ({ auth }) => ({ user: auth.claims.sub }));
 // readme:end

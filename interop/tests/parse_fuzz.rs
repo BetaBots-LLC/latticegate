@@ -4,7 +4,9 @@
 //! files, well-formed JSON with arbitrary field contents, and results files
 //! whose counts are as large as JSON allows.
 
-use latticegate_interop::exchange::{self, CaseFile, DsaCase, DsaSet, KemCase, KemSet};
+use latticegate_interop::exchange::{
+    self, CaseFile, DsaCase, DsaSet, KemCase, KemSet, Mutation, SlhCase, SlhSet,
+};
 use latticegate_interop::report::Report;
 use latticegate_interop::stream::CaseRng;
 
@@ -132,6 +134,7 @@ fn arbitrary_field_contents_never_panic_the_checker() {
                 parameter_set: parameter_set(&mut rng, false),
                 cases: vec![dsa_case],
             }],
+            slhdsa: Vec::new(),
         };
         // Through JSON, as a real file would arrive.
         let text = file.to_json().expect("serialize");
@@ -211,5 +214,117 @@ fn results_with_extreme_counts_never_panic() {
         merged.merge(parsed);
         let _ = merged.render_matrix();
         let _ = (merged.agreements(), merged.disagreements());
+    }
+}
+
+fn maybe_number(rng: &mut CaseRng) -> Option<u64> {
+    match rng.below(4) {
+        0 => None,
+        1 => Some(rng.word()),
+        _ => Some(u64::try_from(rng.below(20_000)).unwrap_or(0)),
+    }
+}
+
+fn arbitrary_mutation(rng: &mut CaseRng) -> Mutation {
+    Mutation {
+        kind: arbitrary_text(rng),
+        flip_byte: maybe_number(rng),
+        flip_mask: (rng.below(2) == 0).then(|| rng.array::<1>()[0]),
+        truncate: maybe_number(rng),
+        append: maybe(rng),
+        msg: maybe(rng),
+        ctx: maybe(rng),
+        pk: maybe(rng),
+        valid: (rng.below(2) == 0).then(|| rng.below(2) == 0),
+    }
+}
+
+/// SLH-DSA entries: arbitrary seeds, keys, signatures, pre-hash names and
+/// mutation edits (byte indices and lengths up to 2^64 - 1). Only the fast
+/// SLH-DSA-SHAKE-128f set and unknown names, so that a round stays cheap.
+#[test]
+fn arbitrary_slhdsa_fields_never_panic_the_checker() {
+    for round in 0..ROUNDS / 6 {
+        let mut rng = CaseRng::new("slh-field-fuzz", round);
+        // A valid seed in a quarter of the rounds, so that the checks after
+        // key generation run too.
+        let seed = if rng.below(4) == 0 {
+            hex::encode(rng.bytes(48))
+        } else {
+            arbitrary_hex(&mut rng)
+        };
+        let mutations = (0..rng.below(4))
+            .map(|_| arbitrary_mutation(&mut rng))
+            .collect();
+        let case = SlhCase {
+            case: rng.word(),
+            seed,
+            sk: maybe(&mut rng),
+            pk: maybe(&mut rng),
+            msg: arbitrary_hex(&mut rng),
+            ctx: arbitrary_hex(&mut rng),
+            sig: maybe(&mut rng),
+            deterministic: rng.below(2) == 0,
+            addrnd: maybe(&mut rng),
+            hedged_sig: maybe(&mut rng),
+            ph: (rng.below(2) == 0)
+                .then(|| ["SHA2-256", "SHAKE256", "SHA-1", ""][rng.below(4)].to_owned()),
+            ph_sig: maybe(&mut rng),
+            mutated: mutations,
+            mutated_sk: maybe(&mut rng),
+            mutated_sk_valid: (rng.below(2) == 0).then(|| rng.below(2) == 0),
+        };
+        let file = CaseFile {
+            format: exchange::CASES_FORMAT.to_owned(),
+            producer: "fuzz".to_owned(),
+            mlkem: Vec::new(),
+            mldsa: Vec::new(),
+            slhdsa: vec![SlhSet {
+                parameter_set: ["SLH-DSA-SHAKE-128f", "SLH-DSA-SHA2-128f", ""][rng.below(3)]
+                    .to_owned(),
+                producer: (rng.below(2) == 0).then(|| arbitrary_text(&mut rng)),
+                cases: vec![case],
+            }],
+        };
+        let text = file.to_json().expect("serialize");
+        let parsed = CaseFile::from_json(&text).expect("well-formed file");
+        let report = exchange::check(&parsed, "fuzz");
+        let _ = report.render_matrix();
+    }
+}
+
+/// A valid SLH-DSA case file, truncated and bit-flipped as text: the parser
+/// either refuses it or the checker reports on it, never panics.
+#[test]
+fn damaged_slhdsa_files_never_panic() {
+    let mut file = exchange::emit(0, 0);
+    file.slhdsa = exchange::emit_slhdsa(1, 0);
+    // Keep only SLH-DSA-SHAKE-128f, and only the parts that need no signing
+    // on the checking side, so that each round is fast.
+    file.slhdsa
+        .retain(|set| set.parameter_set == "SLH-DSA-SHAKE-128f");
+    for case in &mut file.slhdsa[0].cases {
+        case.deterministic = false;
+        case.addrnd = None;
+        case.hedged_sig = None;
+        case.ph = None;
+        case.ph_sig = None;
+    }
+    let valid = file.to_json().expect("serialize");
+    for round in 0..ROUNDS / 10 {
+        let mut rng = CaseRng::new("slh-parse-fuzz", round);
+        let mut bytes = valid.as_bytes().to_vec();
+        if rng.below(2) == 0 {
+            bytes.truncate(rng.below(bytes.len()));
+        } else {
+            for _ in 0..1 + rng.below(8) {
+                let position = rng.below(bytes.len());
+                bytes[position] ^= 1 << rng.below(8);
+            }
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        if let Ok(file) = CaseFile::from_json(&text) {
+            let _ = exchange::check(&file, "fuzz").render_matrix();
+        }
     }
 }

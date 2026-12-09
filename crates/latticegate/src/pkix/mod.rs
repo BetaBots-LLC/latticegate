@@ -1,7 +1,17 @@
 //! Key encodings: SubjectPublicKeyInfo (RFC 5280) and PKCS#8
 //! OneAsymmetricKey (RFC 5958), in DER and PEM, for ML-DSA (RFC 9881),
-//! ML-KEM (RFC 9935) and, with the `hybrid` feature, X-Wing
+//! ML-KEM (RFC 9935), with the `slh-dsa` feature SLH-DSA (RFC 9909, the six
+//! SHAKE sets) and, with the `hybrid` feature, X-Wing
 //! (draft-connolly-cfrg-xwing-kem-11, Section 5.8; draft-pinned).
+//!
+//! SLH-DSA has no seed form: RFC 9909, Section 7, puts the 4n-byte FIPS 205
+//! private key (SK.seed ‖ SK.prf ‖ PK.seed ‖ PK.root) directly in the
+//! privateKey OCTET STRING. Export writes that encoding, derived from the
+//! seed; import must have exactly 4n bytes and goes through the checked
+//! import of `latticegate-slhdsa`, which recomputes PK.root from SK.seed and
+//! PK.seed and refuses a key whose PK.root differs (FIPS 205, Section 3.1).
+//! SK.prf cannot be checked. The public key is PK.seed ‖ PK.root in the
+//! BIT STRING (RFC 9909, Section 5).
 //!
 //! Export always writes the seed form that both RFCs recommend (RFC 9881,
 //! Section 6; RFC 9935, Section 6), as a version 1 OneAsymmetricKey with no
@@ -74,12 +84,48 @@ const OIDS: &[(&[u8], KeyAlgorithm)] = &[
     ),
 ];
 
+/// DER contents of id-slh-dsa-shake-128s … id-slh-dsa-shake-256f =
+/// 2.16.840.1.101.3.4.3.{26,27,28,29,30,31} (RFC 9909, Section 3), in the
+/// order of [`crate::sig::SLH_DSA_NAMES`]. Known in every build, so that a
+/// build without the `slh-dsa` feature can say which feature a key needs.
+const SLH_DSA_OIDS: [[u8; 9]; 6] = [
+    [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1a],
+    [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1b],
+    [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1c],
+    [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1d],
+    [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1e],
+    [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1f],
+];
+
+/// The SLH-DSA parameter sets in the order of [`SLH_DSA_OIDS`].
+#[cfg(feature = "slh-dsa")]
+const SLH_DSA_ALGORITHMS: [SignatureAlgorithm; 6] = [
+    SignatureAlgorithm::SlhDsaShake128s,
+    SignatureAlgorithm::SlhDsaShake128f,
+    SignatureAlgorithm::SlhDsaShake192s,
+    SignatureAlgorithm::SlhDsaShake192f,
+    SignatureAlgorithm::SlhDsaShake256s,
+    SignatureAlgorithm::SlhDsaShake256f,
+];
+
+/// The first eight octets of the NIST signature arc 2.16.840.1.101.3.4.3,
+/// under which RFC 9909 also assigns the SLH-DSA-SHA2 sets (20 to 25) and
+/// the HashSLH-DSA identifiers (35 to 46), none of which this crate
+/// implements.
+const NIST_SIG_ARC: [u8; 8] = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03];
+
 /// The object identifier (DER contents) of `algorithm`.
 fn oid_of(algorithm: KeyAlgorithm) -> Result<&'static [u8], Error> {
     #[cfg(feature = "hybrid")]
     if algorithm == KeyAlgorithm::Kem(KemAlgorithm::XWing) {
         if let Some(oid) = crate::hybrid::XWING.pkix_oid {
             return Ok(oid);
+        }
+    }
+    #[cfg(feature = "slh-dsa")]
+    if let KeyAlgorithm::Signature(signature) = algorithm {
+        if let Some(index) = SLH_DSA_ALGORITHMS.iter().position(|a| *a == signature) {
+            return Ok(&SLH_DSA_OIDS[index]);
         }
     }
     OIDS.iter()
@@ -118,16 +164,50 @@ fn xwing_key() -> Result<KeyAlgorithm, Error> {
     })
 }
 
+/// What an SLH-DSA object identifier means in this build.
+#[cfg(feature = "slh-dsa")]
+#[allow(clippy::unnecessary_wraps)]
+fn slh_dsa_key(index: usize) -> Result<KeyAlgorithm, Error> {
+    Ok(KeyAlgorithm::Signature(SLH_DSA_ALGORITHMS[index]))
+}
+
+/// What an SLH-DSA object identifier means in this build.
+#[cfg(not(feature = "slh-dsa"))]
+fn slh_dsa_key(index: usize) -> Result<KeyAlgorithm, Error> {
+    Err(Error::AlgorithmNotEnabled {
+        algorithm: crate::sig::SLH_DSA_NAMES[index],
+        feature: "slh-dsa",
+    })
+}
+
 /// The algorithm an object identifier names.
 fn algorithm_of(oid: &[u8]) -> Result<KeyAlgorithm, Error> {
     if oid == XWING_OID {
         return xwing_key();
     }
+    if let Some(index) = SLH_DSA_OIDS.iter().position(|known| known[..] == *oid) {
+        return slh_dsa_key(index);
+    }
+    if let [arc @ .., last] = oid {
+        if *arc == NIST_SIG_ARC && (0x14..=0x19).contains(last) {
+            return Err(Error::UnsupportedEncoding {
+                reason: "the key is SLH-DSA with a SHA-2 parameter set (RFC 9909), which this \
+                         crate does not implement; only the six SLH-DSA-SHAKE sets are \
+                         supported",
+            });
+        }
+        if *arc == NIST_SIG_ARC && (0x23..=0x2e).contains(last) {
+            return Err(Error::UnsupportedEncoding {
+                reason: "the key is a HashSLH-DSA key (RFC 9909, Section 3), which this crate \
+                         does not import; use a pure SLH-DSA key (id-slh-dsa-shake-*)",
+            });
+        }
+    }
     OIDS.iter()
         .find(|(known, _)| *known == oid)
         .map(|(_, algorithm)| *algorithm)
         .ok_or(Error::UnsupportedEncoding {
-            reason: "the key's algorithm identifier is not ML-DSA, ML-KEM or X-Wing \
+            reason: "the key's algorithm identifier is not ML-DSA, SLH-DSA, ML-KEM or X-Wing \
                      (classical keys are not handled by this crate)",
         })
 }
@@ -144,8 +224,8 @@ fn read_algorithm_identifier(reader: &mut Reader<'_>) -> Result<KeyAlgorithm, Er
         "PKIX: expected an OBJECT IDENTIFIER",
     )?;
     inner.finish(
-        "PKIX: AlgorithmIdentifier parameters must be absent for ML-DSA, ML-KEM and X-Wing \
-         (RFC 9881 Section 2, RFC 9935 Section 3)",
+        "PKIX: AlgorithmIdentifier parameters must be absent for ML-DSA, SLH-DSA, ML-KEM and \
+         X-Wing (RFC 9881 Section 2, RFC 9909 Section 3, RFC 9935 Section 3)",
     )?;
     algorithm_of(oid)
 }
@@ -366,13 +446,24 @@ fn check_public_key(found: Option<&[u8]>, derived: &[u8]) -> Result<(), Error> {
 }
 
 impl SigningKey {
-    /// Exports the private key as PKCS#8 DER in the seed form RFC 9881
-    /// recommends (54 bytes for every parameter set).
+    /// Exports the private key as PKCS#8 DER: for ML-DSA in the seed form
+    /// RFC 9881 recommends (54 bytes for every parameter set); for SLH-DSA
+    /// the 4n-byte FIPS 205 private key that RFC 9909, Section 7 specifies
+    /// (84, 116 or 150 bytes), which contains the seed.
     ///
     /// # Errors
     ///
-    /// [`Error::SeedUnavailable`] for a key imported in expanded form.
+    /// [`Error::SeedUnavailable`] for an ML-DSA key imported in expanded
+    /// form.
     pub fn to_pkcs8_der(&self) -> Result<SecretBytes, Error> {
+        if self.algorithm().is_slh_dsa() {
+            // RFC 9909, Section 7: "the privateKey OCTET STRING contains the
+            // raw octet string encoding of the private key".
+            return encode_pkcs8(
+                KeyAlgorithm::Signature(self.algorithm()),
+                self.to_expanded_bytes().as_bytes(),
+            );
+        }
         let seed = self.to_seed()?;
         encode_pkcs8(
             KeyAlgorithm::Signature(self.algorithm()),
@@ -380,8 +471,9 @@ impl SigningKey {
         )
     }
 
-    /// Exports the private key as PEM (`-----BEGIN PRIVATE KEY-----`), seed
-    /// form. Store the result as you would any private key.
+    /// Exports the private key as PEM (`-----BEGIN PRIVATE KEY-----`): the
+    /// seed form for ML-DSA, the RFC 9909 form for SLH-DSA. Store the result
+    /// as you would any private key.
     ///
     /// # Errors
     ///
@@ -393,12 +485,13 @@ impl SigningKey {
         ))
     }
 
-    /// Imports a PKCS#8 private key (DER) that must be an `expected` key,
-    /// in any of the three forms of RFC 9881, Section 6, with the checks
-    /// described in the module documentation. A key of another parameter
-    /// set is refused before it is expanded.
+    /// Imports a PKCS#8 private key (DER) that must be an `expected` key:
+    /// ML-DSA in any of the three forms of RFC 9881, Section 6, or SLH-DSA
+    /// in the form of RFC 9909, Section 7, with the checks described in the
+    /// module documentation (for SLH-DSA, PK.root is recomputed). A key of
+    /// another parameter set is refused before it is expanded.
     ///
-    /// To accept whichever ML-DSA parameter set the file carries, use
+    /// To accept whichever signature parameter set the file carries, use
     /// [`SigningKey::from_pkcs8_der_any_algorithm`].
     ///
     /// # Errors
@@ -406,14 +499,15 @@ impl SigningKey {
     /// [`Error::UnexpectedAlgorithm`] for a key of another parameter set,
     /// [`Error::WrongAlgorithmKind`] for an ML-KEM key,
     /// [`Error::InvalidEncoding`], [`Error::UnsupportedEncoding`],
-    /// [`Error::AlgorithmNotEnabled`], [`Error::InvalidLength`],
+    /// [`Error::AlgorithmNotEnabled`] (for example an SLH-DSA key in a build
+    /// without the `slh-dsa` feature), [`Error::InvalidLength`],
     /// [`Error::InvalidPrivateKey`], [`Error::InconsistentPrivateKey`].
     pub fn from_pkcs8_der(expected: SignatureAlgorithm, der: &[u8]) -> Result<Self, Error> {
         Self::import_pkcs8(Some(expected), der)
     }
 
-    /// Imports a PKCS#8 private key (DER) of any ML-DSA parameter set; the
-    /// parameter set comes from the key. Check [`SigningKey::algorithm`]
+    /// Imports a PKCS#8 private key (DER) of any signature parameter set in
+    /// this build; the parameter set comes from the key. Check [`SigningKey::algorithm`]
     /// against your allow-list, or use [`SigningKey::from_pkcs8_der`].
     ///
     /// # Errors
@@ -436,6 +530,12 @@ impl SigningKey {
             }
         };
         check_expected(expected, algorithm, SignatureAlgorithm::name)?;
+        if algorithm.is_slh_dsa() {
+            // RFC 9909, Section 7: the raw 4n-byte key, checked on import.
+            let signing_key = Self::from_expanded_bytes(algorithm, key.private_key)?;
+            check_public_key(key.public_key, &signing_key.verifying_key().to_bytes())?;
+            return Ok(signing_key);
+        }
         let choice = decode_choice(
             key.private_key,
             algorithm.seed_len(),
@@ -470,7 +570,7 @@ impl SigningKey {
         )
     }
 
-    /// Imports a PEM-encoded PKCS#8 private key of any ML-DSA parameter
+    /// Imports a PEM-encoded PKCS#8 private key of any signature parameter
     /// set; see [`SigningKey::from_pkcs8_der_any_algorithm`].
     ///
     /// # Errors
@@ -484,7 +584,7 @@ impl SigningKey {
 
 impl VerifyingKey {
     /// Exports the public key as a SubjectPublicKeyInfo in DER (RFC 9881,
-    /// Section 4).
+    /// Section 4; RFC 9909, Section 5).
     #[must_use]
     pub fn to_public_key_der(&self) -> Vec<u8> {
         // Every signature algorithm has an object identifier.
@@ -502,7 +602,7 @@ impl VerifyingKey {
     /// key. A key of another parameter set (for example ML-DSA-44 where
     /// ML-DSA-87 is configured) is refused.
     ///
-    /// To accept whichever ML-DSA parameter set the file carries, use
+    /// To accept whichever signature parameter set the file carries, use
     /// [`VerifyingKey::from_public_key_der_any_algorithm`].
     ///
     /// # Errors
@@ -515,8 +615,8 @@ impl VerifyingKey {
         Self::import_spki(Some(expected), der)
     }
 
-    /// Imports a SubjectPublicKeyInfo (DER) of any ML-DSA parameter set;
-    /// the parameter set comes from the key. Check
+    /// Imports a SubjectPublicKeyInfo (DER) of any signature parameter set
+    /// in this build; the parameter set comes from the key. Check
     /// [`VerifyingKey::algorithm`] against your allow-list, or use
     /// [`VerifyingKey::from_public_key_der`].
     ///
@@ -555,7 +655,7 @@ impl VerifyingKey {
         )
     }
 
-    /// Imports a PEM-encoded SubjectPublicKeyInfo of any ML-DSA parameter
+    /// Imports a PEM-encoded SubjectPublicKeyInfo of any signature parameter
     /// set; see [`VerifyingKey::from_public_key_der_any_algorithm`].
     ///
     /// # Errors
@@ -841,6 +941,25 @@ mod tests {
                 0x03, 0x04, 0x04, 0x02, 0x04, 0x42, 0x80, 0x40
             ]
         );
+    }
+
+    /// RFC 9909, Section 3: the six SHAKE identifiers are
+    /// 2.16.840.1.101.3.4.3.26 to .31, in the order 128s, 128f, 192s, 192f,
+    /// 256s, 256f.
+    #[test]
+    fn slh_dsa_object_identifiers_follow_rfc_9909() {
+        for (index, oid) in SLH_DSA_OIDS.iter().enumerate() {
+            assert_eq!(oid[..8], NIST_SIG_ARC);
+            assert_eq!(usize::from(oid[8]), 26 + index);
+        }
+        #[cfg(feature = "slh-dsa")]
+        for (index, algorithm) in SLH_DSA_ALGORITHMS.iter().enumerate() {
+            assert_eq!(algorithm.name(), crate::sig::SLH_DSA_NAMES[index]);
+            assert_eq!(
+                oid_of(KeyAlgorithm::Signature(*algorithm)).unwrap(),
+                SLH_DSA_OIDS[index]
+            );
+        }
     }
 
     /// RFC 9881 Erratum 8699: the ML-DSA-87 public key is 2592 bytes, not

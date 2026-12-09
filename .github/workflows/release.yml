@@ -145,9 +145,11 @@ jobs:
       # `hybrid` and `classical` are compiled in so that one binary can also
       # verify existing classical tokens during a migration; both stay off
       # unless a command asks for them.
+      # `slh-dsa`: SLH-DSA keys and detached signatures (decision record
+      # 0012); used only when a command names an SLH-DSA algorithm or key.
       - name: Build the command-line tool
         shell: bash
-        run: cargo build --release --locked -p latticegate-cli --features hybrid,classical --target "${{ matrix.target }}"
+        run: cargo build --release --locked -p latticegate-cli --features hybrid,classical,slh-dsa --target "${{ matrix.target }}"
       - name: The Linux binary is statically linked
         if: runner.os == 'Linux'
         run: |

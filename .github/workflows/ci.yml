@@ -47,6 +47,9 @@ env:
   # The optional `classical` feature (RS256, ES256 and EdDSA verification for
   # migrations) depends on the `rsa` crate, which needs a newer compiler.
   MSRV_CLASSICAL: "1.87.0"
+  # latticegate-actix: every actix-web release for an older compiler has open
+  # security advisories (ADR 0013).
+  MSRV_ACTIX: "1.89.0"
   # The fuzz targets (fuzz/) need a nightly compiler (for the sanitizer);
   # this one is pinned by date, cargo-fuzz by version. Change them
   # deliberately, and run fuzz/planted-panics.sh when you do.
@@ -176,6 +179,10 @@ jobs:
         # that an unoptimised build of it fits a Windows main thread
         # (issue 54).
         run: cargo test --workspace --all-features --locked --no-fail-fast
+      # The paths a build without the optional features takes: an SLH-DSA
+      # name or key file must name the `slh-dsa` feature (decision 0012).
+      - name: latticegate and the command line without optional features
+        run: cargo test -p latticegate -p latticegate-cli --locked --no-fail-fast
       # Measurements, printed for every platform: the smallest thread stack
       # on which each ML-DSA operation completes, under the test profile and
       # in an unoptimised build. They run even when a test above failed, so
@@ -211,12 +218,17 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Everything except the `classical` feature builds with the MSRV
         run: |
-          cargo "+$MSRV" check --workspace --lib --bins --locked
+          cargo "+$MSRV" check --workspace --exclude latticegate-actix --lib --bins --locked
           cargo "+$MSRV" check -p latticegate -p latticegate-cli --lib --bins --locked --features hybrid
-          cargo "+$MSRV" check -p latticegate-mlkem -p latticegate-mldsa --lib --locked --features hazmat,dit
-          cargo "+$MSRV" check -p latticegate-tower --lib --locked --features fetch,axum,testing,telemetry
+          cargo "+$MSRV" check -p latticegate -p latticegate-cli --lib --bins --locked --features slh-dsa
+          cargo "+$MSRV" check -p latticegate-mlkem -p latticegate-mldsa -p latticegate-slhdsa --lib --locked --features hazmat,dit
+          cargo "+$MSRV" check -p latticegate-tower --lib --locked --features fetch,axum,testing,telemetry,tonic
       - name: All features, `classical` included, build with its own MSRV
-        run: cargo "+$MSRV_CLASSICAL" check --workspace --lib --bins --locked --all-features
+        run: cargo "+$MSRV_CLASSICAL" check --workspace --exclude latticegate-actix --lib --bins --locked --all-features
+      - name: latticegate-actix, with every feature, builds with its own MSRV
+        run: |
+          rustup toolchain install "$MSRV_ACTIX" --profile minimal
+          cargo "+$MSRV_ACTIX" check -p latticegate-actix --lib --locked --all-features
 
   rust-deny:
     name: rust / dependency policy
@@ -244,10 +256,10 @@ jobs:
           for target in thumbv7em-none-eabihf wasm32-unknown-unknown; do
             cargo build --release --no-default-features --locked --target "$target" \
               -p latticegate-keccak -p latticegate-ct -p latticegate-rng \
-              -p latticegate-mlkem -p latticegate-mldsa -p latticegate-dit
+              -p latticegate-mlkem -p latticegate-mldsa -p latticegate-slhdsa -p latticegate-dit
             # The same primitives with the guard of latticegate-dit linked in.
             cargo build --release --no-default-features --features dit --locked --target "$target" \
-              -p latticegate-mlkem -p latticegate-mldsa
+              -p latticegate-mlkem -p latticegate-mldsa -p latticegate-slhdsa
           done
 
   vectors:
@@ -270,7 +282,10 @@ jobs:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # SLH-DSA signs slowly, and Valgrind multiplies that: its four
+    # optimisation levels took 20 minutes on a loaded development machine
+    # (key derivation and import of all three "s" sets included).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The division scan runs on the runner; the Valgrind checks run in the
@@ -284,8 +299,78 @@ jobs:
         run: scripts/ct-valgrind.sh mlkem
       - name: ML-DSA under Valgrind with secrets marked undefined
         run: scripts/ct-valgrind.sh mldsa
+      - name: SLH-DSA under Valgrind with secrets marked undefined
+        run: scripts/ct-valgrind.sh slhdsa
       - name: No division instructions in the primitives
         run: scripts/check-no-division.sh
+
+  # Checks of latticegate-slhdsa that `cargo test` cannot make: its tests
+  # always build with `hazmat` (a self dev-dependency), reading dead stack
+  # needs `unsafe`, and the assembly scan builds for five targets. About
+  # 20 runner-minutes (the opt-level 0 residue check alone took 4.6 minutes
+  # on a development machine); it runs beside the constant-time job, which
+  # takes longer.
+  slhdsa:
+    name: assurance / SLH-DSA surface, stack and assembly
+    needs: changes
+    if: needs.changes.outputs.primitives == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal \
+            --target aarch64-apple-darwin,thumbv7em-none-eabihf,riscv32imac-unknown-none-elf,riscv64gc-unknown-linux-gnu
+          rustup default "$RUST_VERSION"
+      - name: The hazmat entry points are absent from the default build (and the check fails when they are present)
+        working-directory: crates/slhdsa/tools/no-hazmat
+        run: |
+          cargo test --doc --locked
+          # With hazmat on, each compile-fail test must fail (its code compiles).
+          set -o pipefail
+          if cargo test --doc --locked --features hazmat 2>&1 | tee hazmat.log; then
+            echo "the compile-fail tests passed with hazmat on: they do not test what they claim" >&2
+            exit 1
+          fi
+          grep -q "0 passed; 3 failed" hazmat.log
+      - name: No secret in dead stack after any operation (opt-level 3, and 0 without "s"-set signing)
+        working-directory: crates/slhdsa/tools/stack-residue
+        run: |
+          cargo run --release --locked
+          SLHDSA_RESIDUE_SKIP_SMALL_SIGNING=1 cargo run --locked
+      - name: The frames below the scrub's guard stay well inside the 32 KiB it overwrites (test profile and release)
+        working-directory: crates/slhdsa/tools/stack-residue
+        env:
+          RUSTFLAGS: --cfg latticegate_slhdsa_measure_frames
+          CARGO_TARGET_DIR: target/frames
+        run: |
+          CARGO_PROFILE_RELEASE_OPT_LEVEL=2 CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo run --release --locked
+          CARGO_TARGET_DIR=target/frames-release cargo run --release --locked
+      - name: Smallest thread stack per SLH-DSA operation (test profile)
+        run: cargo test -p latticegate-slhdsa --all-features --locked --test stack_usage -- --ignored --nocapture smallest_stack_per_operation
+      - name: No division and no sign-bit branch in the compiled library (five targets, four optimisation levels)
+        run: python3 crates/slhdsa/scripts/asm-scan.py
+
+  # The SLH-DSA checks again, with one SLH-DSA-SHAKE-128s signature added
+  # (the "s" sets' own signing code), at the four levels: 25 minutes on a
+  # loaded development machine, 5 more than the checks without it, so on the
+  # weekly schedule and by hand only.
+  constant-time-slow:
+    name: assurance / constant-time, with an "s"-set signature (${{ matrix.os }})
+    needs: changes
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: SLH-DSA under Valgrind, with an SLH-DSA-SHAKE-128s signature, opt-levels 3, 1, s and z
+        env:
+          SLHDSA_VALGRIND_SMALL_SIGNING: "1"
+        run: crates/slhdsa/tools/ct-valgrind/run.sh
 
   interop:
     name: assurance / interop
@@ -324,6 +409,8 @@ jobs:
         run: cargo test -p latticegate-mlkem --release --locked --test accumulated -- --ignored
       - name: ML-KEM stack use stays within its budget
         run: cargo test -p latticegate-mlkem --release --locked --test stack_usage -- --ignored stack_use_is_within_budget
+      - name: SLH-DSA signature generation of the "s" sets (312 ACVP cases, about a second each)
+        run: cargo test -p latticegate-slhdsa --release --locked --test acvp -- --ignored signature_generation_small_signature_sets
 
   # Fuzzing (docs/fuzzing.md): cargo-fuzz and libFuzzer, with AddressSanitizer
   # and debug assertions. A pull request fuzzes the targets whose code it
@@ -634,6 +721,8 @@ jobs:
       - no-std
       - vectors
       - constant-time
+      - constant-time-slow
+      - slhdsa
       - interop
       - long-vectors
       - fuzz

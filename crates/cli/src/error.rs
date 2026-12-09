@@ -102,8 +102,15 @@ pub(crate) fn from_core(error: &latticegate::Error, what: &str) -> CliError {
             CliError::system("random-source", format!("{what}: {error}"))
         }
         E::InvalidSignature => CliError::negative("invalid-signature", error.to_string()),
-        E::AlgorithmNotEnabled { .. } => CliError::new(Exit::Usage, "algorithm-not-enabled", error.to_string())
-            .hint("rebuild the tool with the `hybrid` Cargo feature: cargo build --release -p latticegate-cli --features hybrid"),
+        E::AlgorithmNotEnabled { algorithm, feature } => CliError::new(
+            Exit::Usage,
+            "algorithm-not-enabled",
+            format!("{what}: {algorithm} is not built into this latticegate tool"),
+        )
+        .hint(format!(
+            "rebuild the tool with the `{feature}` Cargo feature: cargo build --release -p \
+             latticegate-cli --features {feature}"
+        )),
         _ => CliError::input("invalid-input", format!("{what}: {error}")),
     }
 }

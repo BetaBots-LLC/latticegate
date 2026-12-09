@@ -414,6 +414,7 @@ dependencies = [
  "latticegate-mldsa",
  "latticegate-mlkem",
  "latticegate-rng",
+ "latticegate-slhdsa",
  "x25519-dalek",
  "zeroize",
 ]
@@ -435,6 +436,7 @@ dependencies = [
  "latticegate-mldsa",
  "latticegate-mlkem",
  "latticegate-policy",
+ "latticegate-slhdsa",
  "latticegate-tower",
  "libfuzzer-sys",
  "serde_json",
@@ -512,6 +514,16 @@ name = "latticegate-rng"
 version = "0.1.1"
 dependencies = [
  "getrandom",
+]
+
+[[package]]
+name = "latticegate-slhdsa"
+version = "0.1.1"
+dependencies = [
+ "latticegate-ct",
+ "latticegate-keccak",
+ "latticegate-rng",
+ "zeroize",
 ]
 
 [[package]]

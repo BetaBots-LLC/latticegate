@@ -11,6 +11,8 @@ TypeScript middleware does ([Protect an API](protect-an-api.md)): 400 for a
 malformed `Authorization` header, 401 for a missing or invalid token, 403
 for a missing scope, 503 when the keys cannot be fetched, always with an
 empty body and `Cache-Control: no-store`; the reason goes to `on_reject`.
+For actix-web, see [Protect an actix-web API](protect-an-actix-web-api.md);
+for gRPC answers in a tonic server, [Protect a gRPC service](protect-a-grpc-service.md).
 
 `Cargo.toml` (`fetch` is the built-in HTTPS client for `RemoteJwks`;
 `axum` is the `Auth` extractor):

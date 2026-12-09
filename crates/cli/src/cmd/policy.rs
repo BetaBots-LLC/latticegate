@@ -305,6 +305,58 @@ fn decisions_roles(role: Option<RoleArg>, kind: Kind) -> Vec<Role> {
     }
 }
 
+/// For an SLH-DSA algorithm: that it signs no tokens, and what its signature
+/// would cost as a bearer token and in a cookie, against the limits
+/// `latticegate doctor` uses.
+fn detached_sizes(
+    algorithm: &'static latticegate_policy::Algorithm,
+    human: &mut String,
+) -> Result<(), CliError> {
+    use latticegate_policy::size::{TokenSpec, Transport};
+    let _ = writeln!(
+        human,
+        "  {:<19}{}",
+        "detached only:",
+        super::doctor::DETACHED_ONLY
+    );
+    let _ = writeln!(
+        human,
+        "  {:<19}{} bytes (FIPS 205, Table 2); carried as a token, which it never is:",
+        "signature:",
+        algorithm.output.max_bytes(0)
+    );
+    for (name, transport) in [
+        ("bearer", Transport::Bearer),
+        (
+            "cookie",
+            Transport::Cookie {
+                name_bytes: "session".len(),
+                attribute_bytes: "; Path=/; Secure; HttpOnly; SameSite=Lax".len(),
+            },
+        ),
+    ] {
+        let spec = TokenSpec::new(super::doctor::ASSUMED_CLAIMS_BYTES, transport)
+            .with_header_extra_bytes(super::doctor::header_extra_bytes(43));
+        let (report, _, _) = super::doctor::detached(algorithm, &spec)?;
+        let exceeded: Vec<String> = report
+            .findings()
+            .iter()
+            .filter(|c| c.limit_bytes.is_some())
+            .map(|c| c.component.clone())
+            .collect();
+        let _ = writeln!(
+            human,
+            "  {:<19}{name}: {} bytes, over {} limit(s){}{}",
+            "",
+            report.as_token.token_bytes,
+            exceeded.len(),
+            if exceeded.is_empty() { "" } else { ": " },
+            exceeded.join("; ")
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn check(args: &PolicyCheckArgs) -> Result<Report, CliError> {
     let p = profile(&args.profile)?;
     let date = parse_date(args.date.as_deref())?;
@@ -328,6 +380,14 @@ pub(crate) fn check(args: &PolicyCheckArgs) -> Result<Report, CliError> {
         algorithm.name,
         p.name()
     );
+    // The explanation is in the text only: JSON schema 1 has no member for
+    // it (the decisions and their basis are in `decisions`).
+    if algorithm.is_detached_only() {
+        detached_sizes(algorithm, &mut human)?;
+        if let Some(rule) = p.detached_rule(algorithm) {
+            let _ = writeln!(human, "  {:<19}{}", "profile rule:", rule.note);
+        }
+    }
     let mut exit = Exit::Success;
     let mut decisions = Vec::new();
     let mut sources = Vec::new();

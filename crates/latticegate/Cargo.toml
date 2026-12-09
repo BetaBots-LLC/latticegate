@@ -1,6 +1,6 @@
 [package]
 name = "latticegate"
-description = "Algorithm-agile post-quantum core: runtime-selected ML-DSA and ML-KEM, hybrid key establishment (X25519MLKEM768, X-Wing), PKCS#8 / SubjectPublicKeyInfo / PEM key encodings, and a truthful report of the backend in use. Unaudited; not FIPS 140-3 validated."
+description = "Algorithm-agile post-quantum core: runtime-selected ML-DSA and ML-KEM, SLH-DSA behind a feature, hybrid key establishment (X25519MLKEM768, X-Wing), PKCS#8 / SubjectPublicKeyInfo / PEM key encodings, and a truthful report of the backend in use. Unaudited; not FIPS 140-3 validated."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -23,11 +23,17 @@ hybrid = ["dep:x25519-dalek"]
 # encapsulation, decapsulation, key import and export) and restores it
 # afterwards, where the processor has it; found at run time. Off by default.
 # Does nothing on other architectures. Decision record 0007.
-dit = ["latticegate-mlkem/dit", "latticegate-mldsa/dit", "dep:latticegate-dit"]
+dit = ["latticegate-mlkem/dit", "latticegate-mldsa/dit", "latticegate-slhdsa?/dit", "dep:latticegate-dit"]
+# SLH-DSA (FIPS 205), the six SHAKE parameter sets, beside ML-DSA: hash-based
+# signatures for detached signatures made rarely and kept long (releases,
+# firmware, documents). Off by default: signatures of 7,856 to 49,856 bytes,
+# signing up to a second, and no JOSE form. Decision record 0012.
+slh-dsa = ["dep:latticegate-slhdsa"]
 
 [dependencies]
 latticegate-mlkem = { path = "../mlkem", version = "0.1.1", default-features = false }
 latticegate-mldsa = { path = "../mldsa", version = "0.1.1", default-features = false }
+latticegate-slhdsa = { path = "../slhdsa", version = "0.1.1", default-features = false, optional = true }
 latticegate-rng = { workspace = true, features = ["getrandom"] }
 latticegate-keccak = { workspace = true }
 # The guard itself, for the operations this crate adds on top of the

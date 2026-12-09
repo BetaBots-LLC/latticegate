@@ -25,7 +25,12 @@
 //! - a profile that lists any RSA algorithm sets a minimum RSA modulus;
 //! - the default signature algorithm is in the allowed list;
 //! - pre-hash and composite algorithms are listed only if the profile permits
-//!   them.
+//!   them;
+//! - detached-only signature algorithms (SLH-DSA, see
+//!   [`Algorithm::is_detached_only`]) appear only in `[[signatures.detached]]`
+//!   groups, never among the token signature algorithms (`allowed`,
+//!   `transitional`, `default`), and those groups hold nothing else; every
+//!   such group has a non-blank note and a basis, also when it denies.
 
 use core::fmt;
 use std::collections::BTreeSet;
@@ -112,6 +117,51 @@ pub enum TransitionalUse {
     VerifyOnly,
 }
 
+/// What a profile permits for a group of detached-only signature algorithms
+/// (SLH-DSA): the `use` of a `[[signatures.detached]]` group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DetachedUse {
+    /// Signing and verification of detached signatures.
+    SignAndVerify,
+    /// Verification of detached signatures made earlier, no new signatures.
+    VerifyOnly,
+    /// Neither: the profile denies the algorithms, for the reason its note
+    /// and basis give (for example, that the source does not address them).
+    #[serde(rename = "none")]
+    Denied,
+}
+
+impl fmt::Display for DetachedUse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::SignAndVerify => "sign-and-verify",
+            Self::VerifyOnly => "verify-only",
+            Self::Denied => "none",
+        })
+    }
+}
+
+/// A rule for detached-only signature algorithms (SLH-DSA, FIPS 205): what
+/// the profile permits for files, releases, firmware and documents. These
+/// algorithms have no JOSE or COSE identifier, so a profile never lists
+/// them among its token signature algorithms and no token is signed with
+/// them; [`Profile::preferred_signatures`] and
+/// [`Profile::accepted_for_verification`] never contain them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DetachedGroup {
+    /// The algorithms the rule covers.
+    pub algorithms: Vec<&'static Algorithm>,
+    /// What the profile permits for them.
+    pub usage: DetachedUse,
+    /// Why, in one or two sentences; for a denial, why the source leads to
+    /// it (for example "not addressed by the source").
+    pub note: String,
+    /// Ids of the basis entries that justify the rule.
+    pub basis: Vec<String>,
+}
+
 /// One published source that justifies rules in a profile.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -193,6 +243,9 @@ pub struct SignaturePolicy {
     pub composite: Rule<bool>,
     /// Minimum RSA modulus size in bits, if the profile sets one.
     pub rsa_min_modulus_bits: Option<Rule<u32>>,
+    /// Rules for detached-only signature algorithms (SLH-DSA), which are
+    /// never token signature algorithms. An algorithm in no group is denied.
+    pub detached: Vec<DetachedGroup>,
     /// Basis for rejecting everything not listed (may be empty).
     pub unlisted_basis: Vec<String>,
 }
@@ -345,8 +398,22 @@ impl Profile {
         BUILTIN_NAMES.contains(&self.name.as_str())
     }
 
+    /// The `[[signatures.detached]]` group that states this profile's rule
+    /// for a detached-only signature algorithm (SLH-DSA), if there is one.
+    /// An algorithm in no group is denied.
+    #[must_use]
+    pub fn detached_rule(&self, algorithm: &Algorithm) -> Option<&DetachedGroup> {
+        self.signatures.detached.iter().find(|g| {
+            g.algorithms
+                .iter()
+                .any(|a| core::ptr::eq(*a, algorithm) || a.name == algorithm.name)
+        })
+    }
+
     /// Every algorithm the profile mentions in a section, in file order:
-    /// allowed first, then transitional groups.
+    /// allowed first, then transitional groups. Detached-only signature
+    /// algorithms (SLH-DSA) are not token signature algorithms and are not
+    /// included; see [`Profile::detached_rule`].
     #[must_use]
     pub fn listed(&self, kind: Kind) -> Vec<&'static Algorithm> {
         let (allowed, transitional) = match kind {
@@ -513,6 +580,23 @@ pub enum ProfileError {
         /// The algorithm.
         algorithm: &'static str,
     },
+    /// A detached-only signature algorithm (SLH-DSA) is listed among the
+    /// token signature algorithms (`allowed`, a transitional group or
+    /// `default`). It belongs in a `[[signatures.detached]]` group.
+    DetachedOnly {
+        /// Where it is.
+        rule: String,
+        /// The algorithm.
+        algorithm: &'static str,
+    },
+    /// A `[[signatures.detached]]` group lists an algorithm that is not a
+    /// detached-only signature algorithm.
+    NotDetached {
+        /// Where it is.
+        rule: String,
+        /// The algorithm.
+        algorithm: &'static str,
+    },
     /// A numeric value is out of its valid range.
     InvalidValue {
         /// Where it is.
@@ -632,6 +716,18 @@ impl fmt::Display for ProfileError {
                 f,
                 "{rule}: {algorithm} is a composite algorithm but signatures.composite is false"
             ),
+            Self::DetachedOnly { rule, algorithm } => write!(
+                f,
+                "{rule}: {algorithm} is for detached signatures only (no JOSE or COSE identifier \
+                 exists for it, so no token can carry it); state its rule in a \
+                 [[signatures.detached]] group instead"
+            ),
+            Self::NotDetached { rule, algorithm } => write!(
+                f,
+                "{rule}: {algorithm} is not a detached-only signature algorithm; \
+                 [[signatures.detached]] groups are for SLH-DSA, list {algorithm} in \
+                 signatures.allowed or a transitional group"
+            ),
             Self::InvalidValue { rule, problem } => write!(f, "{rule}: {problem}"),
             Self::UnknownBuiltin(name) => write!(
                 f,
@@ -689,6 +785,17 @@ struct RawSigTransitional {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawDetached {
+    algorithms: Vec<String>,
+    #[serde(rename = "use")]
+    usage: DetachedUse,
+    note: String,
+    #[serde(default)]
+    basis: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawKeyEstablishment {
     allowed: Vec<RawAllowed>,
     #[serde(default)]
@@ -707,6 +814,8 @@ struct RawSignatures {
     prehash: RawRule<bool>,
     composite: RawRule<bool>,
     rsa_min_modulus_bits: Option<RawRule<u32>>,
+    #[serde(default)]
+    detached: Vec<RawDetached>,
     #[serde(default)]
     unlisted_basis: Vec<String>,
 }
@@ -782,7 +891,7 @@ impl Validator<'_> {
     }
 }
 
-fn resolve(rule: &str, name: &str, kind: Kind) -> Result<&'static Algorithm, ProfileError> {
+fn lookup_kind(rule: &str, name: &str, kind: Kind) -> Result<&'static Algorithm, ProfileError> {
     let algorithm = registry::lookup(name).map_err(|error| ProfileError::UnknownAlgorithm {
         rule: rule.to_owned(),
         error,
@@ -795,6 +904,69 @@ fn resolve(rule: &str, name: &str, kind: Kind) -> Result<&'static Algorithm, Pro
         });
     }
     Ok(algorithm)
+}
+
+/// Resolves a name in a key-establishment list or a token signature list
+/// (`allowed`, transitional groups, `default`), where detached-only
+/// signature algorithms do not belong.
+fn resolve(rule: &str, name: &str, kind: Kind) -> Result<&'static Algorithm, ProfileError> {
+    let algorithm = lookup_kind(rule, name, kind)?;
+    if algorithm.is_detached_only() {
+        return Err(ProfileError::DetachedOnly {
+            rule: rule.to_owned(),
+            algorithm: algorithm.name,
+        });
+    }
+    Ok(algorithm)
+}
+
+/// Validates the `[[signatures.detached]]` groups: detached-only algorithms
+/// only, each in one group, with a note and a basis.
+fn validate_detached(
+    v: &mut Validator<'_>,
+    raw: &[RawDetached],
+) -> Result<Vec<DetachedGroup>, ProfileError> {
+    let mut seen = BTreeSet::new();
+    let mut groups = Vec::with_capacity(raw.len());
+    for (i, g) in raw.iter().enumerate() {
+        let rule = format!("signatures.detached[{i}]");
+        if g.note.trim().is_empty() {
+            return Err(ProfileError::Empty {
+                rule: format!("{rule}.note"),
+            });
+        }
+        if g.algorithms.is_empty() {
+            return Err(ProfileError::Empty {
+                rule: format!("{rule}.algorithms"),
+            });
+        }
+        let mut algorithms = Vec::with_capacity(g.algorithms.len());
+        for name in &g.algorithms {
+            let at = format!("{rule} ({name})");
+            let algorithm = lookup_kind(&at, name, Kind::Signature)?;
+            if !algorithm.is_detached_only() {
+                return Err(ProfileError::NotDetached {
+                    rule: at,
+                    algorithm: algorithm.name,
+                });
+            }
+            if !seen.insert(algorithm.name) {
+                return Err(ProfileError::DuplicateAlgorithm {
+                    rule: at,
+                    algorithm: algorithm.name,
+                });
+            }
+            algorithms.push(algorithm);
+        }
+        let basis = v.cite(&rule, &g.basis)?;
+        groups.push(DetachedGroup {
+            algorithms,
+            usage: g.usage,
+            note: g.note.clone(),
+            basis,
+        });
+    }
+    Ok(groups)
 }
 
 /// Shared checks for the allowed list and transitional groups of a section.
@@ -1169,6 +1341,7 @@ fn validate(raw: RawProfile) -> Result<Profile, ProfileError> {
             });
         }
     }
+    let detached = validate_detached(&mut v, &s.detached)?;
     let sig_unlisted = v.cite_optional("signatures.unlisted_basis", &s.unlisted_basis)?;
 
     // Tokens.
@@ -1221,6 +1394,7 @@ fn validate(raw: RawProfile) -> Result<Profile, ProfileError> {
             prehash,
             composite,
             rsa_min_modulus_bits,
+            detached,
             unlisted_basis: sig_unlisted,
         },
         tokens: TokenPolicy {

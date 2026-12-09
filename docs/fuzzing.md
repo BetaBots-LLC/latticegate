@@ -51,18 +51,20 @@ write a seed that holds one.
 | `jwk` | latticegate-jose: public and private `AKP` JWKs, JWK Sets (with and without a default algorithm), classical JWKs | Every key that parses survives a round trip through its own JWK and its raw bytes (same key, `kid`, RFC 7638 thumbprint); a set survives a round trip through its own JSON |
 | `json_parity` | The strict JSON reader of latticegate-jose (through a JWS header) and the token exchange's own reader (through a provider token's payload) | The two agree on what is a JSON object, except where their documented rules differ (the exchange stops at 32 levels; it keeps numbers of 10^308 or more, as JavaScript does); duplicate member names, invalid UTF-8, unpaired surrogates and syntax errors are refused by both |
 | `mldsa` | latticegate-mldsa and `latticegate`, ML-DSA-44, -65 and -87: verifying-key decoding, verification of arbitrary signatures, a fixed valid signature with changes, expanded signing-key import | Decode then encode is the identity; the primitive and `latticegate` accept the same keys; one-shot verification, verification through an external μ and `latticegate`'s verification agree; a changed signature never verifies; an imported key's signatures verify |
+| `slhdsa` | latticegate-slhdsa, the six SHAKE parameter sets: verifying-key decoding, verification of arbitrary signatures (all sets), fixed valid signatures with changes and private-key import with the key check of FIPS 205, Section 3.1 (the three fast sets: an import costs a key generation, and nothing is signed in the loop; the fixed signatures are made at build time by `fuzz/build.rs`) | Decode then encode is the identity; `verify` and `verify_internal` on M′ = 0 ‖ \|ctx\| ‖ ctx ‖ M agree; a changed signature never verifies and the unchanged one does; an imported private key exports to the same bytes, with its seed first and its verifying key last |
 | `mlkem` | latticegate-mlkem and `latticegate`, ML-KEM-512, -768 and -1024: encapsulation-key decoding (FIPS 203, Section 7.2), expanded decapsulation-key import (Section 7.3), decapsulation of arbitrary ciphertexts, a fixed valid ciphertext with changes | Decode then encode is the identity; the two APIs accept the same encapsulation keys and derive the same secrets; decapsulation is deterministic and fails exactly on a wrong length; a changed ciphertext never yields the encapsulated secret (implicit rejection) |
 | `pkix` | `latticegate`: PKCS#8 and SubjectPublicKeyInfo, DER and PEM, for ML-DSA, ML-KEM and X-Wing (feature `hybrid`) | An accepted SubjectPublicKeyInfo encodes back to the same DER; an accepted private key exports to PKCS#8 that imports to the same key, and exports again to the same bytes; only the importer for the key's own algorithm accepts it; an accepted PEM block holds DER that the DER importer accepts as the same key |
-| `bearer` | latticegate-tower: the `Authorization` header through `AuthLayer`, as a Tower service | An independent reading of RFC 6750 and RFC 9110 predicts the answer: no header (401), another scheme (401), a malformed credential (400), a well-formed token that reaches the service (200) exactly when it is a valid fixed token, and is otherwise refused (401) |
+| `bearer` | latticegate-tower: the `Authorization` header through `AuthLayer`, as a Tower service, and through `AuthLayer::authenticate_values` (the entry point of latticegate-actix and of the gRPC forms), which also gets the bytes `http` refuses in a header value | An independent reading of RFC 6750 and RFC 9110 predicts the answer: no header (401), another scheme (401), a malformed credential (400), a well-formed token that reaches the service (200) exactly when it is a valid fixed token, and is otherwise refused (401) |
 | `exchange` | latticegate-tower (feature `exchange`): the token endpoint's form body, the exchange's JSON and base64url readers, each provider preset's claim checks, the classical verifier, with one exchange per preset configured as the shared exchange cases configure it | A provider token that is exchanged has the signing input of a token in the exchange cases (a new one would need a new signature from the case keys), and the minted ML-DSA token verifies; every refusal maps to an RFC 6749 error status |
 | `policy` | latticegate-policy: `Profile::from_toml_str` (public, so an application may load a profile it does not control), then every decision, schedule, check, comparison and table computed from the profile | Parsing is deterministic; a profile with a built-in name is the built-in text, byte for byte |
 
 Each target has a seed corpus, written by
 [`seed-corpus`](../fuzz/fixtures/src/bin/seed-corpus.rs) from the vendored
-vectors (Wycheproof ML-DSA and ML-KEM, the RFC 9881, 9935 and X-Wing keys,
+vectors (Wycheproof ML-DSA and ML-KEM, NIST ACVP SLH-DSA keyGen and
+sigVer, the RFC 9881, 9935 and X-Wing keys,
 the RFC 9964, 7515 and 8037 examples, the token-exchange cases, the built-in
 policy profiles and the policy tests' custom profile) and from valid objects
-it makes with the fixed keys: 1,927 files, 2.3 MB, not committed. The JSON,
+it makes with the fixed keys: 1,847 files, 1.7 MB (2026-12-08), not committed. The JSON,
 JWK, JWS and form targets have libFuzzer dictionaries of generic tokens of
 their formats (`fuzz/dicts/`).
 
@@ -91,7 +93,7 @@ in the crate's ordinary test suite with the fix.
 
 | When | What | Time |
 | --- | --- | --- |
-| Pull request | `assurance / fuzz`: the targets whose code changed (`scripts/ci-areas.py` maps each target to the crates it drives and links and the data its seeds come from; the fuzz crate, a lockfile or the CI definition runs all), 60 s each, four at a time | At most nine targets in three rounds: about 3 minutes after a build of 3 to 6 minutes, beside the `rust` jobs, which take longer |
+| Pull request | `assurance / fuzz`: the targets whose code changed (`scripts/ci-areas.py` maps each target to the crates it drives and links and the data its seeds come from; the fuzz crate, a lockfile or the CI definition runs all), 60 s each, four at a time | At most ten targets in three rounds: about 3 minutes after a build of 3 to 6 minutes, beside the `rust` jobs, which take longer |
 | Pull request | `assurance / fuzzing finds planted panics`: `fuzz/planted-panics.sh` for the same targets | One rebuild and at most 60 s per target |
 | Push to `main`, weekly, by hand | Every target for 10 minutes; the corpus they grow is saved to the cache, which pull requests restore (read only, like the build caches); every planted panic | About 30 minutes |
 
@@ -132,6 +134,7 @@ store their tokens in parts (see [Recorded runs](#recorded-runs)):
 | `policy` | edit distance (suggestions for unknown algorithm names) indexes before the first column | `crates/policy/src/registry.rs` | 0.5 s | 33 | fuzzing |
 | `mldsa` | a verifying key longer than its parameter set is decoded | `crates/mldsa/src/api.rs` | 0.6 s | 0 | a seed (a Wycheproof key of the wrong length) |
 | `mlkem` | an encapsulation key longer than its parameter set is decoded | `crates/mlkem/src/kem.rs` | 0.7 s | 252 | fuzzing |
+| `slhdsa` | a signature longer than its parameter set is not refused before it is split (FIPS 205, Algorithm 20, line 1) | `crates/slhdsa/src/scheme.rs` | 0.6 s | 0 | a seed (an ACVP sigVer signature that is too long); run later on the same day, on the tree of the SLH-DSA change |
 
 "Found by a seed" means an input of the seed corpus already triggers it,
 which is what vendoring the Wycheproof vectors is for. Two deeper panics
@@ -170,6 +173,15 @@ features reached, from the seed corpus at the start.
 > their tests check. A one-minute run of every target and the planted-panic
 > run were made again after the fix (below); the five-minute run was not,
 > and its record is of the earlier tree.
+
+### 2026-12-08, `slhdsa`, one minute
+
+Tree: the SLH-DSA change (issue 46, part 1), uncommitted, on the same
+machine and toolchain as below. `FUZZ_TOOLCHAIN=nightly-2026-12-01
+fuzz/run.sh --seconds 60 slhdsa`: 62 s, 17,647 executions, cov 1,785,
+ft 2,610, corpus 197 at the end (36 seeds), nothing found. Verification of
+a full-length signature takes milliseconds, which is why the execution
+count is low; longer runs on `main` and OSS-Fuzz give the target more.
 
 ### Found and fixed
 

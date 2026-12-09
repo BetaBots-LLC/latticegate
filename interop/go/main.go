@@ -1,17 +1,22 @@
 // Command interop cross-checks latticegate-mlkem against the Go standard
-// library's crypto/mlkem (ML-KEM-768 and ML-KEM-1024; Go has no ML-KEM-512)
-// by exchanging JSON case files with the Rust harness in ../src/exchange.rs.
+// library's crypto/mlkem (ML-KEM-768 and ML-KEM-1024; Go has no ML-KEM-512),
+// and latticegate-slhdsa against Cloudflare circl's sign/slhdsa (the six
+// SHAKE parameter sets of FIPS 205; see slhdsa.go), by exchanging JSON case
+// files with the Rust harness in ../src/exchange.rs.
 //
-//	go run . check CASES.json RESULTS.json   recompute latticegate's cases with Go
-//	go run . emit CASES.json [N]             write N Go-computed cases per parameter set
+//	go run . check CASES.json RESULTS.json      recompute latticegate's cases with Go
+//	go run . emit CASES.json [N [SLH_F SLH_S]]  write N Go-computed ML-KEM cases per
+//	                                            parameter set, and SLH_F (SLH_S) SLH-DSA
+//	                                            cases per "f" ("s") parameter set
 //
 // ML-DSA is not part of the public standard library of Go 1.26 (the
 // implementation under crypto/internal is not importable), so this program
 // reports every ML-DSA operation as not supported rather than reaching into
 // internal packages.
 //
-// Only the standard library is used. Exit status: 0 when every check agreed,
-// 1 on any disagreement, 2 on a usage or I/O error.
+// Dependencies: the standard library, and github.com/cloudflare/circl at the
+// exact version in go.mod (go.sum pins its hash). Exit status: 0 when every
+// check agreed, 1 on any disagreement, 2 on a usage or I/O error.
 package main
 
 import (
@@ -49,6 +54,7 @@ type caseFile struct {
 	Producer string   `json:"producer"`
 	MLKEM    []kemSet `json:"mlkem"`
 	MLDSA    []dsaSet `json:"mldsa"`
+	SLHDSA   []slhSet `json:"slhdsa"`
 }
 
 type kemSet struct {
@@ -95,19 +101,26 @@ type report struct {
 	Rows   []*row `json:"rows"`
 }
 
-func (r *report) row(op, ps string) *row {
+func newReport() *report { return &report{Format: resultsFormat, Rows: []*row{}} }
+
+func (r *report) row(impl, op, ps string) *row {
 	for _, x := range r.Rows {
-		if x.Operation == op && x.ParameterSet == ps {
+		if x.Implementation == impl && x.Operation == op && x.ParameterSet == ps {
 			return x
 		}
 	}
-	x := &row{Implementation: implementation, Operation: op, ParameterSet: ps, Failures: []string{}}
+	x := &row{Implementation: impl, Operation: op, ParameterSet: ps, Failures: []string{}}
 	r.Rows = append(r.Rows, x)
 	return x
 }
 
+// check records a comparison made with the standard library.
 func (r *report) check(op, ps string, ok bool, describe func() string) {
-	x := r.row(op, ps)
+	r.checkFor(implementation, op, ps, ok, describe)
+}
+
+func (r *report) checkFor(impl, op, ps string, ok bool, describe func() string) {
+	x := r.row(impl, op, ps)
 	if ok {
 		x.Agreed++
 		return
@@ -119,8 +132,38 @@ func (r *report) check(op, ps string, ok bool, describe func() string) {
 }
 
 func (r *report) unsupported(op, ps, reason string) {
-	x := r.row(op, ps)
+	r.unsupportedFor(implementation, op, ps, reason)
+}
+
+func (r *report) unsupportedFor(impl, op, ps, reason string) {
+	x := r.row(impl, op, ps)
 	x.Unsupported = &reason
+}
+
+func (r *report) note(impl, op, ps, note string) {
+	x := r.row(impl, op, ps)
+	x.Note = &note
+}
+
+// merge adds the rows of o, summing the counts of equal rows.
+func (r *report) merge(o *report) {
+	for _, in := range o.Rows {
+		x := r.row(in.Implementation, in.Operation, in.ParameterSet)
+		x.Agreed += in.Agreed
+		x.Documented += in.Documented
+		x.Disagreed += in.Disagreed
+		if in.Unsupported != nil {
+			x.Unsupported = in.Unsupported
+		}
+		if in.Note != nil {
+			x.Note = in.Note
+		}
+		for _, f := range in.Failures {
+			if len(x.Failures) < 10 {
+				x.Failures = append(x.Failures, f)
+			}
+		}
+	}
 }
 
 // ------------------------------------------------------------ the two sets
@@ -225,7 +268,7 @@ func decode(field string, value *string) ([]byte, error) {
 }
 
 func checkFile(in caseFile, inputName string) *report {
-	r := &report{Format: resultsFormat, Rows: []*row{}}
+	r := newReport()
 	for _, set := range in.MLKEM {
 		ps := set.ParameterSet
 		impl, ok := kems[ps]
@@ -306,6 +349,7 @@ func checkFile(in caseFile, inputName string) *report {
 	for _, set := range in.MLDSA {
 		r.unsupported("all ML-DSA operations", set.ParameterSet, "ML-DSA is not in the public standard library of Go 1.26 (crypto/mldsa is not importable)")
 	}
+	checkSLH(r, in, inputName)
 	return r
 }
 
@@ -321,7 +365,7 @@ func random(n int) []byte {
 
 func hx(b []byte) *string { s := hex.EncodeToString(b); return &s }
 
-func emit(n uint64) (caseFile, error) {
+func emit(n, slhF, slhS uint64) (caseFile, error) {
 	out := caseFile{Format: casesFormat, Producer: implementation, MLKEM: []kemSet{}, MLDSA: []dsaSet{}}
 	for _, ps := range []string{"ML-KEM-768", "ML-KEM-1024"} {
 		impl := kems[ps]
@@ -380,13 +424,18 @@ func emit(n uint64) (caseFile, error) {
 		}
 		out.MLKEM = append(out.MLKEM, set)
 	}
+	slh, err := emitSLH(slhF, slhS)
+	if err != nil {
+		return out, err
+	}
+	out.SLHDSA = slh
 	return out, nil
 }
 
 // ------------------------------------------------------------------- main
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: interop check CASES.json RESULTS.json | interop emit CASES.json [N]")
+	fmt.Fprintln(os.Stderr, "usage: interop check CASES.json RESULTS.json | interop emit CASES.json [N [SLH_F SLH_S]]")
 	os.Exit(2)
 }
 
@@ -421,15 +470,18 @@ func main() {
 			}
 		}
 	case "emit":
-		n := uint64(200)
-		if len(os.Args) == 4 {
-			v, err := strconv.ParseUint(os.Args[3], 10, 64)
+		counts := []uint64{200, 8, 2}
+		if len(os.Args) != 3 && len(os.Args) != 4 && len(os.Args) != 6 {
+			usage()
+		}
+		for i, arg := range os.Args[3:] {
+			v, err := strconv.ParseUint(arg, 10, 64)
 			if err != nil {
 				usage()
 			}
-			n = v
+			counts[i] = v
 		}
-		file, err := emit(n)
+		file, err := emit(counts[0], counts[1], counts[2])
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)

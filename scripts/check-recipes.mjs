@@ -45,10 +45,13 @@
 // `fn main`. Each becomes an example of a throwaway crate under
 // target/check-recipes/rust that depends on the workspace crates
 // (latticegate-jose with the `classical` feature, latticegate,
-// latticegate-policy, latticegate-tower with `axum`, `fetch` and
-// `telemetry`) plus axum, tokio, tower, serde (with `derive`, for claims
-// types of your own), serde_json and metrics-exporter-prometheus (a
-// `metrics` recorder, for the telemetry recipe), and is built and run. Blocks fenced ```rust no-run are
+// latticegate-policy, latticegate-tower with `axum`, `fetch`, `telemetry`
+// and `tonic`, latticegate-actix with `fetch`) plus axum, actix-web (with
+// its macros), tonic (with its transport), tonic-health (a generated gRPC
+// service for the gRPC recipe), tokio, tokio-stream, tower, serde (with
+// `derive`, for claims types of your own), serde_json and
+// metrics-exporter-prometheus (a `metrics` recorder, for the telemetry
+// recipe), and is built and run. Blocks fenced ```rust no-run are
 // fragments.
 //
 // Needs: the built package (pnpm --filter latticegate build); for --rust,
@@ -436,10 +439,15 @@ if (withRust && rustBlocks.length > 0) {
       "",
       "[dependencies]",
       `latticegate-jose = { path = ${crates("jose")}, features = ["classical"] }`,
-      `latticegate = { path = ${crates("latticegate")} }`,
+      `latticegate = { path = ${crates("latticegate")}, features = ["slh-dsa"] }`,
       `latticegate-policy = { path = ${crates("policy")} }`,
-      `latticegate-tower = { path = ${crates("tower")}, features = ["axum", "fetch", "telemetry"] }`,
+      `latticegate-tower = { path = ${crates("tower")}, features = ["axum", "fetch", "telemetry", "tonic"] }`,
+      `latticegate-actix = { path = ${crates("actix")}, features = ["fetch"] }`,
       'axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }',
+      'actix-web = { version = "4.21", default-features = false, features = ["macros"] }',
+      'tonic = { version = "0.14.5", default-features = false, features = ["transport", "router", "codegen"] }',
+      'tonic-health = { version = "0.14.5", default-features = false }',
+      'tokio-stream = { version = "0.1.16", default-features = false, features = ["net"] }',
       'tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }',
       'tower = { version = "0.5", default-features = false, features = ["util"] }',
       'serde = { version = "1", features = ["derive"] }',

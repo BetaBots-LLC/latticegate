@@ -10,10 +10,11 @@ commits so that the test suite is reproducible offline. Nothing in this
 directory is linked into a published crate; it is read by test harnesses only.
 
 > [!important] Do not edit these files
-> They are byte-for-byte copies of upstream. To update, change the pins below,
-> re-run `scripts/fetch-vectors.sh`, and review the diff. A test that starts
-> failing after an update is a finding, not a nuisance: investigate it before
-> touching the test.
+> They are byte-for-byte copies of upstream, except the SLH-DSA files, which
+> `scripts/fetch-vectors.sh` filters (below) and is the only writer of. To
+> update, change the pins below, re-run `scripts/fetch-vectors.sh --update`,
+> and review the diff. A test that starts failing after an update is a
+> finding, not a nuisance: investigate it before touching the test.
 
 ## Sources and pins
 
@@ -43,11 +44,20 @@ inputs together with the expected outputs.
 | `ML-DSA-sigGen-FIPS204` | `latticegate-mldsa` | Signing: deterministic and hedged, external (pure and pre-hash) and internal interfaces, including external `μ` |
 | `ML-DSA-sigGen-FIPS204-tr1` | `latticegate-mldsa` | The same 24 kinds of signing group, each once with the private key given as the seed `ξ` (`keyFormat: "seed"`) and once in the expanded encoding; every case carries the seed, the expanded key and the public key |
 | `ML-DSA-sigVer-FIPS204` | `latticegate-mldsa` | Verification of valid signatures and of signatures with a modified message, commitment hash, response `z`, or hint |
+| `SLH-DSA-keyGen-FIPS205` | `latticegate-slhdsa` | Key generation from SK.seed, SK.prf and PK.seed (filtered: the six SHAKE sets) |
+| `SLH-DSA-keyGen-FIPS205-tr1` | `latticegate-slhdsa` | The same, with new cases (filtered). Upstream names this file `InternalProjection.json`, with a capital I; the copy keeps that spelling |
+| `SLH-DSA-sigGen-FIPS205` | `latticegate-slhdsa` | Signing: deterministic and hedged (`additionalRandomness`), external pure, external pre-hash with all twelve hash functions, and internal (filtered) |
+| `SLH-DSA-sigGen-FIPS205-tr1` | `latticegate-slhdsa` | The same groups, with new cases (filtered) |
+| `SLH-DSA-sigVer-FIPS205` | `latticegate-slhdsa` | Verification of valid signatures and of signatures with a modified message, R, FORS signature or hypertree signature, or of the wrong length (filtered) |
+| `SLH-DSA-sigVer-FIPS205-tr1` | `latticegate-slhdsa` | The same, with new cases (filtered) |
 
-A `-tr1` directory is a later test revision against the same standard. Its
-new property is the private-key format, `seed` or `expanded`; upstream
-publishes `-tr1` sets for ML-KEM encapDecap and ML-DSA sigGen only, so
-keyGen and sigVer have no such revision. In `ML-KEM-encapDecap-FIPS203-tr1`
+A `-tr1` directory is a later test revision against the same standard. For
+ML-KEM and ML-DSA its new property is the private-key format, `seed` or
+`expanded`; upstream publishes `-tr1` sets for ML-KEM encapDecap and ML-DSA
+sigGen only, so their keyGen and sigVer have no such revision. For SLH-DSA
+upstream publishes `-tr1` sets for keyGen, sigGen and sigVer; they add the
+parameter sets of the draft SP 800-230 and new cases for the FIPS 205 sets,
+in the same group shapes. In `ML-KEM-encapDecap-FIPS203-tr1`
 at the pinned commit, the cases labelled "decrypt pass decapsulation fail"
 hold unmodified ciphertexts with the non-rejecting shared secret: the
 upstream case generator has no branch for that label (see
@@ -56,6 +66,45 @@ upstream case generator has no branch for that label (see
 Only byte-aligned SHA-3 and SHAKE cases are run: the crate exposes a
 byte-oriented interface, which is a registration option of the ACVP SHA-3
 specification.
+
+#### The SLH-DSA files are filtered
+
+`latticegate-slhdsa` implements the six SHAKE parameter sets of FIPS 205
+only (ADR 0012). The upstream SLH-DSA files also hold the six SLH-DSA-SHA2
+sets and, in the `-tr1` files, the six `-24` sets of the draft NIST SP
+800-230: 139,669,407 bytes in all, of which the SHAKE groups are
+64,547,934. `scripts/fetch-vectors.sh` therefore keeps, from each upstream
+file, the test groups whose `parameterSet` is one of `SLH-DSA-SHAKE-128s`,
+`-128f`, `-192s`, `-192f`, `-256s` or `-256f`, and nothing else changes:
+the other members of the file and of each kept group are upstream's, in
+upstream's serialisation (Python's `json`, two-space indentation; the
+script checks that this reproduces each whole upstream file byte for byte,
+after the CRLF line endings of the `-tr1` files are made LF). Its check
+mode applies the same filter to the upstream file and compares. The tests
+fail if a vendored file holds a group of any other parameter set.
+
+What upstream has and what is kept (test groups / cases), at the pinned
+commit:
+
+| File | SHAKE sets, kept | SHA-2 sets, dropped | `-24` sets, dropped |
+| --- | --- | --- | --- |
+| `SLH-DSA-keyGen-FIPS205` | 6 / 60 | 6 / 60 | — |
+| `SLH-DSA-keyGen-FIPS205-tr1` | 6 / 60 | 6 / 60 | 6 / 30 |
+| `SLH-DSA-sigGen-FIPS205` | 36 / 312 | 36 / 312 | — |
+| `SLH-DSA-sigGen-FIPS205-tr1` | 36 / 312 | 36 / 312 | 36 / 312 |
+| `SLH-DSA-sigVer-FIPS205` | 18 / 252 | 18 / 252 | — |
+| `SLH-DSA-sigVer-FIPS205-tr1` | 18 / 252 | 18 / 252 | 18 / 252 |
+
+By name, each dropped set has, per file: keyGen 10 cases (`-24` sets: 5),
+sigGen 52, sigVer 42. The SHA-2 sets are `SLH-DSA-SHA2-128s`, `-128f`,
+`-192s`, `-192f`, `-256s` and `-256f`; the `-24` sets are
+`SLH-DSA-SHA2-128-24`, `-192-24`, `-256-24` and `SLH-DSA-SHAKE-128-24`,
+`-192-24`, `-256-24`. The script prints these counts every time it runs.
+
+Neither Wycheproof nor C2SP CCTV publishes SLH-DSA vectors at the pinned
+commits (checked 2026-12-08: no SLH-DSA file in Wycheproof's
+`testvectors_v1/`; the CCTV SLH-DSA vectors are an open pull request), so
+the ACVP sets are the only SLH-DSA vectors here.
 
 ### Wycheproof (`wycheproof/`)
 

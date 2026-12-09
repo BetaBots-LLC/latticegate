@@ -39,6 +39,9 @@ missing_docs = "deny"
 unreachable_pub = "warn"
 unused_qualifications = "warn"
 trivial_numeric_casts = "warn"
+# A measurement build of latticegate-slhdsa (crates/slhdsa/tools/stack-residue
+# sets it through RUSTFLAGS): never in a normal build.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(latticegate_slhdsa_measure_frames)"] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

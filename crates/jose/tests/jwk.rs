@@ -427,3 +427,37 @@ fn jwk_set_documents_are_strict() {
             .is_empty()
     );
 }
+
+/// No JOSE identifier is registered for SLH-DSA. The two names of the only
+/// document that defines one, draft-ietf-cose-sphincs-plus-11 (*SLH-DSA for
+/// JOSE and COSE*, 2026-11-19), are refused like any unknown algorithm: as
+/// the `alg` of an AKP key, and in a JWK Set, where such a key is skipped.
+/// Decision record 0012 says when this changes (an RFC and an IANA
+/// registration).
+#[test]
+fn slh_dsa_draft_names_are_refused_like_any_unknown_algorithm() {
+    for name in ["SLH-DSA-SHA2-128s", "SLH-DSA-SHAKE-128s"] {
+        assert_eq!(Algorithm::from_name(name), None, "{name}");
+        let draft_key = json!({
+            "kty": "AKP",
+            "alg": name,
+            "pub": common::b64(&[7u8; 32]),
+        });
+        assert_eq!(
+            VerifyingKey::from_jwk(&draft_key.to_string())
+                .map(|_| ())
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Key,
+            "{name}"
+        );
+        let mut ml_dsa = public_jwk(Algorithm::MlDsa65, 1);
+        ml_dsa.insert("kid".to_owned(), json!("ml-dsa"));
+        let set =
+            JwkSet::from_json(&json!({ "keys": [draft_key, Value::Object(ml_dsa)] }).to_string())
+                .expect("the ML-DSA key is usable");
+        assert_eq!(set.len(), 1, "{name}");
+        assert_eq!(set.skipped().len(), 1, "{name}");
+        assert_eq!(set.skipped()[0].index, 0);
+    }
+}

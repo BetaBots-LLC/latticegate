@@ -7,7 +7,8 @@
 # release profile, with thin LTO switched off for these builds only (with LTO,
 # rustc emits LLVM bitcode instead of machine code for a library). The
 # cross-target matrix (Arm, RISC-V, WebAssembly) and the sign-branch scan
-# live in crates/mldsa/scripts/asm-scan.py and crates/mlkem/CONFORMANCE.md.
+# live in crates/mldsa/scripts/asm-scan.py, crates/slhdsa/scripts/asm-scan.py
+# and crates/mlkem/CONFORMANCE.md.
 #
 # A positive control (a function that divides by a run-time value) is
 # compiled with the same flags first; if the pattern does not find its
@@ -21,7 +22,7 @@ cd "$ROOT"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target/no-division}"
 export CARGO_PROFILE_RELEASE_LTO=off
 
-CRATES=(latticegate-keccak latticegate-ct latticegate-mlkem latticegate-mldsa)
+CRATES=(latticegate-keccak latticegate-ct latticegate-mlkem latticegate-mldsa latticegate-slhdsa)
 
 case "$(uname -m)" in
   x86_64 | amd64) PATTERN='[[:space:]](div|idiv)[bwlq]?[[:space:]]' ;;

@@ -83,6 +83,43 @@ fn main() -> Result<(), latticegate::Error> {
 latticegate = "0.1"
 ```
 
+### Release files with SLH-DSA (Rust, feature `slh-dsa`)
+
+For signatures that are made rarely and kept for years (releases,
+firmware, documents), SLH-DSA (FIPS 205) rests on SHAKE256 alone rather
+than on a lattice problem. Its signatures are large (7,856 bytes for
+SLH-DSA-SHAKE-128s, 17,088 for -128f) and the "s" sets take about a second
+to sign, so it is for detached signatures only: it has no JWT or JWK form.
+Read [when SLH-DSA is the right choice, and when its size rules it
+out](../decisions/0012-slh-dsa.md#4-when-slh-dsa-is-the-right-choice-and-when-its-size-rules-it-out).
+It is in the Rust crate and the command line, not in the npm package
+([parity](../parity.md)).
+
+```rust
+use latticegate::{SignatureAlgorithm, SigningKey, VerifyingKey};
+
+fn main() -> Result<(), latticegate::Error> {
+    let algorithm = SignatureAlgorithm::SlhDsaShake128f;
+    let key = SigningKey::generate(algorithm)?;
+    let context = b"my-app/release/v1";
+    let release = b"contents of my-app-1.0.tar.gz";
+
+    let signature = key.sign(release, context)?;
+    // Publish the public key as PEM (RFC 9909); keep the private key PEM secret.
+    let public_pem = key.verifying_key().to_public_key_pem();
+
+    // The verifier names the algorithm it expects and refuses any other.
+    let public = VerifyingKey::from_public_key_pem(algorithm, &public_pem)?;
+    public.verify(release, context, &signature)?;
+    println!("{} bytes of SLH-DSA signature", signature.len());
+    Ok(())
+}
+```
+
+```toml
+latticegate = { version = "0.1", features = ["slh-dsa"] }
+```
+
 ## Command line
 
 Detached signatures over files, streamed, so any size works:
@@ -99,6 +136,11 @@ hint: the message, the key or the context string differs from what was signed
 ```
 
 The last command exits with status 1: it left out the context.
+
+With SLH-DSA (the prebuilt binaries include it), make a PEM key with
+`latticegate keygen --alg SLH-DSA-SHAKE-128s --out release-signer.pem`
+and sign and verify as above. The message is read into memory (up to
+1 GiB), and an "s"-set signature takes about a second.
 
 ## What can go wrong
 

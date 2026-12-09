@@ -1,21 +1,35 @@
-// Cross-checks latticegate-mlkem and latticegate-mldsa against Node.js
-// `node:crypto` (OpenSSL's ML-KEM and ML-DSA) by exchanging JSON case files
-// with the Rust harness in ../src/exchange.rs.
+// Cross-checks latticegate-mlkem, latticegate-mldsa and latticegate-slhdsa
+// against Node.js `node:crypto` (OpenSSL's ML-KEM, ML-DSA and SLH-DSA) by
+// exchanging JSON case files with the Rust harness in ../src/exchange.rs.
 //
-//   node interop.mjs check CASES.json RESULTS.json   recompute latticegate's cases with Node
-//   node interop.mjs emit CASES.json [N]             write N Node-computed cases per parameter set
+//   node interop.mjs check CASES.json RESULTS.json         recompute latticegate's cases with Node
+//   node interop.mjs emit CASES.json [N [SLH_F SLH_S]]     write N Node-computed ML-KEM and ML-DSA
+//                                                          cases per parameter set, and SLH_F (SLH_S)
+//                                                          SLH-DSA cases per "f" ("s") parameter set
 //
 // What node:crypto cannot express, and is therefore reported as not
 // supported: deterministic (derandomized) ML-KEM encapsulation, deterministic
-// or injected-randomness ML-DSA signing, HashML-DSA and external mu. Keys are
-// imported and exported as seeds ('raw-seed') and raw public keys
-// ('raw-public'); Node has no expanded private-key format for these types.
+// or injected-randomness ML-DSA and SLH-DSA signing, HashML-DSA, HashSLH-DSA
+// and external mu. ML-KEM and ML-DSA keys are imported and exported as seeds
+// ('raw-seed') and raw public keys ('raw-public'); Node has no expanded
+// private-key format for these types. SLH-DSA keys have no seed format in
+// Node; they travel as the 4n-byte private key, which Node exports
+// ('raw-private') and imports here as PKCS#8, and the public key, imported as
+// SPKI, both DER-encoded by this script with the RFC 9909 OIDs.
+// Node imports any 4n bytes as an SLH-DSA private key without the PK.root
+// check of FIPS 205, Section 3.1, so its verdict on a private key is whether a
+// signature made with it verifies under the key's own public part.
 //
 // No dependencies beyond the Node.js standard library. Exit status: 0 when
 // every check agreed, 1 on any disagreement, 2 on a usage or I/O error.
 
 import crypto from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+
+// SLH-DSA signs for up to a second; asynchronous signing runs on libuv's
+// thread pool, which has 4 threads unless this is set before its first use.
+process.env.UV_THREADPOOL_SIZE ??= String(Math.min(64, os.availableParallelism()));
 
 const CASES_FORMAT = 'latticegate-interop-cases/v1';
 const RESULTS_FORMAT = 'latticegate-interop-results/v1';
@@ -36,6 +50,36 @@ const OP = {
   verdictSig: 'verify verdict, mutated signature',
   verdictPk: 'verify verdict, mutated public key',
 };
+
+// SLH-DSA rows; they must equal those of ../src/slhdsa.rs (module op).
+const SLH_OP = {
+  skImport: 'private-key check verdict (valid and mutated 4n-byte keys)',
+  signDetEmpty: 'sign deterministic, empty context',
+  signDetCtx: 'sign deterministic, 1-255 byte context',
+  signHedged: 'sign hedged with injected addrnd',
+  verifyOurs: 'verifies latticegate signatures',
+  verdictSig: 'verify verdict, mutated signature (R, FORS, HT, last byte, truncated, extended)',
+  verdictInput: 'verify verdict, wrong message, context, key or mode',
+  prehashSign: 'HashSLH-DSA sign (deterministic or injected addrnd)',
+  prehashVerify: 'HashSLH-DSA verify, both directions',
+  keyConsistent: "signs with latticegate's private key; verifies under its public key",
+  derEncoding: 'SPKI and PKCS#8 DER of its keys = RFC 9909 encoding',
+};
+
+// FIPS 205, Table 2 (signature layout R (n) || FORS (k (1 + a) n) ||
+// HT (d (2n + 3 + h') n)), and the last arc of the RFC 9909 OID
+// 2.16.840.1.101.3.4.3.x.
+const SLH = {
+  'SLH-DSA-SHAKE-128s': { type: 'slh-dsa-shake-128s', oid: 26, n: 16, k: 14, a: 12, d: 7, h: 9, slow: true },
+  'SLH-DSA-SHAKE-128f': { type: 'slh-dsa-shake-128f', oid: 27, n: 16, k: 33, a: 6, d: 22, h: 3, slow: false },
+  'SLH-DSA-SHAKE-192s': { type: 'slh-dsa-shake-192s', oid: 28, n: 24, k: 17, a: 14, d: 7, h: 9, slow: true },
+  'SLH-DSA-SHAKE-192f': { type: 'slh-dsa-shake-192f', oid: 29, n: 24, k: 33, a: 8, d: 22, h: 3, slow: false },
+  'SLH-DSA-SHAKE-256s': { type: 'slh-dsa-shake-256s', oid: 30, n: 32, k: 22, a: 14, d: 8, h: 8, slow: true },
+  'SLH-DSA-SHAKE-256f': { type: 'slh-dsa-shake-256f', oid: 31, n: 32, k: 35, a: 9, d: 17, h: 4, slow: false },
+};
+const forsLen = (p) => p.k * (1 + p.a) * p.n;
+const htLen = (p) => p.d * (2 * p.n + 3 + p.h) * p.n;
+const sigLen = (p) => p.n + forsLen(p) + htLen(p);
 
 const KEM = { 'ML-KEM-512': ['ml-kem-512', 768, 2], 'ML-KEM-768': ['ml-kem-768', 1088, 3], 'ML-KEM-1024': ['ml-kem-1024', 1568, 4] };
 const DSA = { 'ML-DSA-44': 'ml-dsa-44', 'ML-DSA-65': 'ml-dsa-65', 'ML-DSA-87': 'ml-dsa-87' };
@@ -67,6 +111,19 @@ class Report {
   unsupported(operation, parameterSet, reason) {
     this.row(operation, parameterSet).unsupported = reason;
   }
+  note(operation, parameterSet, note) {
+    this.row(operation, parameterSet).note = note;
+  }
+  merge(other) {
+    for (const incoming of other.rows) {
+      const row = this.row(incoming.operation, incoming.parameter_set);
+      row.agreed += incoming.agreed;
+      row.disagreed += incoming.disagreed;
+      row.unsupported = incoming.unsupported ?? row.unsupported;
+      row.note = incoming.note ?? row.note;
+      for (const failure of incoming.failures) if (row.failures.length < 10) row.failures.push(failure);
+    }
+  }
   toJSON() {
     return { format: this.format, rows: this.rows };
   }
@@ -95,10 +152,87 @@ const rawPublic = (key) => crypto.createPublicKey(key).export({ format: 'raw-pub
 const ekAccepted = (type, raw) => attempt(() => crypto.encapsulate(kemPublic(type, raw))).ok;
 const verify = (publicKey, msg, ctx, sig) =>
   attempt(() => crypto.verify(null, msg, ctx.length > 0 ? { key: publicKey, context: ctx } : { key: publicKey }, sig)).value === true;
+const signAsync = (privateKey, msg, ctx) =>
+  new Promise((resolve, reject) =>
+    crypto.sign(null, msg, ctx.length > 0 ? { key: privateKey, context: ctx } : { key: privateKey }, (error, sig) =>
+      error ? reject(error) : resolve(sig)));
+const okWord = (accepts) => (accepts ? 'accepts' : 'rejects');
+
+// ------------------------------------------------------- SLH-DSA encodings
+
+// DER: a definite length, short or long form.
+const derLength = (len) => (len < 0x80 ? [len] : len < 0x100 ? [0x81, len] : [0x82, len >> 8, len & 0xff]);
+const der = (tag, body) => Buffer.concat([Buffer.from([tag, ...derLength(body.length)]), body]);
+// AlgorithmIdentifier { id-slh-dsa-shake-* } with absent parameters (RFC 9909).
+const slhAlgorithm = (oid) => der(0x30, Buffer.from([0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, oid]));
+// SubjectPublicKeyInfo: the BIT STRING holds PK.seed || PK.root.
+const slhSpki = (oid, pk) => der(0x30, Buffer.concat([slhAlgorithm(oid), der(0x03, Buffer.concat([Buffer.from([0]), pk]))]));
+// OneAsymmetricKey v0: the privateKey OCTET STRING holds the raw 4n bytes.
+const slhPkcs8 = (oid, sk) => der(0x30, Buffer.concat([Buffer.from([0x02, 0x01, 0x00]), slhAlgorithm(oid), der(0x04, sk)]));
+const slhPublic = (p, pk) => crypto.createPublicKey({ key: slhSpki(p.oid, pk), format: 'der', type: 'spki' });
+const slhPrivate = (p, sk) => crypto.createPrivateKey({ key: slhPkcs8(p.oid, sk), format: 'der', type: 'pkcs8' });
+const slhVerify = (p, pk, msg, ctx, sig) => {
+  const key = attempt(() => slhPublic(p, pk));
+  return key.ok && verify(key.value, msg, ctx, sig);
+};
+// Node's verdict on a 4n-byte private key: it imports any 4n bytes, so the
+// verdict is whether a signature made with the key verifies under the key's
+// own public part (false exactly when PK.root does not match).
+async function slhConsistent(p, sk) {
+  try {
+    const key = slhPrivate(p, sk);
+    const empty = Buffer.alloc(0);
+    return verify(crypto.createPublicKey(key), empty, empty, await signAsync(key, empty, empty));
+  } catch {
+    return false;
+  }
+}
+
+// A mutation of (pk, msg, ctx, sig) in the format of Mutation in
+// ../src/slhdsa.rs, applied in the same order.
+const mutationRow = (m) => (m.msg != null || m.ctx != null || m.pk != null ? SLH_OP.verdictInput : SLH_OP.verdictSig);
+function describeMutation(m) {
+  const parts = [m.kind];
+  if (m.flip_byte != null && m.flip_mask != null) parts.push(`signature byte ${m.flip_byte} ^= 0x${m.flip_mask.toString(16).padStart(2, '0')}`);
+  if (m.truncate != null) parts.push(`signature truncated to ${m.truncate} bytes`);
+  if (m.append != null) parts.push(`signature extended by ${m.append}`);
+  for (const name of ['msg', 'ctx', 'pk']) if (m[name] != null) parts.push(`${name} ${m[name]}`);
+  return parts.join(', ');
+}
+function applyMutation(m, pk, msg, ctx, sig) {
+  const out = {
+    pk: m.pk != null ? unhex('mutation pk', m.pk) : Buffer.from(pk),
+    msg: m.msg != null ? unhex('mutation msg', m.msg) : Buffer.from(msg),
+    ctx: m.ctx != null ? unhex('mutation ctx', m.ctx) : Buffer.from(ctx),
+    sig: Buffer.from(sig),
+  };
+  if (m.flip_byte != null || m.flip_mask != null) {
+    if (!Number.isSafeInteger(m.flip_byte) || !Number.isInteger(m.flip_mask) || m.flip_mask < 1 || m.flip_mask > 255) {
+      throw new Error('flip_byte needs a non-zero flip_mask and the reverse');
+    }
+    if (m.flip_byte < 0 || m.flip_byte >= out.sig.length) throw new Error(`flip_byte ${m.flip_byte} is beyond the ${out.sig.length}-byte signature`);
+    out.sig[m.flip_byte] ^= m.flip_mask;
+  }
+  if (m.truncate != null) {
+    if (!Number.isSafeInteger(m.truncate) || m.truncate < 0 || m.truncate >= out.sig.length) {
+      throw new Error(`truncate ${m.truncate} does not shorten the ${out.sig.length}-byte signature`);
+    }
+    out.sig = out.sig.subarray(0, m.truncate);
+  }
+  if (m.append != null) {
+    const extra = unhex('mutation append', m.append);
+    if (extra.length === 0) throw new Error('append is empty');
+    out.sig = Buffer.concat([out.sig, extra]);
+  }
+  if (out.pk.equals(pk) && out.msg.equals(msg) && out.ctx.equals(ctx) && out.sig.equals(sig)) {
+    throw new Error(`mutation ${JSON.stringify(m.kind)} changes nothing`);
+  }
+  return out;
+}
 
 // ------------------------------------------------------------------ check
 
-function checkFile(file, inputName) {
+async function checkFile(file, inputName) {
   const report = new Report();
   for (const set of file.mlkem ?? []) {
     const ps = set.parameter_set;
@@ -181,6 +315,92 @@ function checkFile(file, inputName) {
       }
     }
   }
+  // SLH-DSA: every case on its own report, merged in file order.
+  const slhJobs = [];
+  for (const set of file.slhdsa ?? []) {
+    const ps = set.parameter_set;
+    const p = SLH[ps];
+    if (!p) {
+      report.check('unknown parameter set', ps, false, () => `${inputName}: unknown SLH-DSA parameter set; Node is checked on the six SHAKE sets`);
+      continue;
+    }
+    for (const reason of [
+      [SLH_OP.signDetEmpty, 'node:crypto signs SLH-DSA only hedged, with its own randomness'],
+      [SLH_OP.signDetCtx, 'node:crypto signs SLH-DSA only hedged, with its own randomness'],
+      [SLH_OP.signHedged, 'node:crypto takes no injected addrnd'],
+      [SLH_OP.prehashSign, 'node:crypto has no HashSLH-DSA'],
+      [SLH_OP.prehashVerify, 'node:crypto has no HashSLH-DSA'],
+    ]) {
+      report.unsupported(reason[0], ps, reason[1]);
+    }
+    report.note(SLH_OP.skImport, ps, "Node imports any 4n bytes as a private key (no PK.root check, FIPS 205 Section 3.1); its verdict is whether a signature made with the key verifies under the key's own public part");
+    for (const c of set.cases) slhJobs.push(checkSlhCase(ps, p, c, inputName));
+  }
+  for (const caseReport of await Promise.all(slhJobs)) report.merge(caseReport);
+  return report;
+}
+
+async function checkSlhCase(ps, p, c, inputName) {
+  const report = new Report();
+  const at = (what) => `${inputName} ${ps} case ${c.case}: ${what}`;
+  const parsed = attempt(() => ({
+    msg: unhex('msg', c.msg),
+    ctx: unhex('ctx', c.ctx),
+    pk: unhex('pk', c.pk),
+    sk: c.sk == null ? null : unhex('sk', c.sk),
+    sig: c.sig == null ? null : unhex('sig', c.sig),
+  }));
+  if (!parsed.ok) {
+    report.check(SLH_OP.verifyOurs, ps, false, () => at(parsed.error.message));
+    return report;
+  }
+  const { msg, ctx, pk, sk, sig } = parsed.value;
+  const pub = attempt(() => slhPublic(p, pk));
+  if (!pub.ok) {
+    report.check(SLH_OP.verifyOurs, ps, false, () => at(`Node rejects the SPKI public key: ${pub.error.message}`));
+    return report;
+  }
+  if (sk != null) {
+    // OpenSSL's own DER export of the raw keys equals the encoding above.
+    const encoded = attempt(() =>
+      crypto.createPublicKey({ key: pk, format: 'raw-public', asymmetricKeyType: p.type }).export({ format: 'der', type: 'spki' }).equals(slhSpki(p.oid, pk)) &&
+      crypto.createPrivateKey({ key: sk, format: 'raw-private', asymmetricKeyType: p.type }).export({ format: 'der', type: 'pkcs8' }).equals(slhPkcs8(p.oid, sk)));
+    report.check(SLH_OP.derEncoding, ps, encoded.ok && encoded.value, () => at(`Node's DER differs from RFC 9909 (${encoded.error?.message ?? 'different bytes'})`));
+    // Node signs with latticegate's private key (PKCS#8); the signature
+    // verifies under latticegate's public key (SPKI) only if PK.root is the
+    // root that SK.seed and PK.seed generate.
+    let consistent = false;
+    try {
+      consistent = verify(pub.value, msg, ctx, await signAsync(slhPrivate(p, sk), msg, ctx));
+    } catch {}
+    report.check(SLH_OP.keyConsistent, ps, consistent, () => at("Node's signature with the private key does not verify under the public key"));
+  }
+  for (const [name, signature] of [['sig', sig], ['hedged_sig', c.hedged_sig]]) {
+    if (signature == null) continue;
+    const bytes = attempt(() => (typeof signature === 'string' ? unhex(name, signature) : signature));
+    report.check(SLH_OP.verifyOurs, ps, bytes.ok && verify(pub.value, msg, ctx, bytes.value), () => at(`Node rejects ${name}`));
+  }
+  if ((c.mutated ?? []).length > 0 && sig == null) {
+    report.check(SLH_OP.verdictSig, ps, false, () => at('mutations without the signature they edit; add sig'));
+  } else {
+    for (const m of c.mutated ?? []) {
+      const row = mutationRow(m);
+      const applied = attempt(() => applyMutation(m, pk, msg, ctx, sig));
+      if (!applied.ok || typeof m.valid !== 'boolean') {
+        report.check(row, ps, false, () => at(`malformed mutation ${describeMutation(m)}: ${applied.error?.message ?? 'no verdict (valid)'}`));
+        continue;
+      }
+      const a = applied.value;
+      const accepted = slhVerify(p, a.pk, a.msg, a.ctx, a.sig);
+      report.check(row, ps, accepted === m.valid, () => at(`${describeMutation(m)}: Node ${okWord(accepted)} / producer ${okWord(m.valid)}`));
+    }
+  }
+  if (c.mutated_sk != null && c.mutated_sk_valid != null) {
+    const bad = attempt(() => unhex('mutated_sk', c.mutated_sk));
+    const consistent = bad.ok && (await slhConsistent(p, bad.value));
+    report.check(SLH_OP.skImport, ps, bad.ok && consistent === c.mutated_sk_valid, () =>
+      at(`Node's signature with private key ${c.mutated_sk} ${consistent ? 'verifies' : 'does not verify'}; producer ${okWord(c.mutated_sk_valid)} the key`));
+  }
   return report;
 }
 
@@ -216,8 +436,58 @@ function message() {
   return crypto.randomBytes(length);
 }
 
-function emit(n) {
-  const file = { format: CASES_FORMAT, producer: IMPLEMENTATION, mlkem: [], mldsa: [] };
+// Mirrors mutations() of ../src/slhdsa.rs with Node's randomness.
+function slhMutations(p, pk, msg, ctx) {
+  const flip = (kind, byte) => ({ kind, flip_byte: byte, flip_mask: 1 << randomInt(8) });
+  const len = sigLen(p);
+  const wrongMsg = msg.length === 0 ? Buffer.from([0]) : flipBit(msg);
+  const wrongCtx = ctx.length < 255 ? Buffer.concat([ctx, Buffer.from([0])]) : ctx.subarray(0, 254);
+  return [
+    flip('R bit', randomInt(p.n)),
+    flip('FORS bit', p.n + randomInt(forsLen(p))),
+    flip('HT bit', p.n + forsLen(p) + randomInt(htLen(p))),
+    flip('last byte', len - 1),
+    { kind: 'truncated', truncate: len - 1 - randomInt(p.n) },
+    { kind: 'extended', append: hex(crypto.randomBytes(1 + randomInt(p.n))) },
+    { kind: 'wrong message', msg: hex(wrongMsg) },
+    { kind: 'wrong context', ctx: hex(wrongCtx) },
+    { kind: 'wrong key', pk: hex(flipBit(pk)) },
+  ];
+}
+
+async function emitSlhCase(p, i) {
+  const { publicKey, privateKey } = await new Promise((resolve, reject) =>
+    crypto.generateKeyPair(p.type, {}, (error, publicKey, privateKey) => (error ? reject(error) : resolve({ publicKey, privateKey }))));
+  const pk = publicKey.export({ format: 'raw-public' });
+  const sk = privateKey.export({ format: 'raw-private' });
+  const msg = message();
+  const ctx = i % 2 === 0 ? Buffer.alloc(0) : crypto.randomBytes(1 + randomInt(255));
+  const sig = await signAsync(privateKey, msg, ctx);
+  const mutated = slhMutations(p, pk, msg, ctx).map((m) => {
+    const a = applyMutation(m, pk, msg, ctx, sig);
+    return { ...m, valid: slhVerify(p, a.pk, a.msg, a.ctx, a.sig) };
+  });
+  // One bit flipped in SK.seed, SK.prf, PK.seed or PK.root, by case.
+  const badSk = Buffer.from(sk);
+  const bit = randomInt(p.n * 8);
+  badSk[(i % 4) * p.n + (bit >> 3)] ^= 1 << (bit & 7);
+  return {
+    case: i,
+    seed: hex(sk.subarray(0, 3 * p.n)),
+    sk: hex(sk),
+    pk: hex(pk),
+    msg: hex(msg),
+    ctx: hex(ctx),
+    sig: hex(sig),
+    deterministic: false,
+    mutated,
+    mutated_sk: hex(badSk),
+    mutated_sk_valid: await slhConsistent(p, badSk),
+  };
+}
+
+async function emit(n, slhF, slhS) {
+  const file = { format: CASES_FORMAT, producer: IMPLEMENTATION, mlkem: [], mldsa: [], slhdsa: [] };
   for (const [ps, [type, ctLen, k]] of Object.entries(KEM)) {
     const cases = [];
     for (let i = 0; i < n; i++) {
@@ -270,13 +540,18 @@ function emit(n) {
     }
     file.mldsa.push({ parameter_set: ps, cases });
   }
+  const sets = Object.entries(SLH).map(([ps, p]) => {
+    const count = p.slow ? slhS : slhF;
+    return Promise.all(Array.from({ length: count }, (_, i) => emitSlhCase(p, i))).then((cases) => ({ parameter_set: ps, cases }));
+  });
+  file.slhdsa = await Promise.all(sets);
   return file;
 }
 
 // ------------------------------------------------------------------- main
 
 function usage() {
-  console.error('usage: node interop.mjs check CASES.json RESULTS.json | node interop.mjs emit CASES.json [N]');
+  console.error('usage: node interop.mjs check CASES.json RESULTS.json | node interop.mjs emit CASES.json [N [SLH_F SLH_S]]');
   process.exit(2);
 }
 
@@ -290,7 +565,7 @@ function crash(error) {
 process.on('uncaughtException', crash);
 process.on('unhandledRejection', crash);
 
-const [command, a, b] = process.argv.slice(2);
+const [command, a, b, ...rest] = process.argv.slice(2);
 if (command === 'check' && a && b) {
   let file;
   try {
@@ -305,16 +580,16 @@ if (command === 'check' && a && b) {
   }
   let report;
   try {
-    report = checkFile(file, a);
+    report = await checkFile(file, a);
     writeFileSync(b, JSON.stringify(report, null, 2));
   } catch (error) {
     crash(error);
   }
   process.exit(report.rows.some((r) => r.disagreed > 0) ? 1 : 0);
-} else if (command === 'emit' && a) {
-  const n = b === undefined ? 100 : Number.parseInt(b, 10);
-  if (!Number.isSafeInteger(n) || n < 0) usage();
-  writeFileSync(a, JSON.stringify(emit(n), null, 2));
+} else if (command === 'emit' && a && (rest.length === 0 || rest.length === 2)) {
+  const [n, slhF, slhS] = [b ?? '100', rest[0] ?? '8', rest[1] ?? '2'].map((v) => (/^[0-9]+$/.test(v) ? Number.parseInt(v, 10) : Number.NaN));
+  if (![n, slhF, slhS].every((v) => Number.isSafeInteger(v) && v >= 0)) usage();
+  writeFileSync(a, JSON.stringify(await emit(n, slhF, slhS), null, 2));
 } else {
   usage();
 }

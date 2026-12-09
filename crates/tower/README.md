@@ -4,7 +4,10 @@ Protect an HTTP service with post-quantum bearer tokens: one Tower layer
 that reads `Authorization: Bearer <token>`, verifies the token as an ML-DSA
 JWT ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964)) against the
 issuer's published keys, and lets the request through only if every check
-passes. For axum, tonic-style stacks and plain hyper services. The token
+passes. For axum, tonic (gRPC, feature `tonic`) and plain hyper services;
+for actix-web, the crate
+[`latticegate-actix`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/actix)
+is an adapter over this one. The token
 checks are those of [`latticegate-jose`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose); this crate adds the HTTP
 side and a remote JWK Set cache, and (feature `exchange`) the RFC 8693 token
 exchange: it verifies an identity provider's classical (quantum-vulnerable)
@@ -264,6 +267,117 @@ async fn check(auth: &AuthLayer, headers: &HeaderMap) -> Response<String> {
     }
 }
 ```
+
+For a framework with its own request types, `auth.authenticate_values(lines)`
+takes the values of the request's `Authorization` header lines as bytes, in
+the order they arrived, and returns the `VerifiedToken` or the `Rejection`:
+the same reading of the header, the same checks, hook and telemetry. Answer
+with the status and headers of `rejection.response()`; `rejection.code()` is
+the stable error code. `latticegate-actix` is that adapter for actix-web.
+
+## gRPC with tonic (feature `tonic`)
+
+> [!note] Not in 0.1.1
+> The `tonic` feature, `authenticate_values` and `Rejection::code` come in
+> 0.2.0.
+
+```toml
+[dependencies]
+latticegate-tower = { version = "0.2", features = ["tonic", "fetch"] }
+tonic = "0.14"
+```
+
+The same checks, with every refusal answered as a gRPC status, in two
+forms. `auth.grpc()` is a Tower layer for a tonic server; it waits for the
+issuer's JWK Set without blocking, so it is the form to use with
+`RemoteJwks`, and it works with every key source:
+
+```rust,no_run
+use latticegate_tower::{AuthLayer, RemoteJwks, VerifiedToken};
+use tonic::transport::Server;
+use tonic::{Request, Status};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let auth = AuthLayer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .require_scopes(["orders:read"])
+        .jwks(RemoteJwks::new("https://id.example.com/.well-known/jwks.json")?)
+        .on_reject(|rejection| eprintln!("refused: {} ({rejection})", rejection.code()))
+        .build()?;
+    let (_, health) = tonic_health::server::health_reporter(); // your services
+    Server::builder()
+        .layer(auth.grpc()) // in front of every service of the server
+        .add_service(health)
+        .serve("0.0.0.0:50051".parse()?)
+        .await?;
+    Ok(())
+}
+
+// In your service's methods: the token the layer verified.
+fn subject<T>(request: &Request<T>) -> Result<String, Status> {
+    let token = request
+        .extensions()
+        .get::<VerifiedToken>()
+        .ok_or_else(|| Status::internal("server misconfiguration"))?;
+    Ok(token.claims.sub.clone().unwrap_or_default())
+}
+```
+
+`auth.interceptor()?` is a tonic interceptor, for one service, and only for
+keys held in memory (`.key(..)`, `.key_set(..)`, `.verifier(..)`):
+
+```rust
+use latticegate_tower::AuthLayer;
+use latticegate_tower::jose::{Algorithm, SigningKey};
+use tonic::service::interceptor::InterceptedService;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let issuer_key = SigningKey::generate(Algorithm::MlDsa65)?; // your issuer's public key, from configuration
+    let auth = AuthLayer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .key(issuer_key.verifying_key())
+        .build()?;
+    let (_, health) = tonic_health::server::health_reporter(); // your service
+    let protected = InterceptedService::new(health, auth.interceptor()?);
+    // Server::builder().add_service(protected).serve(addr)
+    let _ = protected;
+    Ok(())
+}
+```
+
+**Why the interceptor is for keys held in memory.** tonic calls an
+interceptor as a synchronous function: it cannot await, so it cannot fetch
+the JWK Set, wait for a fetch in progress, refresh a set about to expire, or
+refetch when a token names a new key. Answering from a cached set and
+refusing whenever a fetch is needed would refuse valid tokens at start-up,
+at every expiry and at every key rotation. So `interceptor()` refuses a
+layer with a `RemoteJwks` (a `ConfigError` at start-up, saying to use
+`auth.grpc()`), and `auth.grpc()`, whose future can wait, is the form for a
+remote set.
+
+Both read the token from the ASCII `authorization` metadata exactly as the
+layer reads the `Authorization` header; binary `authorization-bin` metadata
+is refused, as a second header is. The verified token is in the request's
+extensions; a refused call never reaches the service:
+
+| Situation | gRPC status | Metadata |
+| --- | --- | --- |
+| No token, another scheme, a malformed or binary credential, an invalid token | `UNAUTHENTICATED` | `latticegate-error-code: ERR_BEARER_*` or `ERR_JWT_*` |
+| A valid token without a required scope | `PERMISSION_DENIED` | `latticegate-error-code: ERR_INSUFFICIENT_SCOPE` |
+| The issuer's keys cannot be fetched or used | `UNAVAILABLE` | `latticegate-error-code: ERR_JWKS_*`, `retry-after: <seconds>` |
+
+The status message is a fixed sentence per row that says what the client
+should do; it never contains the token, a claim or a key ID
+(`rejection.grpc_status()` builds it, `ERROR_CODE_METADATA` names the
+entry). The plain `AuthLayer` also works in front of a tonic server
+(`Server::builder().layer(auth)`), but it answers with HTTP statuses, which
+the tonic client maps (401 to `UNAUTHENTICATED`, 403 to `PERMISSION_DENIED`,
+503 to `UNAVAILABLE`, but 400, a malformed header, to `INTERNAL`), without
+the error code, and it does not look at `authorization-bin`: use
+`auth.grpc()`.
 
 ## Issue tokens
 
@@ -659,6 +773,7 @@ fn jwks() -> Result<RemoteJwks, ConfigError> {
 | `testing` | off | `TestIssuer`, for testing protected routes. No dependency; for `[dev-dependencies]` only. |
 | `telemetry` | off | Metrics and spans of every verification and JWK Set fetch ([Telemetry](#telemetry-feature-telemetry)): `metrics` 0.25 and `tracing` 0.1 (without default features), facades only. |
 | `exchange` | off | The RFC 8693 token exchange (module `exchange`): `latticegate-jose`'s verification-only `classical` feature (RustCrypto `rsa` and `p256`, `ed25519-dalek`), `sha2` (the identifier `on_exchange` receives) and `http-body` (the endpoint's bounded body read), all already in the tree. Needs Rust 1.87. |
+| `tonic` | off | `GrpcAuthLayer` (`auth.grpc()`), `AuthInterceptor` (`auth.interceptor()`) and `Rejection::grpc_status`, through tonic 0.14 without its default features: its `Request`, `Status` and metadata types, with no transport (no hyper server, h2 or axum); it adds `base64`, `http-body`, `http-body-util`, `percent-encoding`, `pin-project`, `sync_wrapper`, `tokio-stream` and `tracing`. Tested with tonic 0.14.5, the newest that builds with Rust 1.85; later 0.14 releases work too. |
 
 Always present: `latticegate-jose`, `http`, `tower-layer`/`tower-service`,
 `serde_json`, `futures-util` (one shared fetch), `arc-swap` (the current
@@ -672,7 +787,7 @@ request waiting for it is dropped; on another executor, with your own
 
 1.85, with every feature but `exchange` (`cargo +1.85.0 check -p
 latticegate-tower --lib` with no feature, `fetch`, `axum`, `testing`,
-`telemetry`, and all of these; `metrics` 0.25 itself needs 1.85); 1.87 with `exchange`, as with `latticegate-jose`'s
+`telemetry`, `tonic`, and all of these; `metrics` 0.25 itself needs 1.85); 1.87 with `exchange`, as with `latticegate-jose`'s
 `classical` feature it enables. The default `Timer`
 needs a Tokio runtime with its timer enabled, as `#[tokio::main]` sets up;
 without one, see [Key rotation](#key-rotation-and-what-happens-during-it).
@@ -690,6 +805,9 @@ without one, see [Key rotation](#key-rotation-and-what-happens-during-it).
 | `tests/messages.rs` | Every rejection, key-set error and configuration error names the safe fix first; a setting that weakens a check appears only in a sentence that says "only"; an answer to a request never mentions switching a check off |
 | `tests/testing.rs`, `tests/example_testing.rs` (features `testing`, `axum`) | Every `TestIssuer` helper gets the status and rejection it documents; every token is marked; expired tokens stay expired at the largest leeway; tokens of another `TestIssuer` are refused; the README example runs, and its copy above matches the file |
 | `tests/axum.rs` (features `axum`, `fetch`) | `examples/axum_api.rs` through its router; the extractor without the layer (500, empty body, the explanation in the response extensions); typed claims |
+| `tests/adapter_cases/` | The requests every Rust adapter must answer alike, in one place: a valid token, no header, another scheme, two headers, malformed values, non-ASCII bytes, a token in the query string, tampered, wrong audience, wrong issuer, expired, a JWT that is not an access token, a missing scope, a key-set outage, a `VerifiedToken` planted by other middleware, every HTTP method, and for gRPC `authorization-bin`; the expected status, challenge, `Retry-After`, `Cache-Control`, empty body, error code and gRPC status. `tests/adapters.rs`, `tests/grpc.rs` and `latticegate-actix`'s `tests/adapters.rs` run them |
+| `tests/adapters.rs` (feature `axum`) | The shared cases through axum, served by `axum::serve` on a loopback socket and sent byte for byte by an HTTP/1.1 client, and through `authenticate_values` |
+| `tests/grpc.rs` (feature `tonic`) | The shared cases through a real tonic server and client over a loopback socket, with `auth.grpc()` and with the interceptor; the interceptor refusing a `RemoteJwks`; the plain `AuthLayer` in front of tonic (HTTP statuses as the tonic client maps them); the gRPC answer of each kind of refusal |
 | Unit tests | Header syntax, URL rules and redaction, same-origin redirects, the locked cache decision against a fetch that completes in between, scope challenges that cannot be injected |
 | `tests/exchange_cases.rs` (feature `exchange`) | The token-exchange cases shared with the npm package, `tests/exchange-cases/cases.json` (145 cases, 1,222 steps of which 1,220 are requests, the preset descriptions, 74 configuration mistakes and the table of restricting claims), made by `tests/exchange-cases/generate.mjs` from the TypeScript tests. The file holds no compact JWS: secret scanners, GitHub's and those of anyone who vendors this crate, would read a token whose `iss` is a real provider's as a leaked credential, so each token is stored in parts (its header and payload JSON texts and its signature, in the table `tokens`) and put back by the tests before a case runs. The cases cover algorithm confusion (HMAC keyed with the provider's public key in every encoding, `none`, other algorithms), the JOSE envelope, every provider's token kinds, claims and times, the exp cap, scopes, audiences, `map_claims` limits, restricting claims, actors, replay identifiers, key-set rules (weak, lying, private, small-order and off-curve keys), outages, and every way an HTTP request can be wrong |
 | `tests/exchange.rs` (features `exchange`, `axum`) | The endpoint and `ServeJwks` mounted in axum, with an `AuthLayer` behind them; an endless body stopped near the limit; a body that never arrives; hooks that read the provider's claims; `on_error` with the request head; the provider's keys usable by no post-quantum verifier; seeded mutations of provider tokens |

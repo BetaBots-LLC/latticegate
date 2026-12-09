@@ -38,6 +38,29 @@ fn every_lookup_round_trips() {
 
 #[test]
 fn categories_and_quantum_status_agree() {
+    let mut slh_dsa = Vec::new();
+    for a in registry::all()
+        .iter()
+        .filter(|a| a.family == Family::HashBased)
+    {
+        // FIPS 205, Table 2: (category, public key, signature).
+        let want = match a.name {
+            "SLH-DSA-SHAKE-128s" => (1, 32, 7_856),
+            "SLH-DSA-SHAKE-128f" => (1, 32, 17_088),
+            "SLH-DSA-SHAKE-192s" => (3, 48, 16_224),
+            "SLH-DSA-SHAKE-192f" => (3, 48, 35_664),
+            "SLH-DSA-SHAKE-256s" => (5, 64, 29_792),
+            "SLH-DSA-SHAKE-256f" => (5, 64, 49_856),
+            other => panic!("unexpected hash-based algorithm {other}"),
+        };
+        assert_eq!(a.nist_category, Some(want.0), "{}", a.name);
+        assert_eq!(a.public_key.max_bytes(0), want.1, "{}", a.name);
+        assert_eq!(a.output.max_bytes(0), want.2, "{}", a.name);
+        assert_eq!(a.kind, Kind::Signature);
+        assert!(a.jwk.is_none() && a.tls_codepoint.is_none(), "{}", a.name);
+        slh_dsa.push(a.name);
+    }
+    assert_eq!(slh_dsa.len(), 6, "the six SHAKE sets: {slh_dsa:?}");
     for a in registry::all() {
         match a.quantum {
             QuantumStatus::Vulnerable => {
@@ -50,8 +73,20 @@ fn categories_and_quantum_status_agree() {
             }
             QuantumStatus::Resistant => {
                 assert!(a.nist_category.is_some(), "{}", a.name);
-                assert_eq!(a.family, Family::ModuleLattice, "{}", a.name);
+                assert!(
+                    matches!(a.family, Family::ModuleLattice | Family::HashBased),
+                    "{}",
+                    a.name
+                );
                 assert!(a.curve.is_none(), "{}", a.name);
+                // Hash-based means SLH-DSA, which is for detached
+                // signatures only: no JOSE `alg`, no JWK, no TLS group.
+                assert_eq!(
+                    a.family == Family::HashBased,
+                    a.is_detached_only(),
+                    "{}",
+                    a.name
+                );
             }
             QuantumStatus::Hybrid => {
                 assert_eq!(a.family, Family::Hybrid, "{}", a.name);

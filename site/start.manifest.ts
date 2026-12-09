@@ -204,7 +204,7 @@ export const frameworks: Framework[] = [
     dependency: "elysia",
     protect: {
       file: kit("elysia"),
-      text: "`requireAuth` from `latticegate/elysia` returns the function you give to `.derive()`: the handlers registered after it get `auth`, typed. Routes registered before it stay public.",
+      text: "`requireAuth` from `latticegate/elysia` returns the function you give to `.derive()`: the handlers registered after it get `auth`, typed. Its `onRequest`, given to `.onRequest()`, refuses a request without a valid token before Elysia parses its body, and `derive` takes the token it verified. Elysia runs `onRequest` for every request of the app, routes registered before it included: serve what must stay public (the JWK Set) outside the app, as the example app below does, or call the hook only for the paths you protect. **Not in 0.1.1:** `auth.onRequest` comes in 0.2.0; with 0.1.1, write `.derive(requireAuth(options))` alone, which refuses after Elysia parsed the body of a route that reads it.",
     },
     test: { file: kit("testing-elysia"), text: vitest },
     example: runnable("elysia"),
@@ -217,7 +217,7 @@ export const frameworks: Framework[] = [
     dependency: "@nestjs/core",
     protect: {
       file: kit("nestjs"),
-      text: "`requireAuth` from `latticegate/nestjs` is a guard, on the Express or the Fastify platform: `@UseGuards(auth)` on a controller or a handler, or `app.useGlobalGuards(auth)` for every route. `auth.from(req)` returns the verified token.",
+      text: '`requireAuth` from `latticegate/nestjs` is a guard, on the Express or the Fastify platform: `@UseGuards(auth)` on a controller or a handler, or `app.useGlobalGuards(auth)` for every route. `auth.from(req)` returns the verified token. Nest runs guards after it has parsed the body, so also register `auth.middleware` in `main.ts`, before `app.listen()`: `app.use("/api", auth.middleware)` refuses a request without a valid token before Nest parses its body, and the guard takes the token it verified. **Not in 0.1.1:** `auth.middleware` comes in 0.2.0; with 0.1.1, use the guard alone, which refuses after Nest parsed the body.',
     },
     test: { file: kit("testing-nestjs"), text: vitest },
     example: runnable("nestjs"),

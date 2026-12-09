@@ -1,6 +1,6 @@
 //! The commands.
 
-mod doctor;
+pub(crate) mod doctor;
 mod info;
 mod jwk;
 pub(crate) mod jwt;

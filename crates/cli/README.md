@@ -36,7 +36,7 @@ Or download a prebuilt binary from
 [GitHub Releases](https://github.com/BetaBots-LLC/latticegate/releases):
 archives for Linux (x86-64, arm64), macOS (arm64, x86-64) and Windows
 (x86-64), named `latticegate-<version>-<target>.tar.gz` (`.zip` for
-Windows), built with both optional features. Each archive has a signed
+Windows), built with the `hybrid`, `classical` and `slh-dsa` features. Each archive has a signed
 build attestation, and the release lists every archive's SHA-256 in
 `SHA256SUMS`:
 
@@ -202,6 +202,36 @@ $ latticegate verify --key issuer.pub.jwk --signature notes.sig notes.txt
 Valid ML-DSA-65 signature over notes.txt (19 bytes).
 ```
 
+Sign releases with SLH-DSA (FIPS 205), the hash-based signature, when the
+tool is built with the `slh-dsa` feature (the prebuilt binaries are). Its
+security rests on SHAKE256 alone, not on lattices; it pays with large
+signatures (7,856 to 49,856 bytes) and, for the "s" sets, about a second per
+signature. It is for detached signatures only: no JOSE identifier is
+registered for SLH-DSA, so `jwk` and `jwt` refuse its keys. Keys are PEM
+(RFC 9909) or hex; the message is read into memory (up to 1 GiB):
+
+```console
+$ latticegate keygen --alg SLH-DSA-SHAKE-128s --out release-signer.pem
+Generated an SLH-DSA-SHAKE-128s key pair (pem format).
+  private key: release-signer.pem (owner-only, mode 0600)   keep it secret
+  public key:  release-signer.pub.pem
+  SLH-DSA-SHAKE-128s signatures are 7856 bytes; they are for detached signatures (files, releases, documents), not tokens.
+Next: latticegate sign --key release-signer.pem --out FILE.sig FILE
+$ latticegate sign --key release-signer.pem --context acme-release-v1 --out notes.sig notes.txt
+warning: SLH-DSA-SHAKE-128s signs slowly: about half a second to a second per signature on a desktop processor (the "f" sets sign in tens of milliseconds)
+Signed notes.txt (19 bytes) with SLH-DSA-SHAKE-128s: 7856 bytes of signature written to notes.sig.
+$ latticegate verify --key release-signer.pub.pem --context acme-release-v1 --signature notes.sig notes.txt
+Valid SLH-DSA-SHAKE-128s signature over notes.txt (19 bytes).
+$ latticegate jwk public release-signer.pub.pem
+error: SLH-DSA-SHAKE-128s keys have no JWK or JWT form: no JOSE (JWK or JWS) identifier is registered for SLH-DSA; the only document that defines one, draft-ietf-cose-sphincs-plus, is an Internet-Draft
+hint: for SLH-DSA use PEM or hex key files and `latticegate sign` / `latticegate verify` for detached signatures; for JWKs and JSON Web Tokens use ML-DSA (for example --alg ML-DSA-65)
+```
+
+`latticegate doctor --alg SLH-DSA-SHAKE-128s` and `latticegate policy check
+SLH-DSA-SHAKE-128s` say the same, with the size its signature would have as a
+token and which header and cookie limits that would exceed, and what each
+profile permits for it.
+
 Test an ML-KEM integration (shared secrets go to owner-only files, never to
 the terminal unless you insist with `--force-terminal`):
 
@@ -269,8 +299,8 @@ examples and exit statuses.
 | Format | Private key | Public key | Algorithms |
 | --- | --- | --- | --- |
 | `jwk` (default for ML-DSA) | `AKP` JWK with `priv` = the 32-byte seed (RFC 9964, Section 4) | `AKP` JWK; a JWK Set with `jwk public --set` | ML-DSA |
-| `pem` (default for ML-KEM) | PKCS#8 `PRIVATE KEY`, seed form (RFC 9881, RFC 9935) | `PUBLIC KEY` (SubjectPublicKeyInfo) | all |
-| `hex` | the seed | the encoded public key | all; **does not record the algorithm**, so loading it needs `--alg` |
+| `pem` (default for ML-KEM and SLH-DSA) | PKCS#8 `PRIVATE KEY`, seed form (RFC 9881, RFC 9935); for SLH-DSA the 4n-byte FIPS 205 key (RFC 9909), which begins with the seed and is checked on import | `PUBLIC KEY` (SubjectPublicKeyInfo) | all |
+| `hex` | the seed (3n bytes for SLH-DSA) | the encoded public key | all; **does not record the algorithm**, so loading it needs `--alg` |
 
 Every command reads all three, detecting the format from the contents, and
 also reads PKCS#8 and SubjectPublicKeyInfo in binary DER. PKCS#8 keys in the
@@ -346,15 +376,17 @@ $ latticegate verify --json --key issuer.pub.jwk --signature notes.sig notes.txt
 | `hybrid` | off | X-Wing for `keygen` and `kem` (and the X25519MLKEM768 TLS group in `info`). X-Wing follows **draft-connolly-cfrg-xwing-kem-11**, an Internet-Draft: it is draft-pinned, and the wire format may change with a later revision. |
 | `classical` | off | Verification-only ES256, Ed25519, EdDSA, RS256 and PS256 for `jwt verify --accept-classical`, so a verifier can accept existing tokens during a migration. Every one is quantum-vulnerable and is reported as such on every token. Needs Rust 1.87 (see [latticegate-jose](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose)). |
 
+| `slh-dsa` | off | SLH-DSA (FIPS 205), the six SHAKE parameter sets `SLH-DSA-SHAKE-128s` to `-256f`, for `keygen` (PEM, hex), `sign` and `verify`: detached signatures only. `jwk` and `jwt` refuse SLH-DSA keys (no JOSE identifier is registered). `doctor` and `policy check` explain its sizes and what each profile permits. |
 | `dit` | off | On AArch64 processors that have it, sets the `DIT` bit (data-independent timing) around every operation on a private key and restores it afterwards. Does nothing on other architectures. `latticegate info` says whether it is on. It is one hardening measure, not a claim that the code is constant-time ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Since 0.1.1. |
 
 ```sh
-cargo install latticegate-cli --locked --features classical   # or --features hybrid, or several: --features classical,hybrid,dit
+cargo install latticegate-cli --locked --features classical   # or --features hybrid, or several: --features classical,hybrid,slh-dsa,dit
 ```
 
-The prebuilt binaries on GitHub Releases are built with `hybrid` and
-`classical`; each stays off until a command asks for it (`--accept-classical`,
-`--alg X-Wing`). They are not built with `dit` yet.
+The prebuilt binaries on GitHub Releases are built with `hybrid`,
+`classical` and `slh-dsa`; each stays off until a command asks for it
+(`--accept-classical`, `--alg X-Wing`, `--alg SLH-DSA-SHAKE-128s` or an
+SLH-DSA key). They are not built with `dit` yet.
 
 ## Security notes
 
@@ -417,7 +449,9 @@ for `/`, and another case of the name).
 ## Not implemented
 
 - Encrypted PKCS#8 keys; reading expanded ML-DSA private keys from JWK (RFC
-  9964 allows only the seed); JWK for ML-KEM keys (no standard defines it).
+  9964 allows only the seed); JWK for ML-KEM keys (no standard defines it);
+  JWK and JWT for SLH-DSA keys (only an Internet-Draft defines them); the
+  SLH-DSA-SHA2 parameter sets and HashSLH-DSA on the command line.
 - Fetching JWK Sets over HTTP: download them, then pass the file.
 - JWS other than compact JWTs (`jwt verify` needs a claims set), JWE,
   COSE, HashML-DSA and composite signatures.

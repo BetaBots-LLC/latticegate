@@ -16,7 +16,8 @@ Areas:
               dependency policy
   primitives  what the assurance jobs check: constant-time, no_std, interop,
               vendored vectors
-  long        the slow known-answer runs (SHA-3 large data, a million ML-KEM cases)
+  long        the slow known-answer runs (SHA-3 large data, a million ML-KEM cases,
+              SLH-DSA signature generation with the "s" parameter sets)
   js          the npm packages, the examples, the recipes, the parity of the
               token exchange with latticegate-tower, and the starter, whose
               templates are made from site/start.manifest.ts and whose output
@@ -45,7 +46,7 @@ RULES = {
         r"^docs/telemetry\.json$",
     ],
     "primitives": [
-        r"^crates/(keccak|ct|ct-grind|dit|rng|mlkem|mldsa)/",
+        r"^crates/(keccak|ct|ct-grind|dit|rng|mlkem|mldsa|slhdsa)/",
         r"^vectors/",
         r"^interop/",
         r"^tools/ct-valgrind/",
@@ -53,7 +54,7 @@ RULES = {
         r"^Cargo\.(toml|lock)$",
     ],
     "long": [
-        r"^crates/(keccak|ct|mlkem)/",
+        r"^crates/(keccak|ct|mlkem|slhdsa)/",
         r"^vectors/",
         r"^Cargo\.toml$",
     ],
@@ -94,6 +95,7 @@ _ALL = [r"^fuzz/", r"^Cargo\.(toml|lock)$"]
 _CORE = r"^crates/(keccak|ct|rng)/(src/|Cargo\.toml$)"
 _MLDSA = r"^crates/mldsa/(src/|Cargo\.toml$)"
 _MLKEM = r"^crates/mlkem/(src/|Cargo\.toml$)"
+_SLHDSA = r"^crates/slhdsa/(src/|Cargo\.toml$)"
 _LATTICEGATE = r"^crates/latticegate/(src/|Cargo\.toml$|tests/data/)"
 _JOSE = r"^crates/jose/(src/|Cargo\.toml$|tests/vectors/)"
 # The exchange cases, and the file that puts their tokens back, which the
@@ -107,6 +109,7 @@ FUZZ_TARGETS = {
     "json_parity": [*_ALL, _CORE, _MLDSA, _JOSE, _TOWER, _EXCHANGE_CASES],
     "mldsa": [*_ALL, _CORE, _MLDSA, _LATTICEGATE, _WYCHEPROOF],
     "mlkem": [*_ALL, _CORE, _MLKEM, _LATTICEGATE, _WYCHEPROOF],
+    "slhdsa": [*_ALL, _CORE, _SLHDSA, r"^vectors/acvp/SLH-DSA-(keyGen|sigVer)-FIPS205/"],
     "pkix": [*_ALL, _CORE, _MLDSA, _MLKEM, _LATTICEGATE, _WYCHEPROOF],
     "bearer": [*_ALL, _CORE, _MLDSA, _JOSE, _TOWER, _EXCHANGE_CASES],
     "exchange": [*_ALL, _CORE, _MLDSA, _JOSE, _TOWER, _EXCHANGE_CASES],

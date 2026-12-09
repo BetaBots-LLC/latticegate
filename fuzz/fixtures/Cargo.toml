@@ -11,7 +11,7 @@ license = "Apache-2.0 OR MIT"
 description = "Fixtures and seed-corpus generator of the latticegate fuzz targets (not published)"
 
 [dependencies]
-latticegate = { path = "../../crates/latticegate", features = ["hybrid"] }
+latticegate = { path = "../../crates/latticegate", features = ["hybrid", "slh-dsa"] }
 latticegate-jose = { path = "../../crates/jose", features = ["classical"] }
 latticegate-mldsa = { path = "../../crates/mldsa" }
 latticegate-mlkem = { path = "../../crates/mlkem" }

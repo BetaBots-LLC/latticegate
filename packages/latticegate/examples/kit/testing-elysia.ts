@@ -8,9 +8,11 @@ import { describe, expect, it } from "vitest";
 
 // The app, built from its auth options (in your code, its own module): production passes
 // { issuer, audience, jwksUri }.
-function createApp(auth: AuthenticatorOptions) {
+function createApp(options: AuthenticatorOptions) {
+  const auth = requireAuth({ ...options, scopes: ["orders:read"] });
   return new Elysia()
-    .derive(requireAuth({ ...auth, scopes: ["orders:read"] }))
+    .onRequest(auth.onRequest)
+    .derive(auth)
     .get("/api/orders", ({ auth }) => ({ user: auth.claims.sub }));
 }
 
@@ -31,6 +33,16 @@ describe("GET /api/orders (Elysia)", () => {
     const malformed = await get("Bearer a b");
     expect(malformed.status).toBe(400);
     expect(malformed.headers.get("www-authenticate")).toBe('Bearer error="invalid_request"');
+  });
+
+  it("refuses a request without a token before Elysia parses its body", async () => {
+    const body = '{"order": 1, "note": "cut off';
+    const post = new Request("http://localhost/api/orders", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    });
+    expect((await app.handle(post)).status).toBe(401);
   });
 });
 // readme:end

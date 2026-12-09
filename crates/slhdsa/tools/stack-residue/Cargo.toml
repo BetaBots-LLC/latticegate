@@ -1,0 +1,27 @@
+[package]
+name = "latticegate-slhdsa-stack-residue"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Measurement tool: peak stack use of latticegate-slhdsa operations and secret bytes left in dead stack frames. Not part of the library."
+license = "Apache-2.0 OR MIT"
+
+# A workspace of its own: this tool reads uninitialised stack memory, which
+# needs `unsafe`, so it must stay outside the latticegate workspace (whose
+# lints forbid `unsafe`) and outside the library's dependency graph.
+[workspace]
+
+[dependencies]
+latticegate-slhdsa = { path = "../..", default-features = false, features = ["hazmat"] }
+latticegate-keccak = { path = "../../../keccak" }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"
+
+
+[lints.rust]
+# The library's measurement build (see src/main.rs) sets this cfg for every
+# crate of the build, this one included.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(latticegate_slhdsa_measure_frames)"] }

@@ -8,6 +8,11 @@
 //! ([`limits`]), each with the URL of the documentation it was confirmed
 //! against.
 //!
+//! SLH-DSA (FIPS 205) is never in a token budget: no JOSE identifier exists
+//! for it, so it signs files, releases, firmware and documents, not tokens.
+//! [`check_detached`] shows what its signature would cost against the same
+//! limits, to explain why.
+//!
 //! All arithmetic is on bytes of the serialized form: compact JWS is
 //! `BASE64URL(header) "." BASE64URL(payload) "." BASE64URL(signature)`
 //! (RFC 7515 §7.1), with base64url without padding (RFC 7515 §2), so `n`
@@ -87,6 +92,12 @@ pub enum SizeError {
     /// A size in the request does not fit in `usize`; the inputs are not a
     /// real request.
     TooLarge,
+    /// [`check_detached`] was asked about an algorithm that is not a
+    /// detached-only signature algorithm.
+    NotDetached(&'static str),
+    /// [`check_detached`] was asked for a DPoP proof, which embeds the public
+    /// key as a JWK; a detached-only algorithm has no JWK form.
+    NoJwk(&'static str),
 }
 
 impl fmt::Display for SizeError {
@@ -108,6 +119,16 @@ impl fmt::Display for SizeError {
             ),
             Self::TooLarge => f.write_str(
                 "the request's size overflows; the token and header sizes given are not realistic",
+            ),
+            Self::NotDetached(name) => write!(
+                f,
+                "{name} is not a detached-only signature algorithm; measure its tokens with \
+                 check_token or jwt_len"
+            ),
+            Self::NoJwk(name) => write!(
+                f,
+                "{name} is for detached signatures only and has no JWK form, so there is no DPoP \
+                 proof to estimate; measure it as a bearer token or a cookie instead"
             ),
         }
     }
@@ -151,15 +172,27 @@ pub fn jwt_len(
     header_extra_bytes: usize,
     rsa_modulus_bits: u32,
 ) -> Result<usize, SizeError> {
+    Ok(jws_with_alg_len(
+        algorithm,
+        payload_bytes,
+        header_extra_bytes,
+        signature_bytes(algorithm, rsa_modulus_bits)?,
+    ))
+}
+
+/// A compact JWS whose protected header is `{"alg":"<name>"` followed by
+/// `header_extra_bytes` bytes and `}`.
+const fn jws_with_alg_len(
+    algorithm: &Algorithm,
+    payload_bytes: usize,
+    header_extra_bytes: usize,
+    signature: usize,
+) -> usize {
     let header = r#"{"alg":""}"#
         .len()
         .saturating_add(algorithm.name.len())
         .saturating_add(header_extra_bytes);
-    Ok(compact_jws_len(
-        header,
-        payload_bytes,
-        signature_bytes(algorithm, rsa_modulus_bits)?,
-    ))
+    compact_jws_len(header, payload_bytes, signature)
 }
 
 /// Length of the public key of `algorithm` as a JWK (RFC 7517) with no
@@ -581,36 +614,113 @@ fn sizes_for(algorithm: &'static Algorithm, spec: &TokenSpec) -> Result<Algorith
         spec.header_extra_bytes,
         spec.rsa_modulus_bits,
     )?;
-    let (proof, header_lines) = match spec.transport {
-        Transport::Bearer => (
-            None,
-            vec![("Authorization", "Bearer ".len().saturating_add(token))],
-        ),
-        Transport::Dpop => {
-            let proof = dpop_proof_len(
-                algorithm,
-                spec.dpop_proof_payload_bytes,
-                spec.rsa_modulus_bits,
-            )?;
-            (
-                Some(proof),
-                vec![
-                    ("Authorization", "DPoP ".len().saturating_add(token)),
-                    ("DPoP", proof),
-                ],
-            )
-        }
-        Transport::Cookie { name_bytes, .. } => (
-            None,
-            vec![("Cookie", name_bytes.saturating_add(1).saturating_add(token))],
-        ),
+    let proof = match spec.transport {
+        Transport::Dpop => Some(dpop_proof_len(
+            algorithm,
+            spec.dpop_proof_payload_bytes,
+            spec.rsa_modulus_bits,
+        )?),
+        Transport::Bearer | Transport::Cookie { .. } => None,
     };
-    Ok(AlgorithmSize {
+    Ok(carried(algorithm, token, proof, spec.transport))
+}
+
+/// The header lines a token of `token` bytes (and a DPoP proof of `proof`
+/// bytes, with [`Transport::Dpop`]) occupies.
+fn carried(
+    algorithm: &'static Algorithm,
+    token: usize,
+    proof: Option<usize>,
+    transport: Transport,
+) -> AlgorithmSize {
+    let header_lines = match transport {
+        Transport::Bearer => vec![("Authorization", "Bearer ".len().saturating_add(token))],
+        Transport::Dpop => {
+            let mut lines = vec![("Authorization", "DPoP ".len().saturating_add(token))];
+            lines.extend(proof.map(|proof| ("DPoP", proof)));
+            lines
+        }
+        Transport::Cookie { name_bytes, .. } => {
+            vec![("Cookie", name_bytes.saturating_add(1).saturating_add(token))]
+        }
+    };
+    AlgorithmSize {
         algorithm,
         token_bytes: token,
         proof_bytes: proof,
         header_lines,
-    })
+    }
+}
+
+/// Whether any size of `size` saturated, which means the request overflows.
+fn saturated(size: &AlgorithmSize, spec: &TokenSpec) -> bool {
+    size.token_bytes == usize::MAX
+        || size.proof_bytes == Some(usize::MAX)
+        || size.header_line_total() == usize::MAX
+        || [
+            Scope::Cookie,
+            Scope::RequestLineAndHeaders,
+            Scope::HpackEntry,
+        ]
+        .into_iter()
+        .any(|scope| measure(scope, size, spec) == Some(usize::MAX))
+}
+
+/// Checks every limit of the embedded table that applies to the transport
+/// against the worst of `sizes`. `as_token` words the explanations for a
+/// detached-only algorithm, which is never carried as a token.
+fn limit_checks(
+    sizes: &[AlgorithmSize],
+    spec: &TokenSpec,
+    as_token: bool,
+) -> Result<Vec<Check>, SizeError> {
+    let mut checks = Vec::new();
+    for limit in limits()? {
+        let worst = sizes
+            .iter()
+            .filter_map(|s| measure(limit.scope, s, spec).map(|m| (m, s.algorithm)))
+            .max_by_key(|(m, _)| *m);
+        let Some((measured, algorithm)) = worst else {
+            continue;
+        };
+        let exceeded = measured > limit.bytes;
+        let prefix = if as_token { "as a token, " } else { "" };
+        let explanation = match (exceeded, as_token) {
+            (true, false) => format!(
+                "{measured} bytes with {} exceeds {} by {} bytes: {}",
+                algorithm.name,
+                limit.bytes,
+                measured - limit.bytes,
+                limit.on_exceed
+            ),
+            (true, true) => format!(
+                "{prefix}{measured} bytes with {} would exceed {} by {} bytes: {}",
+                algorithm.name,
+                limit.bytes,
+                measured - limit.bytes,
+                limit.on_exceed
+            ),
+            (false, false) => format!(
+                "{measured} bytes with {} is within {}",
+                algorithm.name, limit.bytes
+            ),
+            (false, true) => format!(
+                "{prefix}{measured} bytes with {} would be within {}",
+                algorithm.name, limit.bytes
+            ),
+        };
+        checks.push(Check {
+            source: CheckSource::Limit(limit),
+            component: limit.component.clone(),
+            severity: limit.severity,
+            limit_bytes: Some(limit.bytes),
+            measured_bytes: measured,
+            algorithm,
+            exceeded,
+            explanation,
+        });
+    }
+    Ok(checks)
 }
 
 fn measure(scope: Scope, size: &AlgorithmSize, spec: &TokenSpec) -> Option<usize> {
@@ -656,7 +766,9 @@ fn measure(scope: Scope, size: &AlgorithmSize, spec: &TokenSpec) -> Option<usize
 ///
 /// The worst case is taken over every JOSE signature algorithm the profile
 /// accepts for verification on that date, because a verifier must be able
-/// to receive any of them.
+/// to receive any of them. Detached-only signature algorithms (SLH-DSA) are
+/// never part of it, whatever the profile permits for them: no token is
+/// signed with them ([`check_detached`] reports what they would cost).
 ///
 /// The profile's `tokens.max_token_bytes` rule is checked against the
 /// largest JWT in the request: the access token, and with
@@ -703,57 +815,11 @@ pub fn check_token(
             .cmp(&a.header_line_total())
             .then(b.token_bytes.cmp(&a.token_bytes))
     });
-    let saturated = sizes.iter().any(|s| {
-        s.token_bytes == usize::MAX
-            || s.proof_bytes == Some(usize::MAX)
-            || s.header_line_total() == usize::MAX
-            || [
-                Scope::Cookie,
-                Scope::RequestLineAndHeaders,
-                Scope::HpackEntry,
-            ]
-            .into_iter()
-            .any(|scope| measure(scope, s, spec) == Some(usize::MAX))
-    });
-    if saturated {
+    if sizes.iter().any(|s| saturated(s, spec)) {
         return Err(SizeError::TooLarge);
     }
 
-    let mut checks = Vec::new();
-    for limit in limits()? {
-        let worst = sizes
-            .iter()
-            .filter_map(|s| measure(limit.scope, s, spec).map(|m| (m, s.algorithm)))
-            .max_by_key(|(m, _)| *m);
-        let Some((measured, algorithm)) = worst else {
-            continue;
-        };
-        let exceeded = measured > limit.bytes;
-        checks.push(Check {
-            source: CheckSource::Limit(limit),
-            component: limit.component.clone(),
-            severity: limit.severity,
-            limit_bytes: Some(limit.bytes),
-            measured_bytes: measured,
-            algorithm,
-            exceeded,
-            explanation: if exceeded {
-                format!(
-                    "{} bytes with {} exceeds {} by {} bytes: {}",
-                    measured,
-                    algorithm.name,
-                    limit.bytes,
-                    measured - limit.bytes,
-                    limit.on_exceed
-                )
-            } else {
-                format!(
-                    "{} bytes with {} is within {}",
-                    measured, algorithm.name, limit.bytes
-                )
-            },
-        });
-    }
+    let mut checks = limit_checks(&sizes, spec, false)?;
 
     let tokens = profile.tokens();
     let largest = sizes
@@ -817,6 +883,84 @@ pub fn check_token(
         profile: profile.name().to_owned(),
         as_of,
         sizes,
+        checks,
+    })
+}
+
+/// What a detached-only signature algorithm (SLH-DSA) would cost if it were
+/// carried as a token, which it never is: no JWS `alg` value or JWK form is
+/// registered for it. The token is hypothetical, a compact JWS with the
+/// algorithm's FIPS 205 name as `alg`, so that its signature can be put
+/// against the same header and cookie limits as the token algorithms.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DetachedReport {
+    /// The algorithm.
+    pub algorithm: &'static Algorithm,
+    /// Signature size in bytes (FIPS 205, Table 2).
+    pub signature_bytes: usize,
+    /// Public key size in bytes (FIPS 205, Table 2).
+    pub public_key_bytes: usize,
+    /// The hypothetical token and the header lines it would occupy.
+    pub as_token: AlgorithmSize,
+    /// Every limit that applies to the transport, measured with the
+    /// hypothetical token.
+    pub checks: Vec<Check>,
+}
+
+impl DetachedReport {
+    /// The limits the hypothetical token would exceed, most severe first.
+    #[must_use]
+    pub fn findings(&self) -> Vec<&Check> {
+        let mut findings: Vec<&Check> = self.checks.iter().filter(|c| c.exceeded).collect();
+        findings.sort_by(|a, b| {
+            b.severity
+                .cmp(&a.severity)
+                .then(b.excess_bytes().cmp(&a.excess_bytes()))
+        });
+        findings
+    }
+}
+
+/// Puts a detached-only signature algorithm (SLH-DSA) against the limits of
+/// the embedded table, as if its signature were carried in a token
+/// described by `spec`. This never makes it a token algorithm: it explains
+/// why it is not one. [`check_token`] never includes these algorithms.
+///
+/// # Errors
+///
+/// [`SizeError::NotDetached`] for an algorithm that is not detached-only
+/// (use [`check_token`] or [`jwt_len`]); [`SizeError::NoJwk`] for
+/// [`Transport::Dpop`], because a DPoP proof embeds a JWK, which these
+/// algorithms do not have; [`SizeError::TooLarge`] if a size overflows;
+/// [`SizeError::Limits`] if the embedded table is invalid.
+pub fn check_detached(
+    algorithm: &'static Algorithm,
+    spec: &TokenSpec,
+) -> Result<DetachedReport, SizeError> {
+    if !algorithm.is_detached_only() {
+        return Err(SizeError::NotDetached(algorithm.name));
+    }
+    if spec.transport == Transport::Dpop {
+        return Err(SizeError::NoJwk(algorithm.name));
+    }
+    let signature_bytes = algorithm.output.max_bytes(0);
+    let token = jws_with_alg_len(
+        algorithm,
+        spec.payload_bytes,
+        spec.header_extra_bytes,
+        signature_bytes,
+    );
+    let as_token = carried(algorithm, token, None, spec.transport);
+    if saturated(&as_token, spec) {
+        return Err(SizeError::TooLarge);
+    }
+    let checks = limit_checks(core::slice::from_ref(&as_token), spec, true)?;
+    Ok(DetachedReport {
+        algorithm,
+        signature_bytes,
+        public_key_bytes: algorithm.public_key.max_bytes(0),
+        as_token,
         checks,
     })
 }

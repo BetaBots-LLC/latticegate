@@ -129,10 +129,17 @@ fn mutations_of_valid_encodings() {
     // (encoding, length of the key material at its end, algorithm name)
     let mut valid: Vec<(Vec<u8>, usize, &'static str)> = Vec::new();
     for &algorithm in SignatureAlgorithm::ALL {
-        let key = SigningKey::from_seed(algorithm, &[1u8; 32]).unwrap();
+        let key = SigningKey::from_seed(algorithm, &vec![1u8; algorithm.seed_len()]).unwrap();
+        // ML-DSA keys are stored as the 32-byte seed; SLH-DSA keys as the
+        // 4n-byte FIPS 205 key (RFC 9909).
+        let material = if algorithm.is_slh_dsa() {
+            algorithm.expanded_signing_key_len()
+        } else {
+            32
+        };
         valid.push((
             key.to_pkcs8_der().unwrap().as_bytes().to_vec(),
-            32,
+            material,
             algorithm.name(),
         ));
         let public = key.verifying_key();
@@ -161,8 +168,11 @@ fn mutations_of_valid_encodings() {
     }
     for (encoding, payload, name) in &valid {
         assert_eq!(parsed_algorithm(encoding), Some(*name));
-        // Truncations, extensions and random flips anywhere: no panic.
-        for mutated in mutations(encoding, &mut state, 200) {
+        // Truncations, extensions and random flips anywhere: no panic. A
+        // well-formed SLH-DSA private key is checked by recomputing its top
+        // tree, so those get fewer random flips.
+        let flips = if name.starts_with("SLH-DSA") { 30 } else { 200 };
+        for mutated in mutations(encoding, &mut state, flips) {
             parse_everything(&mutated);
         }
         // Every single-bit flip in the DER structure (everything before the
@@ -189,7 +199,7 @@ fn mutations_of_valid_encodings() {
 fn random_bytes_into_every_raw_parser() {
     let mut state = 0x5eed_0003u64;
     for &algorithm in SignatureAlgorithm::ALL {
-        let signer = SigningKey::from_seed(algorithm, &[2u8; 32]).unwrap();
+        let signer = SigningKey::from_seed(algorithm, &vec![2u8; algorithm.seed_len()]).unwrap();
         let verifier = signer.verifying_key();
         for _ in 0..200 {
             let len = usize::try_from(next_u64(&mut state) % 5000).unwrap();
@@ -199,7 +209,9 @@ fn random_bytes_into_every_raw_parser() {
             assert!(verifier.verify(b"m", b"", &bytes).is_err());
             assert!(verifier.verify_mu(&[0u8; 64], &bytes).is_err());
         }
-        for _ in 0..50 {
+        // An SLH-DSA import recomputes the top XMSS tree: fewer rounds.
+        let rounds = if algorithm.is_slh_dsa() { 5 } else { 50 };
+        for _ in 0..rounds {
             // Exact lengths: public keys always decode; random expanded keys
             // and signatures must be rejected.
             let public = random_bytes(&mut state, algorithm.verifying_key_len());

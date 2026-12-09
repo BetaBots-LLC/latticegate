@@ -1,9 +1,13 @@
-//! `latticegate sign` and `latticegate verify`: detached ML-DSA signatures.
+//! `latticegate sign` and `latticegate verify`: detached ML-DSA and SLH-DSA
+//! signatures.
 //!
-//! The message is streamed through FIPS 204's external-μ interface
-//! (`VerifyingKey::mu_hasher`, then `SigningKey::sign_mu` or
+//! For ML-DSA the message is streamed through FIPS 204's external-μ
+//! interface (`VerifyingKey::mu_hasher`, then `SigningKey::sign_mu` or
 //! `VerifyingKey::verify_mu`), which gives exactly the pure ML-DSA
-//! signature of the whole message in constant memory.
+//! signature of the whole message in constant memory. SLH-DSA (feature
+//! `slh-dsa`) has no such interface: FIPS 205 hashes the whole message with
+//! SK.prf first, so the message is read into memory, up to
+//! [`MAX_SLH_DSA_MESSAGE`].
 
 use std::io::Read;
 
@@ -17,7 +21,11 @@ use crate::files::{self, Location, MAX_SMALL_FILE, Mode, WriteOptions};
 use crate::keys::{self, Alg, PrivateKey, PublicKey};
 use crate::output::Report;
 
-/// The context string, at most 255 bytes (FIPS 204, Section 5.2).
+/// The largest message `sign` and `verify` read into memory for SLH-DSA.
+pub(crate) const MAX_SLH_DSA_MESSAGE: u64 = 1 << 30;
+
+/// The context string, at most 255 bytes (FIPS 204, Section 5.2; FIPS 205,
+/// Section 10.2).
 pub(crate) fn context_bytes(args: &ContextArgs) -> Result<Vec<u8>, CliError> {
     let bytes = match (&args.context, &args.context_hex) {
         (Some(text), _) => text.as_bytes().to_vec(),
@@ -28,7 +36,7 @@ pub(crate) fn context_bytes(args: &ContextArgs) -> Result<Vec<u8>, CliError> {
     };
     if bytes.len() > 255 {
         return Err(CliError::usage(format!(
-            "the context string is {} bytes; FIPS 204 allows at most 255",
+            "the context string is {} bytes; FIPS 204 and FIPS 205 allow at most 255",
             bytes.len()
         )));
     }
@@ -85,6 +93,42 @@ fn signing_key(loaded: keys::Loaded, location: &Location) -> Result<SigningKey, 
     }
 }
 
+/// The whole message, for SLH-DSA, which cannot stream it.
+fn read_message(location: &Location) -> Result<(Vec<u8>, u64), CliError> {
+    let message = files::read_public("message", location, MAX_SLH_DSA_MESSAGE).map_err(|e| {
+        if e.code == "input-too-large" {
+            e.hint(format!(
+                "SLH-DSA signs the whole message in memory, up to {MAX_SLH_DSA_MESSAGE} bytes; \
+                 sign a digest of the file instead (for example its SHA-512 sum), or use ML-DSA, \
+                 which streams"
+            ))
+        } else {
+            e
+        }
+    })?;
+    let len = message.len() as u64;
+    Ok((message, len))
+}
+
+/// Warns, before an "s"-set SLH-DSA signature is made, that it is slow: on
+/// standard error at once, or in the `--json` warnings.
+fn slh_dsa_notes(algorithm: latticegate::SignatureAlgorithm, json_mode: bool) -> Vec<String> {
+    let mut notes = Vec::new();
+    if algorithm.is_slow_signer() {
+        let warning = format!(
+            "{algorithm} signs slowly: about half a second to a second per signature on a \
+             desktop processor (the \"f\" sets sign in tens of milliseconds)"
+        );
+        if json_mode {
+            notes.push(warning);
+        } else {
+            // Now, not after the work: the user sees why nothing happens.
+            crate::output::note(&format!("warning: {warning}"));
+        }
+    }
+    notes
+}
+
 pub(crate) fn sign(args: &SignArgs, json_mode: bool) -> Result<Report, CliError> {
     let key_location = Location::parse(&args.key);
     let message = Location::parse(&args.file);
@@ -101,7 +145,19 @@ pub(crate) fn sign(args: &SignArgs, json_mode: bool) -> Result<Report, CliError>
     let loaded = keys::load("signing key", &key_location, parse_alg(args.alg.as_ref())?)?;
     let mut warnings = loaded.warnings.clone();
     let key = signing_key(loaded, &key_location)?;
-    let (mu, message_len) = stream_mu(&key.verifying_key(), &context, &message)?;
+    let algorithm = key.algorithm();
+    let (signature, message_len) = if algorithm.is_slh_dsa() {
+        warnings.extend(slh_dsa_notes(algorithm, json_mode));
+        let (bytes, message_len) = read_message(&message)?;
+        let signature = key
+            .sign(&bytes, &context)
+            .map_err(|e| from_core(&e, "signing"))?;
+        (signature, message_len)
+    } else {
+        let (mu, message_len) = stream_mu(&key.verifying_key(), &context, &message)?;
+        let signature = key.sign_mu(&mu).map_err(|e| from_core(&e, "signing"))?;
+        (signature, message_len)
+    };
     if message == Location::Std && message_len == 0 {
         // A script that forgot the FILE argument signs an empty standard
         // input; say so rather than hand back a signature of nothing.
@@ -111,8 +167,14 @@ pub(crate) fn sign(args: &SignArgs, json_mode: bool) -> Result<Report, CliError>
                 .to_owned(),
         );
     }
-    let signature = key.sign_mu(&mu).map_err(|e| from_core(&e, "signing"))?;
     let encoded = base64_encode(&signature);
+    if algorithm.is_slh_dsa() && out.is_none() && !json_mode {
+        crate::output::note(&format!(
+            "note: this {algorithm} signature is {} bytes ({} characters of Base64)",
+            signature.len(),
+            encoded.len()
+        ));
+    }
 
     let human = match &out {
         Some(out) => {
@@ -192,9 +254,15 @@ pub(crate) fn verify(args: &VerifyArgs) -> Result<Report, CliError> {
         )
         .hint("check that the signature was made with this key's algorithm")
     })?;
-    let (mu, message_len) = stream_mu(&key, &context, &message)?;
+    let (outcome, message_len) = if key.algorithm().is_slh_dsa() {
+        let (bytes, message_len) = read_message(&message)?;
+        (key.verify(&bytes, &context, &signature), message_len)
+    } else {
+        let (mu, message_len) = stream_mu(&key, &context, &message)?;
+        (key.verify_mu(&mu, &signature), message_len)
+    };
     let algorithm = key.algorithm().name();
-    match key.verify_mu(&mu, &signature) {
+    match outcome {
         Ok(()) => {
             let human = format!(
                 "Valid {algorithm} signature over {} ({message_len} bytes).",

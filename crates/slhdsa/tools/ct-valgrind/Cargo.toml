@@ -1,0 +1,25 @@
+# Constant-time taint-check harness for latticegate-slhdsa. Not a workspace
+# member and never published: it is built inside the Valgrind container of
+# tools/ct-valgrind by ./run.sh. It links latticegate-ct with its test-only
+# `valgrind` feature, which this crate's library never enables.
+[package]
+name = "latticegate-slhdsa-ct-valgrind"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+
+[dependencies]
+latticegate-slhdsa = { path = "../..", default-features = false, features = ["hazmat"] }
+latticegate-ct = { path = "../../../ct", features = ["valgrind"] }
+latticegate-ct-grind = { path = "../../../ct-grind" }
+
+# The release profile of the workspace; run.sh overrides the optimisation
+# level to check the other levels as well.
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"
+debug = "line-tables-only"
+
+[workspace]

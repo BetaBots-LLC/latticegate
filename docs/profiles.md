@@ -148,6 +148,7 @@ Generated from the profile files; a test fails if this table is stale.
 | Signatures | `ML-DSA-87` | `ML-DSA-87` | `ML-DSA-65`, `ML-DSA-87`, `ML-DSA-44` | `ML-DSA-87`, `ML-DSA-65` | `ML-DSA-65`, `ML-DSA-44` | `ML-DSA-65`, `ML-DSA-44` |
 | Default for new signing keys | `ML-DSA-87` | `ML-DSA-87` | `ML-DSA-65` | `ML-DSA-87` | `ML-DSA-65` | `ML-DSA-65` |
 | Classical signatures tolerated | none | `ES384`, `RS384`, `PS384` (deprecated after 2026-12-31, disallowed after 2031-12-31) | `ES256`, `ES384`, `ES512`, `Ed25519`, `Ed448`, `PS256`, `PS384`, `PS512`, `RS256`, `RS384`, `RS512` (deprecated after 2030-12-31, disallowed after 2035-12-31) | `PS256`, `PS384`, `PS512` (deprecated after 2030-12-31, disallowed after 2035-12-31) | none | `ES256`, `ES384`, `ES512`, `Ed25519`, `Ed448`, `PS256`, `PS384`, `PS512`, `RS256`, `RS384`, `RS512` (deprecated after 2030-12-31, disallowed after 2035-12-31) |
+| Detached signatures only, never tokens (SLH-DSA) | none | none | `SLH-DSA-SHAKE-128s`, `SLH-DSA-SHAKE-128f`, `SLH-DSA-SHAKE-192s`, `SLH-DSA-SHAKE-192f`, `SLH-DSA-SHAKE-256s`, `SLH-DSA-SHAKE-256f` (sign and verify) | `SLH-DSA-SHAKE-192s`, `SLH-DSA-SHAKE-192f`, `SLH-DSA-SHAKE-256s`, `SLH-DSA-SHAKE-256f` (sign and verify) | `SLH-DSA-SHAKE-128s`, `SLH-DSA-SHAKE-128f`, `SLH-DSA-SHAKE-192s`, `SLH-DSA-SHAKE-192f`, `SLH-DSA-SHAKE-256s`, `SLH-DSA-SHAKE-256f` (sign and verify) | `SLH-DSA-SHAKE-128s`, `SLH-DSA-SHAKE-128f`, `SLH-DSA-SHAKE-192s`, `SLH-DSA-SHAKE-192f`, `SLH-DSA-SHAKE-256s`, `SLH-DSA-SHAKE-256f` (sign and verify) |
 | Minimum RSA modulus | not set | 3072 bits | 2048 bits | 3000 bits | not set | 2048 bits |
 | Pre-hash (HashML-DSA) | no | no | no | no | no | no |
 | Composite signatures | no | no | no | yes | no | no |
@@ -188,6 +189,12 @@ denied. Generated from the profile files.
 | `id-hash-ml-dsa-44-with-sha512` | signature | — | — | — | — | — | — |
 | `id-hash-ml-dsa-65-with-sha512` | signature | — | — | — | — | — | — |
 | `id-hash-ml-dsa-87-with-sha512` | signature | — | — | — | — | — | — |
+| `SLH-DSA-SHAKE-128s` | signature (detached only) | — | — | allowed | — | allowed | allowed |
+| `SLH-DSA-SHAKE-128f` | signature (detached only) | — | — | allowed | — | allowed | allowed |
+| `SLH-DSA-SHAKE-192s` | signature (detached only) | — | — | allowed | allowed | allowed | allowed |
+| `SLH-DSA-SHAKE-192f` | signature (detached only) | — | — | allowed | allowed | allowed | allowed |
+| `SLH-DSA-SHAKE-256s` | signature (detached only) | — | — | allowed | allowed | allowed | allowed |
+| `SLH-DSA-SHAKE-256f` | signature (detached only) | — | — | allowed | allowed | allowed | allowed |
 | `x25519` | key establishment | — | — | — | — | — | allowed |
 | `secp256r1` | key establishment | — | — | allowed | — | — | allowed |
 | `secp384r1` | key establishment | — | allowed | allowed | — | — | allowed |

@@ -6,7 +6,7 @@ use core::fmt::Write as _;
 
 use crate::date::CivilDate;
 use crate::engine::{Decision, Role};
-use crate::profile::{Profile, TransitionalGroup};
+use crate::profile::{DetachedUse, Profile, TransitionalGroup};
 use crate::registry::{self, Algorithm, Kind};
 
 fn names(algorithms: impl IntoIterator<Item = &'static Algorithm>) -> String {
@@ -41,6 +41,29 @@ fn groups(groups: &[TransitionalGroup]) -> String {
 
 const fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
+}
+
+/// The detached-only signature algorithms (SLH-DSA) a profile permits, with
+/// what it permits them for.
+fn detached(profile: &Profile) -> String {
+    let groups: Vec<String> = profile
+        .signatures()
+        .detached
+        .iter()
+        .filter(|g| g.usage != DetachedUse::Denied)
+        .map(|g| {
+            let usage = match g.usage {
+                DetachedUse::VerifyOnly => "verify only",
+                DetachedUse::SignAndVerify | DetachedUse::Denied => "sign and verify",
+            };
+            format!("{} ({usage})", names(g.algorithms.iter().copied()))
+        })
+        .collect();
+    if groups.is_empty() {
+        "none".to_owned()
+    } else {
+        groups.join("; ")
+    }
 }
 
 /// A Markdown table with one column per profile and one row per rule.
@@ -85,6 +108,10 @@ pub fn comparison_table(profiles: &[Profile]) -> String {
                 .iter()
                 .map(|p| groups(&p.signatures().transitional))
                 .collect(),
+        ),
+        (
+            "Detached signatures only, never tokens (SLH-DSA)",
+            profiles.iter().map(detached).collect(),
         ),
         (
             "Minimum RSA modulus",
@@ -165,7 +192,8 @@ fn cell(decision: &Decision) -> &'static str {
 /// A Markdown table of verification and key-establishment decisions for
 /// every registry algorithm under each profile on `as_of`. Signature rows
 /// show the verify decision; a `(verify only)` suffix marks algorithms that
-/// may verify but not sign.
+/// may verify but not sign, and `(detached only)` in the kind column marks
+/// SLH-DSA, which signs files and documents, never tokens.
 #[must_use]
 pub fn decision_table(profiles: &[Profile], as_of: CivilDate) -> String {
     let mut out = String::new();
@@ -183,7 +211,16 @@ pub fn decision_table(profiles: &[Profile], as_of: CivilDate) -> String {
             Kind::Signature => Role::Verify,
             Kind::KeyEstablishment => Role::KeyEstablishment,
         };
-        let _ = write!(out, "| `{}` | {} |", algorithm.name, algorithm.kind);
+        let detached_only = if algorithm.is_detached_only() {
+            " (detached only)"
+        } else {
+            ""
+        };
+        let _ = write!(
+            out,
+            "| `{}` | {}{detached_only} |",
+            algorithm.name, algorithm.kind
+        );
         for p in profiles {
             let decision = p.decide_algorithm(algorithm, role, as_of);
             let verify_only = role == Role::Verify

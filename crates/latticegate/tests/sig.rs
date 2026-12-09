@@ -36,7 +36,7 @@ fn round_trip_every_algorithm() {
 
         // Seed round trip.
         let seed = key.to_seed().unwrap();
-        assert_eq!(seed.len(), 32);
+        assert_eq!(seed.len(), algorithm.seed_len());
         let restored = SigningKey::from_seed(algorithm, seed.as_bytes()).unwrap();
         assert_eq!(restored.verifying_key(), key.verifying_key());
 
@@ -118,7 +118,8 @@ fn agrees_with_the_typed_primitives() {
 
 #[test]
 fn prehash_and_mu_round_trips() {
-    for &algorithm in SignatureAlgorithm::ALL {
+    // External μ is ML-DSA only; tests/slh_dsa.rs covers SLH-DSA.
+    for &algorithm in SignatureAlgorithm::ALL.iter().filter(|a| !a.is_slh_dsa()) {
         let key = SigningKey::generate(algorithm).unwrap();
         let verifier = key.verifying_key();
         let digest = [0x22u8; 64];
@@ -248,7 +249,12 @@ fn rejection_paths() {
         for &other in SignatureAlgorithm::ALL {
             let bytes = vec![0u8; other.verifying_key_len()];
             let result = VerifyingKey::from_bytes(algorithm, &bytes);
-            assert_eq!(result.is_ok(), algorithm == other);
+            // Lengths are the only check; SLH-DSA sets of one security
+            // category share a public-key length.
+            assert_eq!(
+                result.is_ok(),
+                algorithm.verifying_key_len() == other.verifying_key_len()
+            );
         }
         let len = algorithm.expanded_signing_key_len();
         assert!(matches!(
@@ -307,8 +313,16 @@ fn names() {
             algorithm.to_string().parse::<SignatureAlgorithm>(),
             Ok(algorithm)
         );
-        assert_eq!(algorithm.seed_len(), 32);
-        assert_eq!(algorithm.specification(), "FIPS 204");
+        if algorithm.is_slh_dsa() {
+            assert_eq!(
+                algorithm.seed_len(),
+                algorithm.expanded_signing_key_len() / 4 * 3
+            );
+            assert_eq!(algorithm.specification(), "FIPS 205");
+        } else {
+            assert_eq!(algorithm.seed_len(), 32);
+            assert_eq!(algorithm.specification(), "FIPS 204");
+        }
     }
     assert_eq!(SignatureAlgorithm::default(), SignatureAlgorithm::MlDsa65);
     assert_eq!(

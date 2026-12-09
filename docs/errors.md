@@ -192,8 +192,11 @@ Raised by: `jwt.verify` (a classical name in `algorithms`), `jwk.generate`,
 
 **What it means:** the algorithm exists, but this build of the npm package
 does not include it. The npm package signs and verifies ML-DSA only and
-offers no classical algorithms (`ES256`, `RS256`, `EdDSA` and the others)
-and no hybrid KEMs (`X-Wing`, `X25519MLKEM768`). The one exception is
+offers no classical algorithms (`ES256`, `RS256`, `EdDSA` and the others),
+no hybrid KEMs (`X-Wing`, `X25519MLKEM768`) and no SLH-DSA
+(`SLH-DSA-SHAKE-128s` and the other FIPS 205 sets, which the Rust crate and
+the command line offer for detached signatures; see
+[parity](parity.md#slh-dsa-the-slh-dsa-feature)). The one exception is
 `latticegate/exchange`, which verifies an identity provider's classical token
 once, with WebCrypto, to exchange it for an ML-DSA token; `jwt.verify` never
 accepts one.
@@ -942,8 +945,10 @@ token from a request.
 not a valid bearer credential (RFC 6750, Section 2.1): no token after the
 scheme; whitespace, a comma, a quote or another character outside the
 `b64token` syntax in the token (`=` is allowed only at its end); a tab
-between `Bearer` and the token; or bytes that are not visible ASCII.
-Nothing was verified.
+between `Bearer` and the token; or bytes that are not visible ASCII. A gRPC
+request to `latticegate-tower`'s gRPC forms (feature `tonic`) that carries
+binary `authorization-bin` metadata gets this code too, with the status
+`UNAUTHENTICATED`. Nothing was verified.
 
 **Most likely cause:** a client that sends `Bearer ` with an empty value, a
 token wrapped in quotes, a token with a line break or a space in it, or a
@@ -1230,7 +1235,7 @@ there is no direct equivalent.
 
 | Code | Kind | `latticegate_jose::Error` | `latticegate::Error` | CLI exit status (`error.code`) | Possible forgery |
 | --- | --- | --- | --- | --- | --- |
-| [`ERR_INVALID_ARGUMENT`](#err_invalid_argument) | argument | — | — | 2 (`usage`) | no |
+| [`ERR_INVALID_ARGUMENT`](#err_invalid_argument) | argument | — | `OperationNotSupported` (an ML-DSA-only operation such as external μ asked of an SLH-DSA key) | 2 (`usage`) | no |
 | [`ERR_INVALID_LENGTH`](#err_invalid_length) | argument | — | `InvalidLength` | 3 (`invalid-key`, `invalid-input`) | no |
 | [`ERR_UNKNOWN_ALGORITHM`](#err_unknown_algorithm) | argument | — | `UnknownAlgorithm` | 2 (`usage`) | no |
 | [`ERR_WRONG_ALGORITHM_KIND`](#err_wrong_algorithm_kind) | argument | — | `WrongAlgorithmKind` | 3 (`wrong-key-kind`) | no |
@@ -1291,6 +1296,12 @@ The token exchange of `latticegate-tower` (feature `exchange`) returns an
 `as_str()` (`ERR_JWT_*`, `ERR_JWKS_*`, `ERR_EXCHANGE_*`, `ERR_CONFIGURATION`,
 `ERR_INTERNAL`), and `kind()` its kind: the two implementations refuse the
 same provider tokens and requests with the same codes.
+
+The middleware of `latticegate-tower` (`AuthLayer`, its gRPC forms) and of
+`latticegate-actix` reports each refusal to `on_reject` as a `Rejection`
+whose `code()` is the code of this page (`ERR_BEARER_*`, `ERR_JWT_*`,
+`ERR_INSUFFICIENT_SCOPE`, `ERR_JWKS_*`); the gRPC forms also send it to the
+client, in the metadata entry `latticegate-error-code`.
 
 `latticegate_jose::Error::kind()` returns the same kinds for the token
 errors (`Malformed`, `Key`, `Policy`, `Signature`, `Configuration`,

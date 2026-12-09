@@ -8,8 +8,8 @@ import { type AuthenticatorOptions, requireAuth } from "latticegate/nestjs";
 import { createTestIssuer } from "latticegate/testing";
 import { describe, expect, it } from "vitest";
 
-// The module, built from its auth options (in your code, its own file): production passes
-// { issuer, audience, jwksUri }.
+// The module and its guard, built from its auth options (in your code, their own file): production
+// passes { issuer, audience, jwksUri }.
 function createModule(options: AuthenticatorOptions) {
   const auth = requireAuth({ ...options, scopes: ["orders:read"] });
 
@@ -24,13 +24,15 @@ function createModule(options: AuthenticatorOptions) {
 
   @Module({ controllers: [OrdersController] })
   class AppModule {}
-  return AppModule;
+  return { AppModule, auth };
 }
 
 describe("GET /api/orders (NestJS)", () => {
-  it("answers a valid token and refuses one without the scope", async () => {
+  it("answers a valid token, refuses one without the scope, and refuses before the body is parsed", async () => {
     const issuer = await createTestIssuer({ audience: "nestjs" });
-    const app = await NestFactory.create(createModule(issuer.authenticatorOptions()), { logger: false });
+    const { AppModule, auth } = createModule(issuer.authenticatorOptions());
+    const app = await NestFactory.create(AppModule, { logger: false });
+    app.use("/api", auth.middleware); // as main.ts does, before listen
     await app.listen(0, "127.0.0.1");
     const url = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/api/orders`;
     const get = (token: string) => fetch(url, { headers: { authorization: `Bearer ${token}` } });
@@ -41,6 +43,10 @@ describe("GET /api/orders (NestJS)", () => {
       const noScope = await get(await issuer.tokenFor({ sub: "user-123" }));
       expect(noScope.status).toBe(403);
       expect(noScope.headers.get("www-authenticate")).toBe('Bearer error="insufficient_scope", scope="orders:read"');
+      // No token and JSON that does not parse: 401 from the middleware, not the 400 of Nest's parser.
+      const body = '{"order": 1, "note": "cut off';
+      const post = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body });
+      expect(post.status).toBe(401);
     } finally {
       await app.close();
     }

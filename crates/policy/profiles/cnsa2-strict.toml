@@ -8,7 +8,9 @@ description = """
 ML-KEM-1024 for key establishment and ML-DSA-87 for signatures, and nothing \
 else: no hybrids, no HashML-DSA, no composite signatures, no classical \
 algorithms, TLS 1.3 only. This mirrors NSA's TLS 1.3 profile draft \
-(draft-becker-cnsa2-tls-profile-06) and the CNSA 2.0 FAQ v2.2.
+(draft-becker-cnsa2-tls-profile-06) and the CNSA 2.0 FAQ v2.2. SLH-DSA is \
+denied for every use, detached signatures included: the FAQ says it "is not \
+approved for any use in NSS".
 
 What this profile is NOT: adopting it does not make a product "CNSA 2.0 \
 compliant", NSA-approved or NIAP-certified. NSA states that NSS is considered \
@@ -33,7 +35,7 @@ note = "§7.2.1: 'ML-KEM-1024 MUST be the first (most preferred) item in named_g
 id = "nsa-cnsa2-faq"
 source = "NSA, Commercial National Security Algorithm Suite 2.0 and Quantum Computing FAQ, U/OO/6072712-26, PP-26-3194, Ver. 2.2 (October 2026)"
 url = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0__FAQ_v2.2.PDF"
-note = "CNSA 2.0 public-key algorithms are ML-KEM-1024 and ML-DSA-87; HashML-DSA: 'Not at the present time'; 'NSS systems using PKI should not use novel mechanisms to support multiple algorithms within a single certificate'; NSA 'will not require NSS developers to use hybrid certified products for security purposes'; the guidance 'shall not be used for advertising or product endorsement purposes'. media.defense.gov blocks automated fetches; the text was confirmed by reading the PDF in a browser on 2026-12-04."
+note = "CNSA 2.0 public-key algorithms are ML-KEM-1024 and ML-DSA-87; HashML-DSA: 'Not at the present time'; SLH-DSA 'is not approved for any use in NSS'; the hash-based signatures CNSA 2.0 has are LMS and XMSS, single tree only ('HSS and XMSSMT are not allowed'); 'NSS systems using PKI should not use novel mechanisms to support multiple algorithms within a single certificate'; NSA 'will not require NSS developers to use hybrid certified products for security purposes'; the guidance 'shall not be used for advertising or product endorsement purposes'. media.defense.gov blocks automated fetches; the text was confirmed by reading the PDF in a browser on 2026-12-04 (research G1); an automated fetch on 2026-12-08 was refused again (HTTP 403)."
 
 [[basis]]
 id = "fips203"
@@ -74,6 +76,12 @@ default = { value = "ML-DSA-87", basis = ["nsa-cnsa2-faq"] }
 prehash = { value = false, basis = ["nsa-cnsa2-tls-draft", "nsa-cnsa2-faq"] }
 composite = { value = false, basis = ["nsa-cnsa2-faq"] }
 unlisted_basis = ["nsa-cnsa2-tls-draft"]
+
+[[signatures.detached]]
+algorithms = ["SLH-DSA-SHAKE-128s", "SLH-DSA-SHAKE-128f", "SLH-DSA-SHAKE-192s", "SLH-DSA-SHAKE-192f", "SLH-DSA-SHAKE-256s", "SLH-DSA-SHAKE-256f"]
+use = "none"
+note = "Denied for every use, detached signatures included: the CNSA 2.0 FAQ v2.2 says SLH-DSA 'is not approved for any use in NSS'. The hash-based signatures CNSA 2.0 has are LMS and XMSS (single tree only), which latticegate does not implement."
+basis = ["nsa-cnsa2-faq"]
 
 [tokens]
 max_token_bytes = { value = 8000, basis = ["nist-ir-8587"] }
