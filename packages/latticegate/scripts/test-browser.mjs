@@ -9,7 +9,10 @@
 //   2. the same page under a CSP without 'wasm-unsafe-eval': loading must
 //      fail with ERR_WASM_LOAD and a message that names the fix;
 //   3. no bundler: <script type="module"> importing dist/browser.js;
-//   4. the Vite dev server, with and without optimizeDeps.exclude.
+//   4. the Vite dev server, with and without optimizeDeps.exclude;
+//   5. latticegate/client in a page, without a bundler: the token to the
+//      page's own origin only, one refresh for concurrent requests, bodies
+//      sent again over HTTP/1.1, a redirect refused, no WebAssembly loaded.
 //
 // In each page the package generates keys, signs and verifies a JWT,
 // encapsulates, and, where Chrome has WebCrypto ML-DSA / ML-KEM, cross-checks
@@ -251,6 +254,135 @@ for (const exclude of [false, true]) {
   }
   await server.close();
 }
+
+// latticegate/client in the page, without a bundler: the page's origin is listed, a second server is not.
+// The API echoes the body it got, so a POST sent again after the refresh is checked byte for byte over
+// HTTP/1.1 (where Chrome refuses streamed uploads), and a same-origin redirect is refused, since Chrome
+// hides the target of a redirect: "manual".
+console.log("> latticegate/client in Chrome");
+const apiSeen = [];
+const otherSeen = [];
+const installedDist = join(project, "node_modules/latticegate/dist");
+const clientPage = `<!doctype html><meta charset="utf-8"><title>latticegate/client</title>
+<script type="module">
+import { createAuthFetch, readAuthFailure } from "/dist/client.js";
+const other = new URL(location.href).searchParams.get("other");
+let token = "old.token";
+let refreshes = 0;
+const api = createAuthFetch({
+  origins: [location.origin],
+  getToken: () => token,
+  refresh: async () => {
+    refreshes += 1;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    token = "new.token";
+    return token;
+  },
+});
+const out = {};
+try {
+  const answers = await Promise.all([1, 2, 3, 4, 5].map((i) =>
+    api("/api/orders?i=" + i, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ i }) })));
+  out.statuses = answers.map((r) => r.status);
+  out.echoed = (await Promise.all(answers.map((r) => r.json()))).map((b) => b.i);
+  out.refreshes = refreshes;
+  out.other = (await api(other + "/cross-origin")).status;
+  try { await api("/api/redirect"); out.redirect = "followed"; } catch (error) { out.redirect = error.code; }
+  const refused = await createAuthFetch({ origins: [location.origin], getToken: () => "bad.token" })("/api/orders");
+  out.refusal = (await readAuthFailure(refused))?.error;
+} catch (error) {
+  out.error = { name: error?.name, code: error?.code, message: error?.message };
+}
+window.__client = out;
+</script>`;
+const pageServer = createServer((request, response) => {
+  const url = new URL(request.url, "http://localhost");
+  if (url.pathname === "/client.html") {
+    response.writeHead(200, { "content-type": "text/html" }).end(clientPage);
+    return;
+  }
+  if (url.pathname.startsWith("/dist/") && /^[\w-]+\.js$/.test(url.pathname.slice(6))) {
+    response.writeHead(200, { "content-type": "text/javascript" });
+    createReadStream(join(installedDist, url.pathname.slice(6))).pipe(response);
+    return;
+  }
+  const chunks = [];
+  request.on("data", (chunk) => chunks.push(chunk));
+  request.on("end", () => {
+    apiSeen.push({ path: url.pathname, authorization: request.headers.authorization ?? null });
+    if (url.pathname === "/api/redirect") {
+      response.writeHead(302, { location: "/api/orders" }).end();
+    } else if (request.headers.authorization === "Bearer new.token") {
+      response.writeHead(200, { "content-type": "application/json" }).end(Buffer.concat(chunks));
+    } else {
+      response.writeHead(401, {
+        "www-authenticate": 'Bearer error="invalid_token"',
+        "content-type": "application/json",
+      });
+      response.end(JSON.stringify({ error: "invalid_token", message: "The access token is not valid." }));
+    }
+  });
+});
+const otherServer = createServer((request, response) => {
+  otherSeen.push({
+    path: request.url,
+    authorization: request.headers.authorization ?? null,
+    headers: request.rawHeaders.join("\n"),
+  });
+  response.writeHead(200, { "access-control-allow-origin": "*" }).end("other");
+});
+await new Promise((done) => pageServer.listen(0, "127.0.0.1", done));
+await new Promise((done) => otherServer.listen(0, "127.0.0.1", done));
+const clientUrl = `http://127.0.0.1:${pageServer.address().port}/client.html?other=${encodeURIComponent(`http://localhost:${otherServer.address().port}`)}`;
+const clientTab = await browser.newPage();
+const requested = [];
+clientTab.on("request", (r) => requested.push(r.url()));
+await clientTab.goto(clientUrl);
+let client;
+try {
+  await clientTab.waitForFunction(() => window.__client !== undefined, null, { timeout: 30_000 });
+  client = await clientTab.evaluate(() => window.__client);
+} catch {
+  client = { error: { message: "no result from the page" } };
+}
+await clientTab.close();
+pageServer.close();
+otherServer.close();
+check(
+  !client.error,
+  `the client page ran${client.error ? `: ${client.error.code ?? ""} ${client.error.message}` : ""}`,
+);
+check(
+  JSON.stringify(client.statuses) === "[200,200,200,200,200]" && JSON.stringify(client.echoed) === "[1,2,3,4,5]",
+  "client: five POSTs refused at once are each sent again once, with their JSON body, over HTTP/1.1",
+);
+check(client.refreshes === 1, `client: one refresh for the five (${client.refreshes})`);
+const orders = apiSeen.filter((r) => r.path === "/api/orders");
+check(
+  orders.filter((r) => r.authorization === "Bearer old.token").length === 5 &&
+    orders.filter((r) => r.authorization === "Bearer new.token").length === 5,
+  "client: the API got each request once with the old token and once with the new one",
+);
+check(
+  client.other === 200 &&
+    otherSeen.length === 1 &&
+    otherSeen.every((r) => r.authorization === null && !/token/.test(r.headers)),
+  "client: the origin that is not listed got its request, and no token",
+);
+check(
+  client.redirect === "ERR_CLIENT_REDIRECT_REFUSED" &&
+    apiSeen.filter((r) => r.path === "/api/redirect").length === 1 &&
+    apiSeen.filter((r) => r.path === "/api/orders" && r.authorization === "Bearer new.token").length === 5,
+  "client: a redirect, whose target Chrome hides, is refused and not followed",
+);
+check(client.refusal === "invalid_token", "client: readAuthFailure reads the refusal");
+check(
+  !requested.some((u) => u.endsWith(".wasm") || u.includes("/wasm/")),
+  `client: the page loaded no WebAssembly (${requested
+    .filter((u) => u.includes("/dist/"))
+    .map((u) => u.split("/dist/")[1])
+    .join(", ")})`,
+);
 
 await browser.close();
 if (!keep) rmSync(work, { recursive: true, force: true });

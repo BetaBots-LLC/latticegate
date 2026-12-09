@@ -1,0 +1,7 @@
+# Built, generated or grown by the fuzzer: never committed. The seed corpus
+# is written by `seed-corpus` (fixtures/src/bin/seed-corpus.rs).
+target/
+corpus/
+artifacts/
+logs/
+coverage/

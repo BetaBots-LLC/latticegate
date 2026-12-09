@@ -6,8 +6,10 @@ project's research recommends: **ML-DSA tokens on the server, an opaque
 session cookie in the browser.** Copying it is copying the pattern, not just
 the API calls. Every security-relevant piece comes from the package's auth
 kit: `latticegate/issuer` signs and publishes the keys, `latticegate/session`
-makes the cookie, `latticegate/jwks` fetches and caches the JWK Set, and
-`latticegate/tanstack-start` is the orders service's request middleware.
+makes the cookie, `latticegate/jwks` fetches and caches the JWK Set,
+`latticegate/tanstack-start` is the orders service's request middleware, and
+`latticegate/client` is how the backend-for-frontend calls that service with
+the session's token.
 
 > [!warning] Teaching example, not a production template
 > Sessions are kept in the server's memory (lost on restart, not shared
@@ -25,7 +27,7 @@ The page walks through five steps and shows the real values at each one.
 | --- | --- | --- |
 | 1. Issuer | At start-up the server derives an ML-DSA signing key from a 32-byte seed, hands it to `createIssuer` (`latticegate/issuer`), and publishes the public key at [`/.well-known/jwks.json`](http://localhost:3030/.well-known/jwks.json) as an RFC 9964 `AKP` key. | The seed **is** the private key (RFC 9964 `priv`). In production it comes from a secret store (`ISSUER_PRIVATE_JWK`), so restarts and replicas share it. |
 | 2. Sign in | The server signs an ML-DSA access token (`typ: at+jwt`) and keeps it in the server-side session (`createSessionManager`, `latticegate/session`). The browser gets `__Host-session`: a 90-byte value, `HttpOnly; Secure; SameSite=Lax`, protected by HMAC-SHA-256. The page shows the token's size next to the 4,096-byte cookie limit, computed by `policy.tokenBudget`. | This example's ML-DSA-65 token is 4,695 bytes and its ML-DSA-87 token 6,453 bytes; browsers only have to keep 4,096 bytes per cookie and may drop a larger one without an error. [NIST IR 8547](https://doi.org/10.6028/NIST.IR.8547) (October 2026), Section 4.1.3, says that approved symmetric primitives with at least 128 bits of classical security "are believed to meet the requirements of at least Category 1 security" against quantum attack; HMAC-SHA-256 with a 256-bit key is one, so the cookie needs no post-quantum signature. |
-| 3. APIs | `GET /api/me` is authenticated by the session cookie alone. `GET /api/me/orders` is the backend-for-frontend: it takes the session's token and calls the separate orders service, `GET /api/orders`, with `Authorization: Bearer`. The service's route runs `requireAuth` from `latticegate/tanstack-start` as request middleware: it reads the bearer header (RFC 6750), fetches the JWK Set through `createRemoteJwkSet` (one fetch at a time, cached five minutes, a refetch for an unknown key ID at most every 30 seconds, failed fetches included, a 5-second timeout, 503 rather than stale keys), and verifies the token with the algorithms the profile allows, the issuer, audience `orders-api` and type `at+jwt`; the handler gets `context.auth`. Buttons send it a tampered token, a token for another audience, and no token: the answers say only `invalid_token` or `Bearer`, and the page shows the reason from the service's log (its `onError`), matched by a log ID the service generates and returns in `X-Service-Log-Id` (demo only). | Browser to your backend: a session. Backend to another service: the token. A verifier takes its algorithms, issuer and audience from its own configuration, never from the token. |
+| 3. APIs | `GET /api/me` is authenticated by the session cookie alone. `GET /api/me/orders` is the backend-for-frontend: it takes the session's token and calls the separate orders service, `GET /api/orders`, with `Authorization: Bearer`, through `createAuthFetch` (`latticegate/client`): the token goes to the service's origin and to no other, a redirect elsewhere is refused, and if the service refuses the token as invalid (`401 invalid_token`) the session gets one new token and the call is sent again, once. The service's route runs `requireAuth` from `latticegate/tanstack-start` as request middleware: it reads the bearer header (RFC 6750), fetches the JWK Set through `createRemoteJwkSet` (one fetch at a time, cached five minutes, a refetch for an unknown key ID at most every 30 seconds, failed fetches included, a 5-second timeout, 503 rather than stale keys), and verifies the token with the algorithms the profile allows, the issuer, audience `orders-api` and type `at+jwt`; the handler gets `context.auth`. Buttons send it a tampered token, a token for another audience, and no token: the answers say only `invalid_token` or `Bearer`, and the page shows the reason from the service's log (its `onError`), matched by a log ID the service generates and returns in `X-Service-Log-Id` (demo only). | Browser to your backend: a session. Backend to another service: the token. A verifier takes its algorithms, issuer and audience from its own configuration, never from the token. |
 | 4. Migration switch | `LATTICEGATE_PROFILE` selects `compat`, `pq-web` (default) or `cnsa2-strict`. The page shows, from `policy.describe` and `policy.check`, what the profile allows for signing and verification today and on each date it tightens. Under `cnsa2-strict` the issuer signs with ML-DSA-87 and the service accepts nothing else. `compat` still allows signed tokens in cookies; this example keeps them on the server under every profile. | The algorithms are configuration with dates attached, not code. |
 | 5. Browser check (optional) | A button loads the WebAssembly build, fetches the JWK Set and a 60-second demo token, and verifies it in the page. The demo token has its own issuer (`<origin>/browser-demo`), its own audience (`browser-demo`) and no scope, so no verifier configured for the real issuer accepts it, even one that accepts any audience. | Browsers rarely need this: the server verifies every token anyway, and the browser should not hold your access token. The browser's own traffic gets post-quantum protection from hybrid TLS (X25519MLKEM768), configured on your servers and CDN. |
 
@@ -120,13 +122,21 @@ keys.
 | [`src/start.ts`](src/start.ts) | TanStack Start's CSRF middleware for every server function (`createCsrfMiddleware`). |
 | [`src/server/policy.server.ts`](src/server/policy.server.ts) | The profile table of step 4. |
 | [`src/server/config.server.ts`](src/server/config.server.ts) | Environment variables. |
-| [`src/server/app.server.ts`](src/server/app.server.ts) | Wires the above together, with the sessions (`createSessionManager` and `createMemorySessionStore`, `latticegate/session`); one handler per route. |
+| [`src/server/app.server.ts`](src/server/app.server.ts) | Wires the above together, with the sessions (`createSessionManager` and `createMemorySessionStore`, `latticegate/session`) and the backend-for-frontend's client for the orders service (`createAuthFetch`, `latticegate/client`); one handler per route. |
 | [`src/nitro/check-config.ts`](src/nitro/check-config.ts) | Checks the configuration when the server starts. |
 | [`src/routes/`](src/routes) | File routes: the page (`index.tsx`) and one-line server routes. |
 | [`src/functions.ts`](src/functions.ts) | Server functions the page calls (`createServerFn`). |
 
 Files named `*.server.ts` never reach the browser: TanStack Start refuses to
 bundle them into client code.
+
+`latticegate/client` runs on the server here, on purpose. The point of this
+example is that the browser never holds the access token, so there is no
+place in the page for a client that attaches one; the token is used by the
+backend-for-frontend, and that is where the client is. An app whose browser
+must hold a token (a single-page app that calls a separate API) uses the same
+`createAuthFetch` in the page; see the package README's
+[`latticegate/client`](../../packages/latticegate/README.md#latticegateclient-call-an-api-with-the-token).
 
 `vite.config.ts` keeps `latticegate` external to the SSR bundle. That line is
 load-bearing: without it the production build inlines the package without
@@ -153,7 +163,11 @@ pnpm --filter tanstack-start-auth lint        # Biome
   audiences, other issuer, attacker's key with our issuer, wrong `typ`,
   expired, two-part token, unsigned `alg: none`), each answered with a
   generic `invalid_token` while the service's log gets the reason; missing
-  and malformed `Authorization` headers (401 and 400); the browser demo
+  and malformed `Authorization` headers (401 and 400); the backend-for-frontend's
+  client (`latticegate/client`): a token the service refuses is replaced once
+  and the call sent again once, after which the session holds the new token,
+  and a redirect from the service to another origin is refused (502) with
+  nothing sent there; the browser demo
   token, which the service and an any-audience verifier of the real issuer
   both refuse; the JWK Set cache (20 concurrent requests share one fetch, 20
   tokens with unknown key IDs share one refetch and then cause none for 30

@@ -153,8 +153,9 @@ Four rules hold for every piece, and decide what gets built next:
   verify it and check its size, without a request leaving the page. Done on
   `main` ([#34](https://github.com/BetaBots-LLC/latticegate/issues/34)).
 - **Telemetry.** OpenTelemetry spans and metrics for every verification, so a
-  migration can be watched: which algorithms the tokens you accept really use
-  ([#35](https://github.com/BetaBots-LLC/latticegate/issues/35)).
+  migration can be watched: which algorithms the tokens you accept really
+  use. Done on `main` ([telemetry.md](telemetry.md),
+  [#35](https://github.com/BetaBots-LLC/latticegate/issues/35)).
 - **Discovery.** `latticegate scan` reports the classical signatures in a
   codebase and what a TLS endpoint negotiates, and writes a cryptographic bill
   of materials (CycloneDX). Inventory is the first action in the NSA advisory
@@ -192,9 +193,11 @@ Four rules hold for every piece, and decide what gets built next:
   ([status](ai-assistance.md#human-review-status),
   [#43](https://github.com/BetaBots-LLC/latticegate/issues/43)). Nothing in
   0.2 changes the maturity label until this is done.
-- **Continuous fuzzing and bounded proofs** of the arithmetic kernels (value
-  ranges, absence of overflow and panics), and an OpenSSF Scorecard
-  ([#44](https://github.com/BetaBots-LLC/latticegate/issues/44)).
+- **Continuous fuzzing** of the parsers and an OpenSSF Scorecard: done on
+  `main` ([fuzzing.md](fuzzing.md),
+  [#44](https://github.com/BetaBots-LLC/latticegate/issues/44)). Still to
+  come: bounded proofs of the arithmetic kernels (value ranges, absence of
+  overflow and panics).
 - **Data-independent timing on AArch64** by default, once one release of
   evidence supports it
   ([#45](https://github.com/BetaBots-LLC/latticegate/issues/45)).
@@ -202,8 +205,8 @@ Four rules hold for every piece, and decide what gets built next:
   Algorithm agility is only real if there is something to move to
   ([#46](https://github.com/BetaBots-LLC/latticegate/issues/46)).
 
-Under discussion, not planned: a client-side `fetch` that attaches and
-refreshes the token
+Done on `main`: a client-side `fetch` that attaches the token only to
+listed origins and refreshes it once, `latticegate/client`
 ([#42](https://github.com/BetaBots-LLC/latticegate/issues/42)).
 
 ## Make existing identity providers post-quantum (begun in 0.1)

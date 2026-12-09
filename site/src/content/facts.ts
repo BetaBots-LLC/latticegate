@@ -51,6 +51,7 @@ const kitSubpaths = new Set([
   "exchange",
   "better-auth",
   "testing",
+  "client",
   "latticegate.wasm",
   "package.json",
 ]);

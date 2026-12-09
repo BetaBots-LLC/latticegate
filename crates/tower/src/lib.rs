@@ -75,6 +75,14 @@
 //!   one place in this crate where a classical, quantum-vulnerable
 //!   signature is accepted (ADR 0006); nothing signs with one. Needs Rust
 //!   1.87.
+//! * `telemetry`: metrics and spans for every verification and every JWK
+//!   Set fetch, through the [`metrics`](https://docs.rs/metrics) and
+//!   [`tracing`](https://docs.rs/tracing) facades ([`telemetry`]): a counter
+//!   of verifications by outcome, algorithm, algorithm class and error code,
+//!   a histogram of verification time, a counter of fetches, and a span for
+//!   each, with the OpenTelemetry names the npm package uses. Attribute
+//!   values come from closed sets only: never the token, a claim, a key or a
+//!   message.
 //!
 //! [Tower]: https://docs.rs/tower
 //! [axum]: https://docs.rs/axum
@@ -93,8 +101,11 @@ mod fetch;
 #[cfg(feature = "axum")]
 mod jwks;
 mod layer;
+mod observe;
 mod rejection;
 mod remote;
+#[cfg(feature = "telemetry")]
+pub mod telemetry;
 #[cfg(feature = "testing")]
 mod testing;
 mod token;
@@ -128,7 +139,8 @@ pub use crate::token::{TEST_TOKEN_CLAIM, VerifiedToken};
     feature = "axum",
     feature = "fetch",
     feature = "testing",
-    feature = "exchange"
+    feature = "exchange",
+    feature = "telemetry"
 ))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;

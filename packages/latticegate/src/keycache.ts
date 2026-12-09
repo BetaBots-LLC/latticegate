@@ -10,6 +10,7 @@
  */
 
 import { configurationError, LatticegateError } from "./errors.js";
+import type { FetchTelemetry, TelemetryOptions } from "./telemetry.js";
 import { knownOptions } from "./util.js";
 
 /** Options of a remote key set. Every duration is in seconds. See `RemoteJwkSetOptions` in `latticegate/jwks`. */
@@ -22,6 +23,8 @@ export interface KeyCacheOptions {
   readonly fetch?: (input: string, init: RequestInit) => Promise<Response>;
   readonly now?: () => number;
   readonly onError?: (error: LatticegateError) => void;
+  /** Checked by the caller, which passes the result as `observe`. */
+  readonly telemetry?: TelemetryOptions;
 }
 
 /**
@@ -55,6 +58,7 @@ const OPTIONS = [
   "fetch",
   "now",
   "onError",
+  "telemetry",
 ] as const;
 const HINTS: Readonly<Record<string, string>> = {
   cacheMaxAge: "did you mean maxAge (seconds)?",
@@ -79,11 +83,13 @@ export const MAX_JWKS_KEYS = 32;
  * A cached, single-flight, rate-limited, fail-closed fetch of the JWK Set at
  * `url`, whose documents `validate` turns into snapshots. Throws
  * `ERR_CONFIGURATION` at once for a URL or an option that is not allowed.
+ * `observe` records each fetch (the `telemetry` option of `latticegate/jwks`).
  */
 export function createKeyCache<S>(
   url: string | URL,
   options: KeyCacheOptions | undefined,
   validate: SetValidator<S>,
+  observe?: FetchTelemetry,
 ): KeyCache<S> {
   knownOptions(options, OPTIONS, "options", "ERR_CONFIGURATION", HINTS);
   for (const flag of ["allowRedirects", "dangerouslyAllowHttp"] as const) {
@@ -144,9 +150,10 @@ export function createKeyCache<S>(
   let blockedUntil = Number.NEGATIVE_INFINITY;
   let lastFailure: LatticegateError | undefined;
 
-  const start = (unknownKid: boolean): Promise<S> => {
+  const start = (unknownKid: boolean, early = false): Promise<S> => {
     const startedAt = now();
     if (unknownKid) blockedUntil = startedAt + cooldownMs;
+    const fetched = observe?.(unknownKid ? "unknown_kid" : early ? "refresh" : "load");
     const attempt = download(target, shown, {
       allowHttp,
       allowRedirects,
@@ -157,6 +164,7 @@ export function createKeyCache<S>(
       (snapshot) => {
         cached = { snapshot, fetchedAt: startedAt };
         lastFailure = undefined;
+        fetched?.("fetched");
         return snapshot;
       },
       (error: unknown) => {
@@ -164,6 +172,7 @@ export function createKeyCache<S>(
         // used until it expires, and the failure counts toward the cool-down.
         blockedUntil = Math.max(blockedUntil, startedAt + cooldownMs);
         lastFailure = asJwksError(error, shown);
+        fetched?.(lastFailure.code === "ERR_JWKS_INVALID" ? "refused" : "failed");
         if (onError !== undefined && cached !== undefined && now() - cached.fetchedAt < maxAgeMs) {
           try {
             const result = onError(lastFailure) as unknown;
@@ -190,7 +199,7 @@ export function createKeyCache<S>(
         // This one request waits for the early refresh (at most `timeout`); the
         // others keep using the set. If the refresh fails, the set is used only
         // if it is still current now, after the wait: never past maxAge.
-        return start(false).catch((error: unknown) => {
+        return start(false, true).catch((error: unknown) => {
           if (cached !== undefined && now() - cached.fetchedAt < maxAgeMs) return cached.snapshot;
           throw error;
         });

@@ -160,6 +160,35 @@ Deliberate differences:
 | Numbers in a preset's kind rules (`equals`, `in`, ...) | JavaScript's `===` on doubles | exact decimal comparison (`-0` equals `0`) | the same for every number of at most 15 significant digits; no preset compares numbers today |
 | A clock that goes back, a refetch that fails while the set is current | as `createRemoteJwkSet` | as `RemoteJwks` (see above) | the provider's keys are cached by each language's remote key set |
 
+## Telemetry: the `telemetry` option and the `telemetry` feature
+
+The same: the instruments, spans, attribute keys and values of the
+[telemetry reference](telemetry.md), from one list
+([telemetry.json](telemetry.json)) that both test suites compare with what
+they record; the algorithm of a refused token read from its header the same
+way (either base64 alphabet, padding as `atob` accepts it, UTF-8 JSON without
+a byte order mark, at most 4,096 characters) and mapped to the same closed
+set; the same error codes (`ERR_*`), the Rust errors mapped to the npm
+package's codes as its WebAssembly binding maps them; a span per verification
+and per fetch, of kind internal, with an error status and no message unless
+accepted or fetched; nothing an exporter, meter, recorder or subscriber
+throws or panics with changes an answer; the token exchange records nothing
+in either (ADR 0011).
+
+Deliberate differences:
+
+| Behaviour | TypeScript | Rust | Why |
+| --- | --- | --- | --- |
+| Turning it on | `telemetry: { meter, tracer }` on each authenticator and remote key set; `jwksUri` passes it on | the `telemetry` feature: every `AuthLayer` and `RemoteJwks` records | OpenTelemetry in JavaScript hands out instruments per `Meter`; the Rust facades are global, installed once by the application |
+| Dependencies | none: structural types of the six methods used | `metrics` and `tracing`, optional | an npm package cannot have an optional dependency without making it a peer; a Cargo feature can |
+| Units | UCUM: `{verification}`, `{fetch}`, `s` | the `metrics` facade's `Unit::Count` and `Unit::Seconds` | the facade has no annotation units; exporters translate both |
+| Histogram buckets | advised to the SDK (100 µs to 5 s) | configured in the exporter (`telemetry::DURATION_BUCKETS_MICROS`) | the `metrics` facade does not carry advice |
+| Outcome `error` (an answer of 500) | recorded for a broken configuration | never: a layer that would answer 500 does not build | the TypeScript authenticator evaluates its policy profile at run time |
+| An invalid key in a token's verification (`ERR_JWK_INVALID`) | outcome `error` (answered 500) | outcome `refused` (answered 401) | each records the answer its middleware gives |
+| The migration verifier | none | `telemetry::verify(&verifier, token)` records it, classical tokens as accepted and classical | the npm package verifies ML-DSA only |
+| The `alg` of a header that only one JSON parser accepts (nesting deeper than 128 levels, an unpaired surrogate escape) | read | `other` | `serde_json` refuses what `JSON.parse` accepts there; the label of a malformed token is all that differs |
+| Exceptions in telemetry | caught | panics caught, unless the binary aborts on panic | each language's failure mechanism |
+
 ## Testing: `latticegate/testing` and the `testing` feature
 
 The same: a fresh ML-DSA key that exists only in memory; tokens marked with
@@ -178,3 +207,15 @@ Deliberate differences:
 | Other cases | `classical` (a header naming RS256), `algorithm` (ML-DSA-44 or -87) | `token_without_scope` | each side covers what its users asked for; both are cheap to add to the other |
 | The keys | `fetch`, the JWK Set at `<issuer>/.well-known/jwks.json` | `jwk_set()` | the TypeScript verifier fetches keys through a remote set even in tests |
 | The adapter kit: the requests every adapter must answer correctly | `createAdapterFixture`, `adapterCases` and `checkAdapter`, for an adapter of any framework | none: the one Rust adapter is `AuthLayer`, which any Tower stack uses as it is | adapters for other frameworks are written in TypeScript; a Rust kit can follow the first Rust adapter that is not a Tower layer |
+
+## Calling an API: `latticegate/client`
+
+TypeScript only. `createAuthFetch` (attach the token to listed origins,
+follow redirects only to them, refresh it once for every refused request) and
+`readAuthFailure` have no Rust counterpart: the Rust crates verify and issue
+tokens, and a Rust service that calls another sets the header on its own
+HTTP client ([ADR 0010](decisions/0010-a-client-fetch-in-the-npm-package.md)).
+It reads the answers both middlewares give alike: a 401 with
+`WWW-Authenticate: Bearer error="invalid_token"` is what `AuthLayer` and
+`requireAuth` send for a token that fails verification, so the client
+refreshes against either.

@@ -42,6 +42,11 @@ dit = ["latticegate-jose/dit"]
 # accepted here and nowhere else: ADR 0006), and mints a short-lived ML-DSA
 # access token. Nothing signs classically. Needs Rust 1.87 (as `classical`).
 exchange = ["latticegate-jose/classical", "dep:sha2", "dep:http-body", "dep:bytes"]
+# Metrics and spans for every verification and every JWK Set fetch, through
+# the `metrics` and `tracing` facades (ADR 0011). Names, units and attributes
+# are in docs/telemetry.md. Nothing is recorded unless the application
+# installs a `metrics` recorder or a `tracing` subscriber.
+telemetry = ["dep:tracing", "dep:metrics"]
 
 [dependencies]
 latticegate-jose = { path = "../jose", version = "0.1.1" }
@@ -81,6 +86,14 @@ bytes = { version = "1", optional = true, default-features = false }
 sha2 = { version = "0.11", optional = true, default-features = false }
 http-body = { version = "1", optional = true }
 
+# Behind `telemetry`: the two facades only, no exporter and no SDK (ADR
+# 0011). `tracing` (with `tracing-core`) is already in the tree of most axum
+# and hyper applications; `metrics` brings `rapidhash` (and
+# `portable-atomic` on 32-bit targets). The MSRV of `metrics` 0.25 is 1.85,
+# this crate's; `tracing` 0.1.44 needs 1.65.
+tracing = { version = "0.1.44", optional = true, default-features = false, features = ["std"] }
+metrics = { version = "0.25.1", optional = true, default-features = false }
+
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }
 tokio = { version = "1.43", features = ["macros", "rt", "rt-multi-thread", "net", "time", "test-util", "io-util", "sync"] }
@@ -89,6 +102,9 @@ http-body-util = "0.1.2"
 bytes = "1"
 rustls = { version = "0.23.48", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
 tokio-rustls = { version = "0.26.2", default-features = false, features = ["aws_lc_rs", "tls12"] }
+# tests/telemetry.rs: a recording `metrics` recorder and `tracing` subscriber.
+metrics = { version = "0.25.1", default-features = false }
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [[example]]
 name = "axum_api"
@@ -105,6 +121,10 @@ required-features = ["exchange", "axum"]
 [[test]]
 name = "exchange_differential"
 required-features = ["exchange"]
+
+[[test]]
+name = "telemetry"
+required-features = ["telemetry"]
 
 # The README's TestIssuer example, verbatim (tests/testing.rs checks the copy).
 [[test]]

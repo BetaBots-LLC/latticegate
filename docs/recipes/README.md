@@ -27,6 +27,7 @@ production secrets yet ([compliance.md](../compliance.md)). Install it with
 | [Test protected routes](test-protected-routes.md) | Test routes behind `requireAuth` with real tokens and no identity provider (`createTestIssuer`, `latticegate/testing`). |
 | [Protect an axum API](protect-an-axum-api.md) | The same in Rust: `AuthLayer` from `latticegate-tower` for axum and any Tower stack, and `AccessTokenIssuer` with `ServeJwks` on the issuer's side. |
 | [Issue and verify a token](issue-and-verify.md) | Issue ML-DSA access tokens on your auth server with `createIssuer`. |
+| [Call an API with the token](call-an-api.md) | Attach the access token to the API's origin and no other, refresh it once for every refused request, and read a refusal (`createAuthFetch`, `latticegate/client`), in a browser or on a server. |
 | [Call one service from another](service-to-service.md) | Send a token from the issuer with a call between services; the callee requires audience and scopes. |
 | [Exchange a Clerk session token](exchange-clerk-token.md) | Keep Clerk; verify its RS256 session token once at your edge and mint an ML-DSA token for your services (`createTokenExchange`, `clerk`, RFC 8693). |
 | [Exchange an Auth0 access token](exchange-auth0-token.md) | The same for Auth0 access tokens (`auth0`), with scopes passed through from Auth0. |
@@ -44,6 +45,7 @@ production secrets yet ([compliance.md](../compliance.md)). Install it with
 | [Handle errors](handle-errors.md) | What the client is told (400, 401, 403, 503, never why) and what you log. |
 | [Sign and verify one token](single-token.md) | `jwt.sign` and `jwt.verify` directly, for scripts, tests and tokens outside HTTP. |
 | [Verify during a migration](migration-verify.md) | Accept existing classical tokens (ES256, RS256) and new ML-DSA tokens side by side, then switch classical off. |
+| [Watch a migration](watch-a-migration.md) | See the share of classical tokens over time with OpenTelemetry (`telemetry` option and feature), in PromQL and SQL. |
 | [Choose a policy profile](policy-profiles.md) | Decide which algorithms to accept, and ask today what a profile rejects on a future date. |
 | [Check whether tokens fit](token-size.md) | Find out whether ML-DSA tokens fit your cookies, proxies and load balancers (`policy.tokenBudget`, `latticegate doctor`). |
 | [Sign and verify bytes](sign-bytes.md) | Sign webhooks, documents or any byte string with ML-DSA and a context string. |

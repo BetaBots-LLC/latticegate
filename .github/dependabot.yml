@@ -17,6 +17,7 @@ updates:
       - /bindings/wasm
       - /tools/ct-valgrind/harness
       - /crates/mldsa/tools/ct-valgrind
+      - /fuzz # the fuzz targets' own lockfile (libfuzzer-sys, outside the workspace)
     schedule:
       interval: weekly
     groups:

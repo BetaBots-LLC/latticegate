@@ -1,0 +1,33 @@
+# Fixed keys, tokens, verifiers and token exchanges shared by the fuzz
+# targets, and `seed-corpus`, which writes their seed corpora. No
+# libfuzzer-sys here, so the generator is an ordinary program.
+
+[package]
+name = "latticegate-fuzz-fixtures"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+description = "Fixtures and seed-corpus generator of the latticegate fuzz targets (not published)"
+
+[dependencies]
+latticegate = { path = "../../crates/latticegate", features = ["hybrid"] }
+latticegate-jose = { path = "../../crates/jose", features = ["classical"] }
+latticegate-mldsa = { path = "../../crates/mldsa" }
+latticegate-mlkem = { path = "../../crates/mlkem" }
+latticegate-tower = { path = "../../crates/tower", features = ["exchange"] }
+http = "1.1"
+serde_json = "1.0.157"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[[bin]]
+name = "seed-corpus"
+path = "src/bin/seed-corpus.rs"
+test = false
+doc = false
+bench = false

@@ -47,8 +47,23 @@ These are API; changing them is a breaking change:
   New codes may be added in a minor release.
 - **HTTP answers of the middleware**: which status and `WWW-Authenticate`
   value a kind of failure gets.
+- **Where `latticegate/client` sends the token**: which origins get it, which
+  redirects it follows with it, and which answers make it call `refresh`
+  ([ADR 0010](decisions/0010-a-client-fetch-in-the-npm-package.md)). Sending
+  the token anywhere new is a breaking change, never a fix.
 - **The command-line tool**: commands, flags, exit statuses, and the members
   of `--json` output. New members may be added.
+- **Telemetry** ([telemetry.md](telemetry.md)): the names of the
+  instruments and spans the `telemetry` option and feature record
+  (`latticegate.verifications`, `latticegate.verification.duration`,
+  `latticegate.jwks.fetches`, `latticegate.verify`, `latticegate.jwks.fetch`),
+  their kinds and units, the attribute keys, which attribute each one
+  carries, and the values each attribute can take, as listed in
+  [telemetry.json](telemetry.json). A new value of a closed set (a new error
+  code, a new algorithm name) may come in a minor release, with the
+  documented cardinality bound raised; a removed or renamed one is a
+  breaking change. The wording of the descriptions and the advised
+  histogram buckets are not API.
 - **Formats that leave the process**: token and JWK encodings (fixed by
   RFC 9964 in any case), PKCS#8 and SPKI encodings, and the session cookie
   format (`v1.<id>.<tag>`: a change gets a new version prefix, and old

@@ -82,6 +82,7 @@ try {
 | `signature` | The signature does not verify: possible forgery or tampering. | 401 |
 | `request` | An HTTP request does not carry exactly one well-formed bearer token, or is not a valid RFC 8693 token-exchange request. Nothing was verified. | 401 without an error code (no token, another scheme); 400 `invalid_request` (a malformed `Authorization` header, more than one); at the token endpoint of `latticegate/exchange`, 400 `invalid_request` or `unsupported_grant_type`, or 405 |
 | `unavailable` | The issuer's JWK Set could not be fetched or used. Nothing about the token was decided. | 503, with `Retry-After` |
+| `client` | `latticegate/client` could not complete a call to an API: `getToken` or `refresh` failed, a request body could not be sent again, or a redirect was refused. Raised in the calling code, never by a server. | None: the calling code decides (sign in again, retry, report) |
 | `random` | The runtime's random source failed. Nothing was generated. | 500 |
 | `runtime` | The WebAssembly module could not be loaded. | 500 |
 | `internal` | A bug in latticegate, or a hardware fault. | 500 |
@@ -1065,6 +1066,94 @@ compromised and have it replaced.
 the issuer publishes its ML-DSA keys there (see
 [Publish a JWK Set](recipes/publish-jwks.md)). Answer 503 until it does.
 
+## Kind `client`
+
+Raised by `createAuthFetch` (`latticegate/client`) in the code that calls an
+API, never by a server. None of them means that the token went somewhere it
+should not: each is the client stopping before that could happen, or a
+token that could not be obtained. The token is in no message.
+
+### ERR_CLIENT_TOKEN_FAILED
+
+Raised by: a call of the function `createAuthFetch` returned, for a request
+to a listed origin.
+
+**What it means:** `getToken` threw or rejected (its error is the `cause`),
+or returned something that is neither a bearer token (RFC 6750, Section 2.1:
+letters, digits, `-._~+/`, then `=` padding) nor `null`/`undefined`. Nothing
+was sent. The next request calls `getToken` again.
+
+**Most likely cause:** the place the token is kept could not be read (a
+store that is down, a session that could not be loaded), or `getToken`
+returns something other than the token itself: an object, an empty string,
+`"Bearer <token>"` with its scheme, a token with a space or a line break.
+
+**What to change:** return the token alone, or `null` when there is none (the
+request is then sent without one). Fix what the `cause` names.
+
+### ERR_CLIENT_REFRESH_FAILED
+
+Raised by: a call of the function `createAuthFetch` returned, after the API
+refused its token with 401 and `WWW-Authenticate: Bearer
+error="invalid_token"`.
+
+**What it means:** `refresh` threw or rejected (its error is the `cause`), or
+resolved to something that is neither a bearer token nor `null`. Every
+request refused before that refresh ended rejects with this one error
+object, and none was sent again. A request sent afterwards that is refused
+calls `refresh` again; it is never retried in a loop.
+
+**Most likely cause:** the refresh token or session has expired or been
+revoked, the authorization server is unreachable, or `refresh` returns a
+whole token response instead of the access token.
+
+**What to change:** have `refresh` resolve to the new access token, or to
+`null` when the session is over (each waiting request then gets its 401 back,
+and the app can ask the user to sign in). On this error, ask the user to sign
+in again or try later, as the `cause` says.
+
+### ERR_CLIENT_BODY_NOT_REPLAYABLE
+
+Raised by: a call of the function `createAuthFetch` returned, for a request
+with a body.
+
+**What it means:** the request had to be sent again, after a refresh or to
+follow a 307 or 308 redirect, but its body was larger than `maxReplayBytes`
+(default 1 MiB) or could not be read, so it was not kept. The first send
+went out with the whole body; nothing was sent again. After a refresh, the
+new token is in place.
+
+**Most likely cause:** an upload larger than the limit (a file, a stream) to
+an API whose token had expired, or behind a 307/308 redirect.
+
+**What to change:** send the request again with a new body (it carries the
+new token), or raise `maxReplayBytes` for the client that sends such
+bodies. For large uploads, get a fresh token first, or upload to a URL that
+needs no redirect.
+
+### ERR_CLIENT_REDIRECT_REFUSED
+
+Raised by: a call of the function `createAuthFetch` returned, for a request
+that carries the token.
+
+**What it means:** the API answered with a redirect that the client does not
+follow with the token: to an origin that is not in `origins`, a sixth
+redirect, a `Location` that is not an http(s) URL or holds a user name or
+password, any redirect in a browser (which hides the target of a manual
+redirect), or any redirect of a request made with `redirect: "error"`.
+Nothing was sent to the target. A request that carries the token is sent
+with `redirect: "manual"`, so no runtime follows the redirect either.
+
+**Most likely cause:** the API moved (a new host, http to https, a trailing
+slash), or it hands out a download URL on another origin (a storage bucket,
+a CDN).
+
+**What to change:** call the final URL, and list its origin if the token
+belongs there. To follow a redirect to another origin without the token,
+pass `redirect: "manual"`, read `Location` and fetch it yourself. Never add
+an origin to `origins` only to make a redirect work: every origin listed
+receives the token.
+
 ## Kind `random`
 
 ### ERR_RANDOM_SOURCE
@@ -1188,6 +1277,10 @@ there is no direct equivalent.
 | [`ERR_EXCHANGE_GRANT_TYPE`](#err_exchange_grant_type) | request | — | — (`latticegate_tower::exchange::ErrorCode::ExchangeGrantType`) | — | no |
 | [`ERR_JWKS_UNAVAILABLE`](#err_jwks_unavailable) | unavailable | — | — (`latticegate_tower::Rejection::KeysUnavailable`) | — (the CLI reads JWK Sets from files) | no |
 | [`ERR_JWKS_INVALID`](#err_jwks_invalid) | unavailable | — | — (`latticegate_tower::Rejection::KeysUnavailable`) | 3 (`no-usable-keys`) for a JWK Set file | no |
+| [`ERR_CLIENT_TOKEN_FAILED`](#err_client_token_failed) | client | — | — | — (npm package only) | no |
+| [`ERR_CLIENT_REFRESH_FAILED`](#err_client_refresh_failed) | client | — | — | — (npm package only) | no |
+| [`ERR_CLIENT_BODY_NOT_REPLAYABLE`](#err_client_body_not_replayable) | client | — | — | — (npm package only) | no |
+| [`ERR_CLIENT_REDIRECT_REFUSED`](#err_client_redirect_refused) | client | — | — | — (npm package only) | no |
 | [`ERR_RANDOM_SOURCE`](#err_random_source) | random | `Random` | `RandomSource` | 5 (`random-source`) | no |
 | [`ERR_WASM_LOAD`](#err_wasm_load) | runtime | — | — | — (npm package only) | no |
 | [`ERR_PAIRWISE_CONSISTENCY`](#err_pairwise_consistency) | internal | — | `PairwiseConsistency` | 5 (`random-source`) | no |

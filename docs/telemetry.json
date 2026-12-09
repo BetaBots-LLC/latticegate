@@ -1,0 +1,152 @@
+{
+  "$comment": "The telemetry of latticegate: every instrument, span, attribute and attribute value, as both implementations record them. API: a change here is a change of docs/versioning.md's stable surface. Read by packages/latticegate/test/telemetry.test.ts and crates/tower/tests/telemetry.rs, which compare it with what the code records and with the table in docs/telemetry.md.",
+  "attributes": {
+    "latticegate.verification.outcome": {
+      "brief": "How the request was answered: accepted (passed on), refused (400, 401 or 403), unavailable (503, the issuer's keys could not be had) or error (500, a broken configuration; TypeScript only).",
+      "values": ["accepted", "refused", "unavailable", "error"]
+    },
+    "latticegate.algorithm.name": {
+      "brief": "The token's alg: of the verified token, or read without verifying from a refused token's header. Exactly one of the names listed; any other value, a header that cannot be read and no token at all are other.",
+      "values": [
+        "ML-DSA-44",
+        "ML-DSA-65",
+        "ML-DSA-87",
+        "ES256",
+        "ES384",
+        "ES512",
+        "ES256K",
+        "EdDSA",
+        "Ed25519",
+        "Ed448",
+        "RS256",
+        "RS384",
+        "RS512",
+        "PS256",
+        "PS384",
+        "PS512",
+        "HS256",
+        "HS384",
+        "HS512",
+        "none",
+        "other"
+      ]
+    },
+    "latticegate.algorithm.class": {
+      "brief": "The class of latticegate.algorithm.name: post-quantum (ML-DSA), classical (quantum-vulnerable: ECDSA, EdDSA, RSA), symmetric (HMAC), none (alg none) or unknown (other).",
+      "values": ["post-quantum", "classical", "symmetric", "none", "unknown"]
+    },
+    "error.type": {
+      "brief": "The stable error code of a refusal (ERR_*, the same string in Rust and TypeScript), or _OTHER for a code outside this list. Absent when the outcome is accepted or fetched.",
+      "values": [
+        "ERR_BEARER_MISSING",
+        "ERR_BEARER_MULTIPLE",
+        "ERR_BEARER_MALFORMED",
+        "ERR_JWT_TOO_LARGE",
+        "ERR_JWT_MALFORMED",
+        "ERR_JWT_ALGORITHM_NOT_ALLOWED",
+        "ERR_JWT_CRITICAL_HEADER",
+        "ERR_JWT_UNENCODED_PAYLOAD",
+        "ERR_JWT_TYPE_MISMATCH",
+        "ERR_JWT_INVALID_CLAIM",
+        "ERR_JWT_MISSING_CLAIM",
+        "ERR_JWT_UNKNOWN_ISSUER",
+        "ERR_JWT_KEY_NOT_FOUND",
+        "ERR_JWT_AMBIGUOUS_KEY",
+        "ERR_JWT_SIGNATURE_INVALID",
+        "ERR_JWT_EXPIRED",
+        "ERR_JWT_NOT_YET_VALID",
+        "ERR_JWT_ISSUED_IN_FUTURE",
+        "ERR_JWT_AUDIENCE_MISMATCH",
+        "ERR_JWT_CLAIMS_REJECTED",
+        "ERR_JWT_TEST_TOKEN",
+        "ERR_INSUFFICIENT_SCOPE",
+        "ERR_JWKS_UNAVAILABLE",
+        "ERR_JWKS_INVALID",
+        "ERR_JWK_INVALID",
+        "ERR_CONFIGURATION",
+        "ERR_PROFILE_INVALID",
+        "ERR_UNKNOWN_PROFILE",
+        "ERR_WASM_LOAD",
+        "ERR_RANDOM_SOURCE",
+        "ERR_INTERNAL",
+        "_OTHER"
+      ]
+    },
+    "latticegate.jwks.fetch.outcome": {
+      "brief": "How a fetch of the JWK Set ended: fetched (a valid set, now in use), failed (no usable answer: network, timeout, status, redirect) or refused (an answer that is not a usable JWK Set).",
+      "values": ["fetched", "failed", "refused"]
+    },
+    "latticegate.jwks.fetch.reason": {
+      "brief": "What caused the fetch: load (no current set cached: the first request, or the set expired), refresh (the early refresh near the end of the cache lifetime) or unknown_kid (a token named a key the set does not have, as after a rotation).",
+      "values": ["load", "refresh", "unknown_kid"]
+    }
+  },
+  "metrics": [
+    {
+      "name": "latticegate.verifications",
+      "instrument": "counter",
+      "unit": "{verification}",
+      "rustUnit": "count",
+      "description": "Token verifications, one per request the middleware authenticates, by outcome, algorithm, algorithm class and the error code of a refusal",
+      "attributes": {
+        "latticegate.verification.outcome": "always",
+        "latticegate.algorithm.name": "always",
+        "latticegate.algorithm.class": "always",
+        "error.type": "unless accepted"
+      },
+      "maxAttributeSets": 2772
+    },
+    {
+      "name": "latticegate.verification.duration",
+      "instrument": "histogram",
+      "unit": "s",
+      "rustUnit": "seconds",
+      "description": "Time to authenticate a request, waiting for the issuer's keys included",
+      "attributes": {
+        "latticegate.verification.outcome": "always",
+        "latticegate.algorithm.name": "always",
+        "latticegate.algorithm.class": "always"
+      },
+      "maxAttributeSets": 84,
+      "buckets": [0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5]
+    },
+    {
+      "name": "latticegate.jwks.fetches",
+      "instrument": "counter",
+      "unit": "{fetch}",
+      "rustUnit": "count",
+      "description": "Fetches of the issuer's JWK Set, by outcome and by what caused them",
+      "attributes": {
+        "latticegate.jwks.fetch.outcome": "always",
+        "latticegate.jwks.fetch.reason": "always",
+        "error.type": "unless fetched"
+      },
+      "errorTypes": ["ERR_JWKS_UNAVAILABLE", "ERR_JWKS_INVALID"],
+      "maxAttributeSets": 27
+    }
+  ],
+  "spans": [
+    {
+      "name": "latticegate.verify",
+      "kind": "internal",
+      "attributes": {
+        "latticegate.verification.outcome": "always",
+        "latticegate.algorithm.name": "always",
+        "latticegate.algorithm.class": "always",
+        "error.type": "unless accepted"
+      },
+      "errorStatus": "unless accepted"
+    },
+    {
+      "name": "latticegate.jwks.fetch",
+      "kind": "internal",
+      "attributes": {
+        "latticegate.jwks.fetch.outcome": "always",
+        "latticegate.jwks.fetch.reason": "always",
+        "error.type": "unless fetched"
+      },
+      "errorTypes": ["ERR_JWKS_UNAVAILABLE", "ERR_JWKS_INVALID"],
+      "errorStatus": "unless fetched"
+    }
+  ]
+}

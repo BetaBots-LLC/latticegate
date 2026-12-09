@@ -11,3 +11,9 @@ packages:
   - "examples/tanstack-start-auth"
   # The public website: one prerendered page and its machine-readable companions.
   - "site"
+# The site's playground installs the npm package of the release that was
+# just published (docs/releasing.md). Newer pnpm refuses a version that
+# young unless it is named here; the entry can go when the release is a few
+# days old.
+minimumReleaseAgeExclude:
+  - latticegate@0.1.1

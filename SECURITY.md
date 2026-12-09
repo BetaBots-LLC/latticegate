@@ -11,8 +11,9 @@ designed to withstand.
 ## Reporting a vulnerability
 
 Please report privately through GitHub: on the repository page choose
-**Security → Report a vulnerability**. Do not open a public issue for a
-suspected vulnerability.
+**Security → Report a vulnerability**, or go straight to
+<https://github.com/BetaBots-LLC/latticegate/security/advisories/new>. Do
+not open a public issue for a suspected vulnerability.
 
 A good report includes the affected crate and version or commit, what an
 attacker gains, and a way to reproduce it: a failing test, a test vector, a

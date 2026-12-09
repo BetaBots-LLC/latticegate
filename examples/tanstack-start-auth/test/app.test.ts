@@ -299,6 +299,57 @@ describe("token-authenticated service route (step 3b)", () => {
     expect(body.sentToken.bytes).toBeGreaterThan(4096);
   });
 
+  it("when the service refuses the session's token, the backend-for-frontend gets one new token and calls again, once", async () => {
+    // latticegate/client in the backend-for-frontend: a 401 invalid_token calls its refresh once.
+    const sent: (string | null)[] = [];
+    const log: string[] = [];
+    let changeNext = true;
+    const app: App = await createApp(config("pq-web"), {
+      jwksFetch: async () => app.handlers.jwks(),
+      callService: async (outgoing) => {
+        sent.push(outgoing.headers.get("authorization"));
+        if (!changeNext) return app.handlers.orders(outgoing);
+        changeNext = false;
+        // The session's token is refused on its way: one character of its signature changed.
+        const token = (outgoing.headers.get("authorization") ?? "").slice("Bearer ".length);
+        const changed = `${token.slice(0, -2)}${token.at(-2) === "A" ? "B" : "A"}${token.slice(-1)}`;
+        return app.handlers.orders(new Request(outgoing, { headers: { authorization: `Bearer ${changed}` } }));
+      },
+      onServiceRejection: (error) => {
+        log.push(error.code);
+      },
+    });
+    const { value } = await signIn(app);
+    const response = await app.handlers.meOrders(request("/api/me/orders", { cookie: value }));
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body).toMatchObject({ status: 200, body: { subject: "demo-user" } });
+    expect(log).toEqual(["ERR_JWT_SIGNATURE_INVALID"]);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).not.toBe(sent[0]);
+    const renewed = (sent[1] ?? "").slice("Bearer ".length);
+    expect(body.sentToken.preview).toBe(`${renewed.slice(0, 24)}…${renewed.slice(-12)}`);
+    // The session now holds the new token: the next call sends it, and needs no refresh.
+    expect((await app.handlers.meOrders(request("/api/me/orders", { cookie: value }))).status).toBe(200);
+    expect(sent).toEqual([sent[0], sent[1], sent[1]]);
+  });
+
+  it("never sends the session's token to another origin: a redirect away from the service is refused", async () => {
+    const seen: string[] = [];
+    const app: App = await createApp(config("pq-web"), {
+      jwksFetch: async () => app.handlers.jwks(),
+      callService: async (outgoing) => {
+        seen.push(`${new URL(outgoing.url).origin} ${outgoing.headers.has("authorization")}`);
+        return new Response(null, { status: 307, headers: { location: "https://elsewhere.example/api/orders" } });
+      },
+    });
+    const { value } = await signIn(app);
+    const response = await app.handlers.meOrders(request("/api/me/orders", { cookie: value }));
+    expect(response.status).toBe(502);
+    expect(await errorCode(response)).toBe("service_call_refused");
+    expect(seen).toEqual([`${ORIGIN} true`]);
+  });
+
   it("accepts a valid bearer token and verifies it against the fetched JWK Set", async () => {
     const app = await makeApp();
     const token = await app.issuer.sign({ sub: "alice", aud: SERVICE_AUDIENCE });

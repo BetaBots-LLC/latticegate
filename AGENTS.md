@@ -63,6 +63,7 @@ task with the same API shape in Rust, the CLI and TypeScript.
 | `examples/axum` | The axum quick start as a program, with its own issuer; a Cargo workspace member with `publish = false` |
 | `site/` | The website, latticegate.dev (TanStack Start, prerendered; port 3050). Its documentation pages are built from the repository's Markdown; `site/docs.manifest.ts` says which file is published where |
 | `interop/` | Differential tests against other implementations; `mutants.sh` |
+| `fuzz/` | cargo-fuzz targets, outside the workspace with their own lockfile; `run.sh`, `planted-panics.sh` ([docs/fuzzing.md](docs/fuzzing.md)) |
 | `vectors/` | Pinned NIST ACVP, Wycheproof and CCTV vectors; never edit by hand |
 | `tools/ct-valgrind`, `scripts/` | Constant-time harness and check scripts |
 | `docs/decisions/` | Decision records; read before changing architecture |
@@ -81,6 +82,8 @@ scripts/ct-valgrind.sh                    # Valgrind taint checks; needs Docker
 scripts/check-no-division.sh              # no division instructions in the primitives
 scripts/interop.sh                        # agreement with other implementations; needs Go and Node.js 26
 scripts/publish-crates.sh --dry-run       # packaging rehearsal; never run --execute unless asked to release
+FUZZ_TOOLCHAIN=nightly-2026-12-01 fuzz/run.sh [--seconds N] [target ...]   # fuzz targets; needs cargo-fuzz
+FUZZ_TOOLCHAIN=nightly-2026-12-01 fuzz/planted-panics.sh                   # each target finds a planted panic
 scripts/publish-npm.sh --dry-run
 node --test packages/cli/test/launcher.test.mjs   # the launcher of latticegate-cli; Node.js 20 or later
 

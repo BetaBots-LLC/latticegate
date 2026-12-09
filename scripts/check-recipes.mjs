@@ -12,7 +12,8 @@
 // a block that imports node:test runs under `node --test`),
 // importing "latticegate" from the built workspace package and the
 // frameworks (hono, express, fastify, @tanstack/react-start, koa, elysia,
-// better-auth), zod and jose (for the guide that migrates from it) from
+// better-auth), zod, jose (for the guide that migrates from it) and the
+// OpenTelemetry API and metrics SDK (for the telemetry recipe) from
 // packages/latticegate's devDependencies. A block fails if it does not
 // type-check, throws, rejects, or exits with a non-zero status. Blocks
 // fenced ```ts no-run are fragments: they are counted, not run.
@@ -44,9 +45,10 @@
 // `fn main`. Each becomes an example of a throwaway crate under
 // target/check-recipes/rust that depends on the workspace crates
 // (latticegate-jose with the `classical` feature, latticegate,
-// latticegate-policy, latticegate-tower with `axum` and `fetch`) plus axum,
-// tokio, tower, serde (with `derive`, for claims types of your own) and
-// serde_json, and is built and run. Blocks fenced ```rust no-run are
+// latticegate-policy, latticegate-tower with `axum`, `fetch` and
+// `telemetry`) plus axum, tokio, tower, serde (with `derive`, for claims
+// types of your own), serde_json and metrics-exporter-prometheus (a
+// `metrics` recorder, for the telemetry recipe), and is built and run. Blocks fenced ```rust no-run are
 // fragments.
 //
 // Needs: the built package (pnpm --filter latticegate build); for --rust,
@@ -276,6 +278,7 @@ const tsDir = join(workDir, "ts");
 rmSync(tsDir, { recursive: true, force: true });
 mkdirSync(join(tsDir, "node_modules", "@tanstack"), { recursive: true });
 mkdirSync(join(tsDir, "node_modules", "@types"), { recursive: true });
+mkdirSync(join(tsDir, "node_modules", "@opentelemetry"), { recursive: true });
 symlinkSync(packageDir, join(tsDir, "node_modules", "latticegate"), "dir");
 // The frameworks the recipes use, from packages/latticegate's devDependencies.
 for (const name of [
@@ -290,6 +293,8 @@ for (const name of [
   "better-auth",
   "zod",
   "jose",
+  "@opentelemetry/api",
+  "@opentelemetry/sdk-metrics",
 ]) {
   const source = join(packageDir, "node_modules", name);
   if (!existsSync(source)) {
@@ -433,12 +438,13 @@ if (withRust && rustBlocks.length > 0) {
       `latticegate-jose = { path = ${crates("jose")}, features = ["classical"] }`,
       `latticegate = { path = ${crates("latticegate")} }`,
       `latticegate-policy = { path = ${crates("policy")} }`,
-      `latticegate-tower = { path = ${crates("tower")}, features = ["axum", "fetch"] }`,
+      `latticegate-tower = { path = ${crates("tower")}, features = ["axum", "fetch", "telemetry"] }`,
       'axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }',
       'tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }',
       'tower = { version = "0.5", default-features = false, features = ["util"] }',
       'serde = { version = "1", features = ["derive"] }',
       'serde_json = "1"',
+      'metrics-exporter-prometheus = { version = "0.19", default-features = false }',
       "",
     ].join("\n"),
   );

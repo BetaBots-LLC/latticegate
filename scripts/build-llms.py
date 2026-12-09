@@ -3,7 +3,7 @@
 take a large context. It holds the rules and quick starts of llms.txt, then
 the full guides (npm package with its auth kit, latticegate-jose,
 latticegate-tower, the core crate, the CLI, policy profiles, the error
-reference, the recipes, the TanStack Start example, the compliance page,
+reference, the telemetry reference, the recipes, the TanStack Start example, the compliance page,
 ADR 0005 on the middleware, and the assistant entry points), each between
 section markers, with relative links rewritten to absolute URLs.
 
@@ -36,6 +36,7 @@ GUIDES = [
     ("crates/cli/README.md", "Command-line tool: latticegate"),
     ("docs/profiles.md", "Policy profiles"),
     ("docs/errors.md", "Error reference"),
+    ("docs/telemetry.md", "Telemetry: OpenTelemetry metrics and spans, names and attribute values"),
 ]
 AFTER_RECIPES = [
     ("examples/tanstack-start-auth/README.md", "Complete login flow example (TanStack Start)"),

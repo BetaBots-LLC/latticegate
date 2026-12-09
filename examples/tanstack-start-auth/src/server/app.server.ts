@@ -3,7 +3,8 @@
 // the service's middleware and handler), so the integration tests exercise
 // exactly the code the server runs.
 
-import { info, jwk, type LatticegateError, policy, type TokenBudget } from "latticegate";
+import { info, jwk, LatticegateError, policy, type TokenBudget } from "latticegate";
+import { createAuthFetch } from "latticegate/client";
 import type { RemoteJwkSetOptions } from "latticegate/jwks";
 import { createMemorySessionStore, createSessionManager, type Session } from "latticegate/session";
 import { BROWSER_AUDIENCE, SERVICE_AUDIENCE } from "~/audiences";
@@ -63,7 +64,10 @@ export interface AppHooks {
   readonly jwksFetch?: RemoteJwkSetOptions["fetch"];
   /** Seconds one JWK Set fetch may take. Default 5. */
   readonly jwksTimeout?: number;
-  /** How the backend-for-frontend reaches the orders service. Default: `fetch(config.serviceUrl)`. */
+  /**
+   * How the backend-for-frontend reaches the orders service: the `fetch` under its
+   * `createAuthFetch` client, given each request with the token attached. Default: `fetch`.
+   */
   readonly callService?: (request: Request) => Promise<Response>;
   /** The orders service's log of refused requests. Default: `console.warn`. */
   readonly onServiceRejection?: (error: LatticegateError) => void;
@@ -110,6 +114,8 @@ export async function createApp(config: Config, hooks: AppHooks = {}) {
     onRejection,
   });
   const callService = hooks.callService ?? ((request: Request) => fetch(request));
+  // The only origin the backend-for-frontend's client sends a token to.
+  const serviceOrigin = new URL(config.serviceUrl).origin;
 
   const signAccessToken = (subject: string, audience: string, expiresIn = TOKEN_LIFETIME_SECONDS) =>
     issuer.sign({ sub: subject, aud: audience, scope: "orders:read" }, { expiresIn });
@@ -145,11 +151,46 @@ export async function createApp(config: Config, hooks: AppHooks = {}) {
     };
   };
 
-  /** The backend-for-frontend calling the orders service with a bearer token. */
-  const sendToService = async (token: string | null): Promise<ServiceCall> => {
-    const headers: Record<string, string> = {};
-    if (token !== null) headers.authorization = `Bearer ${token}`;
-    const response = await callService(new Request(config.serviceUrl, { headers }));
+  /** A new token for the session, after the service refused the one it holds; null if the session has ended. */
+  const renewToken = async (session: Session<SessionData>): Promise<string | null> => {
+    const token = await signAccessToken(session.data.subject, SERVICE_AUDIENCE);
+    try {
+      await sessions.update(session, {
+        ...session.data,
+        token,
+        tokenExpiresAt: Date.now() + TOKEN_LIFETIME_SECONDS * 1000,
+      });
+    } catch (error) {
+      if (error instanceof LatticegateError && error.code === "ERR_SESSION_GONE") return null;
+      throw error;
+    }
+    return token;
+  };
+
+  /**
+   * The backend-for-frontend's client for the orders service (`latticegate/client`): the
+   * session's token, attached to requests for the service's origin and to no other origin,
+   * redirects included; when the service refuses it as invalid (401 `invalid_token`), one new
+   * token for the session and the call sent again, once. `sent` records the token it sent last,
+   * for the page.
+   */
+  const serviceClient = (session: Session<SessionData>, sent: { token: string | null }) =>
+    createAuthFetch({
+      origins: [serviceOrigin],
+      getToken: async () => {
+        sent.token = await currentToken(session);
+        return sent.token;
+      },
+      refresh: async () => {
+        const token = await renewToken(session);
+        if (token !== null) sent.token = token;
+        return token;
+      },
+      fetch: callService,
+    });
+
+  /** What the page shows of a call to the orders service. */
+  const describeCall = async (response: Response, token: string | null): Promise<ServiceCall> => {
     const body = ((await response.json().catch(() => null)) as JsonValue) ?? null;
     // DEMO ONLY: the service files its log line under an ID it generated and returned.
     const logId = response.headers.get(LOG_ID_HEADER);
@@ -162,6 +203,16 @@ export async function createApp(config: Config, hooks: AppHooks = {}) {
       body,
       serviceLog,
     };
+  };
+
+  /**
+   * Step 3's probes: a token chosen to be refused, sent as it is. Plain `fetch`, on purpose:
+   * the client sets the Authorization header itself and refuses a request that already has one.
+   */
+  const sendToService = async (token: string | null): Promise<ServiceCall> => {
+    const headers: Record<string, string> = {};
+    if (token !== null) headers.authorization = `Bearer ${token}`;
+    return describeCall(await callService(new Request(config.serviceUrl, { headers })), token);
   };
 
   /** Login CSRF guard: a browser always sends `Origin` on POST; it must be ours. */
@@ -226,7 +277,17 @@ export async function createApp(config: Config, hooks: AppHooks = {}) {
     async meOrders(request: Request) {
       const session = await sessions.read(request);
       if (session === null) return notSignedIn();
-      const call = await sendToService(await currentToken(session));
+      const sent: { token: string | null } = { token: null };
+      let call: ServiceCall;
+      try {
+        call = await describeCall(await serviceClient(session, sent)(config.serviceUrl), sent.token);
+      } catch (error) {
+        // latticegate/client refused to go on (a redirect elsewhere, a refresh that failed): the token stayed here.
+        if (!(error instanceof LatticegateError) || error.kind !== "client") throw error;
+        return problem(502, "service_call_refused", `The call to the orders service was stopped: ${error.code}.`, {
+          "Cache-Control": "no-store",
+        });
+      }
       return Response.json(
         { via: "backend-for-frontend", ...call },
         { status: call.status === 200 ? 200 : 502, headers: { "Cache-Control": "no-store" } },

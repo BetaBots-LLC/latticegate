@@ -35,7 +35,7 @@ both kinds of token during the change.
 - [Five-minute tour](#five-minute-tour)
 - [Do you need post-quantum cryptography in the frontend?](#do-you-need-post-quantum-cryptography-in-the-frontend)
 - [API reference](#api-reference)
-- [Auth kit reference](#auth-kit-reference): [`latticegate/auth` and the adapters](#latticegateauth-and-the-framework-adapters), [`latticegate/jwks`](#latticegatejwks-remote-jwk-sets), [`latticegate/issuer`](#latticegateissuer-issuing-and-key-rotation), [`latticegate/session`](#latticegatesession-opaque-session-cookies), [`latticegate/exchange`](#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens), [`latticegate/better-auth`](#latticegatebetter-auth-post-quantum-tokens-for-better-auth), [`latticegate/testing`](#latticegatetesting-test-protected-routes-without-an-identity-provider); [typed claims](#typed-claims), [any other framework](#any-other-framework)
+- [Auth kit reference](#auth-kit-reference): [`latticegate/auth` and the adapters](#latticegateauth-and-the-framework-adapters), [`latticegate/jwks`](#latticegatejwks-remote-jwk-sets), [telemetry](#telemetry-opentelemetry-metrics-and-spans), [`latticegate/issuer`](#latticegateissuer-issuing-and-key-rotation), [`latticegate/session`](#latticegatesession-opaque-session-cookies), [`latticegate/exchange`](#latticegateexchange-exchange-provider-tokens-for-post-quantum-tokens), [`latticegate/better-auth`](#latticegatebetter-auth-post-quantum-tokens-for-better-auth), [`latticegate/testing`](#latticegatetesting-test-protected-routes-without-an-identity-provider), [`latticegate/client`](#latticegateclient-call-an-api-with-the-token); [typed claims](#typed-claims), [any other framework](#any-other-framework)
 - [Where it runs](#where-it-runs)
 - [Content-Security-Policy](#content-security-policy)
 - [What this build does not protect against](#what-this-build-does-not-protect-against)
@@ -59,9 +59,10 @@ Everything that signs, verifies, generates or fetches returns a Promise, and
 so do `createIssuer`, which checks its key, and `createTestIssuer`
 (`latticegate/testing`), which makes one. `createAuthenticator`,
 `createRemoteJwkSet`, `createSessionManager`, `createMemorySessionStore`,
-`createTokenExchange` (with its provider presets), `postQuantumTokens` and
-the adapters' `requireAuth` are synchronous, so that a mistake in their
-options throws at start-up; awaiting them is harmless. (One exception to
+`createTokenExchange` (with its provider presets), `postQuantumTokens`,
+`createAuthFetch` (`latticegate/client`) and the adapters' `requireAuth` are
+synchronous, so that a mistake in their options throws at start-up; awaiting
+them is harmless. (One exception to
 "nothing to configure": a server bundle that inlines the package and is
 deployed without `node_modules`; see [Server bundles](#server-bundles).)
 
@@ -862,7 +863,7 @@ that).
 
 Every rejection is a `LatticegateError` with a stable `code` and a `kind`
 (`argument`, `configuration`, `key`, `malformed`, `policy`, `signature`,
-`request`, `unavailable`, `random`, `runtime`, `internal`), including for values JSON cannot represent
+`request`, `unavailable`, `client`, `random`, `runtime`, `internal`), including for values JSON cannot represent
 (a `BigInt` claim, a cycle) and for option names a function does not
 implement. Match on `code`; messages may improve. Every error also has
 `docs`, the URL of its code's entry in the
@@ -890,6 +891,7 @@ The message and `toString()` do not include it; log it next to the code.
 | `ERR_EXCHANGE_TARGET`, `ERR_EXCHANGE_SCOPE`, `ERR_EXCHANGE_TOKEN_KIND`, `ERR_EXCHANGE_DENIED` | Kind `policy` (`latticegate/exchange`): an audience or scope your policy does not allow (`invalid_target`, `invalid_scope`), a provider token of a kind the preset refuses, or a subject your `mapClaims` refused (`invalid_request`). |
 | `ERR_JWT_SIGNATURE_INVALID`, `ERR_SIGNATURE_INVALID` | Kind `signature`: the only codes that say a token (`jwt.verify`) or a message (`mldsa.verify`) may have been forged or tampered with. |
 | `ERR_UNKNOWN_PROFILE`, `ERR_PROFILE_INVALID`, `ERR_TOKEN_BUDGET` | Policy inputs. |
+| `ERR_CLIENT_TOKEN_FAILED`, `ERR_CLIENT_REFRESH_FAILED`, `ERR_CLIENT_BODY_NOT_REPLAYABLE`, `ERR_CLIENT_REDIRECT_REFUSED` | Kind `client` (`latticegate/client`): `getToken` or `refresh` failed, a body could not be sent again, or a redirect was refused. The token was sent nowhere it should not go. |
 | `ERR_RANDOM_SOURCE` | `crypto.getRandomValues` failed. Nothing was generated; there is no fallback. |
 | `ERR_WASM_LOAD` | The module could not be loaded; the message names the likely cause (usually the [CSP](#content-security-policy)). |
 | `ERR_PAIRWISE_CONSISTENCY`, `ERR_INTERNAL` | A bug or a hardware fault. Please report it. |
@@ -1171,6 +1173,51 @@ refetches that fail or are refused while the cached set is still in use
 with `request` undefined); `fetch` (default `globalThis.fetch`, looked up at
 each fetch); `now` (a clock in milliseconds, for tests). The returned object has `url`, `cooldown` and
 `current()`, the set a token would be verified with now.
+
+### Telemetry: OpenTelemetry metrics and spans
+
+<!-- tested: examples/kit/telemetry.ts -->
+```ts
+import { metrics, trace } from "@opentelemetry/api";
+import { createAuthenticator } from "latticegate/auth";
+
+export const auth = createAuthenticator({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+  // The meter and tracer of your OpenTelemetry SDK; requireAuth takes the same option.
+  telemetry: { meter: metrics.getMeter("latticegate"), tracer: trace.getTracer("latticegate") },
+});
+```
+
+`telemetry: { meter, tracer }` (either or both), on `createAuthenticator`,
+every adapter's `requireAuth` and `createRemoteJwkSet`, records what the
+middleware does, under names that are API and the same in the Rust layer:
+
+- `latticegate.verifications`, a counter of requests by
+  `latticegate.verification.outcome` (`accepted`, `refused`, `unavailable`,
+  `error`), `latticegate.algorithm.name` (`ML-DSA-65`, `ES256`, ... or
+  `other`), `latticegate.algorithm.class` (`post-quantum`, `classical`,
+  `symmetric`, `none`, `unknown`) and, for a refusal, `error.type` (the
+  error code); the share of classical tokens during a migration is one query
+  over it ([Watch a migration](https://latticegate.dev/docs/recipes/watch-a-migration));
+- `latticegate.verification.duration`, a histogram in seconds;
+- `latticegate.jwks.fetches`, a counter of JWK Set fetches by outcome
+  (`fetched`, `failed`, `refused`) and cause (`load`, `refresh`,
+  `unknown_kid`), recorded by the key set that `jwksUri` makes (or pass the
+  option to `createRemoteJwkSet` yourself);
+- a span `latticegate.verify` per request and `latticegate.jwks.fetch` per
+  fetch, with the same attributes and the status `ERROR` unless accepted or
+  fetched.
+
+Every attribute value comes from a closed set: never the token, a claim, a
+`kid`, a key, the JWK Set URL or an error message, and an `alg` this package
+does not name is `other`, so a client cannot create a time series. The
+package does not depend on OpenTelemetry: the option takes any object with
+the methods of a `Meter` and a `Tracer` of `@opentelemetry/api`. Whatever
+they or an exporter throw is ignored. Every name, unit, value and the
+cardinality bound are in the
+[telemetry reference](https://latticegate.dev/docs/reference/telemetry).
 
 ### `latticegate/issuer`: issuing and key rotation
 
@@ -1847,6 +1894,115 @@ the cases and the adapters maintained elsewhere that pass them.
 A new case comes only in a minor release, and an adapter that passed must
 be run against it ([Versioning](https://latticegate.dev/docs/concepts/versioning#the-adapter-kit)).
 
+### `latticegate/client`: call an API with the token
+
+The calling side of `requireAuth`: a `fetch` that attaches the access token to
+the origins you list and to no other, gets a new token once when the API
+answers that it is no longer valid, however many requests are waiting, and
+sends each of them again once. Nothing in it is specific to post-quantum
+tokens: it sends whatever bearer token you give it, so that the same thirty
+lines are not written again, and wrong, in each project. It has no
+dependency and loads neither the WebAssembly module nor any cryptography: a
+browser app that imports only `latticegate/client` bundles about 15 KB of
+minified JavaScript (under 6 KB gzipped) and no `.wasm`
+(`scripts/test-exports.mjs` builds one and checks). It uses only `fetch`,
+`Request`, `Response`, `Headers`, `URL` and `AbortSignal`, and runs in
+browsers, Node.js 20 or later, Deno, Bun and Cloudflare Workers.
+
+<!-- tested: examples/kit/client.ts -->
+```ts
+import { createAuthFetch } from "latticegate/client";
+
+// Where your app keeps its access token, and how it gets a new one, are yours.
+export const ordersApi = (session: { token: string | null; renew(): Promise<string | null> }) =>
+  createAuthFetch({
+    origins: ["https://api.example.com"], // the token goes to this origin, and to no other
+    getToken: () => session.token, // null: the request goes without a token
+    refresh: () => session.renew(), // after 401 invalid_token: once, however many requests wait
+  });
+```
+
+`createAuthFetch(options)` is synchronous, checks its options at once
+(`ERR_CONFIGURATION`, naming what to change), and returns a function with the
+signature of `fetch`: `await api(input, init?)`.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `origins` | required | The origins the token is sent to, exactly: scheme, host and port (`"https://api.example.com"`, a `URL`, a trailing `/` allowed). No wildcards, no paths, no default (not even the page's own origin). `http:` only for `localhost`, `127.0.0.0/8` and `[::1]`. |
+| `getToken` | required | `() => token \| null`, may be async; called once for each request to a listed origin. `null` or `undefined`: the request is sent without a token, and its 401 is returned as it is. |
+| `refresh` | none: every 401 is returned as it is | `() => newToken \| null`, may be async. Called after a 401 whose `WWW-Authenticate` has a `Bearer` challenge with `error="invalid_token"`, once however many requests are waiting. Keep the new token where `getToken` finds it. `null`: the session is over, and each waiting request gets its 401. |
+| `fetch` | `globalThis.fetch`, looked up at each call | The `fetch` to call, with one `Request`. It must honour `redirect: "manual"`, as every standard `fetch` does. |
+| `maxReplayBytes` | 1,048,576 (1 MiB) | The largest body kept to be sent again, after a refresh or to follow a 307 or 308 redirect. |
+
+What it does with a request:
+
+- **To an origin that is not listed**: passed to `fetch` as it is; `getToken`
+  is not called. The origin is the one `fetch` would use: a relative URL is
+  resolved against the page (in Node.js, where there is no page, it is
+  refused as `fetch` refuses it), and `URL`s and `Request` objects are read
+  the same way. `https://api.example.com.`, `https://api.example.com:8443`
+  and `http://api.example.com` are other origins.
+- **To a listed origin**: `Authorization: Bearer <token>`, sent with
+  `redirect: "manual"`, so that no runtime forwards the header anywhere. A
+  redirect is followed by the client itself, with the token, only to a
+  listed origin and at most 5 times (301 and 302 after a `POST`, and 303,
+  become a `GET` without the body, as `fetch` does). A browser hides the
+  target of a manual redirect, so there every redirect of a request with the
+  token is refused. Pass `redirect: "manual"` to get the redirect itself.
+- **401 with `Bearer error="invalid_token"`**: one call of `refresh` for all
+  the requests refused while it runs; each is sent again once with the new
+  token, and its answer, a second 401 included, is the answer: never a loop
+  (a `refresh` that gives back the very token refused gets the 401 back).
+  A request sent before a refresh ended and refused after it takes that
+  refresh's outcome (its token, the end of the session or its error) and
+  starts no other. A 401 without that challenge, a 403
+  (`insufficient_scope`), a 400 and a 503 are returned without a refresh,
+  and so is any answer to a request sent without a token.
+- **Bodies**: read alongside the first send, up to `maxReplayBytes`, then
+  sent again as bytes, with the same headers. A larger body is sent once;
+  if it must be sent again, the request rejects with
+  `ERR_CLIENT_BODY_NOT_REPLAYABLE` (after the refresh, so that sending it
+  again carries the new token).
+- **Abort**: the request's `signal` is honoured throughout; an aborted
+  request that was waiting for a refresh rejects with the signal's reason,
+  and the refresh goes on for the others.
+- **The token** is in no error message or property, and the returned
+  function has no property but `name` and `length`; nothing is logged.
+
+What is refused:
+
+| Case | Answer |
+| --- | --- |
+| An origin with `*`, a path, a query, a user name, another scheme, or `http:` to a host other than `localhost`, `127.0.0.0/8` and `[::1]`; an unknown option | `ERR_CONFIGURATION`, when `createAuthFetch` is called |
+| A request to a listed origin that already has an `Authorization` header (it is never replaced, and never sent) | `ERR_INVALID_ARGUMENT`; nothing is sent |
+| `mode: "no-cors"` to a listed origin, where the browser would drop the header | `ERR_INVALID_ARGUMENT`; nothing is sent |
+| A redirect to an origin that is not listed, a sixth redirect, a `Location` that is not http(s) or has a user name, any redirect in a browser, `redirect: "error"` | `ERR_CLIENT_REDIRECT_REFUSED`; nothing is sent to the target |
+| A body over `maxReplayBytes` that must be sent again | `ERR_CLIENT_BODY_NOT_REPLAYABLE` |
+| `getToken` throws or returns something other than a token (RFC 6750 characters) or `null` | `ERR_CLIENT_TOKEN_FAILED`, with its error as `cause`; nothing is sent |
+| `refresh` throws or resolves to something other than a token or `null` | `ERR_CLIENT_REFRESH_FAILED`, one error for every request refused before it ended; the next refused request calls `refresh` again |
+| A relative URL where there is no page, a URL with a user name or password | `TypeError`, as `fetch`; nothing is sent |
+
+`await readAuthFailure(response)` reads a refusal of `latticegate/auth` (or
+of any API that answers as RFC 6750 says) into `{ status, error, message,
+scopes, retryAfter, challenge }`: `error` is one of `unauthorized`,
+`invalid_request`, `invalid_token`, `insufficient_scope`,
+`temporarily_unavailable` and `server_error`, from the `Bearer` challenge or
+the JSON body, else `null`; `message` is the body's `message`; `scopes` are
+the scopes a 403 names; `retryAfter` the seconds of a 503's `Retry-After`;
+`challenge` the `Bearer` challenge's parameters. It resolves to `null` below
+400, never throws because of what the server sent (a body that is not
+latticegate's leaves `message` `null`), and leaves the body readable.
+
+Where the token lives is yours. In a browser, keep it in memory rather than
+in `localStorage`, where every script of the page can read it; better still,
+keep it on the server behind an opaque session cookie
+([`latticegate/session`](#latticegatesession-opaque-session-cookies)) and use
+this client on the server, as the
+[TanStack Start example](https://github.com/BetaBots-LLC/latticegate/tree/main/examples/tanstack-start-auth)
+does for its backend-for-frontend's calls. The recipe
+[Call an API with the token](https://latticegate.dev/docs/recipes/call-an-api)
+runs it against a protected API.
+
 ### Differences from the Rust layer
 
 Every shared behaviour and every remaining difference, issuer, middleware,
@@ -2052,10 +2208,14 @@ Shipped files of version 0.1.1 (`node scripts/size.mjs`):
 | `latticegate/exchange`: in addition (exchange.js, classical.js, http.js, keycache.js, issuer.js) | +143,990 | +40,542 |
 | `latticegate/better-auth`: in addition (better-auth.js, http.js, issuer.js) | +39,491 | +12,021 |
 | `latticegate/testing`: in addition (testing.js, http.js, issuer.js, jwks.js, keycache.js; for tests only) | +95,920 | +27,568 |
+| `latticegate/client` alone (client.js, errors.js: no root entry, no glue, no WebAssembly module); not in 0.1.1, measured on `main` | 38,100 | 11,244 |
 
 The auth kit's subpaths are loaded only when imported; `import "latticegate"`
 loads none of them (`scripts/test-exports.mjs` checks this). Their sizes are
-unminified, with comments.
+unminified, with comments. `latticegate/client` is the one subpath that does
+not load the root entry: a Vite production build of a browser app that
+imports only it emitted 14,775 bytes of minified JavaScript (5,698 gzip -9)
+and no `.wasm` file.
 
 The module is one file for everything (ML-DSA, ML-KEM, JOSE, the policy
 engine with its six profiles and limits table); it is not split per
@@ -2123,12 +2283,13 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/exchange-hardening.test.ts` | `mapClaims` and `scopes` results checked after serialisation (`toJSON`, a Proxy); `createTokenExchange`, `createIssuer`, `createAuthenticator` and `createRemoteJwkSet` unaffected by changes to the objects passed in; the eight Ed25519 points of small order and four non-canonical encodings refused (a forged R = identity, S = 0 token included), real keys accepted; P-256 points off the curve refused; a token without `kid` among several keys, RSA moduli over 8192 bits or with a leading zero, a set of 33 keys, an `aud` of 65 entries, keys of an algorithm the preset does not allow, byte order marks. |
 | `test/exchange-differential.test.ts` | The classical verifier against panva's `jose`, configured alike (issuer, audience, algorithms, `typ` `at+jwt`, tolerance, time): 201 valid and mutated RS256, ES256 and EdDSA tokens over four key-set shapes (several keys per algorithm, keys without `kid`, two keys with one `kid`), including both spellings of an ES256 signature, over-long, all-zero and DER signatures, non-canonical base64url tails, numeric edges (`1e400`, `-0`, 2^53 + 1, a fractional `exp`), `__proto__`, byte order marks, escaped duplicate members, `aud` array edges, a non-string `iss` and the tolerance edges of `exp`, `nbf` and `iat`; then 900 seeded mutations over the whole base64url alphabet. Wherever `jose` rejects, the exchange rejects; the 22 kinds of token the exchange alone rejects are listed with the rule that makes it stricter. |
 | `test/better-auth.test.ts` | `latticegate/better-auth` against the real `better-auth` package with its in-memory adapter: the token verifies with `createAuthenticator` and carries nothing of the user but `sub`; signed out, with a forged cookie, or over HTTP at any path, nothing; parameters (`audience`, `expiresIn`) refused, so the cookie never yields a token for another audience; a revoked session refused while Better Auth's cookie cache still vouches for it; `mapClaims` and every claim it may not set; options; a broken key stopping Better Auth. After review: an administrator impersonating a user (with Better Auth's admin plugin) yields `act.sub`, or nothing with `actors: "refuse"`; `mapClaims` never sees the session's token and is checked after serialisation and capped at 4096 bytes; the token endpoint is defined server-only, without a path; stateless Better Auth does not start. |
+| `test/client.test.ts` | `latticegate/client` against two real HTTP servers on loopback, one origin listed and one not, which record every request, raw headers and body: a planted token never reaches the other origin, through a string, `URL` or `Request` input, a relative URL, a URL with credentials, an origin that differs only by port, scheme, trailing dot or case, or of which a listed one is a prefix, nor through a 301, 302, 303, 307 or 308 redirect, with the runtime's `fetch` and with one that forwards `Authorization` on redirects (shown to forward it first); redirects within listed origins followed with the token, at most five, methods and bodies as Fetch changes them; a caller's own `Authorization` header refused; 50 concurrent requests refused at once cost one `refresh` and are each sent again once, and so do 50 refused one after another; a request refused after a refresh ended takes its token; a second 401 returned, never a loop; no refresh for a 401 without `invalid_token`, a 403, a 400, a 503 or a request sent without a token; 19 `WWW-Authenticate` values (several challenges and fields, quoted strings with escapes and commas, case, `token68`, repeated and unterminated parameters) and hostile ones in linear time; `refresh` resolving to `null`, failing (one error object for every waiting request, a fresh refresh after) or to something other than a token, and `getToken` failing or returning one, never shown in an error; abort signals (a waiter aborted, the refresh going on for the others); string, form, `Blob`, bytes, multipart, stream and `Request` bodies sent again byte for byte, and bodies over `maxReplayBytes` refused; every configuration error; an expired token refreshed against `latticegate/auth` and its answers read back by `readAuthFailure`, which never throws on other bodies. No error, no property of the returned function and nothing on the console holds the token. |
 | `test/readme.test.ts`, `test/readme-testing.test.ts` | Every TypeScript block of "Protect an API in five minutes", "Keep your identity provider, make everything behind it post-quantum" and "Auth kit reference" equals its file in `examples/kit/`, and each is run (the exchange against a fake Clerk instance, Better Auth in memory; the SvelteKit, Astro and React Router examples in the minimal apps of `test/apps/`; the `latticegate/testing` examples as the Vitest tests they are); the key command of step 1 is run as written; `examples/quickstart.ts` is run with Node.js. |
-| `scripts/mutate-kit.mjs` | Breaks 203 security-relevant lines of the kit one at a time, in `dist/` (the remote set's sharing, cool-down, cache age, early refresh, size, redirect, URL and key-material rules; the session tag, its label and cookie name, cookie parsing, the conditional store writes, copies, `HttpOnly` and the wiped secret; bearer parsing, its length limit and linear trim; the audience, scope, policy and start-up checks; the issuer's time, audience, `iss`, `jti`, `sub` and `scope` rules; clearing a planted `auth` in each adapter; Fastify's plugin checking in `onRequest`, before the body is parsed; a refusal ending the request in Koa, Elysia, NestJS, SvelteKit, H3 (middleware and `auth.protect`), Astro and React Router (wrapper and middleware); SvelteKit reading adapter-node's `platform.req`, H3 reading H3 1's Node.js request and H3 2's Fetch request; `from()` answering only for verified requests in SvelteKit, Astro and React Router; Elysia's refusal headers, Koa and NestJS reading the Node.js request (repeated headers kept apart), the NestJS guard waiting until its answer has gone out and refusing contexts other than HTTP; the exchange's algorithm allow-list, audience and `azp` rule, issuer comparison, signature check, RSA size and encoding checks, `kid` selection and ambiguity, set and `aud` size limits, keys of other algorithms, duplicate members, byte order marks, private material in a provider's set, Ed25519 small-order and non-canonical keys, P-256 points off the curve, the refusal of `cnf`, `authorization_details` and ID-token claims, `act` carried or refused, Auth0 machine and Supabase anonymous subjects, `onExchange`, the isolation of classical keys from `jwt.verify` and `requireAuth`, the `exp` cap, claim ownership in `mapClaims` and its serialisation, the scopes policy and its serialisation, `oidc`'s `typ`, Clerk's and Supabase's session rules, repeated parameters, `+` in forms, the body limit and timeout, client authentication, `POST`, `nodeHandler` after another answer, option copies in four factories; the Better Auth plugin's store-only session, refusal of stateless Better Auth, missing HTTP route, refused parameters, claim ownership, size cap, impersonation and the session token kept from `mapClaims`; claims schemas: protected claims neither changed nor dropped, issues refusing the token, the schema given a copy, paths without messages, the schema applied by `jwt.verify` and the authenticator, `from()` answering only for verified requests in Express, Fastify, Koa and NestJS; session secrets: any listed secret verifying, every secret checked without an early exit, 32 bytes for each, copies of refused secrets wiped; the test issuer's test-run guard, its marker claim, its single copy of the claims, its http and URL rules, its `fetch` serving one URL, its expired tokens past any tolerance, and real verifiers refusing its tokens; the adapter kit's comparison of status, codes, exact and absent headers and the body, its checks that a refusal says nothing and echoes nothing (headers or body) and that a planted value is gone, the reported `auth`, the outage, the body cases sending their body, two `Authorization` fields, cases of one fixture only, the test-run guard and the marked tokens; option-name suggestions none on a tie; the issuer's single copy of the claims and refusal of the test marker; claims schemas: every protected claim (`client_id`, `cnf`, `roles`, `acr` ...), JSON comparison (lengths, members, arrays against objects), escaped and capped paths, the vendor cap, non-array issues, the time limit and `validate` read once; error advice that never starts with a weakening option; error links built from the code) and checks that a test fails for each. Three more candidates are equivalent: dropping `return` before `reply.send()` in the Fastify hook (Fastify stops the hook chain either way), and, in the exchange, the classical verifier's own expiry check and the signature-length check (the `exp` cap and WebCrypto refuse the same tokens with the same codes). |
+| `scripts/mutate-kit.mjs` | Breaks 222 security-relevant lines of the kit one at a time, in `dist/` (the remote set's sharing, cool-down, cache age, early refresh, size, redirect, URL and key-material rules; the session tag, its label and cookie name, cookie parsing, the conditional store writes, copies, `HttpOnly` and the wiped secret; bearer parsing, its length limit and linear trim; the audience, scope, policy and start-up checks; the issuer's time, audience, `iss`, `jti`, `sub` and `scope` rules; clearing a planted `auth` in each adapter; Fastify's plugin checking in `onRequest`, before the body is parsed; a refusal ending the request in Koa, Elysia, NestJS, SvelteKit, H3 (middleware and `auth.protect`), Astro and React Router (wrapper and middleware); SvelteKit reading adapter-node's `platform.req`, H3 reading H3 1's Node.js request and H3 2's Fetch request; `from()` answering only for verified requests in SvelteKit, Astro and React Router; Elysia's refusal headers, Koa and NestJS reading the Node.js request (repeated headers kept apart), the NestJS guard waiting until its answer has gone out and refusing contexts other than HTTP; the exchange's algorithm allow-list, audience and `azp` rule, issuer comparison, signature check, RSA size and encoding checks, `kid` selection and ambiguity, set and `aud` size limits, keys of other algorithms, duplicate members, byte order marks, private material in a provider's set, Ed25519 small-order and non-canonical keys, P-256 points off the curve, the refusal of `cnf`, `authorization_details` and ID-token claims, `act` carried or refused, Auth0 machine and Supabase anonymous subjects, `onExchange`, the isolation of classical keys from `jwt.verify` and `requireAuth`, the `exp` cap, claim ownership in `mapClaims` and its serialisation, the scopes policy and its serialisation, `oidc`'s `typ`, Clerk's and Supabase's session rules, repeated parameters, `+` in forms, the body limit and timeout, client authentication, `POST`, `nodeHandler` after another answer, option copies in four factories; the Better Auth plugin's store-only session, refusal of stateless Better Auth, missing HTTP route, refused parameters, claim ownership, size cap, impersonation and the session token kept from `mapClaims`; claims schemas: protected claims neither changed nor dropped, issues refusing the token, the schema given a copy, paths without messages, the schema applied by `jwt.verify` and the authenticator, `from()` answering only for verified requests in Express, Fastify, Koa and NestJS; session secrets: any listed secret verifying, every secret checked without an early exit, 32 bytes for each, copies of refused secrets wiped; the test issuer's test-run guard, its marker claim, its single copy of the claims, its http and URL rules, its `fetch` serving one URL, its expired tokens past any tolerance, and real verifiers refusing its tokens; the adapter kit's comparison of status, codes, exact and absent headers and the body, its checks that a refusal says nothing and echoes nothing (headers or body) and that a planted value is gone, the reported `auth`, the outage, the body cases sending their body, two `Authorization` fields, cases of one fixture only, the test-run guard and the marked tokens; option-name suggestions none on a tie; the issuer's single copy of the claims and refusal of the test marker; claims schemas: every protected claim (`client_id`, `cnf`, `roles`, `acr` ...), JSON comparison (lengths, members, arrays against objects), escaped and capped paths, the vendor cap, non-array issues, the time limit and `validate` read once; error advice that never starts with a weakening option; error links built from the code; `latticegate/client`: the origin compared exactly and whole, before any token, a caller's own `Authorization` refused, http only to loopback, `redirect: "manual"`, redirects only to listed origins, at most five and without credentials, only a 401 with `invalid_token` refreshing, one shared refresh and its outcome for later refusals, one retry, the replay limit) and checks that a test fails for each. Three more candidates are equivalent: dropping `return` before `reply.send()` in the Fastify hook (Fastify stops the hook chain either way), and, in the exchange, the classical verifier's own expiry check and the signature-length check (the `exp` cap and WebCrypto refuse the same tokens with the same codes). |
 | `examples/type-errors.ts` | Mistakes the type definitions reject at compile time under `strict` (forgotten `await` on `verify`, missing `algorithms` or `audience`, `audience` with `anyAudience`, options that do not exist such as `subject` or a misspelt `clockTolerance`, unknown algorithm names, signing with a public JWK, `expiresIn: "1h"`, a claim the `claims` schema does not declare). |
-| `scripts/test-exports.mjs` | Packs the tarball and installs it into a fresh project: exact file list, `.wasm` not inlined, every `exports` condition and every auth-kit subpath (`latticegate/koa`, `/elysia`, `/nestjs`, `/sveltekit`, `/h3`, `/astro`, `/react-router`, `/exchange`, `/better-auth` and `/testing` included), unexported paths refused, no kit module loaded by the root entry, use by name from Node.js, Deno and Bun (the kit included, an exchange against a fake provider, the test issuer and a hand-written claims schema among it, with no framework installed; `latticegate/better-auth` with Better Auth installed), TypeScript consumers with `NodeNext` and `Bundler` resolution (the adapters against the real Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS, SvelteKit, H3, Astro, React Router and Better Auth types, with a claims schema's type in each), and a Vite SSR bundle (of the kit too) with `ssr.noExternal` (runs where the package is installed; fails with a clear `ERR_WASM_LOAD` where it is not; works after `init(bytes)`; never pairs with another installed version). |
-| `scripts/test-browser.mjs` | Real Chrome: Vite build under a strict CSP, the CSP failure path, no bundler, Vite dev server; cross-check against Chrome's native ML-DSA and ML-KEM in both directions. |
-| `scripts/test-workerd.mjs` | Wrangler bundling and a local workerd run (needs `WRANGLER=/path/to/wrangler`). |
+| `scripts/test-exports.mjs` | Packs the tarball and installs it into a fresh project: exact file list, `.wasm` not inlined, every `exports` condition and every auth-kit subpath (`latticegate/koa`, `/elysia`, `/nestjs`, `/sveltekit`, `/h3`, `/astro`, `/react-router`, `/exchange`, `/better-auth` and `/testing` included), unexported paths refused, no kit module loaded by the root entry, use by name from Node.js, Deno and Bun (the kit included, an exchange against a fake provider, the test issuer and a hand-written claims schema among it, with no framework installed; `latticegate/better-auth` with Better Auth installed), TypeScript consumers with `NodeNext` and `Bundler` resolution (the adapters against the real Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS, SvelteKit, H3, Astro, React Router and Better Auth types, with a claims schema's type in each), and a Vite SSR bundle (of the kit too) with `ssr.noExternal` (runs where the package is installed; fails with a clear `ERR_WASM_LOAD` where it is not; works after `init(bytes)`; never pairs with another installed version); `latticegate/client`: its import graph is itself and the error class, it runs in Node.js, Deno and Bun, type-checks as a consumer with both resolutions, and a Vite browser app that imports only it holds no `.wasm` and no glue. |
+| `scripts/test-browser.mjs` | Real Chrome: Vite build under a strict CSP, the CSP failure path, no bundler, Vite dev server; cross-check against Chrome's native ML-DSA and ML-KEM in both directions; `latticegate/client` in a page without a bundler (the token to the page's origin only, one refresh for five refused `POST`s, each sent again with its body over HTTP/1.1, a redirect refused, no WebAssembly loaded). |
+| `scripts/test-workerd.mjs` | Wrangler bundling and a local workerd run, `latticegate/client` included (needs `WRANGLER=/path/to/wrangler`). |
 | [`bindings/wasm/tests`](https://github.com/BetaBots-LLC/latticegate/tree/main/bindings/wasm/tests) | The same logic natively in Rust, with a longer randomized test. |
 
 ```sh

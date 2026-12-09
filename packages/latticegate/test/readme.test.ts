@@ -44,7 +44,7 @@ describe("README blocks are the example files", () => {
       const marked = text.match(/<!-- tested: \S+ -->\n```ts\n/g)?.length ?? 0;
       expect(marked).toBe(blocks);
     }
-    expect(annotated.length).toBe(29);
+    expect(annotated.length).toBe(31);
   });
 
   for (const [, path = "", block = ""] of annotated) {
@@ -398,6 +398,33 @@ describe("the README's examples run", () => {
     expect((await verifyAccessToken(await kit.tokenFor("user-123"))).sub).toBe("user-123");
   });
 
+  it("telemetry: the authenticator counts with the global meter of the OpenTelemetry API", async () => {
+    const { metrics } = await import("@opentelemetry/api");
+    const { AggregationTemporality, InMemoryMetricExporter, MeterProvider, PeriodicExportingMetricReader } =
+      await import("@opentelemetry/sdk-metrics");
+    const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+    const reader = new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 3_600_000 });
+    const provider = new MeterProvider({ readers: [reader] });
+    metrics.setGlobalMeterProvider(provider);
+    try {
+      const { auth } = await import("../examples/kit/telemetry.js");
+      const token = await kit.tokenFor("user-123");
+      expect((await auth.authenticate(new Headers({ authorization: `Bearer ${token}` }))).claims.sub).toBe("user-123");
+      await reader.forceFlush();
+      const names = (exporter.getMetrics().at(-1)?.scopeMetrics ?? []).flatMap((scope) =>
+        scope.metrics.map((metric) => metric.descriptor.name),
+      );
+      expect(names.sort()).toEqual([
+        "latticegate.jwks.fetches",
+        "latticegate.verification.duration",
+        "latticegate.verifications",
+      ]);
+    } finally {
+      metrics.disable();
+      await provider.shutdown();
+    }
+  });
+
   it("key rotation: no token is refused at any step, and the switch needs no refetch", async () => {
     const { publishNext, switchKeys, retireOld } = await import("../examples/kit/rotation.js");
     const current = await jwk.generate();
@@ -425,6 +452,45 @@ describe("the README's examples run", () => {
     expect((await verify(newToken)).keyId).toBe(next.kid);
     const stray = await jwt.sign({ iss: "https://id.example.com", aud: "orders-api" }, current, { type: "at+jwt" });
     await rejects(verify(stray), "ERR_JWT_KEY_NOT_FOUND");
+  });
+
+  it("latticegate/client: the token goes to the listed origin only, and one refresh serves every waiting request", async () => {
+    const { ordersApi } = await import("../examples/kit/client.js");
+    const seen: [string, string | null][] = [];
+    const previous = globalThis.fetch;
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const request = input as Request;
+      const authorization = request.headers.get("authorization");
+      seen.push([new URL(request.url).origin, authorization]);
+      return authorization === "Bearer new-token"
+        ? Response.json({ orders: [] })
+        : new Response(null, { status: 401, headers: { "www-authenticate": 'Bearer error="invalid_token"' } });
+    };
+    try {
+      let renewals = 0;
+      const session = {
+        token: "old-token" as string | null,
+        async renew() {
+          renewals += 1;
+          this.token = "new-token";
+          return this.token;
+        },
+      };
+      const api = ordersApi(session);
+      const answers = await Promise.all([
+        api("https://api.example.com/orders"),
+        api("https://api.example.com/orders?page=2"),
+      ]);
+      expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+      expect(renewals).toBe(1);
+      await api("https://cdn.example.com/logo.svg");
+      expect(seen.at(-1)).toEqual(["https://cdn.example.com", null]);
+      session.token = null;
+      expect((await api("https://api.example.com/orders")).status).toBe(401);
+      expect(seen.at(-1)).toEqual(["https://api.example.com", null]);
+    } finally {
+      globalThis.fetch = previous;
+    }
   });
 
   it("latticegate/session: sign in, read, elevate, sign out", async () => {

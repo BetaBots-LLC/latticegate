@@ -1,0 +1,19 @@
+# OSS-Fuzz project configuration for latticegate: the file a maintainer
+# submits to google/oss-fuzz as projects/latticegate/project.yaml, with
+# Dockerfile and build.sh from this directory (docs/fuzzing.md, "OSS-Fuzz").
+#
+# MAINTAINER: replace the placeholder below before submitting. OSS-Fuzz
+# requires the address of an established committer of this repository,
+# linked to a Google account (it gives access to the crash reports). Nobody
+# but the maintainer can supply it; it is deliberately not filled in.
+homepage: "https://latticegate.dev"
+main_repo: "https://github.com/BetaBots-LLC/latticegate"
+primary_contact: "MAINTAINER-PLACEHOLDER: committer address linked to a Google account"
+language: rust
+# The only sanitizer and engine OSS-Fuzz supports for Rust.
+sanitizers:
+  - address
+fuzzing_engines:
+  - libfuzzer
+help_url: "https://github.com/BetaBots-LLC/latticegate/blob/main/docs/fuzzing.md"
+base_os_version: ubuntu-24-04

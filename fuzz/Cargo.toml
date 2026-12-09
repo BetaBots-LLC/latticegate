@@ -1,0 +1,106 @@
+# The fuzz targets (cargo-fuzz, libFuzzer). Not a member of the main
+# workspace and never published: it has its own workspace and lockfile, so
+# that libfuzzer-sys stays out of the main Cargo.lock and out of every
+# published crate. What it covers and how to run it: docs/fuzzing.md.
+
+[package]
+name = "latticegate-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+description = "Fuzz targets for the parsers of latticegate (not published)"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+members = [".", "fixtures"]
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+latticegate-fuzz-fixtures = { path = "fixtures" }
+latticegate = { path = "../crates/latticegate", features = ["hybrid"] }
+latticegate-jose = { path = "../crates/jose", features = ["classical"] }
+latticegate-mldsa = { path = "../crates/mldsa" }
+latticegate-mlkem = { path = "../crates/mlkem" }
+latticegate-policy = { path = "../crates/policy" }
+latticegate-tower = { path = "../crates/tower", features = ["exchange"] }
+bytes = "1"
+http = "1.1"
+http-body-util = "0.1.2"
+serde_json = "1.0.157"
+tower-layer = "0.3.3"
+tower-service = "0.3.3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+
+# One binary per target; the file name is the target name (OSS-Fuzz copies
+# fuzz/target/<triple>/release/<name> for every fuzz_targets/<name>.rs).
+
+[[bin]]
+name = "jws"
+path = "fuzz_targets/jws.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jwk"
+path = "fuzz_targets/jwk.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_parity"
+path = "fuzz_targets/json_parity.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mldsa"
+path = "fuzz_targets/mldsa.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mlkem"
+path = "fuzz_targets/mlkem.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pkix"
+path = "fuzz_targets/pkix.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bearer"
+path = "fuzz_targets/bearer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "exchange"
+path = "fuzz_targets/exchange.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy"
+path = "fuzz_targets/policy.rs"
+test = false
+doc = false
+bench = false
