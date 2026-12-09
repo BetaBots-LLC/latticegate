@@ -1,6 +1,7 @@
 //! Writes the seed corpus of every fuzz target, from the vendored vectors
-//! (Wycheproof, the RFC examples, the token-exchange cases, the built-in
-//! policy profiles) and from valid objects made here with the fixed keys.
+//! (Wycheproof, NIST ACVP SLH-DSA, the RFC examples, the token-exchange
+//! cases, the built-in policy profiles) and from valid objects made here
+//! with the fixed keys.
 //!
 //!     cargo run --manifest-path fuzz/Cargo.toml -p latticegate-fuzz-fixtures \
 //!         --bin seed-corpus [-- <directory>]
@@ -295,6 +296,102 @@ fn mldsa(corpus: &mut Corpus) {
             "mldsa",
             format!("{bits}-vk-fixed"),
             with_prefix(&[selector(0)], &fixed.verifying_key().to_bytes()),
+        );
+    }
+}
+
+/// The six SHAKE sets of the `slhdsa` target, in the order of its selector.
+const SLHDSA_SETS: [&str; 6] = [
+    "SLH-DSA-SHAKE-128s",
+    "SLH-DSA-SHAKE-128f",
+    "SLH-DSA-SHAKE-192s",
+    "SLH-DSA-SHAKE-192f",
+    "SLH-DSA-SHAKE-256s",
+    "SLH-DSA-SHAKE-256f",
+];
+
+/// Seeds of the `slhdsa` target, from the vendored ACVP vectors (the
+/// filtered SHAKE files of vectors/acvp/): verifying keys and private keys
+/// from keyGen, and up to six external pure verification cases per set from
+/// sigVer (valid ones and each kind of modification), plus changes to the
+/// fixed signatures the target makes at build time.
+fn slhdsa(corpus: &mut Corpus) {
+    let set_index = |name: &str| {
+        SLHDSA_SETS
+            .iter()
+            .position(|set| *set == name)
+            .unwrap_or_else(|| panic!("{name}: not a SHAKE set"))
+    };
+    let selector = |set: usize, mode: usize| u8::try_from(set + 6 * mode).expect("small");
+    let keygen = json_file("vectors/acvp/SLH-DSA-keyGen-FIPS205/internalProjection.json");
+    for group in groups(&keygen) {
+        let name = group["parameterSet"].as_str().expect("parameterSet");
+        let set = set_index(name);
+        for test in group["tests"].as_array().expect("tests").iter().take(2) {
+            let id = &test["tcId"];
+            add(
+                corpus,
+                "slhdsa",
+                format!("{name}-vk-tc{id}"),
+                with_prefix(&[selector(set, 0)], &field(test, "pk")),
+            );
+            // Private-key import runs for the fast sets only (mode 3).
+            if name.ends_with('f') {
+                add(
+                    corpus,
+                    "slhdsa",
+                    format!("{name}-sk-tc{id}"),
+                    with_prefix(&[selector(set / 2, 3)], &field(test, "sk")),
+                );
+            }
+        }
+    }
+    let sigver = json_file("vectors/acvp/SLH-DSA-sigVer-FIPS205/internalProjection.json");
+    let mut cases = [0usize; 6];
+    for group in groups(&sigver) {
+        if group["signatureInterface"] != "external" || group["preHash"] != "pure" {
+            continue;
+        }
+        let name = group["parameterSet"].as_str().expect("parameterSet");
+        let set = set_index(name);
+        for test in group["tests"].as_array().expect("tests") {
+            let message = field(test, "message");
+            let context = test
+                .get("context")
+                .map_or_else(Vec::new, |_| field(test, "context"));
+            if cases[set] >= 6 || message.len() > 255 || context.len() > 255 {
+                continue;
+            }
+            cases[set] += 1;
+            let mut input = vec![selector(set, 1)];
+            input.extend_from_slice(&field(test, "pk"));
+            input.push(u8::try_from(context.len()).expect("checked"));
+            input.extend_from_slice(&context);
+            input.push(u8::try_from(message.len()).expect("checked"));
+            input.extend_from_slice(&message);
+            input.extend_from_slice(&field(test, "signature"));
+            let id = &test["tcId"];
+            add(corpus, "slhdsa", format!("{name}-verify-tc{id}"), input);
+        }
+    }
+    for (fast, name) in ["128f", "192f", "256f"].into_iter().enumerate() {
+        add(
+            corpus,
+            "slhdsa",
+            format!("{name}-changes-none"),
+            vec![selector(fast, 2)],
+        );
+        add(
+            corpus,
+            "slhdsa",
+            format!("{name}-changes-one"),
+            vec![selector(fast, 2), 0, 0, 1],
+        );
+        add(
+            corpus,
+            "slhdsa",
+            format!("{name}-changes-two"),
+            vec![selector(fast, 2), 0x40, 0, 0x80, 0, 40, 0xff],
         );
     }
 }
@@ -690,6 +787,7 @@ fn main() {
     jws(&mut corpus);
     jwk(&mut corpus);
     mldsa(&mut corpus);
+    slhdsa(&mut corpus);
     mlkem(&mut corpus);
     pkix(&mut corpus);
     bearer(&mut corpus);

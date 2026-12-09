@@ -17,7 +17,7 @@ use std::process::ExitCode;
 
 use latticegate_interop::report::Report;
 use latticegate_interop::stream::{Cases, scale};
-use latticegate_interop::{accumulated, exchange, mldsa, mlkem, wycheproof};
+use latticegate_interop::{accumulated, exchange, mldsa, mlkem, slhdsa, wycheproof};
 
 /// Default ML-KEM cases per parameter set (times `LATTICEGATE_INTEROP_SCALE`).
 const KEM_CASES: u64 = 5000;
@@ -27,17 +27,31 @@ const DSA_CASES: u64 = 1000;
 const EXCHANGE_KEM_CASES: u64 = 200;
 /// Default ML-DSA cases per parameter set in the file exchange.
 const EXCHANGE_DSA_CASES: u64 = 100;
+/// Default SLH-DSA cases per "f" (fast) parameter set (times
+/// `LATTICEGATE_INTEROP_SCALE`). Every case signs 18 times (latticegate 5,
+/// RustCrypto 7, fips205 6).
+const SLH_F_CASES: u64 = 40;
+/// Default SLH-DSA cases per "s" (small, slow) parameter set: a signature
+/// takes about a second there, so a case takes 15 to 25 seconds.
+const SLH_S_CASES: u64 = 4;
+/// Default SLH-DSA cases per "f" parameter set in the file exchange.
+const EXCHANGE_SLH_F_CASES: u64 = 8;
+/// Default SLH-DSA cases per "s" parameter set in the file exchange.
+const EXCHANGE_SLH_S_CASES: u64 = 2;
+/// Stack of the thread that coordinates the SLH-DSA suites (it runs them
+/// itself if no worker thread can be started).
+const SLH_STACK: usize = 32 << 20;
 
 const VERSIONS: &str = "\
-Implementations compared with latticegate-mlkem and latticegate-mldsa (exact versions, Cargo.lock):
-  RustCrypto ml-kem 0.3.4, RustCrypto ml-dsa 0.1.2
+Implementations compared with latticegate-mlkem, latticegate-mldsa and latticegate-slhdsa (exact versions, Cargo.lock):
+  RustCrypto ml-kem 0.3.4, RustCrypto ml-dsa 0.1.2, RustCrypto slh-dsa 0.2.0
   libcrux-ml-kem 0.0.12, libcrux-ml-dsa 0.0.12 (Cryspen; portable code, no SIMD features)
-  fips203 0.5.0, fips204 0.5.0 (integritychain)
+  fips203 0.5.0, fips204 0.5.0, fips205 0.5.0 (integritychain)
   aws-lc-rs 1.19.0 with aws-lc-sys 0.47.0 (AWS-LC; ML-KEM from mlkem-native, ML-DSA from mldsa-native)
-  Go standard library crypto/mlkem (version printed by interop/go)
+  Go standard library crypto/mlkem and Cloudflare circl sign/slhdsa (versions printed by interop/go; circl pinned in interop/go/go.mod)
   Node.js node:crypto (versions of Node and OpenSSL printed by interop/node)
 Input streams: SHAKE256 from RustCrypto sha3 0.10.9.
-HashML-DSA pre-hash table of the harness: RustCrypto sha2 0.10.9 and sha3 0.10.9.
+HashML-DSA and HashSLH-DSA pre-hash table of the harness: RustCrypto sha2 0.10.9 and sha3 0.10.9.
 Wycheproof ML-DSA verify vectors: vectors/wycheproof (commit pinned in vectors/README.md).";
 
 type Suite = (&'static str, fn(&mut Report, &Cases), u64);
@@ -103,41 +117,97 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
                 ),
                 None => None,
             };
+            let slh_jobs: Vec<(&'static slhdsa::ParameterSet, Cases)> = slhdsa::PARAMETER_SETS
+                .iter()
+                .filter(|set| only.is_none_or(|only| set.suite.contains(only)))
+                .map(|set| {
+                    let base = if set.slow { SLH_S_CASES } else { SLH_F_CASES };
+                    let cases = match single {
+                        Some(i) => Cases::Single(i),
+                        None => Cases::Count(base * scale()),
+                    };
+                    (set, cases)
+                })
+                .collect();
+            let run_slh = || {
+                let started = std::time::Instant::now();
+                let mut slh_report = Report::new();
+                slhdsa::run(&mut slh_report, &slh_jobs);
+                let names: Vec<String> = slh_jobs
+                    .iter()
+                    .map(|(set, cases)| format!("{} {cases:?}", set.suite))
+                    .collect();
+                eprintln!(
+                    "{} in {:.1?} (on a thread pool)",
+                    names.join(", "),
+                    started.elapsed()
+                );
+                slh_report
+            };
             let mut report = Report::new();
-            for (name, suite, base) in suites() {
-                if only.is_some_and(|only| !name.contains(only)) {
-                    continue;
-                }
-                let cases = match single {
-                    Some(i) => Cases::Single(i),
-                    None => Cases::Count(base * scale()),
+            // The SLH-DSA suites run on their own threads while the ML-KEM
+            // and ML-DSA suites run here, one after the other.
+            std::thread::scope(|scope| -> Result<(), String> {
+                let slh = if slh_jobs.is_empty() {
+                    None
+                } else {
+                    Some(
+                        std::thread::Builder::new()
+                            .stack_size(SLH_STACK)
+                            .spawn_scoped(scope, run_slh),
+                    )
                 };
-                let started = std::time::Instant::now();
-                suite(&mut report, &cases);
-                eprintln!("{name}: {cases:?} in {:.1?}", started.elapsed());
-            }
-            if single.is_none() && only.is_none_or(|only| "wycheproof".contains(only)) {
-                let started = std::time::Instant::now();
-                wycheproof::run(&mut report)?;
-                eprintln!("wycheproof: in {:.1?}", started.elapsed());
-            }
-            if single.is_none() && only.is_none_or(|only| "accumulated".contains(only)) {
-                let mut counts = vec![100, 10_000];
-                if std::env::var("LATTICEGATE_INTEROP_ACCUMULATED_MILLION").is_ok_and(|v| v == "1")
-                {
-                    counts.push(1_000_000);
+                for (name, suite, base) in suites() {
+                    if only.is_some_and(|only| !name.contains(only)) {
+                        continue;
+                    }
+                    let cases = match single {
+                        Some(i) => Cases::Single(i),
+                        None => Cases::Count(base * scale()),
+                    };
+                    let started = std::time::Instant::now();
+                    suite(&mut report, &cases);
+                    eprintln!("{name}: {cases:?} in {:.1?}", started.elapsed());
                 }
-                let started = std::time::Instant::now();
-                accumulated::run(&mut report, &counts);
-                eprintln!("accumulated: {counts:?} in {:.1?}", started.elapsed());
-            }
+                if single.is_none() && only.is_none_or(|only| "wycheproof".contains(only)) {
+                    let started = std::time::Instant::now();
+                    wycheproof::run(&mut report)?;
+                    eprintln!("wycheproof: in {:.1?}", started.elapsed());
+                }
+                if single.is_none() && only.is_none_or(|only| "accumulated".contains(only)) {
+                    let mut counts = vec![100, 10_000];
+                    if std::env::var("LATTICEGATE_INTEROP_ACCUMULATED_MILLION")
+                        .is_ok_and(|v| v == "1")
+                    {
+                        counts.push(1_000_000);
+                    }
+                    let started = std::time::Instant::now();
+                    accumulated::run(&mut report, &counts);
+                    eprintln!("accumulated: {counts:?} in {:.1?}", started.elapsed());
+                }
+                match slh {
+                    None => {}
+                    Some(Ok(handle)) => match handle.join() {
+                        Ok(slh_report) => report.merge(slh_report),
+                        Err(panic) => std::panic::resume_unwind(panic),
+                    },
+                    // No thread could be started: run the suites here.
+                    Some(Err(_)) => report.merge(run_slh()),
+                }
+                Ok(())
+            })?;
             let json = report.to_json().map_err(|error| error.to_string())?;
             write(option(rest, "--out"), &json)?;
             Ok(finish(&report))
         }
         "emit" => {
             let out = option(rest, "--out").ok_or("emit needs --out FILE")?;
-            let cases = exchange::emit(EXCHANGE_KEM_CASES * scale(), EXCHANGE_DSA_CASES * scale());
+            let mut cases =
+                exchange::emit(EXCHANGE_KEM_CASES * scale(), EXCHANGE_DSA_CASES * scale());
+            cases.slhdsa = exchange::emit_slhdsa(
+                EXCHANGE_SLH_F_CASES * scale(),
+                EXCHANGE_SLH_S_CASES * scale(),
+            );
             let json = cases.to_json().map_err(|error| error.to_string())?;
             write(Some(out), &json)?;
             Ok(ExitCode::SUCCESS)

@@ -30,6 +30,7 @@ CRATES=(
   latticegate-rng
   latticegate-ct
   latticegate-mldsa
+  latticegate-slhdsa
   latticegate-mlkem
   latticegate
   latticegate-jose

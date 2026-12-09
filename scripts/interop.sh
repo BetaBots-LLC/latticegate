@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs every cross-implementation check of latticegate-mlkem and
-# latticegate-mldsa and prints one matrix:
+# Runs every cross-implementation check of latticegate-mlkem,
+# latticegate-mldsa and latticegate-slhdsa and prints one matrix:
 #
 #   implementation x operation x parameter set:
 #     "ok N"         agreed on N cases
@@ -9,10 +9,19 @@
 #     "DISAGREED"    a failure; the reproducing input is printed below the matrix
 #
 # Steps (see interop/README.md):
-#   1. Rust oracles (RustCrypto, libcrux, fips203/fips204, aws-lc-rs) and the
-#      accumulated known-answer digests, in interop/ (a standalone package).
-#   2. Go standard library crypto/mlkem, both directions, via interop/go.
+#   1. Rust oracles (RustCrypto, libcrux, fips203/fips204/fips205, aws-lc-rs)
+#      and the accumulated known-answer digests, in interop/ (a standalone
+#      package). The SLH-DSA suites run on a thread pool beside the others.
+#   2. Go standard library crypto/mlkem and Cloudflare circl sign/slhdsa,
+#      both directions, via interop/go.
 #   3. Node.js node:crypto, both directions, via interop/node.
+#
+# Case counts at LATTICEGATE_INTEROP_SCALE=1, per parameter set:
+#   Rust oracles        ML-KEM 5000, ML-DSA 1000, SLH-DSA 40 per "f" set and
+#                       4 per "s" set (an "s" signature takes about a second;
+#                       one in-process SLH-DSA case signs 18 times)
+#   latticegate -> Go/Node  ML-KEM 200, ML-DSA 100, SLH-DSA 8 per "f" set, 2 per "s" set
+#   Go/Node -> latticegate  ML-KEM and ML-DSA 200, SLH-DSA 8 per "f" set, 2 per "s" set
 #
 # Environment:
 #   LATTICEGATE_INTEROP_SCALE=N             multiply every case count by N (default 1)
@@ -91,12 +100,15 @@ must emit "$BIN" emit --out "$RESULTS/latticegate-cases.json"
 if skipped go; then
   echo "== go: skipped (LATTICEGATE_INTEROP_SKIP)" >&2
 elif ! command -v go >/dev/null 2>&1; then
-  echo "go not found: install Go 1.26 or set LATTICEGATE_INTEROP_SKIP=go" >&2
+  echo "go not found: install Go 1.26 (it fetches github.com/cloudflare/circl as pinned in interop/go/go.sum) or set LATTICEGATE_INTEROP_SKIP=go" >&2
   exit 2
 else
-  must go-build sh -c "cd '$ROOT/interop/go' && go vet ./... && go build -o '$CARGO_TARGET_DIR/go-interop' ."
+  # -buildvcs=false: the program needs no version-control stamp, and Go does
+  # not recognise the .git file of a git worktree (it would look for a
+  # repository further up the tree and fail there).
+  must go-build sh -c "cd '$ROOT/interop/go' && go vet ./... && go build -buildvcs=false -o '$CARGO_TARGET_DIR/go-interop' ."
   compare go-check "$RESULTS/go-check.json" "$CARGO_TARGET_DIR/go-interop" check "$RESULTS/latticegate-cases.json" "$RESULTS/go-check.json"
-  must go-emit "$CARGO_TARGET_DIR/go-interop" emit "$RESULTS/go-cases.json" "$((200 * SCALE))"
+  must go-emit "$CARGO_TARGET_DIR/go-interop" emit "$RESULTS/go-cases.json" "$((200 * SCALE))" "$((8 * SCALE))" "$((2 * SCALE))"
   compare go-emitted "$RESULTS/go-emitted.json" "$BIN" check --input "$RESULTS/go-cases.json" --out "$RESULTS/go-emitted.json"
 fi
 
@@ -107,7 +119,7 @@ elif ! command -v node >/dev/null 2>&1; then
   exit 2
 else
   compare node-check "$RESULTS/node-check.json" node "$ROOT/interop/node/interop.mjs" check "$RESULTS/latticegate-cases.json" "$RESULTS/node-check.json"
-  must node-emit node "$ROOT/interop/node/interop.mjs" emit "$RESULTS/node-cases.json" "$((200 * SCALE))"
+  must node-emit node "$ROOT/interop/node/interop.mjs" emit "$RESULTS/node-cases.json" "$((200 * SCALE))" "$((8 * SCALE))" "$((2 * SCALE))"
   compare node-emitted "$RESULTS/node-emitted.json" "$BIN" check --input "$RESULTS/node-cases.json" --out "$RESULTS/node-emitted.json"
 fi
 

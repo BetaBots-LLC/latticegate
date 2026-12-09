@@ -1,0 +1,22 @@
+# Checks the public surface of latticegate-slhdsa as applications see it,
+# without the `hazmat` feature. The crate's own tests cannot do this: its
+# self dev-dependency turns `hazmat` on for every test target. Not a
+# workspace member and never published. Run from this directory:
+#   cargo test --doc                    # must pass
+#   cargo test --doc --features hazmat   # must fail: 3 compile_fail tests compile
+[package]
+name = "latticegate-slhdsa-no-hazmat"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+
+[features]
+# Only for the negative control: with it, the compile_fail tests below must
+# fail, which shows that they fail for the reason they claim.
+hazmat = ["latticegate-slhdsa/hazmat"]
+
+[dependencies]
+latticegate-slhdsa = { path = "../..", default-features = false }
+
+[workspace]

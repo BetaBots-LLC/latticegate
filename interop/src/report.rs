@@ -251,7 +251,7 @@ impl Report {
     #[must_use]
     pub fn render_matrix(&self) -> String {
         let mut out = String::new();
-        for family in ["ML-KEM", "ML-DSA"] {
+        for family in ["ML-KEM", "ML-DSA", "SLH-DSA"] {
             let rows: Vec<&Row> = self
                 .rows
                 .iter()
@@ -307,7 +307,7 @@ impl Report {
             let width_cell = lines
                 .iter()
                 .flat_map(|l| l.2.iter().map(|c| c.chars().count()))
-                .chain(columns.iter().map(|c| c.len()))
+                .chain(columns.iter().map(|c| column_label(c).len()))
                 .max()
                 .unwrap_or(0);
             let _ = write!(
@@ -316,7 +316,7 @@ impl Report {
                 format!("{family} (operation / other implementation)")
             );
             for column in &columns {
-                let _ = write!(out, "  {column:width_cell$}");
+                let _ = write!(out, "  {:width_cell$}", column_label(column));
             }
             out.push('\n');
             let mut previous = String::new();
@@ -467,12 +467,22 @@ fn cell(row: &Row) -> String {
 
 fn parameter_set_order(name: &str) -> (u8, String) {
     let rank = match name {
-        "ML-KEM-512" | "ML-DSA-44" => 0,
-        "ML-KEM-768" | "ML-DSA-65" => 1,
-        "ML-KEM-1024" | "ML-DSA-87" => 2,
-        _ => 3,
+        "ML-KEM-512" | "ML-DSA-44" | "SLH-DSA-SHAKE-128s" => 0,
+        "ML-KEM-768" | "ML-DSA-65" | "SLH-DSA-SHAKE-128f" => 1,
+        "ML-KEM-1024" | "ML-DSA-87" | "SLH-DSA-SHAKE-192s" => 2,
+        "SLH-DSA-SHAKE-192f" => 3,
+        "SLH-DSA-SHAKE-256s" => 4,
+        "SLH-DSA-SHAKE-256f" => 5,
+        _ => 6,
     };
     (rank, name.to_owned())
+}
+
+/// The column heading: the parameter-set name, without the `SLH-DSA-`
+/// prefix that the table heading already carries (six columns of
+/// `SLH-DSA-SHAKE-128s` would make the table too wide to read).
+fn column_label(name: &str) -> &str {
+    name.strip_prefix("SLH-DSA-").unwrap_or(name)
 }
 
 #[cfg(test)]

@@ -8,6 +8,13 @@
 #
 #   scripts/fetch-vectors.sh            # fetch into a temp dir and diff against vectors/
 #   scripts/fetch-vectors.sh --update   # overwrite vectors/ with the fetched files
+#
+# One exception to "byte-for-byte": the SLH-DSA files are filtered (see
+# filter_slhdsa below), because only the six SHAKE parameter sets are
+# implemented and the rest is about two thirds of 133 MB. The filter is the
+# only writer of those files, and the check applies it to upstream and
+# compares the result. It needs python3 (standard library only), which every
+# CI runner has; nothing else here does.
 set -euo pipefail
 
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -37,6 +44,86 @@ acvp_sets=(
 for set in "${acvp_sets[@]}"; do
   fetch "https://raw.githubusercontent.com/usnistgov/ACVP-Server/$acvp_sha/gen-val/json-files/$set/internalProjection.json" \
         "$work/acvp/$set/internalProjection.json"
+done
+# SLH-DSA (FIPS 205). Upstream spells one file name with a capital I; the
+# copy keeps upstream's spelling, which matters on case-sensitive file systems.
+slhdsa_files=(
+  SLH-DSA-keyGen-FIPS205/internalProjection.json
+  SLH-DSA-keyGen-FIPS205-tr1/InternalProjection.json
+  SLH-DSA-sigGen-FIPS205/internalProjection.json
+  SLH-DSA-sigGen-FIPS205-tr1/internalProjection.json
+  SLH-DSA-sigVer-FIPS205/internalProjection.json
+  SLH-DSA-sigVer-FIPS205-tr1/internalProjection.json
+)
+
+# The vendored SLH-DSA files are upstream's with the `testGroups` array
+# restricted to the groups whose `parameterSet` is one of the six SHAKE sets
+# of FIPS 205 that crates/slhdsa implements (an allowlist; a parameter set
+# the filter does not know stops the script). Every other member of the file
+# and of each kept group is unchanged. The result is serialised as upstream
+# serialises it (Python's json, two-space indentation, no ASCII escaping, no
+# final newline) with LF line endings: the `-tr1` files come with CRLF, which
+# .gitattributes would turn into LF in every checkout anyway. The filter
+# first checks that this serialisation reproduces the whole upstream file
+# byte for byte (after CRLF -> LF), so the kept groups are upstream's text.
+# It prints, per file, the groups and cases upstream has per family of
+# parameter sets and per dropped set; vectors/README.md records them.
+filter_slhdsa() { # upstream-file destination name
+  mkdir -p "$(dirname "$2")"
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import json
+import sys
+
+KEEP = (
+    "SLH-DSA-SHAKE-128s", "SLH-DSA-SHAKE-128f", "SLH-DSA-SHAKE-192s",
+    "SLH-DSA-SHAKE-192f", "SLH-DSA-SHAKE-256s", "SLH-DSA-SHAKE-256f",
+)
+source, destination, name = sys.argv[1:4]
+with open(source, "rb") as handle:
+    raw = handle.read().replace(b"\r\n", b"\n")
+data = json.loads(raw)
+
+
+def serialise(value):
+    return json.dumps(value, indent=2, ensure_ascii=False).encode("utf-8")
+
+
+if serialise(data) != raw:
+    sys.exit(f"{name}: re-serialising upstream does not reproduce it; review the filter")
+
+
+def family(parameter_set):
+    if parameter_set in KEEP:
+        return "SHAKE (FIPS 205), kept"
+    if parameter_set.endswith("-24"):
+        return "-24 (SP 800-230 draft), dropped"
+    if parameter_set.startswith("SLH-DSA-SHA2-"):
+        return "SHA2 (FIPS 205), dropped"
+    sys.exit(f"{name}: unknown parameter set {parameter_set}; decide whether to keep it")
+
+
+families = {}
+dropped = {}
+for group in data["testGroups"]:
+    parameter_set = group["parameterSet"]
+    entry = families.setdefault(family(parameter_set), [0, 0])
+    entry[0] += 1
+    entry[1] += len(group["tests"])
+    if parameter_set not in KEEP:
+        dropped[parameter_set] = dropped.get(parameter_set, 0) + len(group["tests"])
+data["testGroups"] = [g for g in data["testGroups"] if g["parameterSet"] in KEEP]
+with open(destination, "wb") as handle:
+    handle.write(serialise(data))
+summary = "; ".join(f"{f}: {g} groups, {c} cases" for f, (g, c) in sorted(families.items()))
+print(f"{name}: upstream {summary}")
+print(f"{name}: dropped by set: " + ", ".join(f"{s} {c}" for s, c in sorted(dropped.items())))
+PY
+}
+
+for file in "${slhdsa_files[@]}"; do
+  fetch "https://raw.githubusercontent.com/usnistgov/ACVP-Server/$acvp_sha/gen-val/json-files/$file" \
+        "$work/upstream/$file"
+  filter_slhdsa "$work/upstream/$file" "$work/acvp/$file" "$file"
 done
 
 for level in 512 768 1024; do
@@ -76,7 +163,7 @@ else
     diff --recursive --brief "$work/$dir" "$root/vectors/$dir" || status=1
   done
   if [ "$status" -eq 0 ]; then
-    echo "vectors/ matches upstream at the pinned commits."
+    echo "vectors/ matches upstream at the pinned commits (SLH-DSA through the filter above)."
   else
     echo "vectors/ differs from upstream at the pinned commits (see above)." >&2
   fi

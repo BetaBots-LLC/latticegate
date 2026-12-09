@@ -18,11 +18,14 @@ and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-c
 
 ## What is protected
 
-- **Long-term secrets**: ML-KEM decapsulation keys and ML-DSA signing keys,
-  and the seeds they are derived from.
+- **Long-term secrets**: ML-KEM decapsulation keys, ML-DSA signing keys and
+  SLH-DSA signing keys (SK.seed and SK.prf), and the seeds they are derived
+  from.
 - **Per-operation secrets**: the randomness of key generation, encapsulation
   and signing; the shared secret; every intermediate value of decapsulation
-  and signing, including the candidates a signer rejects.
+  and signing, including the candidates an ML-DSA signer rejects and the
+  WOTS+ and FORS secret values and chain values that SLH-DSA signing derives
+  from SK.seed but does not publish.
 - **The integrity of verification**: no malformed key, ciphertext or
   signature may be accepted, and none may cause a panic.
 
@@ -30,7 +33,7 @@ and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-c
 
 | Adversary | Capability | Position |
 | --- | --- | --- |
-| Quantum, later | Records traffic and public keys today; has a cryptographically relevant quantum computer in the future | **In scope**: this is what ML-KEM and ML-DSA are for |
+| Quantum, later | Records traffic and public keys today; has a cryptographically relevant quantum computer in the future | **In scope**: this is what ML-KEM, ML-DSA and SLH-DSA are for |
 | Network | Sends chosen keys, ciphertexts and signatures; measures response times remotely | **In scope** |
 | Local, unprivileged | Shares the machine; measures timing precisely, including through shared caches | **In scope for secret-dependent branches, memory accesses and divisions**; see limits below |
 | Physical | Measures power or electromagnetic emanations, or injects faults (voltage, clock, laser, Rowhammer) | **Out of scope**, with two partial mitigations noted below |
@@ -105,9 +108,24 @@ and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-c
 >
 > Two properties help against some fault attacks without amounting to
 > resistance: hedged signing removes the class of attacks that need the same
-> message signed twice with the same randomness, and key generation checks
-> each new key pair by using it once. Devices that face a physical adversary
+> message signed twice with the same randomness, and ML-DSA key generation
+> checks each new key pair by using it once. (SLH-DSA key generation makes
+> only the minimal check FIPS 140-3 IG 10.3.A permits for it, which detects
+> a memory fault and nothing else.) Devices that face a physical adversary
 > need hardware designed and evaluated for it.
+>
+> Hash-based signatures have a fault attack of their own: Castelnovi,
+> Martinelli and Prest, "Grafting Trees: a Fault Attack against the SPHINCS
+> framework" (PQCrypto 2018). A fault while SLH-DSA signs a layer below the
+> top makes one WOTS+ key sign two different values, the faulty one and the
+> correct root that other signatures carry; with the extra chain values that
+> reveals, an attacker can graft a tree of their own onto the hypertree and
+> forge signatures. One faulty signature can suffice. Hedged signing changes
+> which signatures share a WOTS+ key with the faulty one, not whether one
+> does: the keys of the upper layers are shared by many signatures whatever
+> the randomness, so hedging does not stop the attack.
+> `latticegate-slhdsa` does not detect faults (it does not verify its
+> signatures before returning them); its README says so.
 
 > [!warning] Memory hygiene is best effort
 > Zeroization clears the values the library owns. It cannot reach copies the

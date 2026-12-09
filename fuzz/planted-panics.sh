@@ -54,6 +54,10 @@ copy() {
   rsync -a --exclude target --exclude corpus --exclude artifacts --exclude logs \
     "$ROOT/fuzz" "$destination/"
   rsync -a "$ROOT/vectors/wycheproof" "$destination/vectors/"
+  # The SLH-DSA seeds come from these two ACVP files (seed-corpus.rs).
+  mkdir -p "$destination/vectors/acvp"
+  rsync -a "$ROOT/vectors/acvp/SLH-DSA-keyGen-FIPS205" "$ROOT/vectors/acvp/SLH-DSA-sigVer-FIPS205" \
+    "$destination/vectors/acvp/"
 }
 copy "$WORK/pristine"
 copy "$WORK/tree"
@@ -168,6 +172,10 @@ planted "ML-DSA verifying key: a longer key is decoded" mldsa \
   crates/mldsa/src/api.rs \
   'if bytes.len() != VERIFYING_KEY_LEN {' \
   'if bytes.len() < VERIFYING_KEY_LEN {'
+planted "SLH-DSA verification: a longer signature is not refused before it is split" slhdsa \
+  crates/slhdsa/src/scheme.rs \
+  'if signature.len() != P::SIG_LEN {' \
+  'if signature.len() < P::SIG_LEN {'
 planted "ML-KEM encapsulation key: a longer key is decoded" mlkem \
   crates/mlkem/src/kem.rs \
   'if ek.len() != Self::LEN {' \

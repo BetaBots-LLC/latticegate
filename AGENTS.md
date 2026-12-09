@@ -19,7 +19,7 @@ task with the same API shape in Rust, the CLI and TypeScript.
    constant-time. The allowed wording is in [docs/compliance.md](docs/compliance.md).
    This applies to code comments, documentation, error messages, commit
    messages and pull-request text.
-2. **Primitives** (`crates/keccak`, `crates/ct`, `crates/mlkem`, `crates/mldsa`):
+2. **Primitives** (`crates/keccak`, `crates/ct`, `crates/mlkem`, `crates/mldsa`, `crates/slhdsa`):
    no `unsafe`; no branch, table index, division, early exit or variable-time
    instruction that depends on a secret; every intentional disclosure of a
    secret-derived value carries a `DECLASSIFY:` comment that says why it is
@@ -49,7 +49,7 @@ task with the same API shape in Rust, the CLI and TypeScript.
 | `crates/keccak`, `crates/ct`, `crates/rng` | SHA-3/SHAKE, constant-time helpers, random-source trait |
 | `crates/ct-grind` | Valgrind client requests; `unsafe` (inline assembly), test-only |
 | `crates/dit` | Guard that sets the AArch64 `DIT` bit around operations on secret data; the only other crate with `unsafe`, linked only with the `dit` feature (ADR 0007) |
-| `crates/mlkem`, `crates/mldsa` | The primitives (FIPS 203, FIPS 204), `no_std` |
+| `crates/mlkem`, `crates/mldsa`, `crates/slhdsa` | The primitives (FIPS 203, FIPS 204, FIPS 205 with the SHAKE parameter sets), `no_std` |
 | `crates/latticegate` | Run-time algorithm choice, PKIX keys, hybrids behind `hybrid` |
 | `crates/jose` | RFC 9964 JWS/JWT/JWK and the migration verifier |
 | `crates/tower` | Tower and axum bearer-token layer, remote JWK Set cache; the only crate with an async runtime, HTTP and TLS (ADR 0005) |

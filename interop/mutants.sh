@@ -28,7 +28,9 @@ copy() {
   local destination="$1"
   mkdir -p "$destination/crates" "$destination/vectors"
   cp "$ROOT/Cargo.toml" "$destination/"
-  for crate in ct keccak rng mlkem mldsa; do
+  # slhdsa: the harness depends on it (src/slhdsa.rs); no SLH-DSA mutant
+  # is applied yet.
+  for crate in ct keccak rng mlkem mldsa slhdsa; do
     rsync -a --exclude target "$ROOT/crates/$crate" "$destination/crates/"
   done
   rsync -a --exclude target "$ROOT/interop" "$destination/"

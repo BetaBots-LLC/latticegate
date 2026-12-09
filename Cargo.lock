@@ -862,6 +862,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "latticegate-slhdsa"
+version = "0.1.1"
+dependencies = [
+ "hex",
+ "latticegate-ct",
+ "latticegate-dit",
+ "latticegate-keccak",
+ "latticegate-rng",
+ "latticegate-slhdsa",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "zeroize",
+]
+
+[[package]]
 name = "latticegate-tower"
 version = "0.1.1"
 dependencies = [

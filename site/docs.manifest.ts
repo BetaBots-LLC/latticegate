@@ -138,6 +138,7 @@ export const docsManifest: DocsGroup[] = [
       decision("0009-starter-create-latticegate"),
       decision("0010-a-client-fetch-in-the-npm-package"),
       decision("0011-telemetry"),
+      decision("0012-slh-dsa"),
     ],
   },
 ];

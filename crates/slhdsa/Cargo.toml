@@ -1,0 +1,52 @@
+[package]
+name = "latticegate-slhdsa"
+description = "SLH-DSA (FIPS 205) hash-based signatures in safe, allocation-free, no_std Rust: the six SHAKE parameter sets, pure and HashSLH-DSA. Unaudited."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+categories.workspace = true
+keywords = ["slh-dsa", "fips205", "sphincs", "signature", "post-quantum"]
+
+[features]
+default = ["getrandom"]
+# Re-exports `SystemRandom`, the operating-system random source.
+getrandom = ["latticegate-rng/getrandom"]
+# Test-only access to deterministic signing and the internal functions of
+# FIPS 205 (Section 9: "should not be made available to applications" other
+# than for testing). Never enable this in production builds.
+hazmat = []
+# Sets the AArch64 `DIT` bit (data-independent timing) around every operation
+# on secret data, through latticegate-dit, which holds the inline assembly
+# this needs (decision record 0007). Off by default. It acts when the build
+# targets a processor with `dit` (every Apple silicon Mac target does); for
+# detection at run time on other AArch64 systems, also enable the `std`
+# feature of latticegate-dit. On other architectures it does nothing.
+dit = ["dep:latticegate-dit"]
+
+[dependencies]
+latticegate-ct = { workspace = true }
+latticegate-dit = { workspace = true, optional = true }
+latticegate-keccak = { workspace = true }
+latticegate-rng = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+# Reads the processor state in tests/dit.rs (the test runs only with the
+# `dit` feature).
+latticegate-dit = { workspace = true }
+# Integration tests need the `hazmat` entry points (ACVP drives the internal
+# interface and deterministic signing); a self dev-dependency turns the
+# feature on for test builds without extra command-line flags.
+latticegate-slhdsa = { path = ".", features = ["hazmat"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+hex = { workspace = true }
+# SHA-2 pre-hashes for the HashSLH-DSA ACVP cases (test-only).
+sha2 = { version = "0.10", default-features = false }
+
+[lints]
+workspace = true
