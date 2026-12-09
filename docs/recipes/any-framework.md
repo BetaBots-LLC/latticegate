@@ -116,6 +116,12 @@ requests every adapter here passes, see [Write an adapter](write-an-adapter.md).
   explicitly. A check written into each handler is easy to forget in one.
 - **CORS before the check.** The check refuses every method, `OPTIONS`
   included; a browser's CORS preflight never carries the token.
+- **Before the body is parsed.** Run the check in the earliest hook that
+  sees the headers, before the framework's body parser, so that a request
+  without a token gets 401 whatever body it sends, and costs no parsing.
+  The adapters here do (Fastify's `onRequest`; with NestJS,
+  `auth.middleware` in `main.ts` before the guard; with Elysia,
+  `.onRequest(auth.onRequest)` before `.derive(auth)`).
 - **Server bundles.** SvelteKit, Nuxt, Next.js, Astro and React Router
   bundle server code. If the first call fails with
   [`ERR_WASM_LOAD`](../errors.md#err_wasm_load), keep `latticegate`

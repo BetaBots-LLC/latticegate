@@ -8,8 +8,10 @@
 // fields with ", ". Each app plants a value where its adapter keeps the
 // result, for the kit's planted cases (plantSlot). Where the framework
 // parses the body before the adapter can run (Fastify's preHandler of 0.1,
-// the NestJS guard), the body cases are named with the status it answers
-// instead, as the documentation states, and must fail with exactly that.
+// the guard form of NestJS, auth.middleware in a module on Express), the
+// body cases are named with the status it answers instead, as the
+// documentation states, and must fail with exactly that; the NestJS guard
+// with auth.middleware (#60) passes every case on both platforms.
 // Elysia's tests are in test/elysia.test.ts.
 
 import type { EventEmitter } from "node:events";
@@ -24,7 +26,9 @@ import {
   Get,
   type INestApplication,
   type LoggerService,
+  type MiddlewareConsumer,
   Module,
+  type NestModule,
   Req,
   UseGuards,
 } from "@nestjs/common";
@@ -104,7 +108,9 @@ type NestPlatform = (typeof NEST_PLATFORMS)[number];
  * method (which answers { user }), guarded by `global` (app.useGlobalGuards)
  * and `route` (@UseGuards on the handler). `ran` counts the handler's calls.
  * With `slot`, a global guard that runs first plants the kit's value in
- * request.auth and records it once the response has gone out.
+ * request.auth (and in the Node.js request under Fastify's, request.raw,
+ * where auth.middleware would keep it) and records request.auth once the
+ * response has gone out.
  */
 const nestApp = async (
   platform: NestPlatform,
@@ -138,11 +144,14 @@ const nestApp = async (
   const planter: CanActivate = {
     canActivate(context) {
       const http = context.switchToHttp();
-      const request = http.getRequest<{ auth?: unknown; raw?: object }>();
+      const request = http.getRequest<{ auth?: unknown; raw?: { auth?: unknown } }>();
       guarded.add(request.raw ?? request);
       // Express's response is the Node.js response; Fastify's reply has it in raw.
       const response = http.getResponse<{ raw?: EventEmitter }>();
-      if (slot?.planted !== undefined) request.auth = slot.planted;
+      if (slot?.planted !== undefined) {
+        request.auth = slot.planted;
+        if (request.raw !== undefined) request.raw.auth = slot.planted;
+      }
       (response.raw ?? (response as EventEmitter)).once("finish", () => slot?.record(request.auth));
       return true;
     },
@@ -165,7 +174,10 @@ const nestApp = async (
   };
 };
 
-/** The kit's answers of the NestJS guard that differ from the rest: Nest parses the body before its guards run. */
+/**
+ * The kit's answers of the guard form of NestJS (the guard alone) that differ from the rest: Nest parses the
+ * body before its guards run. auth.middleware closes them.
+ */
 const NEST_BODY_GAPS: Readonly<Record<NestPlatform, Readonly<Record<string, number>>>> = {
   // Nest's JSON parser (body-parser) runs as Express middleware before the router; other types pass it unparsed.
   Express: { [BODY_CASES.invalidJson]: 400 },
@@ -188,9 +200,9 @@ const ordersModule = () => {
 };
 
 /**
- * What the nestjs module documents for refusing before the body is parsed: the Express or Fastify adapter
- * of this package in front of Nest's body parsing, instead of the guard, with code before it that plants
- * the kit's value and records what is in request.auth once the answer has gone out.
+ * What the nestjs module documented in 0.1.1 for refusing before the body is parsed, which still works: the
+ * Express or Fastify adapter of this package in front of Nest's body parsing, instead of the guard, with code
+ * before it that plants the kit's value and records what is in request.auth once the answer has gone out.
  */
 const NEST_BEHIND_ADAPTER: Readonly<
   Record<NestPlatform, (options: AuthenticatorOptions, slot: Slot) => Promise<INestApplication>>
@@ -222,6 +234,80 @@ const NEST_BEHIND_ADAPTER: Readonly<
     await app.register(authPlugin, options);
     return app;
   },
+};
+
+/** How a NestJS app registers auth.middleware and the guard, in the tests of the early form (#60). */
+type NestEarlyForm =
+  | "app.use(auth.middleware) on /api and @UseGuards(auth)"
+  | "app.use(auth.middleware) and app.useGlobalGuards(auth)"
+  | "consumer.apply(auth.middleware) and @UseGuards(auth)";
+
+/**
+ * A NestJS app with the kit's route (every method) and GET /public, protected by auth.middleware and the
+ * guard of one requireAuth, registered as `form` says. The route answers { user } from auth.from(req). Nest
+ * middleware registered first plants the kit's value where auth.middleware keeps its result (the Node.js
+ * request it is given: Express's req, Fastify's request.raw) and records what is there once the answer has
+ * gone out.
+ */
+const nestEarlyApp = async (
+  platform: NestPlatform,
+  options: AuthenticatorOptions,
+  slot: Slot,
+  form: NestEarlyForm,
+): Promise<INestApplication> => {
+  const auth = nestAuth(options);
+  const guards = form.includes("@UseGuards") ? [auth] : [];
+  @Controller()
+  class OrdersController {
+    @Get("public")
+    open() {
+      return { public: true };
+    }
+
+    @All("api/orders")
+    @UseGuards(...guards)
+    orders(@Req() req: object) {
+      return { user: auth.from(req).claims.sub ?? null };
+    }
+  }
+  @Module({ controllers: [OrdersController] })
+  class AppModule implements NestModule {
+    configure(consumer: MiddlewareConsumer) {
+      if (form.startsWith("consumer")) consumer.apply(auth.middleware).forRoutes("api/orders");
+    }
+  }
+  const app =
+    platform === "Express"
+      ? await NestFactory.create(AppModule, { logger: false })
+      : await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), { logger: false });
+  app.use((req: IncomingMessage & { auth?: unknown }, res: ServerResponse, next: () => void) => {
+    if (slot.planted !== undefined) req.auth = slot.planted;
+    res.once("finish", () => slot.record(req.auth));
+    next();
+  });
+  if (form.startsWith("app.use(auth.middleware) on /api")) app.use("/api", auth.middleware);
+  else if (form.startsWith("app.use")) app.use(auth.middleware);
+  app.useGlobalGuards(...(form.includes("useGlobalGuards") ? [auth] : []));
+  return app;
+};
+
+/**
+ * A claims schema (Standard Schema, written by hand) that counts its calls: one per verification, so a
+ * request verified twice shows.
+ */
+const countingSchema = () => {
+  const calls = { count: 0 };
+  const schema = {
+    "~standard": {
+      version: 1 as const,
+      vendor: "counting",
+      validate: (value: unknown) => {
+        calls.count += 1;
+        return { value: value as { sub?: string } };
+      },
+    },
+  };
+  return { calls, schema };
 };
 
 /** A Hono app with the kit's route behind `honoAuth`, planting where Hono keeps per-request values. */
@@ -546,9 +632,134 @@ describe("latticegate/koa", () => {
 
 describe("latticegate/nestjs", () => {
   for (const platform of NEST_PLATFORMS) {
-    // The guard passes every case but the body cases Nest answers before any guard runs (NEST_BODY_GAPS),
-    // a gap the nestjs module documents; NEST_BEHIND_ADAPTER is what it recommends instead.
-    it(`${platform} platform, @UseGuards on the route: passes the adapter kit over HTTP, but the body cases`, async () => {
+    // The early form (#60): auth.middleware refuses before Nest parses the body, and the guard takes its token.
+    for (const form of [
+      "app.use(auth.middleware) on /api and @UseGuards(auth)",
+      "app.use(auth.middleware) and app.useGlobalGuards(auth)",
+    ] as const) {
+      it(`${platform} platform, ${form}: passes every case of the adapter kit over HTTP, the body cases included`, async () => {
+        const { options, check } = await adapterKit();
+        const slot = plantSlot();
+        const app = await nestEarlyApp(platform, options, slot, form);
+        await app.listen(0, "127.0.0.1");
+        try {
+          const { port } = app.getHttpServer().address() as AddressInfo;
+          expectHeadWithoutBody(await check(slot.send((request) => overHttp(port, request))));
+          // On a path, the middleware leaves the others alone; without one, it refuses every request.
+          const open = await get(port, "/public");
+          expect(open.status).toBe(form.includes("on /api") ? 200 : 401);
+        } finally {
+          await app.close();
+        }
+      });
+    }
+
+    // In a module's configure(consumer), Nest registers the middleware after its body parsers on Express:
+    // there the JSON body is parsed first, as the module documents. On Fastify it runs before parsing.
+    it(`${platform} platform, consumer.apply(auth.middleware) and @UseGuards(auth): ${platform === "Fastify" ? "passes every case" : "every case but JSON that does not parse"}`, async () => {
+      const { options, check } = await adapterKit();
+      const slot = plantSlot();
+      const app = await nestEarlyApp(platform, options, slot, "consumer.apply(auth.middleware) and @UseGuards(auth)");
+      await app.listen(0, "127.0.0.1");
+      try {
+        const { port } = app.getHttpServer().address() as AddressInfo;
+        const failing: Record<string, number> = platform === "Express" ? { [BODY_CASES.invalidJson]: 400 } : {};
+        expectHeadWithoutBody(
+          await check(
+            slot.send((request) => overHttp(port, request)),
+            failing,
+          ),
+        );
+        expect((await get(port, "/public")).status).toBe(200);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it(`${platform} platform: a route whose guard finds no token of auth.middleware (it did not run there) is verified by the guard itself`, async () => {
+      const { options, check } = await adapterKit();
+      const slot = plantSlot();
+      const auth = nestAuth(options);
+      const nest = await nestApp(platform, { route: [auth] }, false, slot);
+      // The middleware runs for another path only: the planted value (in request.auth and the Node.js
+      // request) must not pass for its token, and the guard answers as in the guard form.
+      nest.app.use("/elsewhere", auth.middleware);
+      const server = await nest.listen();
+      try {
+        expectHeadWithoutBody(
+          await check(
+            slot.send((request) => overHttp(server.port, request)),
+            NEST_BODY_GAPS[platform],
+          ),
+        );
+      } finally {
+        await server.close();
+      }
+    });
+
+    it(`${platform} platform: the guard takes the token auth.middleware verified (one verification), from(req) gives it typed, and a refusal is answered once`, async () => {
+      const { f, options } = await setup();
+      const { calls, schema } = countingSchema();
+      const auth = nestAuth({ ...options, claims: schema });
+      const seen: string[] = [];
+      const logged: unknown[][] = [];
+      const record =
+        (level: string) =>
+        (...args: unknown[]) => {
+          logged.push([level, ...args]);
+        };
+      const logger: LoggerService = { log: () => undefined, error: record("error"), warn: record("warn") };
+      @Controller()
+      class OrdersController {
+        // The guard twice (as with a global guard and one on the route): still one verification.
+        @Get("api/orders")
+        @UseGuards(auth, auth)
+        orders(@Req() req: object) {
+          const sub: string | undefined = auth.from(req).claims.sub;
+          seen.push(sub ?? "none");
+          return { user: sub ?? null };
+        }
+
+        // Behind the middleware only: from(req) answers with the token it verified.
+        @Get("api/plain")
+        plain(@Req() req: object) {
+          seen.push("plain");
+          return { user: auth.from(req).claims.sub ?? null };
+        }
+      }
+      @Module({ controllers: [OrdersController] })
+      class AppModule {}
+      const app =
+        platform === "Express"
+          ? await NestFactory.create(AppModule, { logger })
+          : await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), { logger });
+      app.use(auth.middleware);
+      await app.listen(0, "127.0.0.1");
+      try {
+        const { port } = app.getHttpServer().address() as AddressInfo;
+        const token = await f.issuer.sign({ sub: "alice", scope: "orders:read" });
+        const bearer: Pairs = [["authorization", `Bearer ${token}`]];
+        expect((await get(port, "/api/orders", bearer)).body).toEqual({ user: "alice" });
+        expect(calls.count).toBe(1);
+        expect((await get(port, "/api/plain", bearer)).body).toEqual({ user: "alice" });
+        expect(calls.count).toBe(2);
+        for (const path of ["/api/orders", "/api/plain"]) {
+          const refused = await get(port, path, [["authorization", "Bearer a b"]]);
+          expect(refused.status).toBe(400);
+          expect(refused.headers["www-authenticate"]).toBe('Bearer error="invalid_request"');
+          expect(refused.headers["content-type"]).toBe("application/json; charset=utf-8");
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50)); // a late handler or second answer would show here
+        expect(seen).toEqual(["alice", "plain"]);
+        expect(logged).toEqual([]);
+      } finally {
+        await app.close();
+      }
+    });
+
+    // The guard form passes every case but the body cases Nest answers before any guard runs
+    // (NEST_BODY_GAPS), a gap the nestjs module documents; auth.middleware closes it (above).
+    it(`${platform} platform, the guard form with @UseGuards on the route: passes the adapter kit over HTTP, but the body cases`, async () => {
       const { options, check } = await adapterKit();
       const slot = plantSlot();
       const nest = await nestApp(platform, { route: [nestAuth(options)] }, false, slot);
@@ -565,7 +776,7 @@ describe("latticegate/nestjs", () => {
       }
     });
 
-    it(`${platform} platform, app.useGlobalGuards: passes the adapter kit but the body cases, and guards every route`, async () => {
+    it(`${platform} platform, the guard form with app.useGlobalGuards: passes the adapter kit but the body cases, and guards every route`, async () => {
       const { options, check } = await adapterKit();
       const slot = plantSlot();
       const nest = await nestApp(platform, { global: [nestAuth(options)] }, false, slot);
@@ -662,6 +873,9 @@ describe("latticegate/nestjs", () => {
       code: "ERR_CONFIGURATION",
       message: expect.stringMatching(/platform-express or @nestjs\/platform-fastify/),
     });
+    // auth.middleware given something other than a Node.js request and response, as Nest middleware gets them.
+    throws(() => guard.middleware({}, {}, () => undefined), /app\.use\(auth\.middleware\) in main\.ts/);
+    throws(() => guard.middleware({ headers: {} }, {}, () => undefined), /app\.use\(auth\.middleware\) in main\.ts/);
   });
 });
 

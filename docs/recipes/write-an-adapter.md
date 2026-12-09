@@ -10,8 +10,10 @@ reports, case by case, what the answer got wrong. Every adapter in this
 package (Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS,
 SvelteKit, H3, Astro, React Router) is tested with it. Some fail cases
 that the framework answers before any hook an adapter can use, as their
-documentation says: the NestJS guard and Elysia on a route that reads its
-body (the body is parsed first), SvelteKit (its CSRF check answers a
+documentation says: the guard form of NestJS and the `derive` form of
+Elysia on a route that reads its body (the body is parsed first; their
+early forms, NestJS's `auth.middleware` and Elysia's `auth.onRequest`,
+refuse before it and pass every case), SvelteKit (its CSRF check answers a
 `POST`, `PUT`, `PATCH` or `DELETE` without a `Content-Type` with 403), and
 Astro on Node.js (Node.js keeps only the first of two `Authorization`
 fields).

@@ -4,7 +4,7 @@
 import { Controller, Get, Module, Req, UseGuards } from "@nestjs/common";
 import { requireAuth } from "latticegate/nestjs";
 
-const auth = requireAuth({
+export const auth = requireAuth({
   issuer: "http://localhost:3000",
   audience: "nestjs",
   jwksUri: "http://localhost:3000/.well-known/jwks.json",
@@ -22,3 +22,6 @@ export class OrdersController {
 
 @Module({ controllers: [OrdersController] })
 export class AppModule {}
+
+// main.ts, before app.listen(): refuses a request without a valid token before Nest parses its body.
+// app.use("/api", auth.middleware);

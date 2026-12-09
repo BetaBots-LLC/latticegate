@@ -209,12 +209,23 @@ describe("the README's examples run", () => {
     );
     expect(refused.status).toBe(400);
     expect(refused.headers.get("www-authenticate")).toBe('Bearer error="invalid_request"');
+    // auth.onRequest refuses before Elysia reads a body, of any request of the app.
+    const early = await app.handle(
+      new Request("http://localhost/api/orders", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '{"order": 1, "note": "cut off',
+      }),
+    );
+    expect(early.status).toBe(401);
+    expect(early.headers.get("www-authenticate")).toBe("Bearer");
   });
 
-  it("step 3, NestJS", async () => {
+  it("step 3, NestJS, with auth.middleware registered as its comment says", async () => {
     const { NestFactory } = await import("@nestjs/core");
-    const { AppModule } = await import("../examples/kit/nestjs.js");
+    const { AppModule, auth } = await import("../examples/kit/nestjs.js");
     const app = await NestFactory.create(AppModule, { logger: false });
+    app.use("/api", auth.middleware);
     await app.listen(0, "127.0.0.1");
     try {
       const url = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/api/orders`;
@@ -225,6 +236,14 @@ describe("the README's examples run", () => {
       });
       expect(noScope.status).toBe(403);
       expect(noScope.headers.get("www-authenticate")).toBe('Bearer error="insufficient_scope", scope="orders:read"');
+      // Before Nest's JSON parser: JSON that does not parse, without a token, is a 401, not Nest's 400.
+      const early = await realFetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '{"order": 1, "note": "cut off',
+      });
+      expect(early.status).toBe(401);
+      expect(early.headers.get("www-authenticate")).toBe("Bearer");
     } finally {
       await app.close();
     }

@@ -189,7 +189,9 @@ separate orders service.
 
 `latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are in
 0.1.1 and later. With 0.1.0, use
-[`createAuthenticator`](#any-other-framework-createauthenticator).
+[`createAuthenticator`](#any-other-framework-createauthenticator). Their
+forms that refuse before the body is parsed, Elysia's `auth.onRequest` and
+NestJS's `auth.middleware`, come in 0.2.0.
 
 ## Koa (3 or 2)
 
@@ -236,24 +238,32 @@ schema's type, and throws for a request the middleware did not let through.
 
 `requireAuth` returns the function you give to `.derive()`. The handlers
 registered after it get `auth`, typed; a refused request is answered before
-validation and the handler.
+validation and the handler. Its `onRequest`, given to `.onRequest()`,
+refuses a request without a valid token earlier, before Elysia parses its
+body (a route that reads its body gets its body parsed before `derive`
+runs), and `derive` then takes the token it verified.
 
 ```ts
 import { Elysia } from "elysia";
 import { createIssuer } from "latticegate/issuer";
 import { requireAuth } from "latticegate/elysia";
 
+const auth = requireAuth({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+  scopes: ["orders:read"],
+  onError: (error) => console.warn(`refused: ${error.code}`),
+});
+
 export const app = new Elysia()
+  // Elysia runs onRequest for every request of the app: called for /api/ only, so /health stays public.
+  // An async function: Elysia awaits an onRequest hook only when it takes it for asynchronous.
+  .onRequest(async (context) => {
+    if (new URL(context.request.url).pathname.startsWith("/api/")) return auth.onRequest(context);
+  })
   .get("/health", () => "ok") // registered before the derive: public
-  .derive(
-    requireAuth({
-      issuer: "https://id.example.com",
-      audience: "orders-api",
-      jwksUri: "https://id.example.com/.well-known/jwks.json",
-      scopes: ["orders:read"],
-      onError: (error) => console.warn(`refused: ${error.code}`),
-    }),
-  )
+  .derive(auth)
   .get("/api/orders", ({ auth }) => ({ user: auth.claims.sub, orders: [] }));
 
 // Try it without a server: app.handle takes a Request (Bun: app.listen(3000); Node.js: the @elysia/node adapter).
@@ -264,12 +274,22 @@ console.log(ok.status, await ok.json()); // 200 { user: "user-123", orders: [] }
 const anonymous = await app.handle(new Request("http://localhost/api/orders"));
 console.log(anonymous.status, anonymous.headers.get("www-authenticate")); // 401 Bearer
 console.log((await app.handle(new Request("http://localhost/health"))).status); // 200
+const unparsed = await app.handle(
+  new Request("http://localhost/api/orders", { method: "POST", headers: { "content-type": "application/json" }, body: "{" }),
+);
+console.log(unparsed.status); // 401, before Elysia reads the body
 ```
 
-The scope is Elysia's: `.derive(auth)` covers the routes after it on that
-instance. In a plugin, `.derive({ as: "scoped" }, auth)` also covers the
-instance that uses the plugin. Do not write `.use(requireAuth(...))`: it
-fails at start-up and says to write `.derive(...)`.
+The scope of `derive` is Elysia's: `.derive(auth)` covers the routes after
+it on that instance. In a plugin, `.derive({ as: "scoped" }, auth)` also
+covers the instance that uses the plugin. `onRequest` has no scope: Elysia
+runs it for every request the whole app receives, before routing, wherever
+it is added, so `.onRequest(auth.onRequest)` alone refuses every path,
+routes registered before it and unknown paths included; call it only for
+the paths you protect, as above. Whatever it skips, the routes after
+`.derive(auth)` are still verified by `derive` itself (after Elysia parsed
+the body of a route that reads it). Do not write `.use(requireAuth(...))`:
+it fails at start-up and says to write `.derive(...)`.
 
 ## NestJS (Express or Fastify platform)
 
@@ -277,7 +297,11 @@ A guard, with nothing to register or inject: `app.useGlobalGuards(auth)` for
 every route, or `@UseGuards(auth)` on a controller or a handler. A refused
 request is answered by the guard itself, with the status, `WWW-Authenticate`
 or `Retry-After` and body of the table above; the handler, its pipes and its
-interceptors do not run.
+interceptors do not run. Nest runs guards after the platform has parsed the
+body, so also register `auth.middleware` in `main.ts`, before
+`app.listen()`: it refuses a request without a valid token before Nest
+parses its body, with the same answers, on Express and on Fastify, and the
+guard takes the token it verified instead of verifying the request again.
 
 ```ts no-run
 // auth.ts: created once, at module scope.
@@ -304,9 +328,10 @@ export class OrdersController {
   }
 }
 
-// main.ts: or guard every route instead of using @UseGuards
+// main.ts: the middleware before app.listen(), so that it runs before Nest's body parsers
 const app = await NestFactory.create(AppModule);
-app.useGlobalGuards(auth);
+app.use("/api", auth.middleware);
+app.useGlobalGuards(auth); // or guard every route instead of using @UseGuards
 await auth.ready(); // a configuration that would refuse every request stops the server here
 await app.listen(3000);
 ```
@@ -317,6 +342,17 @@ platforms by the package's tests, and the
 [README example](../../packages/latticegate/README.md#protect-an-api-in-five-minutes)
 is run as written. `request.auth` holds the verified token too (on the
 Express platform it is on Express's `Request` type).
+
+Without a path, `app.use(auth.middleware)` refuses every request without a
+token, unknown paths included. A route with the guard where the middleware
+did not run (another path) is verified by the guard itself, after the body
+is parsed. In a module's `configure(consumer)`,
+`consumer.apply(auth.middleware)` also runs before the body is parsed on
+Fastify, but on Express after Nest's body parsers, which Nest registers
+before the middleware of modules; there use `app.use` in `main.ts`. With
+CORS, call `app.enableCors()` before `app.use(auth.middleware)`: a browser's
+preflight carries no token, and on Express Nest applies the `cors` option of
+`NestFactory.create` only when the app starts, after the middleware.
 
 The guard answers through the platform's response and then returns
 `false`, so Nest stops the request. Nest's exception layer then receives its

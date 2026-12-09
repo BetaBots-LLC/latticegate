@@ -143,7 +143,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 
 ## Choosing what to use
 
-- Protect an API: `requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa` (`app.use(auth)`, `ctx.state.auth`), `/elysia` (`.derive(auth)`, `auth` in the handler) or `/nestjs` (a guard: `app.useGlobalGuards(auth)` or `@UseGuards(auth)`, `auth.from(req)`) (Koa, Elysia and NestJS: since 0.1.1; with 0.1.0 use `createAuthenticator`); from 0.2.0 (not in 0.1.1), `/sveltekit` (`export const handle = requireAuth(options)` in `src/hooks.server.ts`, `event.locals.auth`, `auth.from(event)`), `/h3` (`app.use(auth)`, or `defineEventHandler(auth.protect((event, token) => ...))` for a Nitro or Nuxt server route; `auth.from(event)`), `/astro` (`export const onRequest = requireAuth(options)` in `src/middleware.ts`, `context.locals.auth`, `auth.from(context)`) and `/react-router` (`export const loader = auth.protect((args, token) => ...)`, or `export const middleware = [auth.middleware]` and `auth.from(context)`); any other framework (Next.js route handlers, a Fetch handler): `createAuthenticator` from `latticegate/auth` (takes a Fetch `Request` or a headers object).
+- Protect an API: `requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa` (`app.use(auth)`, `ctx.state.auth`), `/elysia` (`.derive(auth)`, `auth` in the handler; from 0.2.0 `.onRequest(auth.onRequest)` before it refuses before the body is parsed, for every request of the app) or `/nestjs` (a guard: `app.useGlobalGuards(auth)` or `@UseGuards(auth)`, `auth.from(req)`; from 0.2.0 `app.use(auth.middleware)` in `main.ts` before `app.listen()` refuses before the body is parsed) (Koa, Elysia and NestJS: since 0.1.1; with 0.1.0 use `createAuthenticator`); from 0.2.0 (not in 0.1.1), `/sveltekit` (`export const handle = requireAuth(options)` in `src/hooks.server.ts`, `event.locals.auth`, `auth.from(event)`), `/h3` (`app.use(auth)`, or `defineEventHandler(auth.protect((event, token) => ...))` for a Nitro or Nuxt server route; `auth.from(event)`), `/astro` (`export const onRequest = requireAuth(options)` in `src/middleware.ts`, `context.locals.auth`, `auth.from(context)`) and `/react-router` (`export const loader = auth.protect((args, token) => ...)`, or `export const middleware = [auth.middleware]` and `auth.from(context)`); any other framework (Next.js route handlers, a Fetch handler): `createAuthenticator` from `latticegate/auth` (takes a Fetch `Request` or a headers object).
 - Issue tokens and publish keys, with rotation: `createIssuer` from `latticegate/issuer` (`sign`, `jwks`, `jwksResponse`, `previousKeys`, `nextKeys`).
 - Verify against an issuer's published keys: `createRemoteJwkSet(url)` from `latticegate/jwks`, passed to `jwt.verify` where a JWK Set goes; it caches, shares one fetch, rate-limits refetches and fails closed.
 - Browser sessions: `createSessionManager` from `latticegate/session`: an opaque `HttpOnly` cookie; the ML-DSA token stays on the server.
@@ -457,33 +457,48 @@ export const app = new Koa()
   });
 ```
 
-With Elysia, as a `derive` step (the handlers after it get `auth`):
+With Elysia, as an `onRequest` hook, which refuses a request without a
+valid token before Elysia parses its body, and a `derive` step, which gives
+the handlers after it `auth`, typed (the token the hook verified). Elysia
+runs `onRequest` for every request of the app, whatever the route, and
+cannot limit it to some routes: serve what must stay public outside the app,
+or call the hook only for some paths (see the reference below). `.derive(auth)`
+alone, as in 0.1.1, still protects the routes after it, but after Elysia
+parsed the body of a route that reads it (`auth.onRequest` comes in 0.2.0;
+with 0.1.1, write `.derive(requireAuth(options))` alone):
 
 <!-- tested: examples/kit/elysia.ts -->
 ```ts
 import { Elysia } from "elysia";
 import { requireAuth } from "latticegate/elysia";
 
+const auth = requireAuth({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+  scopes: ["orders:read"],
+});
+
 export const app = new Elysia()
-  .derive(
-    requireAuth({
-      issuer: "https://id.example.com",
-      audience: "orders-api",
-      jwksUri: "https://id.example.com/.well-known/jwks.json",
-      scopes: ["orders:read"],
-    }),
-  )
+  .onRequest(auth.onRequest) // every request of this app: refused before Elysia parses a body
+  .derive(auth) // the handlers after it get auth, typed
   .get("/api/orders", ({ auth }) => ({ user: auth.claims.sub }));
 ```
 
-With NestJS (on the Express or the Fastify platform), as a guard:
+With NestJS (on the Express or the Fastify platform), as a guard and its
+middleware. Nest runs guards after the platform parsed the body; registered
+in `main.ts` before `app.listen()`, `auth.middleware` refuses a request
+without a valid token first, on either platform, and the guard takes the
+token it verified. The guard alone, as in 0.1.1, still protects the route,
+but after the body is parsed (`auth.middleware` comes in 0.2.0; with 0.1.1,
+use the guard alone):
 
 <!-- tested: examples/kit/nestjs.ts -->
 ```ts
 import { Controller, Get, Module, Req, UseGuards } from "@nestjs/common";
 import { requireAuth } from "latticegate/nestjs";
 
-const auth = requireAuth({
+export const auth = requireAuth({
   issuer: "https://id.example.com",
   audience: "orders-api",
   jwksUri: "https://id.example.com/.well-known/jwks.json",
@@ -501,6 +516,9 @@ export class OrdersController {
 
 @Module({ controllers: [OrdersController] })
 export class AppModule {}
+
+// main.ts, before app.listen(): refuses a request without a valid token before Nest parses its body.
+// app.use("/api", auth.middleware);
 ```
 
 With SvelteKit, as the `handle` hook (compose it with other hooks with
@@ -1146,8 +1164,8 @@ calls, and each returned middleware has the same `ready()`:
 | `latticegate/fastify` | `{ onRequest: requireAuth(options) }` on a route, or `await app.register(authPlugin, options)` (or `await app.register(auth.plugin)` with `const auth = requireAuth(options)`) for every route of a scope (registration fails on a configuration that would refuse every request); either way the hook runs in `onRequest`, before Fastify reads and parses the body. `{ preHandler: auth }`, as written for 0.1, still compiles and protects the route, but runs after body parsing: a request without a token and with a body Fastify cannot parse gets 415 or 400, not 401 | `request.auth`; typed claims with `auth.from(request)` |
 | `latticegate/tanstack-start` | `createMiddleware().server(requireAuth(options))` on server routes (`server.middleware`) and server functions (`.middleware([auth])`); `runRequestMiddleware(middleware, request, handler)` runs it in tests | `context.auth`, typed |
 | `latticegate/koa` | `app.use(requireAuth(options))`, Koa 3 or 2: the middleware after it runs only for a verified request | `ctx.state.auth`, typed in middleware chained after it (`app.use(auth).use(...)`); typed claims anywhere with `auth.from(ctx)` |
-| `latticegate/elysia` | `.derive(requireAuth(options))`: the routes registered after it on that instance (Elysia's scopes apply: `.derive({ as: "scoped" }, auth)` in a plugin); refusals are answered before validation and the handler. Elysia parses the body before `derive` on a route that reads it or has a schema for it, so there a request without a token and with JSON that does not parse gets Elysia's 400 | `auth` in the handler's context, typed |
-| `latticegate/nestjs` | `app.useGlobalGuards(requireAuth(options))`, or `@UseGuards(auth)` on a controller or a handler, on the Express or the Fastify platform; the guard answers a refusal itself and returns `false`, so a catch-all exception filter of your own must leave a response that was already sent alone, as Nest's own does. Nest runs guards after the platform parsed the body, so a request without a token whose body does not parse gets the platform's 415 or 400 (Fastify; Express: 400 for JSON only). To refuse before the body is parsed, use the platform's adapter instead of the guard: on Fastify, `await app.register(authPlugin, options)` from `latticegate/fastify`; on Express, `NestFactory.create(AppModule, { bodyParser: false })`, then `app.use(requireAuth(options))` from `latticegate/express` and `app.useBodyParser("json")` | `request.auth` (added to Express's `Request` type); typed claims with `auth.from(req)` |
+| `latticegate/elysia` | `.onRequest(auth.onRequest).derive(auth)` with `const auth = requireAuth(options)`, the recommended form for routes that take a body: the hook refuses before Elysia parses anything, and `derive` gives the routes registered after it the token the hook verified (or verifies the request itself where the hook did not run). Elysia runs `onRequest` for every request of the app, before routing, wherever it is added (a plugin included) and for routes registered before it; to check only some paths, call it for them from an `async` function (Elysia awaits an `onRequest` hook only when it takes it for asynchronous): `.onRequest(async (context) => { if (new URL(context.request.url).pathname.startsWith("/api/")) return auth.onRequest(context); })`. The `derive` form alone, `.derive(requireAuth(options))`, covers the routes after it on that instance (Elysia's scopes apply: `.derive({ as: "scoped" }, auth)` in a plugin) and answers before validation and the handler, but Elysia parses the body before `derive` on a route that reads it or has a schema for it, so there a request without a token and with JSON that does not parse gets Elysia's 400 | `auth` in the handler's context, typed |
+| `latticegate/nestjs` | `app.useGlobalGuards(auth)`, or `@UseGuards(auth)` on a controller or a handler, with `const auth = requireAuth(options)`, on the Express or the Fastify platform; the guard answers a refusal itself and returns `false`, so a catch-all exception filter of your own must leave a response that was already sent alone, as Nest's own does. For routes that take a body, also `app.use(auth.middleware)` (or `app.use("/api", auth.middleware)`) in `main.ts`, before `app.listen()`: it refuses before the platform parses the body, and the guard takes the token it verified (a route with the guard where it did not run is verified by the guard). In a module, `consumer.apply(auth.middleware)` runs before parsing on Fastify, but on Express after Nest's body parsers. With CORS, call `app.enableCors()` before it. The guard form alone runs after the platform parsed the body, so there a request without a token whose body does not parse gets the platform's 415 or 400 (Fastify; Express: 400 for JSON only) | `request.auth` (added to Express's `Request` type); typed claims with `auth.from(req)` |
 | `latticegate/sveltekit` | `export const handle = requireAuth(options)` in `src/hooks.server.ts`, or in SvelteKit's `sequence(...)`; SvelteKit 3. The hook answers a refusal itself, before any route, `load` or form action. In production SvelteKit's CSRF check answers a `POST`, `PUT`, `PATCH` or `DELETE` without a `Content-Type` from another origin (403) before any hook; behind adapter-node it reads `event.platform.req`, so two `Authorization` fields are refused | `event.locals.auth` (added to `App.Locals`); typed claims with `auth.from(event)` |
 | `latticegate/h3` | `app.use(auth)` (H3 2, Nitro 3), `app.use(defineEventHandler(auth))` (H3 1), `export default defineEventHandler(auth)` in a Nitro or Nuxt `server/middleware/` file, or `defineEventHandler(auth.protect((event, token) => ...))` around one handler (a Nitro or Nuxt server route), with `const auth = requireAuth(options)` | `event.context.auth`; typed with `auth.from(event)`, or `token`, the second argument of `auth.protect`'s handler |
 | `latticegate/astro` | `export const onRequest = requireAuth(options)` in `src/middleware.ts`, or in Astro's `sequence(...)`; Astro 7, routes rendered on demand. On Node.js, Astro builds the request from Node's `req.headers`, which keeps only the first of two `Authorization` fields | `context.locals.auth` (added to `App.Locals`); typed claims with `auth.from(context)` |
@@ -2489,8 +2507,8 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/session.test.ts` | Exact cookie attributes; no way to drop `HttpOnly`, `Secure` or `__Host-`; the 4096-byte refusal; secrets (length, repeated bytes, encoding); four request shapes; duplicate cookies; `crypto.subtle.verify`; seeded fuzzing of 1,500+ random, mutated and well-formed forged cookies (`FUZZ_SEED` to replay); absolute expiry; store eviction; hashed IDs; rotation, update and destroy; `ERR_SESSION_GONE` for `update` and `rotate` of a session after a destroy, a rotation and its expiry; `destroy` idempotent (after a destroy, a rotation, an expiry, and twice at once); a rotated secret (a cookie of the old secret verifying while it is listed and not once it is removed; the tag checked under every secret whatever matches, counted through `crypto.subtle.verify`; short, missing, repeated and a fifth secret refused; every copy wiped, a refused one's and those made before a refused entry included). Strict Cookie parsing: the reviewer's comma injection (`pref=x,__Host-session=…`), exact names, no unquoting, duplicates refused, seeded fuzzing with attacker-chosen sibling cookies around the genuine one, 64 KiB headers parsed in linear time. Races with a store that has injected latency and failures: an update racing a sign-out, two concurrent rotations, a failing `delete` or `add` during a rotation, a failing `destroy`. Copies of session objects; the tag bound to the cookie name (two managers sharing a secret refuse each other's cookies; the earlier tag input refused); the manager's copy of the secret wiped after import. |
 | `test/auth.test.ts` | The 48 cases of the adapter kit (`checkAdapter`, `latticegate/testing`: scheme spellings, no header, other schemes, a token in the URL, two headers, two credentials, empty, whitespace, tab, non-ASCII, comma and padding in tokens, tampered, wrong audience, issuer, key and `typ`, expired, RS256, ES256, `none`, HS256, ML-DSA-87 outside the default allow-list, missing scopes, every method, a body that does not parse, a planted value, a JWK Set outage) through four request shapes, each checked for status, `WWW-Authenticate`, `Retry-After`, a body that names no reason and echoes nothing the client sent, and the code `onError` receives, whose message must not advise weakening a check; the `pq-web` default and other profiles; `Retry-After` timing; scopes that could inject into `WWW-Authenticate` refused; `onError` for refetches nobody sees; no error message carrying a token, a cookie value or the session secret; 64 KiB hostile `Authorization` values (space and tab runs, commas, padding) answered in under 50 ms, and an over-long one refused before parsing; a transient policy failure not kept; a key source from another copy of the package refused at creation; every configuration error. |
 | `test/adapter-kit.test.ts` | The adapter kit itself: its 48 cases and the answers they expect; a reference adapter passes, once and twice on one fixture, case by case too (the outage alone included); an adapter that reads one `Authorization` field, takes a token from the URL, protects GET only, parses the body before the check, keeps a planted value, says why, echoes a header or the body of the request, drops `Cache-Control` or `Retry-After`, answers 401 to every refusal, adds `WWW-Authenticate` to a 503, replaces the fixture's `onError` or keys fails the cases about it, with a problem that says what to change; a `send` that throws or resolves to something else fails its case only; Fetch `Headers`, Node.js headers, text and bytes accepted; fixtures, cases and options from elsewhere refused; the fixture only in a test run. |
-| `test/adapters.test.ts` | The adapter kit's 48 cases through Hono (`app.request`, and `@hono/node-server` over a real socket), Express 5 and Express 4, Fastify (route `onRequest` and `authPlugin`), Koa 3 and Koa 2, and NestJS 12 on its Express and its Fastify platform (`@UseGuards` and `app.useGlobalGuards`) over real sockets, and TanStack Start (`createMiddleware().server(requireAuth(...))` as for routes and server functions), each app planting a value where its adapter keeps the result; the gaps that are documented, each case named with the status the framework answers instead: Fastify's route `preHandler` of 0.1 (415 and 400 for the two body cases) and the NestJS guard (Fastify platform: 415 and 400; Express platform: 400 for JSON that does not parse), and NestJS on either platform with `latticegate/fastify` or `latticegate/express` in front of its body parsing passing all 48; no body in a HEAD answer over a real socket; typed `c.get("auth")`, `req.auth`, `request.auth`, `ctx.state.auth`, `context.auth`; an exception after authentication left to Koa's error handling; a NestJS refusal answered once, with its own status and headers, without the handler running and without Nest logging anything, also behind an asynchronous Fastify `onSend` hook; the guard refusing a context other than HTTP (`ws`) and a platform whose response it cannot write. TanStack Start's real request handler is exercised by the example's end-to-end tests. |
-| `test/elysia.test.ts` | The adapter kit's 48 cases through Elysia 1.4 (`.derive(requireAuth(...))` before an `.all()` route, `app.handle`, a value planted by an earlier derive and read in `onAfterResponse`), and before a route that reads its body, where Elysia parses JSON before `derive` (the documented gap: Elysia's 400 for JSON that does not parse); `auth` typed in the handler, with a claims schema too, and through a plugin's `{ as: "scoped" }` derive; a request without a token refused (401) before body validation (422) and the handler; `.use(requireAuth(...))` by mistake refused at start-up with the line to write instead. Type-checked with `test/tsconfig.elysia.json`, which skips the library check: Elysia 1.4's own declarations do not pass TypeScript 7's (nor do H3's: `test/h3.test.ts` and the H3 examples are checked there too). Not run: Elysia over a real socket (Bun, or `@elysia/node`). |
+| `test/adapters.test.ts` | The adapter kit's 48 cases through Hono (`app.request`, and `@hono/node-server` over a real socket), Express 5 and Express 4, Fastify (route `onRequest` and `authPlugin`), Koa 3 and Koa 2, and NestJS 12 on its Express and its Fastify platform over real sockets (`auth.middleware` with `app.use` and `@UseGuards` or `app.useGlobalGuards`, passing all 48; with `consumer.apply`; the guard form with `@UseGuards` and `app.useGlobalGuards`), and TanStack Start (`createMiddleware().server(requireAuth(...))` as for routes and server functions), each app planting a value where its adapter keeps the result; the gaps that are documented, each case named with the status the framework answers instead: Fastify's route `preHandler` of 0.1 (415 and 400 for the two body cases), the guard form of NestJS (Fastify platform: 415 and 400; Express platform: 400 for JSON that does not parse), also on a route whose guard finds no token of `auth.middleware`, which ran for another path only, and `consumer.apply(auth.middleware)` on Express (400 for JSON that does not parse), and NestJS on either platform with `latticegate/fastify` or `latticegate/express` in front of its body parsing passing all 48; the guard taking the token `auth.middleware` verified (one verification, also with the guard twice), `from(req)` behind the middleware alone, a middleware refusal answered once without the handler and without Nest logging anything; no body in a HEAD answer over a real socket; typed `c.get("auth")`, `req.auth`, `request.auth`, `ctx.state.auth`, `context.auth`; an exception after authentication left to Koa's error handling; a NestJS refusal answered once, with its own status and headers, without the handler running and without Nest logging anything, also behind an asynchronous Fastify `onSend` hook; the guard refusing a context other than HTTP (`ws`) and a platform whose response it cannot write, and `auth.middleware` refusing what is not a Node.js request and response. TanStack Start's real request handler is exercised by the example's end-to-end tests. |
+| `test/elysia.test.ts` | The adapter kit's 48 cases through Elysia 1.4 with `app.handle`: the early form, `.onRequest(auth.onRequest).derive(auth)` before a route that reads its body, all 48 (a value planted by an earlier `onRequest` hook and an earlier derive, read from the context once `app.handle` has answered), and with the hook called for a path prefix only, all 48 there and the other paths left alone; the derive form, `.derive(requireAuth(...))` before an `.all()` route (a value planted by an earlier derive and read in `onAfterResponse`), and before a route that reads its body, where Elysia parses JSON before `derive` (the documented gap: Elysia's 400 for JSON that does not parse), also where the hook ran for another prefix only; `derive` taking the token the hook verified (one verification), and refusing before parsing and validation; `auth` typed in the handler, with a claims schema too, and through a plugin's `{ as: "scoped" }` derive; a request without a token refused (401) before body validation (422) and the handler; `.use(requireAuth(...))` by mistake refused at start-up with the line to write instead. Type-checked with `test/tsconfig.elysia.json`, which skips the library check: Elysia 1.4's own declarations do not pass TypeScript 7's (nor do H3's: `test/h3.test.ts` and the H3 examples are checked there too). Not run: Elysia over a real socket (Bun, or `@elysia/node`). |
 | `test/sveltekit.test.ts` | The adapter kit's 48 cases through SvelteKit 3.5 (`test/apps/sveltekit`, built with SvelteKit's Vite plugin and served by its server: over a real socket through `@sveltejs/kit/node` with `platform.req`, as adapter-node serves it, and with `server.respond()`), the hook in SvelteKit's own `sequence()` after one that plants a value in `event.locals.auth`; the documented gap asserted case by case (its production CSRF check answers `POST`, `PUT`, `PATCH` and `DELETE` without a token and without a `Content-Type` with 403 before any hook); `event.locals.auth` and `auth.from(event)` typed with a claims schema, and a token planted in `locals.auth` never taken for a verified one; bad options refused at creation. |
 | `test/h3.test.ts` | The adapter kit's 48 cases through H3 2.0 (`app.fetch()`, and over a real socket through `toNodeHandler()`) and H3 1.15 (Nitro 2, Nuxt; over a real socket through `toNodeListener()`), as middleware (`app.use(auth)`) and around one handler (`auth.protect(fn)`), after a middleware that plants a value in `event.context.auth`; the token typed in `auth.protect`'s handler and by `auth.from(event)`, a planted one never taken for a verified one; bad options refused at creation. Not run: a Nitro or Nuxt build. |
 | `test/astro.test.ts` | The adapter kit's 48 cases through Astro 7.4 (`test/apps/astro`, run by Astro's dev server in the test process, over a real socket), the middleware in Astro's own `sequence()` after one that plants a value in `context.locals.auth`; the documented gap asserted (on Node.js Astro builds the request from `req.headers`, which keeps the first of two `Authorization` fields, so that case is answered 200); `context.locals.auth` and `auth.from(context)` typed; bad options refused at creation. Not run: a production build with an adapter. |
@@ -2503,9 +2521,9 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/better-auth.test.ts` | `latticegate/better-auth` against the real `better-auth` package with its in-memory adapter: the token verifies with `createAuthenticator` and carries nothing of the user but `sub`; signed out, with a forged cookie, or over HTTP at any path, nothing; parameters (`audience`, `expiresIn`) refused, so the cookie never yields a token for another audience; a revoked session refused while Better Auth's cookie cache still vouches for it; `mapClaims` and every claim it may not set; options; a broken key stopping Better Auth. After review: an administrator impersonating a user (with Better Auth's admin plugin) yields `act.sub`, or nothing with `actors: "refuse"`; `mapClaims` never sees the session's token and is checked after serialisation and capped at 4096 bytes; the token endpoint is defined server-only, without a path; stateless Better Auth does not start. |
 | `test/client.test.ts` | `latticegate/client` against two real HTTP servers on loopback, one origin listed and one not, which record every request, raw headers and body: a planted token never reaches the other origin, through a string, `URL` or `Request` input, a relative URL, a URL with credentials, an origin that differs only by port, scheme, trailing dot or case, or of which a listed one is a prefix, nor through a 301, 302, 303, 307 or 308 redirect, with the runtime's `fetch` and with one that forwards `Authorization` on redirects (shown to forward it first); redirects within listed origins followed with the token, at most five, methods and bodies as Fetch changes them; a caller's own `Authorization` header refused; 50 concurrent requests refused at once cost one `refresh` and are each sent again once, and so do 50 refused one after another; a request refused after a refresh ended takes its token; a second 401 returned, never a loop; no refresh for a 401 without `invalid_token`, a 403, a 400, a 503 or a request sent without a token; 19 `WWW-Authenticate` values (several challenges and fields, quoted strings with escapes and commas, case, `token68`, repeated and unterminated parameters) and hostile ones in linear time; `refresh` resolving to `null`, failing (one error object for every waiting request, a fresh refresh after) or to something other than a token, and `getToken` failing or returning one, never shown in an error; abort signals (a waiter aborted, the refresh going on for the others); string, form, `Blob`, bytes, multipart, stream and `Request` bodies sent again byte for byte, and bodies over `maxReplayBytes` refused; every configuration error; an expired token refreshed against `latticegate/auth` and its answers read back by `readAuthFailure`, which never throws on other bodies. No error, no property of the returned function and nothing on the console holds the token. |
 | `test/readme.test.ts`, `test/readme-testing.test.ts` | Every TypeScript block of "Protect an API in five minutes", "Keep your identity provider, make everything behind it post-quantum" and "Auth kit reference" equals its file in `examples/kit/`, and each is run (the exchange against a fake Clerk instance, Better Auth in memory; the SvelteKit, Astro and React Router examples in the minimal apps of `test/apps/`; the `latticegate/testing` examples as the Vitest tests they are); the key command of step 1 is run as written; `examples/quickstart.ts` is run with Node.js. |
-| `scripts/mutate-kit.mjs` | Breaks 222 security-relevant lines of the kit one at a time, in `dist/` (the remote set's sharing, cool-down, cache age, early refresh, size, redirect, URL and key-material rules; the session tag, its label and cookie name, cookie parsing, the conditional store writes, copies, `HttpOnly` and the wiped secret; bearer parsing, its length limit and linear trim; the audience, scope, policy and start-up checks; the issuer's time, audience, `iss`, `jti`, `sub` and `scope` rules; clearing a planted `auth` in each adapter; Fastify's plugin checking in `onRequest`, before the body is parsed; a refusal ending the request in Koa, Elysia, NestJS, SvelteKit, H3 (middleware and `auth.protect`), Astro and React Router (wrapper and middleware); SvelteKit reading adapter-node's `platform.req`, H3 reading H3 1's Node.js request and H3 2's Fetch request; `from()` answering only for verified requests in SvelteKit, Astro and React Router; Elysia's refusal headers, Koa and NestJS reading the Node.js request (repeated headers kept apart), the NestJS guard waiting until its answer has gone out and refusing contexts other than HTTP; the exchange's algorithm allow-list, audience and `azp` rule, issuer comparison, signature check, RSA size and encoding checks, `kid` selection and ambiguity, set and `aud` size limits, keys of other algorithms, duplicate members, byte order marks, private material in a provider's set, Ed25519 small-order and non-canonical keys, P-256 points off the curve, the refusal of `cnf`, `authorization_details` and ID-token claims, `act` carried or refused, Auth0 machine and Supabase anonymous subjects, `onExchange`, the isolation of classical keys from `jwt.verify` and `requireAuth`, the `exp` cap, claim ownership in `mapClaims` and its serialisation, the scopes policy and its serialisation, `oidc`'s `typ`, Clerk's and Supabase's session rules, repeated parameters, `+` in forms, the body limit and timeout, client authentication, `POST`, `nodeHandler` after another answer, option copies in four factories; the Better Auth plugin's store-only session, refusal of stateless Better Auth, missing HTTP route, refused parameters, claim ownership, size cap, impersonation and the session token kept from `mapClaims`; claims schemas: protected claims neither changed nor dropped, issues refusing the token, the schema given a copy, paths without messages, the schema applied by `jwt.verify` and the authenticator, `from()` answering only for verified requests in Express, Fastify, Koa and NestJS; session secrets: any listed secret verifying, every secret checked without an early exit, 32 bytes for each, copies of refused secrets wiped; the test issuer's test-run guard, its marker claim, its single copy of the claims, its http and URL rules, its `fetch` serving one URL, its expired tokens past any tolerance, and real verifiers refusing its tokens; the adapter kit's comparison of status, codes, exact and absent headers and the body, its checks that a refusal says nothing and echoes nothing (headers or body) and that a planted value is gone, the reported `auth`, the outage, the body cases sending their body, two `Authorization` fields, cases of one fixture only, the test-run guard and the marked tokens; option-name suggestions none on a tie; the issuer's single copy of the claims and refusal of the test marker; claims schemas: every protected claim (`client_id`, `cnf`, `roles`, `acr` ...), JSON comparison (lengths, members, arrays against objects), escaped and capped paths, the vendor cap, non-array issues, the time limit and `validate` read once; error advice that never starts with a weakening option; error links built from the code; `latticegate/client`: the origin compared exactly and whole, before any token, a caller's own `Authorization` refused, http only to loopback, `redirect: "manual"`, redirects only to listed origins, at most five and without credentials, only a 401 with `invalid_token` refreshing, one shared refresh and its outcome for later refusals, one retry, the replay limit) and checks that a test fails for each. Three more candidates are equivalent: dropping `return` before `reply.send()` in the Fastify hook (Fastify stops the hook chain either way), and, in the exchange, the classical verifier's own expiry check and the signature-length check (the `exp` cap and WebCrypto refuse the same tokens with the same codes). |
+| `scripts/mutate-kit.mjs` | Breaks 239 security-relevant lines of the kit one at a time, in `dist/` (the remote set's sharing, cool-down, cache age, early refresh, size, redirect, URL and key-material rules; the session tag, its label and cookie name, cookie parsing, the conditional store writes, copies, `HttpOnly` and the wiped secret; bearer parsing, its length limit and linear trim; the audience, scope, policy and start-up checks; the issuer's time, audience, `iss`, `jti`, `sub` and `scope` rules; clearing a planted `auth` in each adapter; Fastify's plugin checking in `onRequest`, before the body is parsed; NestJS's `auth.middleware` and Elysia's `auth.onRequest` refusing before the body is parsed, with their headers, and clearing a planted value, and the guard and `derive` taking only the token these verified, never a planted value, or verifying the request themselves; a refusal ending the request in Koa, Elysia, NestJS, SvelteKit, H3 (middleware and `auth.protect`), Astro and React Router (wrapper and middleware); SvelteKit reading adapter-node's `platform.req`, H3 reading H3 1's Node.js request and H3 2's Fetch request; `from()` answering only for verified requests in SvelteKit, Astro and React Router; Elysia's refusal headers, Koa and NestJS reading the Node.js request (repeated headers kept apart), the NestJS guard waiting until its answer has gone out and refusing contexts other than HTTP; the exchange's algorithm allow-list, audience and `azp` rule, issuer comparison, signature check, RSA size and encoding checks, `kid` selection and ambiguity, set and `aud` size limits, keys of other algorithms, duplicate members, byte order marks, private material in a provider's set, Ed25519 small-order and non-canonical keys, P-256 points off the curve, the refusal of `cnf`, `authorization_details` and ID-token claims, `act` carried or refused, Auth0 machine and Supabase anonymous subjects, `onExchange`, the isolation of classical keys from `jwt.verify` and `requireAuth`, the `exp` cap, claim ownership in `mapClaims` and its serialisation, the scopes policy and its serialisation, `oidc`'s `typ`, Clerk's and Supabase's session rules, repeated parameters, `+` in forms, the body limit and timeout, client authentication, `POST`, `nodeHandler` after another answer, option copies in four factories; the Better Auth plugin's store-only session, refusal of stateless Better Auth, missing HTTP route, refused parameters, claim ownership, size cap, impersonation and the session token kept from `mapClaims`; claims schemas: protected claims neither changed nor dropped, issues refusing the token, the schema given a copy, paths without messages, the schema applied by `jwt.verify` and the authenticator, `from()` answering only for verified requests in Express, Fastify, Koa and NestJS; session secrets: any listed secret verifying, every secret checked without an early exit, 32 bytes for each, copies of refused secrets wiped; the test issuer's test-run guard, its marker claim, its single copy of the claims, its http and URL rules, its `fetch` serving one URL, its expired tokens past any tolerance, and real verifiers refusing its tokens; the adapter kit's comparison of status, codes, exact and absent headers and the body, its checks that a refusal says nothing and echoes nothing (headers or body) and that a planted value is gone, the reported `auth`, the outage, the body cases sending their body, two `Authorization` fields, cases of one fixture only, the test-run guard and the marked tokens; option-name suggestions none on a tie; the issuer's single copy of the claims and refusal of the test marker; claims schemas: every protected claim (`client_id`, `cnf`, `roles`, `acr` ...), JSON comparison (lengths, members, arrays against objects), escaped and capped paths, the vendor cap, non-array issues, the time limit and `validate` read once; error advice that never starts with a weakening option; error links built from the code; `latticegate/client`: the origin compared exactly and whole, before any token, a caller's own `Authorization` refused, http only to loopback, `redirect: "manual"`, redirects only to listed origins, at most five and without credentials, only a 401 with `invalid_token` refreshing, one shared refresh and its outcome for later refusals, one retry, the replay limit) and checks that a test fails for each. Three more candidates are equivalent: dropping `return` before `reply.send()` in the Fastify hook (Fastify stops the hook chain either way), and, in the exchange, the classical verifier's own expiry check and the signature-length check (the `exp` cap and WebCrypto refuse the same tokens with the same codes). |
 | `examples/type-errors.ts` | Mistakes the type definitions reject at compile time under `strict` (forgotten `await` on `verify`, missing `algorithms` or `audience`, `audience` with `anyAudience`, options that do not exist such as `subject` or a misspelt `clockTolerance`, unknown algorithm names, signing with a public JWK, `expiresIn: "1h"`, a claim the `claims` schema does not declare). |
-| `scripts/test-exports.mjs` | Packs the tarball and installs it into a fresh project: exact file list, `.wasm` not inlined, every `exports` condition and every auth-kit subpath (`latticegate/koa`, `/elysia`, `/nestjs`, `/sveltekit`, `/h3`, `/astro`, `/react-router`, `/exchange`, `/better-auth` and `/testing` included), unexported paths refused, no kit module loaded by the root entry, use by name from Node.js, Deno and Bun (the kit included, an exchange against a fake provider, the test issuer and a hand-written claims schema among it, with no framework installed; `latticegate/better-auth` with Better Auth installed), TypeScript consumers with `NodeNext` and `Bundler` resolution (the adapters against the real Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS, SvelteKit, H3, Astro, React Router and Better Auth types, with a claims schema's type in each), and a Vite SSR bundle (of the kit too) with `ssr.noExternal` (runs where the package is installed; fails with a clear `ERR_WASM_LOAD` where it is not; works after `init(bytes)`; never pairs with another installed version); `latticegate/client`: its import graph is itself and the error class, it runs in Node.js, Deno and Bun, type-checks as a consumer with both resolutions, and a Vite browser app that imports only it holds no `.wasm` and no glue. |
+| `scripts/test-exports.mjs` | Packs the tarball and installs it into a fresh project: exact file list, `.wasm` not inlined, every `exports` condition and every auth-kit subpath (`latticegate/koa`, `/elysia`, `/nestjs`, `/sveltekit`, `/h3`, `/astro`, `/react-router`, `/exchange`, `/better-auth` and `/testing` included), unexported paths refused, no kit module loaded by the root entry, use by name from Node.js, Deno and Bun (the kit included, an exchange against a fake provider, the test issuer and a hand-written claims schema among it, with no framework installed; `latticegate/better-auth` with Better Auth installed), TypeScript consumers with `NodeNext` and `Bundler` resolution (the adapters against the real Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS, SvelteKit, H3, Astro, React Router and Better Auth types, with a claims schema's type in each, and the early forms of NestJS, `app.use(auth.middleware)` and `consumer.apply(auth.middleware)`, and of Elysia, `.onRequest(auth.onRequest)`), and a Vite SSR bundle (of the kit too) with `ssr.noExternal` (runs where the package is installed; fails with a clear `ERR_WASM_LOAD` where it is not; works after `init(bytes)`; never pairs with another installed version); `latticegate/client`: its import graph is itself and the error class, it runs in Node.js, Deno and Bun, type-checks as a consumer with both resolutions, and a Vite browser app that imports only it holds no `.wasm` and no glue. |
 | `scripts/test-browser.mjs` | Real Chrome: Vite build under a strict CSP, the CSP failure path, no bundler, Vite dev server; cross-check against Chrome's native ML-DSA and ML-KEM in both directions; `latticegate/client` in a page without a bundler (the token to the page's origin only, one refresh for five refused `POST`s, each sent again with its body over HTTP/1.1, a redirect refused, no WebAssembly loaded). |
 | `scripts/test-workerd.mjs` | Wrangler bundling and a local workerd run, `latticegate/client` included (needs `WRANGLER=/path/to/wrangler`). |
 | [`bindings/wasm/tests`](https://github.com/BetaBots-LLC/latticegate/tree/main/bindings/wasm/tests) | The same logic natively in Rust, with a longer randomized test. |
@@ -6684,7 +6702,9 @@ separate orders service.
 
 `latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are in
 0.1.1 and later. With 0.1.0, use
-[`createAuthenticator`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md#any-other-framework-createauthenticator).
+[`createAuthenticator`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md#any-other-framework-createauthenticator). Their
+forms that refuse before the body is parsed, Elysia's `auth.onRequest` and
+NestJS's `auth.middleware`, come in 0.2.0.
 
 ## Koa (3 or 2)
 
@@ -6731,24 +6751,32 @@ schema's type, and throws for a request the middleware did not let through.
 
 `requireAuth` returns the function you give to `.derive()`. The handlers
 registered after it get `auth`, typed; a refused request is answered before
-validation and the handler.
+validation and the handler. Its `onRequest`, given to `.onRequest()`,
+refuses a request without a valid token earlier, before Elysia parses its
+body (a route that reads its body gets its body parsed before `derive`
+runs), and `derive` then takes the token it verified.
 
 ```ts
 import { Elysia } from "elysia";
 import { createIssuer } from "latticegate/issuer";
 import { requireAuth } from "latticegate/elysia";
 
+const auth = requireAuth({
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  jwksUri: "https://id.example.com/.well-known/jwks.json",
+  scopes: ["orders:read"],
+  onError: (error) => console.warn(`refused: ${error.code}`),
+});
+
 export const app = new Elysia()
+  // Elysia runs onRequest for every request of the app: called for /api/ only, so /health stays public.
+  // An async function: Elysia awaits an onRequest hook only when it takes it for asynchronous.
+  .onRequest(async (context) => {
+    if (new URL(context.request.url).pathname.startsWith("/api/")) return auth.onRequest(context);
+  })
   .get("/health", () => "ok") // registered before the derive: public
-  .derive(
-    requireAuth({
-      issuer: "https://id.example.com",
-      audience: "orders-api",
-      jwksUri: "https://id.example.com/.well-known/jwks.json",
-      scopes: ["orders:read"],
-      onError: (error) => console.warn(`refused: ${error.code}`),
-    }),
-  )
+  .derive(auth)
   .get("/api/orders", ({ auth }) => ({ user: auth.claims.sub, orders: [] }));
 
 // Try it without a server: app.handle takes a Request (Bun: app.listen(3000); Node.js: the @elysia/node adapter).
@@ -6759,12 +6787,22 @@ console.log(ok.status, await ok.json()); // 200 { user: "user-123", orders: [] }
 const anonymous = await app.handle(new Request("http://localhost/api/orders"));
 console.log(anonymous.status, anonymous.headers.get("www-authenticate")); // 401 Bearer
 console.log((await app.handle(new Request("http://localhost/health"))).status); // 200
+const unparsed = await app.handle(
+  new Request("http://localhost/api/orders", { method: "POST", headers: { "content-type": "application/json" }, body: "{" }),
+);
+console.log(unparsed.status); // 401, before Elysia reads the body
 ```
 
-The scope is Elysia's: `.derive(auth)` covers the routes after it on that
-instance. In a plugin, `.derive({ as: "scoped" }, auth)` also covers the
-instance that uses the plugin. Do not write `.use(requireAuth(...))`: it
-fails at start-up and says to write `.derive(...)`.
+The scope of `derive` is Elysia's: `.derive(auth)` covers the routes after
+it on that instance. In a plugin, `.derive({ as: "scoped" }, auth)` also
+covers the instance that uses the plugin. `onRequest` has no scope: Elysia
+runs it for every request the whole app receives, before routing, wherever
+it is added, so `.onRequest(auth.onRequest)` alone refuses every path,
+routes registered before it and unknown paths included; call it only for
+the paths you protect, as above. Whatever it skips, the routes after
+`.derive(auth)` are still verified by `derive` itself (after Elysia parsed
+the body of a route that reads it). Do not write `.use(requireAuth(...))`:
+it fails at start-up and says to write `.derive(...)`.
 
 ## NestJS (Express or Fastify platform)
 
@@ -6772,7 +6810,11 @@ A guard, with nothing to register or inject: `app.useGlobalGuards(auth)` for
 every route, or `@UseGuards(auth)` on a controller or a handler. A refused
 request is answered by the guard itself, with the status, `WWW-Authenticate`
 or `Retry-After` and body of the table above; the handler, its pipes and its
-interceptors do not run.
+interceptors do not run. Nest runs guards after the platform has parsed the
+body, so also register `auth.middleware` in `main.ts`, before
+`app.listen()`: it refuses a request without a valid token before Nest
+parses its body, with the same answers, on Express and on Fastify, and the
+guard takes the token it verified instead of verifying the request again.
 
 ```ts no-run
 // auth.ts: created once, at module scope.
@@ -6799,9 +6841,10 @@ export class OrdersController {
   }
 }
 
-// main.ts: or guard every route instead of using @UseGuards
+// main.ts: the middleware before app.listen(), so that it runs before Nest's body parsers
 const app = await NestFactory.create(AppModule);
-app.useGlobalGuards(auth);
+app.use("/api", auth.middleware);
+app.useGlobalGuards(auth); // or guard every route instead of using @UseGuards
 await auth.ready(); // a configuration that would refuse every request stops the server here
 await app.listen(3000);
 ```
@@ -6812,6 +6855,17 @@ platforms by the package's tests, and the
 [README example](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#protect-an-api-in-five-minutes)
 is run as written. `request.auth` holds the verified token too (on the
 Express platform it is on Express's `Request` type).
+
+Without a path, `app.use(auth.middleware)` refuses every request without a
+token, unknown paths included. A route with the guard where the middleware
+did not run (another path) is verified by the guard itself, after the body
+is parsed. In a module's `configure(consumer)`,
+`consumer.apply(auth.middleware)` also runs before the body is parsed on
+Fastify, but on Express after Nest's body parsers, which Nest registers
+before the middleware of modules; there use `app.use` in `main.ts`. With
+CORS, call `app.enableCors()` before `app.use(auth.middleware)`: a browser's
+preflight carries no token, and on Express Nest applies the `cors` option of
+`NestFactory.create` only when the app starts, after the middleware.
 
 The guard answers through the platform's response and then returns
 `false`, so Nest stops the request. Nest's exception layer then receives its
@@ -7016,6 +7070,12 @@ requests every adapter here passes, see [Write an adapter](https://raw.githubuse
   explicitly. A check written into each handler is easy to forget in one.
 - **CORS before the check.** The check refuses every method, `OPTIONS`
   included; a browser's CORS preflight never carries the token.
+- **Before the body is parsed.** Run the check in the earliest hook that
+  sees the headers, before the framework's body parser, so that a request
+  without a token gets 401 whatever body it sends, and costs no parsing.
+  The adapters here do (Fastify's `onRequest`; with NestJS,
+  `auth.middleware` in `main.ts` before the guard; with Elysia,
+  `.onRequest(auth.onRequest)` before `.derive(auth)`).
 - **Server bundles.** SvelteKit, Nuxt, Next.js, Astro and React Router
   bundle server code. If the first call fails with
   [`ERR_WASM_LOAD`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_wasm_load), keep `latticegate`
@@ -7051,8 +7111,10 @@ reports, case by case, what the answer got wrong. Every adapter in this
 package (Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS,
 SvelteKit, H3, Astro, React Router) is tested with it. Some fail cases
 that the framework answers before any hook an adapter can use, as their
-documentation says: the NestJS guard and Elysia on a route that reads its
-body (the body is parsed first), SvelteKit (its CSRF check answers a
+documentation says: the guard form of NestJS and the `derive` form of
+Elysia on a route that reads its body (the body is parsed first; their
+early forms, NestJS's `auth.middleware` and Elysia's `auth.onRequest`,
+refuse before it and pass every case), SvelteKit (its CSRF check answers a
 `POST`, `PUT`, `PATCH` or `DELETE` without a `Content-Type` with 403), and
 Astro on Node.js (Node.js keeps only the first of two `Authorization`
 fields).
