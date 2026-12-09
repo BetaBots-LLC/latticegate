@@ -1090,17 +1090,26 @@ certified against any of the documents they cite.
 
 ### `info()`, `init()` and errors
 
-`info()` resolves to `{ backend: "wasm", implementation: "latticegate-rust",
-maturity: "experimental — unaudited", audited: false, validated: false,
-constantTime: false, version, coreVersion, algorithms, components, warnings }`.
-`implementation` names the code compiled to WebAssembly (latticegate's own
-Rust crates); `backend` says how it runs. Show the `warnings` to whoever
-decides to use this package.
+`info()` resolves to `{ backend, crypto, primitives, implementation:
+"latticegate-rust", maturity: "experimental — unaudited", audited: false,
+validated: false, constantTime: false, version, coreVersion, algorithms,
+components, warnings }`. `primitives` says, per parameter set (`"ML-DSA-44"`
+… `"ML-KEM-1024"`), where it runs and why: `{ path, implementation, reason,
+contexts?, selfTest? }`, `path` being `"runtime"` (the JavaScript runtime's
+own implementation, after it passed a known-answer self-test), `"wasm"`
+(latticegate's Rust core compiled to WebAssembly) or `"none"` (forced to a
+runtime that cannot run it); `backend` sums that up as `"wasm"`, `"runtime"`,
+`"none"` or `"mixed"`, and `crypto` is the setting that chose it.
+`implementation` names the code compiled to WebAssembly, which runs
+everything else (tokens, keys, policy). Calling `info()` runs the self-tests
+not yet run. Show the `warnings` to whoever decides to use this package.
 
 `init(source?)` loads the WebAssembly module now instead of on first use;
 pass a `URL`, the bytes, a `Response` or a compiled `WebAssembly.Module` if
 you serve the file yourself (`latticegate/latticegate.wasm` is exported for
-that).
+that). `init({ crypto, wasm })` also chooses where ML-DSA and ML-KEM run:
+`"auto"` (the default), `"wasm"` or `"runtime"`; see
+[The runtime's own ML-DSA and ML-KEM](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#the-runtimes-own-ml-dsa-and-ml-kem).
 
 Every rejection is a `LatticegateError` with a stable `code` and a `kind`
 (`argument`, `configuration`, `key`, `malformed`, `policy`, `signature`,
@@ -1117,7 +1126,7 @@ The message and `toString()` do not include it; log it next to the code.
 | Codes | When |
 | --- | --- |
 | `ERR_INVALID_ARGUMENT`, `ERR_INVALID_LENGTH`, `ERR_UNKNOWN_ALGORITHM`, `ERR_WRONG_ALGORITHM_KIND`, `ERR_ALGORITHM_NOT_ENABLED`, `ERR_CONTEXT_TOO_LONG` | A value passed in cannot be right, or an option name is not one the function supports. Unknown names come with a suggestion, the same as the Rust API's and the CLI's (`"mldsa65"`: did you mean `"ML-DSA-65"`?); none for a name as close to two algorithms (`"ML-DSA-64"`) or for `HS256` and `ES256K`. |
-| `ERR_CONFIGURATION` | Options are missing, unknown, or contradict each other (also static keys that no accepted algorithm fits). |
+| `ERR_CONFIGURATION` | Options are missing, unknown, or contradict each other (also static keys that no accepted algorithm fits). Also: `LATTICEGATE_CRYPTO` has a value other than `auto`, `wasm` or `runtime`; `runtime` is forced and the runtime cannot make the call (a parameter set it lacks or that failed its self-test, a context it cannot pass, a private JWK it cannot be given without WebAssembly, a call it threw on; the message says why); or `init({ crypto })` comes after the first operation with another value. |
 | `ERR_COOKIE_TOO_LARGE` | Kind `configuration` (`latticegate/session`): the session cookie would exceed the 4096 bytes browsers must keep. |
 | `ERR_SESSION_GONE` | Kind `policy` (`latticegate/session`): `update` or `rotate` of a session that has ended (destroyed, rotated, expired) meanwhile; nothing was changed. Answer with `clearCookie` and a new sign-in. |
 | `ERR_INVALID_PUBLIC_KEY`, `ERR_INVALID_PRIVATE_KEY`, `ERR_UNEXPECTED_ALGORITHM`, `ERR_JWK_INVALID` | A key could not be imported. |
@@ -2330,29 +2339,79 @@ own, Next.js, Nitro/TanStack Start server presets, Vercel Edge, Deno Deploy,
 Node.js before 26. React Native's Hermes engine has no WebAssembly; use a
 native module there.
 
-### Native post-quantum WebCrypto
+### The runtime's own ML-DSA and ML-KEM
 
-Several runtimes now ship ML-DSA and ML-KEM in WebCrypto, following the
-WICG "Modern Algorithms in the Web Cryptography API" draft. As of
-2026-12-04 (sources in [docs/research/12-frontend-mobile.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/research/12-frontend-mobile.md)):
+Where the JavaScript runtime has ML-DSA or ML-KEM in its own WebCrypto (the
+WICG "Modern Algorithms in the Web Cryptography API" draft, with `raw-seed`
+keys), each operation runs there instead of in WebAssembly, behind the same
+functions, with the same results and the same errors
+([decision record 0014](https://latticegate.dev/docs/project/decisions/0014-runtime-cryptography-in-javascript)).
+A parameter set is used on the runtime only after it passes a known-answer
+self-test at its first use in the process: NIST ACVP key-generation and
+signature vectors, an ACVP encapsulation key that must be refused, Wycheproof
+decapsulation and implicit-rejection answers, and signatures and
+ciphertexts that must cross to latticegate's own implementation and back.
+Anything that fails, or that the runtime lacks, runs in WebAssembly, and
+`info().primitives` says which path each parameter set took and why. Only
+the primitive runs on the runtime: tokens, keys and policy stay in the Rust
+core, which also decides every refusal.
 
-| Runtime | Native WebCrypto ML-DSA / ML-KEM |
-| --- | --- |
-| Chrome, Edge (Chromium 155+) | ML-DSA-44/65/87, ML-KEM-768/1024 (not ML-KEM-512) |
-| Firefox | ML-KEM behind a preference (`dom.webcrypto.encapsulation.enabled`), no ML-DSA |
-| Safari | none |
-| Node.js 24.7+ | ML-DSA-44/65/87, ML-KEM-512/768/1024 (needs OpenSSL 3.5) |
-| Deno 2.9+ | ML-DSA, ML-KEM |
-| Bun 1.4+ | ML-DSA-44/65/87, ML-KEM-768/1024 |
-| Cloudflare Workers | ML-DSA, ML-KEM-768/1024 behind the `webcrypto_modern_algorithms` flag |
+What each runtime gets, measured with this package's tests in December 2026:
 
-**This build uses WebAssembly everywhere**, including where a native
-implementation exists. The API is asynchronous so that a later release can
-use the native implementation where it is present (with non-extractable
-keys) and fall back to WebAssembly where it is not, behind the same
-functions; `info().backend` will say which one ran. The test suite already
-cross-checks this package against Node.js's and Chrome's native ML-DSA and
-ML-KEM in both directions.
+| Runtime | ML-DSA-44/65/87 | ML-KEM-512 | ML-KEM-768/1024 | Notes |
+| --- | --- | --- | --- | --- |
+| Node.js 26.13.0 (OpenSSL 3.5.9) | runtime | runtime | runtime | ML-KEM-512 makes Node.js print `ExperimentalWarning` once per process |
+| Chrome 158 | runtime | WebAssembly (Chrome has no ML-KEM-512) | runtime | also with a Vite build under a strict CSP |
+| Deno 2.7.12 | WebAssembly | WebAssembly | WebAssembly | no `raw-seed`; Deno 2.9 added ML-DSA and ML-KEM (not tried here: its ML-DSA refuses non-empty contexts, which would then run in WebAssembly per call) |
+| Bun 1.2.2 | WebAssembly | WebAssembly | WebAssembly | Bun 1.4 has ML-DSA in `crypto.subtle` (not tried here) |
+| Firefox 147, Safari 26.5 | WebAssembly | WebAssembly | WebAssembly | neither has them |
+| Cloudflare Workers | WebAssembly (expected) | WebAssembly | not tried | workerd has ML-DSA and ML-KEM-768/1024 behind the `webcrypto_modern_algorithms` compatibility flag; `scripts/test-workerd.mjs` reports what its self-test decides (`WORKERD_MODERN_ALGORITHMS=1`) |
+
+The self-test costs 9 to 12 ms per ML-DSA parameter set and 1.4 to 2.7 ms
+per ML-KEM set, once (Node.js 26.13.0, Apple M-series); then signing is
+about 1.3 to 1.6 times, verification and decapsulation about 2 times faster
+than in WebAssembly, and encapsulation the same (table under
+[Sizes and speed](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/latticegate/README.md#sizes-and-speed)).
+
+To choose the path yourself:
+
+```ts
+import { init } from "latticegate";
+
+await init({ crypto: "wasm" }); // always latticegate's WebAssembly; "runtime" forces the runtime's own
+```
+
+In Node.js, Deno and Bun the environment variable `LATTICEGATE_CRYPTO`
+(`auto`, `wasm` or `runtime`) does the same; `init({ crypto })` takes
+precedence, and must come before any other call. With `runtime`, the
+primitive runs in the runtime or the call fails with `ERR_CONFIGURATION`,
+saying why: a parameter set the runtime lacks or that failed its self-test,
+a context string it cannot pass, a call it threw on (that call only), a
+private JWK whose `priv` is written with escapes or occurs twice in its
+text. Inputs the core refuses on their name or length get the core's own
+error, as everywhere.
+
+A call the runtime throws on is made again in WebAssembly under `auto`, and
+the parameter set stays on the runtime; only a runtime that contradicts
+itself (a key it made failing its own pairwise test) is not used again.
+
+The runtime's `crypto.subtle` functions are captured when a parameter set
+is first used, before its self-test, and only those are used afterwards:
+replacing `crypto.subtle`, its methods or `globalThis.crypto` later changes
+nothing. Code in the same realm that runs before that first use can replace
+them first; nothing in JavaScript prevents that. Where such code may run
+first, use `init({ crypto: "wasm" })`.
+
+On the runtime path, seeds go to the runtime only, as non-extractable keys
+that live for one call, and do not enter WebAssembly memory: in `mldsa`,
+`mlkem`, `jwk.generate`, `jwk.fromKeyPair`, `jwk.toPublic`, `jwk.toKeyPair`,
+`jwk.thumbprint` and `jwt.sign`, for calls that succeed and calls that are
+refused (the core checks the private JWK with the seed's value removed).
+They do in three cases: a call the runtime threw on, which WebAssembly then
+makes; a private JWK whose `priv` is written with escapes or occurs twice in
+its text, which only WebAssembly can check (`auto` only); and text that is
+not JSON, which the core refuses. Keys are not offered as non-extractable
+`CryptoKey` objects: every function takes and returns seeds.
 
 ## Content-Security-Policy
 
@@ -2375,7 +2434,11 @@ is served from another origin, that origin must also be allowed by
   of that carries over to WebAssembly: the engine's JIT compiler recompiles
   the code, and no WebAssembly engine promises constant-time execution.
   Treat signing and decapsulation in this build as observable by code that
-  can time them, and do not describe it as constant-time.
+  can time them, and do not describe it as constant-time. Where
+  `info().primitives` says `"runtime"`, the operation runs in the runtime's
+  own implementation (OpenSSL in Node.js, BoringSSL in Chrome), which this
+  project has not reviewed and about whose timing it says nothing beyond
+  what that runtime documents.
 - **Other scripts in the same origin.** Keys in WebAssembly or JavaScript
   memory can be read by any script running in the page's origin: an XSS
   bug or one compromised dependency is enough. Wiping is best effort. The
@@ -2431,6 +2494,8 @@ Shipped files of version 0.1.1 (`node scripts/size.mjs`):
 | Entry point (Node.js) | JavaScript it loads | gzip -9 |
 | --- | ---: | ---: |
 | `latticegate` (13 modules, plus the glue and the module above) | 64,272 | 18,933 |
+| `latticegate` with the runtime path (18 modules: `crypto-mode.js`, `primitives.js`, `seed.js`, `private-key.js`, `jwt-split.js` added); not in 0.1.1, measured on `main` | 117,543 | 32,609 |
+| `latticegate`, where the runtime has ML-DSA or ML-KEM: the self-test vectors, loaded once with a dynamic `import()`; not in 0.1.1 | +52,372 | +34,577 |
 | `latticegate/jwks`: in addition (jwks.js, http.js, keycache.js) | +40,271 | +12,850 |
 | `latticegate/issuer`: in addition (issuer.js, http.js) | +29,563 | +9,484 |
 | `latticegate/session`: in addition (session.js, http.js) | +34,466 | +11,080 |
@@ -2465,9 +2530,37 @@ of the browser test page, which uses the whole API, emitted 28,339 bytes of
 minified JavaScript plus the `.wasm` asset. Load it lazily (a dynamic `import()`) on pages that
 do not need it.
 
-Time per operation, Node.js 26.13.0 on an Apple M-series machine, mean of
-200 runs, in milliseconds. Signing and decapsulation include deriving the
-key from its seed:
+With the runtime path (not in 0.1.1, measured on `main`), the WebAssembly
+module is 900,118 bytes (325,365 gzip -9) and the glue 36,092 (5,673): the
+functions that split token signing and verification around the primitive.
+The module is still loaded where the runtime's own ML-DSA and ML-KEM are
+used, because tokens, keys and policy run in it and the self-test compares
+the runtime with it; so nothing is smaller to load, and operations are
+faster.
+
+Time per operation on the runtime path, `LATTICEGATE_CRYPTO=runtime` against
+`wasm`, Node.js 26.13.0 on an Apple M-series machine, mean of 300 to 500
+runs after warm-up, in milliseconds (not in 0.1.1, measured on `main`):
+
+| | Key generation | Sign / encapsulate | Verify / decapsulate | `jwt.sign` | `jwt.verify` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ML-DSA-44 | 0.59 (0.78) | 0.43 (0.63) | 0.10 (0.19) | 0.54 (0.66) | 0.19 (0.25) |
+| ML-DSA-65 | 0.83 (1.32) | 0.70 (0.96) | 0.14 (0.31) | 0.80 (1.04) | 0.24 (0.39) |
+| ML-DSA-87 | 1.06 (1.76) | 0.78 (1.23) | 0.21 (0.51) | 0.95 (1.27) | 0.33 (0.62) |
+| ML-KEM-512 | 0.13 (0.17) | 0.071 (0.071) | 0.075 (0.119) | | |
+| ML-KEM-768 | 0.16 (0.24) | 0.104 (0.111) | 0.097 (0.177) | | |
+| ML-KEM-1024 | 0.21 (0.34) | 0.152 (0.162) | 0.129 (0.256) | | |
+
+Encapsulation gains nothing: the core checks the key first (FIPS 203,
+Section 7.2), which costs about what the runtime saves.
+
+The self-test at the first use of each parameter set: ML-DSA-44 12.3 ms,
+ML-DSA-65 8.8 ms, ML-DSA-87 9.7 ms, ML-KEM-512 2.7 ms, ML-KEM-768 1.4 ms,
+ML-KEM-1024 2.0 ms (the first includes loading the vectors).
+
+Time per operation of version 0.1.1 (WebAssembly only), Node.js 26.13.0 on
+an Apple M-series machine, mean of 200 runs, in milliseconds. Signing and
+decapsulation include deriving the key from its seed:
 
 | | Key generation | Sign / encapsulate | Verify / decapsulate |
 | --- | ---: | ---: | ---: |
@@ -2526,15 +2619,17 @@ Token sizes, for a typical OpenID Connect claims set: ML-DSA-44 about
 | `test/better-auth.test.ts` | `latticegate/better-auth` against the real `better-auth` package with its in-memory adapter: the token verifies with `createAuthenticator` and carries nothing of the user but `sub`; signed out, with a forged cookie, or over HTTP at any path, nothing; parameters (`audience`, `expiresIn`) refused, so the cookie never yields a token for another audience; a revoked session refused while Better Auth's cookie cache still vouches for it; `mapClaims` and every claim it may not set; options; a broken key stopping Better Auth. After review: an administrator impersonating a user (with Better Auth's admin plugin) yields `act.sub`, or nothing with `actors: "refuse"`; `mapClaims` never sees the session's token and is checked after serialisation and capped at 4096 bytes; the token endpoint is defined server-only, without a path; stateless Better Auth does not start. |
 | `test/client.test.ts` | `latticegate/client` against two real HTTP servers on loopback, one origin listed and one not, which record every request, raw headers and body: a planted token never reaches the other origin, through a string, `URL` or `Request` input, a relative URL, a URL with credentials, an origin that differs only by port, scheme, trailing dot or case, or of which a listed one is a prefix, nor through a 301, 302, 303, 307 or 308 redirect, with the runtime's `fetch` and with one that forwards `Authorization` on redirects (shown to forward it first); redirects within listed origins followed with the token, at most five, methods and bodies as Fetch changes them; a caller's own `Authorization` header refused; 50 concurrent requests refused at once cost one `refresh` and are each sent again once, and so do 50 refused one after another; a request refused after a refresh ended takes its token; a second 401 returned, never a loop; no refresh for a 401 without `invalid_token`, a 403, a 400, a 503 or a request sent without a token; 19 `WWW-Authenticate` values (several challenges and fields, quoted strings with escapes and commas, case, `token68`, repeated and unterminated parameters) and hostile ones in linear time; `refresh` resolving to `null`, failing (one error object for every waiting request, a fresh refresh after) or to something other than a token, and `getToken` failing or returning one, never shown in an error; abort signals (a waiter aborted, the refresh going on for the others); string, form, `Blob`, bytes, multipart, stream and `Request` bodies sent again byte for byte, and bodies over `maxReplayBytes` refused; every configuration error; an expired token refreshed against `latticegate/auth` and its answers read back by `readAuthFailure`, which never throws on other bodies. No error, no property of the returned function and nothing on the console holds the token. |
 | `test/readme.test.ts`, `test/readme-testing.test.ts` | Every TypeScript block of "Protect an API in five minutes", "Keep your identity provider, make everything behind it post-quantum" and "Auth kit reference" equals its file in `examples/kit/`, and each is run (the exchange against a fake Clerk instance, Better Auth in memory; the SvelteKit, Astro and React Router examples in the minimal apps of `test/apps/`; the `latticegate/testing` examples as the Vitest tests they are); the key command of step 1 is run as written; `examples/quickstart.ts` is run with Node.js. |
-| `scripts/mutate-kit.mjs` | Breaks 239 security-relevant lines of the kit one at a time, in `dist/` (the remote set's sharing, cool-down, cache age, early refresh, size, redirect, URL and key-material rules; the session tag, its label and cookie name, cookie parsing, the conditional store writes, copies, `HttpOnly` and the wiped secret; bearer parsing, its length limit and linear trim; the audience, scope, policy and start-up checks; the issuer's time, audience, `iss`, `jti`, `sub` and `scope` rules; clearing a planted `auth` in each adapter; Fastify's plugin checking in `onRequest`, before the body is parsed; NestJS's `auth.middleware` and Elysia's `auth.onRequest` refusing before the body is parsed, with their headers, and clearing a planted value, and the guard and `derive` taking only the token these verified, never a planted value, or verifying the request themselves; a refusal ending the request in Koa, Elysia, NestJS, SvelteKit, H3 (middleware and `auth.protect`), Astro and React Router (wrapper and middleware); SvelteKit reading adapter-node's `platform.req`, H3 reading H3 1's Node.js request and H3 2's Fetch request; `from()` answering only for verified requests in SvelteKit, Astro and React Router; Elysia's refusal headers, Koa and NestJS reading the Node.js request (repeated headers kept apart), the NestJS guard waiting until its answer has gone out and refusing contexts other than HTTP; the exchange's algorithm allow-list, audience and `azp` rule, issuer comparison, signature check, RSA size and encoding checks, `kid` selection and ambiguity, set and `aud` size limits, keys of other algorithms, duplicate members, byte order marks, private material in a provider's set, Ed25519 small-order and non-canonical keys, P-256 points off the curve, the refusal of `cnf`, `authorization_details` and ID-token claims, `act` carried or refused, Auth0 machine and Supabase anonymous subjects, `onExchange`, the isolation of classical keys from `jwt.verify` and `requireAuth`, the `exp` cap, claim ownership in `mapClaims` and its serialisation, the scopes policy and its serialisation, `oidc`'s `typ`, Clerk's and Supabase's session rules, repeated parameters, `+` in forms, the body limit and timeout, client authentication, `POST`, `nodeHandler` after another answer, option copies in four factories; the Better Auth plugin's store-only session, refusal of stateless Better Auth, missing HTTP route, refused parameters, claim ownership, size cap, impersonation and the session token kept from `mapClaims`; claims schemas: protected claims neither changed nor dropped, issues refusing the token, the schema given a copy, paths without messages, the schema applied by `jwt.verify` and the authenticator, `from()` answering only for verified requests in Express, Fastify, Koa and NestJS; session secrets: any listed secret verifying, every secret checked without an early exit, 32 bytes for each, copies of refused secrets wiped; the test issuer's test-run guard, its marker claim, its single copy of the claims, its http and URL rules, its `fetch` serving one URL, its expired tokens past any tolerance, and real verifiers refusing its tokens; the adapter kit's comparison of status, codes, exact and absent headers and the body, its checks that a refusal says nothing and echoes nothing (headers or body) and that a planted value is gone, the reported `auth`, the outage, the body cases sending their body, two `Authorization` fields, cases of one fixture only, the test-run guard and the marked tokens; option-name suggestions none on a tie; the issuer's single copy of the claims and refusal of the test marker; claims schemas: every protected claim (`client_id`, `cnf`, `roles`, `acr` ...), JSON comparison (lengths, members, arrays against objects), escaped and capped paths, the vendor cap, non-array issues, the time limit and `validate` read once; error advice that never starts with a weakening option; error links built from the code; `latticegate/client`: the origin compared exactly and whole, before any token, a caller's own `Authorization` refused, http only to loopback, `redirect: "manual"`, redirects only to listed origins, at most five and without credentials, only a 401 with `invalid_token` refreshing, one shared refresh and its outcome for later refusals, one retry, the replay limit) and checks that a test fails for each. Three more candidates are equivalent: dropping `return` before `reply.send()` in the Fastify hook (Fastify stops the hook chain either way), and, in the exchange, the classical verifier's own expiry check and the signature-length check (the `exp` cap and WebCrypto refuse the same tokens with the same codes). |
+| `scripts/mutate-kit.mjs` | Breaks 267 security-relevant lines of the kit one at a time, in `dist/` (the runtime path of decision record 0014: the self-test skipped or each of its checks ignored, functions other than the captured ones used, `info()` handing out the decisions, a runtime verdict trusted where the core refused, a partial check from the core accepted, a wrong-length signature sent to the runtime, `jwt.verify` never or always on the runtime, the seed's checks of `jwt.sign` and the JWK functions, the ML-KEM key check left to the runtime, a throw taken as a disagreement or run in WebAssembly when forced, the switch ignored, a context sent to a runtime that cannot pass it; the remote set's sharing, cool-down, cache age, early refresh, size, redirect, URL and key-material rules; the session tag, its label and cookie name, cookie parsing, the conditional store writes, copies, `HttpOnly` and the wiped secret; bearer parsing, its length limit and linear trim; the audience, scope, policy and start-up checks; the issuer's time, audience, `iss`, `jti`, `sub` and `scope` rules; clearing a planted `auth` in each adapter; Fastify's plugin checking in `onRequest`, before the body is parsed; NestJS's `auth.middleware` and Elysia's `auth.onRequest` refusing before the body is parsed, with their headers, and clearing a planted value, and the guard and `derive` taking only the token these verified, never a planted value, or verifying the request themselves; a refusal ending the request in Koa, Elysia, NestJS, SvelteKit, H3 (middleware and `auth.protect`), Astro and React Router (wrapper and middleware); SvelteKit reading adapter-node's `platform.req`, H3 reading H3 1's Node.js request and H3 2's Fetch request; `from()` answering only for verified requests in SvelteKit, Astro and React Router; Elysia's refusal headers, Koa and NestJS reading the Node.js request (repeated headers kept apart), the NestJS guard waiting until its answer has gone out and refusing contexts other than HTTP; the exchange's algorithm allow-list, audience and `azp` rule, issuer comparison, signature check, RSA size and encoding checks, `kid` selection and ambiguity, set and `aud` size limits, keys of other algorithms, duplicate members, byte order marks, private material in a provider's set, Ed25519 small-order and non-canonical keys, P-256 points off the curve, the refusal of `cnf`, `authorization_details` and ID-token claims, `act` carried or refused, Auth0 machine and Supabase anonymous subjects, `onExchange`, the isolation of classical keys from `jwt.verify` and `requireAuth`, the `exp` cap, claim ownership in `mapClaims` and its serialisation, the scopes policy and its serialisation, `oidc`'s `typ`, Clerk's and Supabase's session rules, repeated parameters, `+` in forms, the body limit and timeout, client authentication, `POST`, `nodeHandler` after another answer, option copies in four factories; the Better Auth plugin's store-only session, refusal of stateless Better Auth, missing HTTP route, refused parameters, claim ownership, size cap, impersonation and the session token kept from `mapClaims`; claims schemas: protected claims neither changed nor dropped, issues refusing the token, the schema given a copy, paths without messages, the schema applied by `jwt.verify` and the authenticator, `from()` answering only for verified requests in Express, Fastify, Koa and NestJS; session secrets: any listed secret verifying, every secret checked without an early exit, 32 bytes for each, copies of refused secrets wiped; the test issuer's test-run guard, its marker claim, its single copy of the claims, its http and URL rules, its `fetch` serving one URL, its expired tokens past any tolerance, and real verifiers refusing its tokens; the adapter kit's comparison of status, codes, exact and absent headers and the body, its checks that a refusal says nothing and echoes nothing (headers or body) and that a planted value is gone, the reported `auth`, the outage, the body cases sending their body, two `Authorization` fields, cases of one fixture only, the test-run guard and the marked tokens; option-name suggestions none on a tie; the issuer's single copy of the claims and refusal of the test marker; claims schemas: every protected claim (`client_id`, `cnf`, `roles`, `acr` ...), JSON comparison (lengths, members, arrays against objects), escaped and capped paths, the vendor cap, non-array issues, the time limit and `validate` read once; error advice that never starts with a weakening option; error links built from the code; `latticegate/client`: the origin compared exactly and whole, before any token, a caller's own `Authorization` refused, http only to loopback, `redirect: "manual"`, redirects only to listed origins, at most five and without credentials, only a 401 with `invalid_token` refreshing, one shared refresh and its outcome for later refusals, one retry, the replay limit) and checks that a test fails for each. Four more candidates are equivalent: dropping `return` before `reply.send()` in the Fastify hook (Fastify stops the hook chain either way), and, in the exchange, the classical verifier's own expiry check and the signature-length check (the `exp` cap and WebCrypto refuse the same tokens with the same codes); and the check that the seed split changes nothing but `priv` (the checks before it already leave nothing else changed). |
 | `examples/type-errors.ts` | Mistakes the type definitions reject at compile time under `strict` (forgotten `await` on `verify`, missing `algorithms` or `audience`, `audience` with `anyAudience`, options that do not exist such as `subject` or a misspelt `clockTolerance`, unknown algorithm names, signing with a public JWK, `expiresIn: "1h"`, a claim the `claims` schema does not declare). |
 | `scripts/test-exports.mjs` | Packs the tarball and installs it into a fresh project: exact file list, `.wasm` not inlined, every `exports` condition and every auth-kit subpath (`latticegate/koa`, `/elysia`, `/nestjs`, `/sveltekit`, `/h3`, `/astro`, `/react-router`, `/exchange`, `/better-auth` and `/testing` included), unexported paths refused, no kit module loaded by the root entry, use by name from Node.js, Deno and Bun (the kit included, an exchange against a fake provider, the test issuer and a hand-written claims schema among it, with no framework installed; `latticegate/better-auth` with Better Auth installed), TypeScript consumers with `NodeNext` and `Bundler` resolution (the adapters against the real Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS, SvelteKit, H3, Astro, React Router and Better Auth types, with a claims schema's type in each, and the early forms of NestJS, `app.use(auth.middleware)` and `consumer.apply(auth.middleware)`, and of Elysia, `.onRequest(auth.onRequest)`), and a Vite SSR bundle (of the kit too) with `ssr.noExternal` (runs where the package is installed; fails with a clear `ERR_WASM_LOAD` where it is not; works after `init(bytes)`; never pairs with another installed version); `latticegate/client`: its import graph is itself and the error class, it runs in Node.js, Deno and Bun, type-checks as a consumer with both resolutions, and a Vite browser app that imports only it holds no `.wasm` and no glue. |
-| `scripts/test-browser.mjs` | Real Chrome: Vite build under a strict CSP, the CSP failure path, no bundler, Vite dev server; cross-check against Chrome's native ML-DSA and ML-KEM in both directions; `latticegate/client` in a page without a bundler (the token to the page's origin only, one refresh for five refused `POST`s, each sent again with its body over HTTP/1.1, a redirect refused, no WebAssembly loaded). |
+| `test/crypto-path.test.ts` | The runtime path (decision record 0014), on fresh copies of the package: `init({ crypto })` and `LATTICEGATE_CRYPTO` force each path (an invalid value, a late `init`, an unknown option refused); every parameter set passes its self-test on Node.js; a planted wrong known answer (key generation, known signature, implicit-rejection secret) takes that set off the runtime with the reason in `info()`, and under forced `runtime` its calls fail with `ERR_CONFIGURATION`; runtimes played by changing `crypto.subtle`: one without ML-KEM-512, one that accepts every signature, one that skips the encapsulation-key check, one that cannot pass contexts (used for the empty context only), one that fails after its self-test (the core's result stands, the runtime is not used again); no export that takes a seed is called on the runtime path, and the module's memory holds no seed. |
+| `test/crypto-differential.test.ts` | One copy forced to each path: keys, signatures (three contexts, three message sizes), encapsulations (implicit rejection included), JWKs and tokens made on each verify on the other, every parameter set; tokens byte for byte up to the signature; mutated keys, signatures, ciphertexts, tokens and private JWKs (wrong lengths, names, contexts, flipped bits, expired and forged, duplicate and escaped members, a `pub` of another key, bad claims with a bad key) refused by both with the same code, kind and message. |
+| `scripts/test-browser.mjs` | Real Chrome: Vite build under a strict CSP, the CSP failure path, no bundler, Vite dev server; which parameter sets run on Chrome's own WebCrypto; cross-check against Chrome's native ML-DSA and ML-KEM in both directions; `latticegate/client` in a page without a bundler (the token to the page's origin only, one refresh for five refused `POST`s, each sent again with its body over HTTP/1.1, a redirect refused, no WebAssembly loaded). |
 | `scripts/test-workerd.mjs` | Wrangler bundling and a local workerd run, `latticegate/client` included (needs `WRANGLER=/path/to/wrangler`). |
 | [`bindings/wasm/tests`](https://github.com/BetaBots-LLC/latticegate/tree/main/bindings/wasm/tests) | The same logic natively in Rust, with a longer randomized test. |
 
 ```sh
-pnpm test            # vitest
+pnpm test            # vitest; LATTICEGATE_CRYPTO=wasm or =runtime forces one path
 pnpm typecheck       # sources, examples (including the expected type errors), tests
 pnpm lint            # Biome
 pnpm test:exports    # tarball, exports map, Node.js/Deno/Bun, TypeScript consumers
@@ -2961,6 +3056,7 @@ No error depends on secret data.
 | Feature | Default | Adds |
 | --- | --- | --- |
 | `classical` | off | Verification-only `ES256` (`p256` 0.14), `Ed25519` and the deprecated `EdDSA` (`ed25519-dalek` 3, `verify_strict`), `RS256` and `PS256` (`rsa` 0.10, 2048 to 8192-bit keys). All quantum-vulnerable. |
+| `hazmat-external-signature` | off | **Hazardous; not for applications.** For language bindings that run the ML-DSA operation in another implementation (the npm package uses the JavaScript runtime's own where it passes a self-test, [ADR 0014](https://latticegate.dev/docs/project/decisions/0014-runtime-cryptography-in-javascript)): `Verifier::verify_external` makes every other check of `verify`, in its order, and `ExternalVerification::finish` takes the primitive's verdict; `DetachedSigningKey` checks a private JWK without its seed and `prepare_jwt` builds the bytes to sign, which `jws::UnsignedJws::finish` completes. `finish(true)` believes the caller: `true` that is not ML-DSA.Verify over exactly the check's bytes accepts forged tokens. Not in the docs.rs build; `tools/no-hazmat` checks the default build lacks it. No dependencies. |
 | `dit` | off | On AArch64 processors that have it (found at run time), sets the `DIT` bit (data-independent timing) around key generation, key import and signing, and restores it afterwards. Does nothing on other architectures; verification never needs it. One hardening measure, not a claim of constant-time behaviour ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Since 0.1.1. |
 
 Dependency review for `classical`, against the RustSec advisory database on
@@ -5806,6 +5902,19 @@ environment cannot be read: set `NODE_ENV=test` for the test run, or pass
 production build), or its `fetch` asked for a URL other than its `jwksUri`;
 a `claims` schema that throws (also from a getter of its result) or has not
 answered within 5 seconds.
+
+Also raised by any `mldsa`, `mlkem`, `jwk` or `jwt` call, and `info()`, when
+`LATTICEGATE_CRYPTO` is not `auto`, `wasm` or `runtime`; by `init({ crypto })`
+after the first operation ran with another setting; and when the variable
+(or `init({ crypto: "runtime" })`) forces the runtime's own ML-DSA and
+ML-KEM and the runtime cannot make the call: a parameter set it does not
+have or that failed its known-answer self-test (the reason is also in
+`info().primitives`), a context string it cannot pass, a private JWK whose
+`priv` the package cannot cut out of its text (written with escapes, or
+occurring twice), or a call it threw on (that call only; retry it)
+([ADR 0014](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0014-runtime-cryptography-in-javascript.md)). Unset
+the variable or set it to `auto` to let the WebAssembly build make those
+calls, and call `init({ crypto })` first.
 
 **What to change:** what the message names. Pass `algorithms`, `issuer` and
 `audience` (or `jwksUri`) from your own configuration. Check anything else
@@ -13829,6 +13938,26 @@ what each certificate actually covers. This project's
 toolkit is designed to run on top of such a module through its backend
 interface ([ADR 0002](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0002-first-party-primitives-with-a-backend-seam.md));
 that backend is planned, not yet implemented.
+
+## The npm package and the runtime's own implementation
+
+Where a JavaScript runtime has ML-DSA or ML-KEM in its own WebCrypto and
+passes a known-answer self-test, the npm package runs those operations there
+([ADR 0014](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0014-runtime-cryptography-in-javascript.md)). That
+code belongs to the runtime (OpenSSL in Node.js, BoringSSL in Chrome and
+Cloudflare Workers, aws-lc-rs in Deno). The wording that holds for it:
+
+- "Runs in the runtime's own implementation, after it reproduced NIST ACVP
+  and Wycheproof known answers and latticegate's own results at first use."
+- "Not reviewed by this project."
+- Whatever the runtime's own documentation says about its timing or its
+  validation, attributed to that runtime. A certificate covers one exact
+  build in a stated mode; this package does not determine whether the
+  runtime it runs in is that build or in that mode, so `info().validated`
+  stays `false` on this path too.
+
+Not: "FIPS validated", "constant-time" or "audited" about the runtime path,
+and nothing that suggests this project vouches for the runtime's code.
 
 ## What the standards require, and where it is handled
 

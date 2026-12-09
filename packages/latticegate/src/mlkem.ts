@@ -7,11 +7,23 @@
  * format. Use the shared secret as input to a key-derivation function
  * (for example HKDF) and an AEAD cipher; do not use it as a password.
  *
+ * Each call runs in the JavaScript runtime's own ML-KEM where it has the
+ * parameter set and passed latticegate's known-answer self-test, and in
+ * latticegate's WebAssembly build otherwise, with the same results and the
+ * same errors; `info().primitives` says which (decision record 0014).
+ *
  * @module
  */
 
+import { onPath, runtimeCrypto } from "./primitives.js";
 import { bytes, run, text } from "./util.js";
-import { mlkemDecapsulate, mlkemEncapsulate, mlkemGenerate, mlkemPublicKey } from "./wasm/latticegate.js";
+import {
+  mlkemCheckPublicKey,
+  mlkemDecapsulate,
+  mlkemEncapsulate,
+  mlkemGenerate,
+  mlkemPublicKey,
+} from "./wasm/latticegate.js";
 
 /** The ML-KEM parameter sets, by their FIPS 203 names. */
 export type MlKemAlgorithm = "ML-KEM-512" | "ML-KEM-768" | "ML-KEM-1024";
@@ -61,20 +73,37 @@ export interface Encapsulation {
 }
 
 /**
+ * Whether the runtime path takes this input: a parameter set by its exact
+ * name and a value of the length FIPS 203 prescribes. Anything else goes to
+ * the core, which refuses it with its own error.
+ */
+function sized(name: string, field: "publicKey" | "privateKey" | "ciphertext", value: Uint8Array): boolean {
+  return Object.hasOwn(sizes, name) && sizes[name as MlKemAlgorithm][field] === value.length;
+}
+
+/**
  * Generates a key pair with the runtime's cryptographically secure random
  * source. NIST advises an ephemeral key pair per key establishment where
  * the protocol allows it.
  */
 export async function generateKeyPair(algorithm: MlKemAlgorithm = defaultAlgorithm): Promise<MlKemKeyPair> {
   const name = text(algorithm, "algorithm");
-  return run(() => mlkemGenerate(name) as MlKemKeyPair);
+  return onPath(
+    name,
+    Object.hasOwn(sizes, name) ? (api) => runtimeCrypto.mlkemGenerate(api, name) as Promise<MlKemKeyPair> : undefined,
+    () => run(() => mlkemGenerate(name) as MlKemKeyPair),
+  );
 }
 
 /** Derives the public (encapsulation) key from a 64-byte seed. */
 export async function getPublicKey(algorithm: MlKemAlgorithm, privateKey: Uint8Array): Promise<Uint8Array> {
   const name = text(algorithm, "algorithm");
   const seed = bytes(privateKey, "privateKey");
-  return run(() => mlkemPublicKey(name, seed));
+  return onPath(
+    name,
+    sized(name, "privateKey", seed) ? (api) => runtimeCrypto.mlkemPublicKey(api, name, seed) : undefined,
+    () => run(() => mlkemPublicKey(name, seed)),
+  );
 }
 
 /**
@@ -84,7 +113,13 @@ export async function getPublicKey(algorithm: MlKemAlgorithm, privateKey: Uint8A
 export async function encapsulate(algorithm: MlKemAlgorithm, publicKey: Uint8Array): Promise<Encapsulation> {
   const name = text(algorithm, "algorithm");
   const key = bytes(publicKey, "publicKey");
-  return run(() => mlkemEncapsulate(name, key) as Encapsulation);
+  return onPath(
+    name,
+    sized(name, "publicKey", key) ? (api) => runtimeCrypto.mlkemEncapsulate(api, name, key) : undefined,
+    () => run(() => mlkemEncapsulate(name, key) as Encapsulation),
+    // The core checks the key (FIPS 203, Section 7.2) before the runtime sees it, so that its refusal is the core's.
+    { check: () => run(() => mlkemCheckPublicKey(name, key)) },
+  );
 }
 
 /**
@@ -101,5 +136,11 @@ export async function decapsulate(
   const name = text(algorithm, "algorithm");
   const seed = bytes(privateKey, "privateKey");
   const ct = bytes(ciphertext, "ciphertext");
-  return run(() => mlkemDecapsulate(name, seed, ct));
+  return onPath(
+    name,
+    sized(name, "privateKey", seed) && sized(name, "ciphertext", ct)
+      ? (api) => runtimeCrypto.mlkemDecapsulate(api, name, seed, ct)
+      : undefined,
+    () => run(() => mlkemDecapsulate(name, seed, ct)),
+  );
 }

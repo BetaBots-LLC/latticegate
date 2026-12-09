@@ -26,6 +26,18 @@ classical = ["dep:p256", "dep:ed25519-dalek", "dep:curve25519-dalek", "dep:rsa"]
 # architectures.
 dit = ["latticegate-mldsa/dit", "dep:latticegate-dit"]
 
+# Hazardous, and not for applications: for language bindings that run the
+# ML-DSA operation in another implementation (the npm package uses the
+# JavaScript runtime's own where it passes a self-test; decision record
+# 0014). `Verifier::verify_external`, `DetachedSigningKey` and
+# `jws::UnsignedJws` keep every other check of signing and verification
+# here, and believe the verdict and the key check the caller reports: a
+# caller that reports them wrongly accepts forged tokens. Off by default and
+# not in the documentation docs.rs builds (no `package.metadata.docs.rs`
+# turns it on); `tools/no-hazmat` checks that the default build lacks it.
+# No dependencies.
+hazmat-external-signature = []
+
 [dependencies]
 latticegate-mldsa = { path = "../mldsa", version = "0.1.1" }
 latticegate-rng = { workspace = true, features = ["getrandom"] }

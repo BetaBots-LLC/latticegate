@@ -2,7 +2,7 @@
 //! (RFC 7638) and JWK Sets (RFC 7517, Section 5).
 
 use core::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use latticegate_mldsa::{SEED_LEN, mldsa44, mldsa65, mldsa87};
 use latticegate_rng::{SecureRandom, SystemRandom};
@@ -25,11 +25,49 @@ const FOREIGN_MEMBERS: [&str; 13] = [
 // Verifying keys
 // ---------------------------------------------------------------------------
 
+/// An ML-DSA public key: its encoding, and the expanded form the primitive
+/// verifies with (the matrix A, 22 to 68 KB), built at the first
+/// verification. Parsing a key or a JWK Set therefore costs no expansion
+/// until a key is used, which matters where the verification itself runs
+/// elsewhere (decision record 0014) and for sets of several keys.
 #[derive(Clone)]
-enum PublicInner {
+struct PublicInner {
+    algorithm: Algorithm,
+    bytes: Vec<u8>,
+    expanded: OnceLock<Expanded>,
+}
+
+#[derive(Clone)]
+enum Expanded {
     MlDsa44(Box<mldsa44::VerifyingKey>),
     MlDsa65(Box<mldsa65::VerifyingKey>),
     MlDsa87(Box<mldsa87::VerifyingKey>),
+}
+
+impl PublicInner {
+    /// The expanded key, built on first use (FIPS 204, Algorithm 23, and the
+    /// precomputation of Algorithm 8). `None` cannot happen for a key that
+    /// passed [`VerifyingKey::from_bytes`].
+    fn expanded(&self) -> Option<&Expanded> {
+        if let Some(expanded) = self.expanded.get() {
+            return Some(expanded);
+        }
+        let built = match self.algorithm {
+            Algorithm::MlDsa44 => Expanded::MlDsa44(Box::new(
+                mldsa44::VerifyingKey::from_bytes(&self.bytes).ok()?,
+            )),
+            Algorithm::MlDsa65 => Expanded::MlDsa65(Box::new(
+                mldsa65::VerifyingKey::from_bytes(&self.bytes).ok()?,
+            )),
+            Algorithm::MlDsa87 => Expanded::MlDsa87(Box::new(
+                mldsa87::VerifyingKey::from_bytes(&self.bytes).ok()?,
+            )),
+            _ => return None,
+        };
+        // Another thread may have set it meanwhile; both values are the same.
+        let _ = self.expanded.set(built);
+        self.expanded.get()
+    }
 }
 
 /// An ML-DSA public key bound to one algorithm: the public half of an `AKP`
@@ -100,25 +138,29 @@ impl VerifyingKey {
     /// [`Error::InvalidKey`] if `algorithm` is not an ML-DSA algorithm or
     /// `bytes` does not have the length FIPS 204 prescribes for it.
     pub fn from_bytes(algorithm: Algorithm, bytes: &[u8]) -> Result<Self, Error> {
-        let length_error = Error::InvalidKey("pub has the wrong length for the key's alg");
-        let inner = match algorithm {
-            Algorithm::MlDsa44 => PublicInner::MlDsa44(Box::new(
-                mldsa44::VerifyingKey::from_bytes(bytes).map_err(|_| length_error)?,
-            )),
-            Algorithm::MlDsa65 => PublicInner::MlDsa65(Box::new(
-                mldsa65::VerifyingKey::from_bytes(bytes).map_err(|_| length_error)?,
-            )),
-            Algorithm::MlDsa87 => PublicInner::MlDsa87(Box::new(
-                mldsa87::VerifyingKey::from_bytes(bytes).map_err(|_| length_error)?,
-            )),
+        let expected = match algorithm {
+            Algorithm::MlDsa44 => mldsa44::VERIFYING_KEY_LEN,
+            Algorithm::MlDsa65 => mldsa65::VERIFYING_KEY_LEN,
+            Algorithm::MlDsa87 => mldsa87::VERIFYING_KEY_LEN,
             _ => {
                 return Err(Error::InvalidKey(
                     "AKP keys in this crate are ML-DSA keys; classical keys need the classical module",
                 ));
             }
         };
+        // FIPS 204, Algorithm 23 (pkDecode) accepts every encoding of the
+        // right length: the length is the whole check.
+        if bytes.len() != expected {
+            return Err(Error::InvalidKey(
+                "pub has the wrong length for the key's alg",
+            ));
+        }
         let mut key = Self {
-            inner,
+            inner: PublicInner {
+                algorithm,
+                bytes: bytes.to_vec(),
+                expanded: OnceLock::new(),
+            },
             kid: String::new(),
         };
         key.kid = key.thumbprint();
@@ -128,11 +170,7 @@ impl VerifyingKey {
     /// The one algorithm this key verifies.
     #[must_use]
     pub fn algorithm(&self) -> Algorithm {
-        match self.inner {
-            PublicInner::MlDsa44(_) => Algorithm::MlDsa44,
-            PublicInner::MlDsa65(_) => Algorithm::MlDsa65,
-            PublicInner::MlDsa87(_) => Algorithm::MlDsa87,
-        }
+        self.inner.algorithm
     }
 
     /// The key ID: the JWK's `kid` if it had one, otherwise the
@@ -152,11 +190,7 @@ impl VerifyingKey {
     /// The encoded public key (`pub`), FIPS 204, Algorithm 22.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        match &self.inner {
-            PublicInner::MlDsa44(key) => key.to_bytes().to_vec(),
-            PublicInner::MlDsa65(key) => key.to_bytes().to_vec(),
-            PublicInner::MlDsa87(key) => key.to_bytes().to_vec(),
-        }
+        self.inner.bytes.clone()
     }
 
     /// The JWK thumbprint (RFC 7638) with the member set RFC 9964, Section 6
@@ -190,10 +224,11 @@ impl VerifyingKey {
     /// Verifies an ML-DSA signature over `message` with the empty context
     /// string (RFC 9964, Section 5).
     pub(crate) fn verify(&self, message: &[u8], signature: &[u8]) -> Result<(), Error> {
-        let outcome = match &self.inner {
-            PublicInner::MlDsa44(key) => key.verify(message, b"", signature),
-            PublicInner::MlDsa65(key) => key.verify(message, b"", signature),
-            PublicInner::MlDsa87(key) => key.verify(message, b"", signature),
+        let outcome = match self.inner.expanded() {
+            Some(Expanded::MlDsa44(key)) => key.verify(message, b"", signature),
+            Some(Expanded::MlDsa65(key)) => key.verify(message, b"", signature),
+            Some(Expanded::MlDsa87(key)) => key.verify(message, b"", signature),
+            None => return Err(Error::InvalidSignature),
         };
         outcome.map_err(|_| Error::InvalidSignature)
     }
@@ -348,27 +383,12 @@ impl SigningKey {
     ///
     /// [`Error::InvalidKey`] naming the first rule that failed.
     pub fn from_jwk(jwk: &str) -> Result<Self, Error> {
-        let mut map = parse_jwk_text(jwk)?;
-        // Take the secret out first, so that it is zeroized on every path.
-        let private_text = match map.remove("priv") {
-            Some(Value::String(text)) => Some(Zeroizing::new(text)),
-            Some(_) => return Err(Error::InvalidKey("priv must be a base64url string")),
-            None => None,
-        };
-        let parsed = parse_akp_common(&mut map, KeyUse::Sign)?;
-        let private_text = private_text.ok_or(Error::InvalidKey(
-            "this is a public JWK (no priv member); use VerifyingKey::from_jwk",
-        ))?;
-        let seed = b64::decode_secret::<SEED_LEN>(&private_text).ok_or(Error::InvalidKey(
-            "priv must be the 32-byte ML-DSA seed, base64url-encoded without padding \
-             (RFC 9964, Section 4); expanded private keys are not supported",
-        ))?;
+        let (parsed, private_text) = parse_private_jwk(jwk)?;
+        let seed = b64::decode_secret::<SEED_LEN>(&private_text).ok_or(SEED_ERROR)?;
         let inner = Self::inner_from_seed(parsed.alg, &seed)?;
         let mut key = Self::with_default_kid(inner);
         if key.verifying_key().to_bytes() != parsed.public {
-            return Err(Error::InvalidKey(
-                "pub does not match the public key derived from priv (RFC 9964, Section 7.4)",
-            ));
+            return Err(MISMATCH_ERROR);
         }
         if let Some(kid) = parsed.kid {
             key.kid = kid;
@@ -420,10 +440,33 @@ impl SigningKey {
     /// The matching public key, with the same key ID.
     #[must_use]
     pub fn verifying_key(&self) -> VerifyingKey {
-        let inner = match &self.inner {
-            SecretInner::MlDsa44(key) => PublicInner::MlDsa44(Box::new(key.verifying_key())),
-            SecretInner::MlDsa65(key) => PublicInner::MlDsa65(Box::new(key.verifying_key())),
-            SecretInner::MlDsa87(key) => PublicInner::MlDsa87(Box::new(key.verifying_key())),
+        let (bytes, expanded) = match &self.inner {
+            SecretInner::MlDsa44(key) => {
+                let public = key.verifying_key();
+                (
+                    public.to_bytes().to_vec(),
+                    Expanded::MlDsa44(Box::new(public)),
+                )
+            }
+            SecretInner::MlDsa65(key) => {
+                let public = key.verifying_key();
+                (
+                    public.to_bytes().to_vec(),
+                    Expanded::MlDsa65(Box::new(public)),
+                )
+            }
+            SecretInner::MlDsa87(key) => {
+                let public = key.verifying_key();
+                (
+                    public.to_bytes().to_vec(),
+                    Expanded::MlDsa87(Box::new(public)),
+                )
+            }
+        };
+        let inner = PublicInner {
+            algorithm: self.algorithm(),
+            bytes,
+            expanded: OnceLock::from(expanded),
         };
         // The key ID is copied verbatim, even when empty, so that the `kid`
         // this key puts in its tokens always selects its own verifying key.
@@ -502,6 +545,118 @@ struct ParsedAkp {
     alg: Algorithm,
     public: Vec<u8>,
     kid: Option<String>,
+}
+
+/// [`SigningKey::from_jwk`]'s refusal of a `priv` that is not canonical
+/// base64url of 32 bytes (RFC 9964, Section 7.3).
+const SEED_ERROR: Error = Error::InvalidKey(
+    "priv must be the 32-byte ML-DSA seed, base64url-encoded without padding \
+     (RFC 9964, Section 4); expanded private keys are not supported",
+);
+
+/// [`SigningKey::from_jwk`]'s refusal of a seed whose public key is not `pub`
+/// (RFC 9964, Section 7.4).
+const MISMATCH_ERROR: Error = Error::InvalidKey(
+    "pub does not match the public key derived from priv (RFC 9964, Section 7.4)",
+);
+
+/// The checks of [`SigningKey::from_jwk`] before the seed is decoded, in its
+/// order: the parsed key and the `priv` text, zeroized when dropped.
+fn parse_private_jwk(jwk: &str) -> Result<(ParsedAkp, Zeroizing<String>), Error> {
+    let mut map = parse_jwk_text(jwk)?;
+    // Take the secret out first, so that it is zeroized on every path.
+    let private_text = match map.remove("priv") {
+        Some(Value::String(text)) => Some(Zeroizing::new(text)),
+        Some(_) => return Err(Error::InvalidKey("priv must be a base64url string")),
+        None => None,
+    };
+    let parsed = parse_akp_common(&mut map, KeyUse::Sign)?;
+    let private_text = private_text.ok_or(Error::InvalidKey(
+        "this is a public JWK (no priv member); use VerifyingKey::from_jwk",
+    ))?;
+    Ok((parsed, private_text))
+}
+
+/// A private `AKP` JWK whose seed is held by someone else: for language
+/// bindings that sign in another implementation and keep the seed out of
+/// this crate's memory (decision record 0014). Not for applications: use
+/// [`SigningKey`].
+///
+/// [`from_jwk`](Self::from_jwk) applies every check of
+/// [`SigningKey::from_jwk`] that does not need the seed, in the same order,
+/// and leaves two to the caller, who must make both before signing: that
+/// `priv` is canonical base64url of exactly 32 bytes, and that the public
+/// key derived from that seed equals [`public_key`](Self::public_key)
+/// (RFC 9964, Sections 7.3 and 7.4). [`prepare_jwt`](Self::prepare_jwt)
+/// then builds the exact bytes to sign, and [`UnsignedJws::finish`](crate::jws::UnsignedJws::finish)
+/// appends the signature.
+#[cfg(feature = "hazmat-external-signature")]
+#[derive(Clone, Debug)]
+#[must_use = "the caller must check priv and its public key before signing with this key"]
+pub struct DetachedSigningKey {
+    public: VerifyingKey,
+}
+
+#[cfg(feature = "hazmat-external-signature")]
+impl DetachedSigningKey {
+    /// Imports a private `AKP` JWK without decoding its seed. `priv` must be
+    /// present and a string; its content is not examined (a binding may
+    /// pass the JWK with the seed replaced, so that it never crosses).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidKey`] naming the first rule that failed.
+    pub fn from_jwk(jwk: &str) -> Result<Self, Error> {
+        let (parsed, _private_text) = parse_private_jwk(jwk)?;
+        let mut public = VerifyingKey::from_bytes(parsed.alg, &parsed.public)?;
+        if let Some(kid) = parsed.kid {
+            public.kid = kid;
+        }
+        Ok(Self { public })
+    }
+
+    /// The error [`SigningKey::from_jwk`] gives where `priv` is not
+    /// canonical base64url of 32 bytes: the caller's to report when its own
+    /// check of `priv` fails.
+    #[must_use]
+    pub fn seed_error() -> Error {
+        SEED_ERROR
+    }
+
+    /// The error [`SigningKey::from_jwk`] gives where the public key of the
+    /// seed is not `pub`: the caller's to report when its own check fails.
+    #[must_use]
+    pub fn mismatch_error() -> Error {
+        MISMATCH_ERROR
+    }
+
+    /// The public key the JWK names (`pub`), with the key ID its tokens
+    /// carry: the JWK's `kid`, or its RFC 9964 thumbprint.
+    #[must_use]
+    pub fn public_key(&self) -> &VerifyingKey {
+        &self.public
+    }
+
+    /// The JWS signing input [`SigningKey::sign_jwt_with_header`] would sign
+    /// for these claims, header and key, byte for byte.
+    ///
+    /// # Errors
+    ///
+    /// As [`SigningKey::sign_jwt_with_header`], except that no randomness is
+    /// used.
+    pub fn prepare_jwt<C: serde::Serialize + ?Sized>(
+        &self,
+        header: &crate::jws::Header,
+        claims: &C,
+    ) -> Result<crate::jws::UnsignedJws, Error> {
+        let payload = crate::jwt::serialize_claims(claims)?;
+        Ok(crate::jws::UnsignedJws::new(
+            header,
+            self.public.algorithm(),
+            self.public.kid(),
+            &payload,
+        ))
+    }
 }
 
 fn parse_jwk_text(jwk: &str) -> Result<Map<String, Value>, Error> {

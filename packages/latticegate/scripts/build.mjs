@@ -7,8 +7,9 @@
 //      installed under target/tools if missing)
 //   3. wasm-opt -Oz --strip-debug --strip-producers             (binaryen, pinned in
 //      package.json)
-//   4. tsc                                                      (src/ -> dist/)
-//   5. copy the licence files; print sizes
+//   4. the self-test vectors (scripts/build-selftest-vectors.mjs: vectors/ -> dist/)
+//   5. tsc                                                      (src/ -> dist/)
+//   6. copy the licence files; print sizes
 //
 // Usage: node scripts/build.mjs [--ts-only] [--no-wasm-opt]
 // Requirements: Rust with the wasm32-unknown-unknown target (rustup target add
@@ -106,6 +107,11 @@ if (!args.has("--ts-only")) {
   rmSync(join(distDir, "index.js"), { force: true });
 }
 
+step("embed the self-test vectors", process.execPath, [
+  join(packageDir, "scripts/build-selftest-vectors.mjs"),
+  distDir,
+]);
+
 step("compile TypeScript", bin("tsc"), ["-p", join(packageDir, "tsconfig.json")]);
 
 for (const licence of ["LICENSE-MIT", "LICENSE-APACHE"]) {
@@ -124,6 +130,8 @@ for (const file of [
   "dist/browser.js",
   "dist/node.js",
   "dist/workerd.js",
+  "dist/primitives.js",
+  "dist/selftest-vectors.js",
 ]) {
   console.log(`  ${report(join(packageDir, file))}`);
 }

@@ -14,6 +14,11 @@
 // same code, ERR_JWT_EXPIRED: the two are defence in depth), and the
 // signature-length check before crypto.subtle.verify (WebCrypto refuses a
 // signature of the wrong length itself).
+// In src/seed.ts, the check that JSON.parse of the text with the seed
+// replaced agrees with the original on every member but priv is defence in
+// depth: one replaced occurrence that makes priv the empty string can only
+// be priv's own value, so the checks before it already leave nothing else
+// changed.
 // In src/util.ts, suggestAlgorithm's refusal to suggest anything for HS*,
 // ES256K and secp256k1 is defence in depth: no post-quantum name has their
 // digits, so the parameter-set rule already leaves them without a suggestion.
@@ -1622,6 +1627,206 @@ const MUTANTS = [
     "                if (size > limit) {",
     "                if (false) {",
     "test/client.test.ts",
+  ],
+  // The runtime's own ML-DSA and ML-KEM (decision record 0014): the self-test, the captured
+  // functions, the split of jwt.verify, jwt.sign and the JWK functions around the primitive,
+  // the switch, throws and self-contradictions.
+  [
+    "runtime crypto: a failed self-test keeps the runtime off (the self-test skipped)",
+    "primitives.js",
+    '    if (outcome.passed && typeof api !== "string") {',
+    '    if (typeof api !== "string") {',
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: the self-test's known public key is compared",
+    "primitives.js",
+    '    if (!equal(await publicBytes(api, key, "verify"), publicKey)) {\n        return fail(`key generation',
+    "    if (false) {\n        return fail(`key generation",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: the self-test's known signature must verify",
+    "primitives.js",
+    "if (knownVerifies !== true)",
+    "if (false)",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: the self-test's changed signature must not verify",
+    "primitives.js",
+    "if (changed !== false)",
+    "if (false)",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: the self-test's signature of the wrong length must not verify",
+    "primitives.js",
+    "            if (verdict === true)",
+    "            if (false)",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: the self-test's invalid encapsulation key must be refused",
+    "primitives.js",
+    "    if (!refused)",
+    "    if (false)",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: only the captured functions are used (the self-test checked them)",
+    "primitives.js",
+    "        return await onRuntime(decision.api);",
+    "        return await onRuntime(capture());",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: info() gets frozen copies, not the decisions",
+    "primitives.js",
+    "    return view(await decisionFor(algorithm));",
+    "    return await decisionFor(algorithm);",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: a throw is retried in the core for that call, not taken as a disagreement",
+    "primitives.js",
+    "        if (isDisagreement(error)) {",
+    "        if (true) {",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: forced to the runtime, a throw fails that call instead of running it in WebAssembly",
+    "primitives.js",
+    "        if (forced) {\n            throw new LatticegateError(",
+    "        if (false) {\n            throw new LatticegateError(",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: forced to the runtime, a parameter set it cannot run is an error",
+    "primitives.js",
+    '    if (decision.path === "none")\n        throw unavailable(algorithm, decision.reason);',
+    "",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: forced to the runtime, a call it cannot make exactly (a context) is an error",
+    "primitives.js",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the literal source text to find in dist/primitives.js
+    "        if (forced)\n            throw unavailable(algorithm, `forced to the runtime, but ${cannot}`);",
+    "",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: a context the runtime cannot pass is not sent to it",
+    "primitives.js",
+    "options.context !== undefined && options.context.length > 0 && decision.contexts === false",
+    "false",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: a self-contradiction takes the runtime off for the parameter set",
+    "primitives.js",
+    "    disabled.set(algorithm, off);",
+    "    void off;",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: the core checks an ML-KEM key before the runtime sees it",
+    "mlkem.js",
+    "{ check: () => run(() => mlkemCheckPublicKey(name, key)) }",
+    "{}",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: mldsa.verify's wrong-length signature is invalid without asking the runtime",
+    "mldsa.js",
+    'checked && !sized(name, "signature", sig)',
+    "false",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: jwt.verify's wrong-length signature is invalid without asking the runtime",
+    "jwt-split.js",
+    "    if (signature.length !== expected)\n        return false;",
+    "",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: jwt.verify uses the runtime path (onRuntimePath answers false)",
+    "jwt-split.js",
+    '    return paths.some((state) => state.path !== "wasm");',
+    "    return false;",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: jwt.verify's runtime path verifies on the runtime (not always in the core)",
+    "jwt-split.js",
+    "(api) => runtimeCrypto.mldsaVerify(api, algorithm, publicKey, message, signature, EMPTY)",
+    "() => coreVerify(algorithm, publicKey, message, signature)",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: jwt.verify throws the core's refusal of a check after the signature (a runtime verdict trusted)",
+    "jwt-split.js",
+    "    if (prepared.refusal !== undefined)\n        throw fromWasm(prepared.refusal);\n    if (typeof prepared.result",
+    "    if (typeof prepared.result",
+    "test/crypto-differential.test.ts",
+  ],
+  [
+    "runtime crypto: jwt.verify refuses a signature the primitive refused",
+    "jwt-split.js",
+    "    if (valid !== true)\n        throw fromWasm(prepared.invalid);",
+    "",
+    "test/crypto-differential.test.ts",
+  ],
+  [
+    "runtime crypto: the verdict needs an explicit word from the core when no check is left",
+    "jwt-split.js",
+    "        if (signatureChecked === true)\n            return true;\n        throw internal(",
+    "        return true;\n        throw internal(",
+    "test/jwt-split.test.ts",
+  ],
+  [
+    "runtime crypto: a partial signature check from the core is ERR_INTERNAL, not accepted",
+    "jwt-split.js",
+    '        throw internal("latticegate\'s core returned an incomplete signature check");',
+    "        return true;",
+    "test/jwt-split.test.ts",
+  ],
+  [
+    "runtime crypto: jwt.sign and the JWK functions check that the seed's public key is pub",
+    "private-key.js",
+    "    if (derived.length !== prepared.publicKey.length || !derived.every((b, i) => b === prepared.publicKey[i])) {",
+    "    if (false) {",
+    "test/crypto-differential.test.ts",
+  ],
+  [
+    "runtime crypto: a priv that is not canonical is the core's refusal, without the seed",
+    "private-key.js",
+    "        if (seed === undefined)\n            throw fromWasm(prepared.seedError);",
+    "",
+    "test/crypto-differential.test.ts",
+  ],
+  [
+    "runtime crypto: forced to the runtime, a JWK the split cannot take is refused",
+    "private-key.js",
+    "        if (forced)\n            throw cannot(",
+    "        if (false)\n            throw cannot(",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: init({ crypto }) and LATTICEGATE_CRYPTO are obeyed (the forced switch ignored)",
+    "crypto-mode.js",
+    "fixed = fromOption ?? fromEnvironment ?? {",
+    "fixed = {",
+    "test/crypto-path.test.ts",
+  ],
+  [
+    "runtime crypto: the Node.js entry reads LATTICEGATE_CRYPTO",
+    "node.js",
+    "setEnvironmentPath(environmentPath());",
+    "void environmentPath;",
+    "test/crypto-path.test.ts",
   ],
 ];
 

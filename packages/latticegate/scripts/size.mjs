@@ -8,6 +8,8 @@
 // modules import the root through "#platform", so a subpath always costs
 // the root plus its own row. latticegate/client is the exception: it loads
 // neither the root nor the WebAssembly module, so its row is all it loads.
+// The self-test vectors are loaded by a dynamic import(), and only where the
+// runtime's own ML-DSA or ML-KEM is tried; they have their own row.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -74,6 +76,12 @@ for (const subpath of [
   const [raw, gz] = size(own);
   console.log(`| \`latticegate/${subpath}\`: in addition (${own.join(", ")}) | +${fmt(raw)} | +${fmt(gz)} |`);
 }
+// Loaded with a dynamic import() by primitives.js, once per process, only where the runtime has
+// ML-DSA or ML-KEM in its own WebCrypto (decision record 0014); not part of the rows above.
+const [vectorsRaw, vectorsGz] = size(["selftest-vectors.js"]);
+console.log(
+  `| \`latticegate\`, where the runtime has ML-DSA or ML-KEM: the self-test vectors (selftest-vectors.js, loaded on first use) | +${fmt(vectorsRaw)} | +${fmt(vectorsGz)} |`,
+);
 const client = [...closure("client.js")];
 if (client.some((f) => f.startsWith("wasm/") || f === "node.js"))
   throw new Error("latticegate/client loads the root entry");

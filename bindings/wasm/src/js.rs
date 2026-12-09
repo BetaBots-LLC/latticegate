@@ -426,6 +426,172 @@ pub fn jwt_verify(token: &str, keys: &Uint8Array, options: &str) -> Result<Strin
     })
 }
 
+/// `jwt_verify` with the ML-DSA verification left to the caller:
+/// `{ algorithm, publicKey, message, signature, result | refusal, invalid }`
+/// (see [`tokens::jwt_verify_prepare`]). `result` is the JSON `jwtVerify`
+/// returns and `refusal` the error it throws if the signature verifies;
+/// `invalid` is the error it throws if the signature does not. Without
+/// `algorithm`, no check is left and `result` or `refusal` is the outcome.
+///
+/// # Errors
+///
+/// See [`tokens::jwt_verify_prepare`].
+#[wasm_bindgen(js_name = jwtVerifyPrepare)]
+pub fn jwt_verify_prepare(
+    token: &str,
+    keys: &Uint8Array,
+    options: &str,
+) -> Result<Object, JsValue> {
+    scrubbed(|| {
+        let text = secret_input(keys);
+        let prepared = tokens::jwt_verify_prepare(token, secret_text(&text, "the keys")?, options)
+            .map_err(to_js)?;
+        let object = Object::new();
+        set(
+            &object,
+            "signatureChecked",
+            &prepared.signature_checked.into(),
+        );
+        if let Some(check) = &prepared.check {
+            set(&object, "algorithm", &check.algorithm.into());
+            set(
+                &object,
+                "publicKey",
+                &Uint8Array::from(check.public_key.as_slice()).into(),
+            );
+            set(
+                &object,
+                "message",
+                &Uint8Array::from(check.message.as_slice()).into(),
+            );
+            set(
+                &object,
+                "signature",
+                &Uint8Array::from(check.signature.as_slice()).into(),
+            );
+        }
+        match prepared.if_valid {
+            Ok(result) => set(&object, "result", &result.into()),
+            Err(error) => set(&object, "refusal", &to_js(error)),
+        }
+        set(&object, "invalid", &to_js(prepared.if_invalid));
+        Ok(object)
+    })
+}
+
+/// `jwt_sign` without the seed: `{ algorithm, publicKey, message | refusal,
+/// seedError, mismatch }` (see
+/// [`tokens::jwt_sign_prepare`]). The private JWK is UTF-8 JSON text whose
+/// `priv` value the caller has replaced.
+///
+/// # Errors
+///
+/// See [`tokens::jwt_sign_prepare`].
+#[wasm_bindgen(js_name = jwtSignPrepare)]
+pub fn jwt_sign_prepare(
+    private_jwk: &Uint8Array,
+    claims: &str,
+    now: i64,
+    expires_in: Option<i64>,
+    typ: Option<String>,
+) -> Result<Object, JsValue> {
+    scrubbed(|| {
+        let text = secret_input(private_jwk);
+        let prepared = tokens::jwt_sign_prepare(
+            secret_text(&text, "the JWK")?,
+            claims,
+            now,
+            expires_in,
+            typ.as_deref(),
+        )
+        .map_err(to_js)?;
+        let object = Object::new();
+        set(&object, "algorithm", &prepared.algorithm.into());
+        set(
+            &object,
+            "publicKey",
+            &Uint8Array::from(prepared.public_key.as_slice()).into(),
+        );
+        match prepared.signing_input {
+            Ok(input) => set(
+                &object,
+                "message",
+                &Uint8Array::from(input.as_bytes()).into(),
+            ),
+            Err(error) => set(&object, "refusal", &to_js(error)),
+        }
+        set(&object, "seedError", &to_js(prepared.seed_error));
+        set(&object, "mismatch", &to_js(prepared.mismatch_error));
+        Ok(object)
+    })
+}
+
+/// A private JWK checked without its seed: `{ algorithm, publicKey, kid,
+/// publicJwk, thumbprint, seedError, mismatch }` (see
+/// [`tokens::jwk_private_prepare`]). The JWK is UTF-8 JSON text whose `priv`
+/// value the caller has replaced.
+///
+/// # Errors
+///
+/// See [`tokens::jwk_private_prepare`].
+#[wasm_bindgen(js_name = jwkPrivatePrepare)]
+pub fn jwk_private_prepare(private_jwk: &Uint8Array) -> Result<Object, JsValue> {
+    scrubbed(|| {
+        let text = secret_input(private_jwk);
+        let info = tokens::jwk_private_prepare(secret_text(&text, "the JWK")?).map_err(to_js)?;
+        let object = Object::new();
+        set(&object, "algorithm", &info.algorithm.into());
+        set(
+            &object,
+            "publicKey",
+            &Uint8Array::from(info.public_key.as_slice()).into(),
+        );
+        set(&object, "kid", &info.kid.as_str().into());
+        set(&object, "publicJwk", &info.public_jwk.as_str().into());
+        set(&object, "thumbprint", &info.thumbprint.as_str().into());
+        set(&object, "seedError", &to_js(info.seed_error));
+        set(&object, "mismatch", &to_js(info.mismatch_error));
+        Ok(object)
+    })
+}
+
+/// `jwk.fromKeyPair`'s error where the public key given is not the seed's.
+#[wasm_bindgen(js_name = keyPairMismatch)]
+#[must_use]
+pub fn key_pair_mismatch() -> JsValue {
+    to_js(tokens::key_pair_mismatch_error())
+}
+
+/// The checks of `mlkemEncapsulate` before it encapsulates: the algorithm,
+/// the key's length and FIPS 203, Section 7.2.
+///
+/// # Errors
+///
+/// See [`prims::mlkem_check_public_key`].
+#[wasm_bindgen(js_name = mlkemCheckPublicKey)]
+pub fn mlkem_check_public_key(algorithm: &str, public_key: &[u8]) -> Result<(), JsValue> {
+    prims::mlkem_check_public_key(algorithm, public_key).map_err(to_js)
+}
+
+/// The compact JWS for a signing input and its signature.
+///
+/// # Errors
+///
+/// See [`tokens::jws_finish`].
+#[wasm_bindgen(js_name = jwsFinish)]
+pub fn jws_finish(
+    algorithm: &str,
+    signing_input: &[u8],
+    signature: &[u8],
+) -> Result<String, JsValue> {
+    let input = core::str::from_utf8(signing_input).map_err(|_| {
+        to_js(BindingError::argument(
+            "the signing input is not UTF-8 text",
+        ))
+    })?;
+    tokens::jws_finish(algorithm, input, signature).map_err(to_js)
+}
+
 /// A policy decision; JSON result.
 ///
 /// # Errors

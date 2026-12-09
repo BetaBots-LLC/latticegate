@@ -305,6 +305,19 @@ production build), or its `fetch` asked for a URL other than its `jwksUri`;
 a `claims` schema that throws (also from a getter of its result) or has not
 answered within 5 seconds.
 
+Also raised by any `mldsa`, `mlkem`, `jwk` or `jwt` call, and `info()`, when
+`LATTICEGATE_CRYPTO` is not `auto`, `wasm` or `runtime`; by `init({ crypto })`
+after the first operation ran with another setting; and when the variable
+(or `init({ crypto: "runtime" })`) forces the runtime's own ML-DSA and
+ML-KEM and the runtime cannot make the call: a parameter set it does not
+have or that failed its known-answer self-test (the reason is also in
+`info().primitives`), a context string it cannot pass, a private JWK whose
+`priv` the package cannot cut out of its text (written with escapes, or
+occurring twice), or a call it threw on (that call only; retry it)
+([ADR 0014](decisions/0014-runtime-cryptography-in-javascript.md)). Unset
+the variable or set it to `auto` to let the WebAssembly build make those
+calls, and call `init({ crypto })` first.
+
 **What to change:** what the message names. Pass `algorithms`, `issuer` and
 `audience` (or `jwksUri`) from your own configuration. Check anything else
 (`sub`, roles, token age) in your code after verification. Treat this error

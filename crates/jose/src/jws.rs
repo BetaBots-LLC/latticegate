@@ -405,22 +405,86 @@ pub fn sign_with_rng<R: SecureRandom + ?Sized>(
     payload: &[u8],
     rng: &mut R,
 ) -> Result<String, Error> {
-    let header_json = header.to_json(key.algorithm(), key.kid());
+    let mut token = signing_input(header, key.algorithm(), key.kid(), payload);
+    let signature = key.sign_bytes(rng, token.as_bytes())?;
+    token.push('.');
+    token.push_str(&b64::encode(&signature));
+    Ok(token)
+}
+
+/// `BASE64URL(header) || '.' || BASE64URL(payload)` (RFC 7515, Section
+/// 5.1), in a string with room for the signature.
+fn signing_input(header: &Header, algorithm: Algorithm, kid: &str, payload: &[u8]) -> String {
+    let header_json = header.to_json(algorithm, kid);
     let mut token = String::with_capacity(
         crate::size::compact_len(
             header_json.len(),
             payload.len(),
-            key.algorithm().signature_len().unwrap_or(0),
+            algorithm.signature_len().unwrap_or(0),
         )
         .unwrap_or(0),
     );
     token.push_str(&b64::encode(&header_json));
     token.push('.');
     token.push_str(&b64::encode(payload));
-    let signature = key.sign_bytes(rng, token.as_bytes())?;
-    token.push('.');
-    token.push_str(&b64::encode(&signature));
-    Ok(token)
+    token
+}
+
+/// A JWS whose signature is made elsewhere: what
+/// [`DetachedSigningKey::prepare_jwt`](crate::DetachedSigningKey::prepare_jwt)
+/// returns (decision record 0014). Sign [`signing_input`](Self::signing_input)
+/// with hedged ML-DSA and the empty context (RFC 9964, Section 5), then
+/// [`finish`](Self::finish).
+#[cfg(feature = "hazmat-external-signature")]
+#[derive(Clone, Debug)]
+#[must_use = "an unsigned JWS is not a token: sign it and call finish"]
+pub struct UnsignedJws {
+    algorithm: Algorithm,
+    text: String,
+}
+
+#[cfg(feature = "hazmat-external-signature")]
+impl UnsignedJws {
+    pub(crate) fn new(header: &Header, algorithm: Algorithm, kid: &str, payload: &[u8]) -> Self {
+        Self {
+            algorithm,
+            text: signing_input(header, algorithm, kid, payload),
+        }
+    }
+
+    /// The ML-DSA parameter set to sign with.
+    #[must_use]
+    pub fn algorithm(&self) -> Algorithm {
+        self.algorithm
+    }
+
+    /// The exact bytes to sign.
+    #[must_use]
+    pub fn signing_input(&self) -> &[u8] {
+        self.text.as_bytes()
+    }
+
+    /// The compact JWS: the signing input, `.`, and the base64url signature.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Configuration`] if `signature` does not have the length
+    /// FIPS 204 prescribes for the algorithm (a bug in the signer).
+    pub fn finish(mut self, signature: &[u8]) -> Result<String, Error> {
+        if Some(signature.len()) != self.algorithm.signature_len() {
+            return Err(Error::Configuration(format!(
+                "the external signer returned {} bytes, but an {} signature is {}; it is not an \
+                 {} signer",
+                signature.len(),
+                self.algorithm,
+                self.algorithm.signature_len().unwrap_or(0),
+                self.algorithm
+            )));
+        }
+        self.text.push('.');
+        self.text.push_str(&b64::encode(signature));
+        Ok(self.text)
+    }
 }
 
 /// Verifies a compact JWS with one key that you chose.

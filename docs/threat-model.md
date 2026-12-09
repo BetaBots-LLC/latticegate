@@ -97,6 +97,31 @@ and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-c
 >   build makes **no timing guarantee**. Keep long-term private keys on a
 >   server or in a platform authenticator, and prefer the platform's own
 >   implementation where one exists.
+> - **The JavaScript runtime's own ML-DSA and ML-KEM.** Where the npm
+>   package uses them ([ADR 0014](decisions/0014-runtime-cryptography-in-javascript.md);
+>   `info().primitives` says where), the operation runs in someone else's
+>   code: OpenSSL in Node.js, BoringSSL in Chrome and Cloudflare Workers,
+>   aws-lc-rs and the `fips203` crate in Deno. This project has not reviewed
+>   it, and makes no claim about its timing, its side-channel behaviour or
+>   its validation beyond what that runtime documents. What this project
+>   checks is its answers: a known-answer self-test at first use, and a
+>   comparison with the Rust core in CI. A runtime that answers the self-test
+>   correctly and fails afterwards is caught only where it throws (that call
+>   is made in the core) or contradicts itself; one that accepts a forged
+>   signature after passing would not be caught at run time.
+>   The runtime's `crypto.subtle` functions are captured before the
+>   self-test and only those are used, so code that replaces them later
+>   changes nothing; code in the same realm that runs before the first use
+>   can replace them first, and nothing in JavaScript prevents that
+>   (`init({ crypto: "wasm" })` avoids the runtime path altogether).
+>   On that path seeds are held by the runtime, as non-extractable keys for
+>   one call, and do not enter WebAssembly memory, refused calls included,
+>   except for a call the runtime threw on (made again in the core), a
+>   private JWK whose `priv` the package cannot cut out of its text exactly
+>   (checked whole in the core, under `auto` only) and text that is not JSON.
+>   Seeds held in a `Uint8Array` are wiped; strings cannot be wiped: the
+>   caller's JWK, the copy of `priv` that `JSON.parse` makes, and the `priv`
+>   of a JWK the package returns stay in the heap until it is reused.
 > - **Speculative execution** is not addressed.
 
 > [!warning] Physical attacks are out of scope

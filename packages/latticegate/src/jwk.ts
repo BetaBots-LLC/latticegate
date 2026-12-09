@@ -9,18 +9,23 @@
  * @module
  */
 
-import { invalidArgument } from "./errors.js";
-import type { MlDsaAlgorithm, MlDsaKeyPair } from "./mldsa.js";
+import { fromWasm, invalidArgument } from "./errors.js";
+import { type MlDsaAlgorithm, type MlDsaKeyPair, sizes as mldsaSizes } from "./mldsa.js";
+import { onPath, runtimeCrypto } from "./primitives.js";
+import { type Prepared, withPrivateJwk } from "./private-key.js";
+import { encodeBase64url } from "./seed.js";
 import { bytes, jsonText, knownOptions, run, runWithSecretText, text } from "./util.js";
 import {
   jwkFromKeyPair,
   jwkFromPublicKey,
   jwkGenerate,
+  jwkPrivatePrepare,
   jwkSet,
   jwkThumbprint,
   jwkToKeyPair,
   jwkToPublic,
   jwkToPublicKey,
+  keyPairMismatch,
 } from "./wasm/latticegate.js";
 
 /** A JWS algorithm this package signs and verifies with (RFC 9964). */
@@ -88,7 +93,24 @@ function keyIdOption(options: KeyIdOptions | undefined): string | undefined {
  */
 export async function generate(algorithm: JwsAlgorithm = "ML-DSA-65"): Promise<PrivateJwk> {
   const name = text(algorithm, "algorithm");
-  return run(() => parse<PrivateJwk>(jwkGenerate(name)));
+  return onPath<PrivateJwk>(
+    name,
+    name.startsWith("ML-DSA-")
+      ? async (api) => {
+          // The runtime makes the key; the core writes its public JWK (kid: the thumbprint).
+          const pair = await runtimeCrypto.mldsaGenerate(api, name);
+          try {
+            const { alg, kid, kty, pub } = await run(() =>
+              parse<PublicJwk & { kid: string }>(jwkFromPublicKey(name, pair.publicKey, undefined)),
+            );
+            return { alg, kid, kty, priv: encodeBase64url(pair.privateKey), pub };
+          } finally {
+            pair.privateKey.fill(0);
+          }
+        }
+      : undefined,
+    () => run(() => parse<PrivateJwk>(jwkGenerate(name))),
+  );
 }
 
 /**
@@ -97,14 +119,35 @@ export async function generate(algorithm: JwsAlgorithm = "ML-DSA-65"): Promise<P
  */
 export async function toPublic(privateJwk: PrivateJwk | string): Promise<PublicJwk> {
   const jwkJson = jsonText(privateJwk, "privateJwk");
-  return runWithSecretText(jwkJson, (utf8) => parse<PublicJwk>(jwkToPublic(utf8)));
+  return withPrivateJwk<DetachedKey, PublicJwk>(
+    jwkJson,
+    prepareDetached,
+    async (prepared) => parse<PublicJwk>(prepared.publicJwk),
+    () => runWithSecretText(jwkJson, (utf8) => parse<PublicJwk>(jwkToPublic(utf8))),
+  );
 }
 
 /** The RFC 7638 thumbprint of a public or private JWK (RFC 9964, Section 6). */
 export async function thumbprint(key: PublicJwk | PrivateJwk | string): Promise<string> {
   const jwkJson = jsonText(key, "jwk");
-  return runWithSecretText(jwkJson, (utf8) => jwkThumbprint(utf8));
+  return withPrivateJwk<DetachedKey, string>(
+    jwkJson,
+    prepareDetached,
+    async (prepared) => prepared.thumbprint,
+    () => runWithSecretText(jwkJson, (utf8) => jwkThumbprint(utf8)),
+  );
 }
+
+/** What the core's check of a private JWK without its seed returns. */
+interface DetachedKey extends Prepared {
+  readonly kid: string;
+  readonly publicJwk: string;
+  readonly thumbprint: string;
+}
+
+/** The core's check of a private JWK whose `priv` value was replaced (decision record 0014). */
+const prepareDetached = (redacted: Uint8Array): Promise<DetachedKey> =>
+  run(() => jwkPrivatePrepare(redacted) as DetachedKey);
 
 /** The private JWK of a raw ML-DSA key pair (for example from `mldsa.generateKeyPair`). */
 export async function fromKeyPair(
@@ -118,7 +161,30 @@ export async function fromKeyPair(
   const seed = bytes(keyPair.privateKey, "keyPair.privateKey");
   const publicKey = keyPair.publicKey === undefined ? undefined : bytes(keyPair.publicKey, "keyPair.publicKey");
   const kid = keyIdOption(options);
-  return run(() => parse<PrivateJwk>(jwkFromKeyPair(name, seed, publicKey, kid)));
+  // On the runtime path the runtime derives the public key and the core writes the JWK from it,
+  // in the core's order of checks; the seed does not enter WebAssembly memory.
+  return onPath<PrivateJwk>(
+    name,
+    name.startsWith("ML-DSA-") && Object.hasOwn(mldsaSizes, name) && seed.length === 32
+      ? async (api) => {
+          const derived = await runtimeCrypto.mldsaPublicKey(api, name, seed);
+          if (
+            publicKey !== undefined &&
+            !(publicKey.length === derived.length && derived.every((b, i) => b === publicKey[i]))
+          ) {
+            throw fromWasm(keyPairMismatch());
+          }
+          const {
+            alg,
+            kid: keyId,
+            kty,
+            pub,
+          } = await run(() => parse<PublicJwk & { kid: string }>(jwkFromPublicKey(name, derived, kid)));
+          return { alg, kid: keyId, kty, priv: encodeBase64url(seed), pub };
+        }
+      : undefined,
+    () => run(() => parse<PrivateJwk>(jwkFromKeyPair(name, seed, publicKey, kid))),
+  );
 }
 
 /** The public JWK of a raw ML-DSA public key. */
@@ -136,7 +202,17 @@ export async function fromPublicKey(
 /** Takes a private JWK apart: algorithm, public key, 32-byte seed and key ID. */
 export async function toKeyPair(privateJwk: PrivateJwk | string): Promise<KeyPairWithId> {
   const jwkJson = jsonText(privateJwk, "privateJwk");
-  return runWithSecretText(jwkJson, (utf8) => jwkToKeyPair(utf8) as KeyPairWithId);
+  return withPrivateJwk<DetachedKey, KeyPairWithId>(
+    jwkJson,
+    prepareDetached,
+    async (prepared, seed) => ({
+      algorithm: prepared.algorithm as JwsAlgorithm,
+      publicKey: prepared.publicKey,
+      privateKey: seed.slice(),
+      kid: prepared.kid,
+    }),
+    () => runWithSecretText(jwkJson, (utf8) => jwkToKeyPair(utf8) as KeyPairWithId),
+  );
 }
 
 /** Takes a public JWK apart: algorithm, public key and key ID. */

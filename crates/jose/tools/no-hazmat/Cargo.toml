@@ -1,0 +1,21 @@
+# Checks the public surface of latticegate-jose as applications see it,
+# without the `hazmat-external-signature` feature (decision record 0014):
+# the API that believes a caller's verdict on a signature must not exist
+# there. Not a workspace member and never published. Run from this
+# directory:
+#   cargo test --doc --locked
+#   cargo test --doc --locked --features hazmat-external-signature   # must fail: the compile-fail tests then compile
+[package]
+name = "latticegate-jose-no-hazmat"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+
+[dependencies]
+latticegate-jose = { path = "../..", default-features = false }
+
+[features]
+hazmat-external-signature = ["latticegate-jose/hazmat-external-signature"]
+
+[workspace]

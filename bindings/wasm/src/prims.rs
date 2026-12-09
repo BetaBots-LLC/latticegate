@@ -230,8 +230,29 @@ pub fn mlkem_public_key(algorithm: &str, seed: &[u8]) -> Result<Vec<u8>, Binding
 /// An unknown algorithm, a key of the wrong length, a key that fails the
 /// modulus check (`ERR_INVALID_PUBLIC_KEY`), or `ERR_RANDOM_SOURCE`.
 pub fn mlkem_encapsulate(algorithm: &str, public_key: &[u8]) -> Result<Encapsulated, BindingError> {
+    let key = encapsulation_key(algorithm, public_key)?;
+    let (ciphertext, secret) = key.encapsulate()?;
+    Ok(Encapsulated {
+        ciphertext,
+        shared_secret: Zeroizing::new(secret.as_bytes().to_vec()),
+    })
+}
+
+/// Every check [`mlkem_encapsulate`] makes before encapsulating: the
+/// algorithm, the key's length and the modulus check of FIPS 203, Section
+/// 7.2. For the runtime path, which encapsulates in the runtime only to keys
+/// this accepts (decision record 0014).
+///
+/// # Errors
+///
+/// As [`mlkem_encapsulate`]'s, except `ERR_RANDOM_SOURCE`.
+pub fn mlkem_check_public_key(algorithm: &str, public_key: &[u8]) -> Result<(), BindingError> {
+    encapsulation_key(algorithm, public_key).map(|_| ())
+}
+
+fn encapsulation_key(algorithm: &str, public_key: &[u8]) -> Result<EncapsulationKey, BindingError> {
     let algorithm = kem_algorithm(algorithm)?;
-    let key = EncapsulationKey::from_bytes(algorithm, public_key).map_err(|error| match error {
+    EncapsulationKey::from_bytes(algorithm, public_key).map_err(|error| match error {
         latticegate::Error::InvalidLength {
             expected, actual, ..
         } => BindingError::new(
@@ -243,11 +264,6 @@ pub fn mlkem_encapsulate(algorithm: &str, public_key: &[u8]) -> Result<Encapsula
             ),
         ),
         other => other.into(),
-    })?;
-    let (ciphertext, secret) = key.encapsulate()?;
-    Ok(Encapsulated {
-        ciphertext,
-        shared_secret: Zeroizing::new(secret.as_bytes().to_vec()),
     })
 }
 

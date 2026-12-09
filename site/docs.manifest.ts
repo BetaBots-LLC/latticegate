@@ -143,6 +143,7 @@ export const docsManifest: DocsGroup[] = [
       decision("0011-telemetry"),
       decision("0012-slh-dsa"),
       decision("0013-actix-web-and-tonic"),
+      decision("0014-runtime-cryptography-in-javascript"),
     ],
   },
 ];
