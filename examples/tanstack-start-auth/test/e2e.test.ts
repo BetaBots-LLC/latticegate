@@ -5,11 +5,27 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { request } from "node:http";
+import { type AddressInfo, createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import { jwk, jwt, type PrivateJwk } from "latticegate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const SERVER = fileURLToPath(new URL("../.output/server/index.mjs", import.meta.url));
+
+/**
+ * A port that nothing listens on now. A fixed or random port collides with
+ * whatever else runs on the machine, and then a test that expects a refusal
+ * at start-up sees "address already in use" instead.
+ */
+const freePort = () =>
+  new Promise<number>((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, () => {
+      const { port } = probe.address() as AddressInfo;
+      probe.close(() => resolve(port));
+    });
+  });
 
 interface Server {
   readonly origin: string;
@@ -20,7 +36,7 @@ interface Server {
 const start = async (env: Record<string, string>): Promise<Server> => {
   if (!existsSync(SERVER))
     throw new Error(`${SERVER} is missing: run "pnpm build" first (or "pnpm test", which does).`);
-  const port = 3200 + Math.floor(Math.random() * 700);
+  const port = await freePort();
   const origin = `http://localhost:${port}`;
   let output = "";
   const child = spawn(process.execPath, [SERVER], {
@@ -274,11 +290,12 @@ describe("built server, LATTICEGATE_PROFILE=compat", () => {
 });
 
 describe("built server, bad configuration", () => {
-  const exitOf = (env: Record<string, string>) =>
-    new Promise<{ code: number | null; output: string }>((resolve) => {
+  const exitOf = async (env: Record<string, string>) => {
+    const port = await freePort();
+    return new Promise<{ code: number | null; output: string }>((resolve) => {
       let output = "";
       const child = spawn(process.execPath, [SERVER], {
-        env: { ...process.env, PORT: String(3900 + Math.floor(Math.random() * 90)), ...env },
+        env: { ...process.env, PORT: String(port), ...env },
         stdio: ["ignore", "pipe", "pipe"],
       });
       child.stdout?.on("data", (d) => {
@@ -293,6 +310,7 @@ describe("built server, bad configuration", () => {
         resolve({ code, output });
       });
     });
+  };
 
   it("stops at start-up with a message that names the valid profiles", async () => {
     const { code, output } = await exitOf({ LATTICEGATE_PROFILE: "pqweb" });
