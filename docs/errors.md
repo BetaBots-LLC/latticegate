@@ -192,8 +192,11 @@ Raised by: `jwt.verify` (a classical name in `algorithms`), `jwk.generate`,
 
 **What it means:** the algorithm exists, but this build of the npm package
 does not include it. The npm package signs and verifies ML-DSA only and
-offers no classical algorithms (`ES256`, `RS256`, `EdDSA` and the others)
-and no hybrid KEMs (`X-Wing`, `X25519MLKEM768`). The one exception is
+offers no classical algorithms (`ES256`, `RS256`, `EdDSA` and the others),
+no hybrid KEMs (`X-Wing`, `X25519MLKEM768`) and no SLH-DSA
+(`SLH-DSA-SHAKE-128s` and the other FIPS 205 sets, which the Rust crate and
+the command line offer for detached signatures; see
+[parity](parity.md#slh-dsa-the-slh-dsa-feature)). The one exception is
 `latticegate/exchange`, which verifies an identity provider's classical token
 once, with WebCrypto, to exchange it for an ML-DSA token; `jwt.verify` never
 accepts one.
@@ -1232,7 +1235,7 @@ there is no direct equivalent.
 
 | Code | Kind | `latticegate_jose::Error` | `latticegate::Error` | CLI exit status (`error.code`) | Possible forgery |
 | --- | --- | --- | --- | --- | --- |
-| [`ERR_INVALID_ARGUMENT`](#err_invalid_argument) | argument | — | — | 2 (`usage`) | no |
+| [`ERR_INVALID_ARGUMENT`](#err_invalid_argument) | argument | — | `OperationNotSupported` (an ML-DSA-only operation such as external μ asked of an SLH-DSA key) | 2 (`usage`) | no |
 | [`ERR_INVALID_LENGTH`](#err_invalid_length) | argument | — | `InvalidLength` | 3 (`invalid-key`, `invalid-input`) | no |
 | [`ERR_UNKNOWN_ALGORITHM`](#err_unknown_algorithm) | argument | — | `UnknownAlgorithm` | 2 (`usage`) | no |
 | [`ERR_WRONG_ALGORITHM_KIND`](#err_wrong_algorithm_kind) | argument | — | `WrongAlgorithmKind` | 3 (`wrong-key-kind`) | no |

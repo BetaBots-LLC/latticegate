@@ -55,8 +55,9 @@ and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-c
    the set of `DECLASSIFY:` comments in the source.
 4. **Every input is validated.** Encapsulation keys pass the modulus check
    before they can be used; imported private keys are range- and
-   consistency-checked; signature and hint encodings are parsed strictly;
-   lengths are exact.
+   consistency-checked (an SLH-DSA private key, which RFC 9909 stores
+   whole, has its PK.root recomputed; its SK.prf cannot be checked);
+   signature and hint encodings are parsed strictly; lengths are exact.
 5. **Randomness failures are errors**, never silent fallbacks, and every
    random value comes from the operating system on each call (no generator
    state in the process to be duplicated by `fork` or a virtual-machine

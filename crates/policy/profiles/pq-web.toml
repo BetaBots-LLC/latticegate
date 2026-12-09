@@ -19,6 +19,13 @@ What this profile is NOT: no regulator or standards body has endorsed it; it \
 is this project's judgement from the sources cited. Provisional because \
 X-Wing is still an Internet-Draft. A deployment with existing classical \
 clients should start with the `compat` profile and move here.
+
+SLH-DSA (FIPS 205; the six SHAKE parameter sets latticegate implements) is \
+permitted for detached signatures only: files, releases, firmware and \
+documents. No JOSE or COSE identifier is registered for it, so it never \
+signs a token. FIPS 205 approves it and NIST IR 8547 lists it among the \
+post-quantum signatures to migrate to; permitting it here is this \
+project's judgement from those sources.
 """
 
 [[basis]]
@@ -38,6 +45,12 @@ id = "fips203"
 source = "NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard (August 2024)"
 url = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf"
 note = "Defines ML-KEM-768 (category 3) and ML-KEM-1024 (category 5); NIST recommends ML-KEM-768 as the default parameter set."
+
+[[basis]]
+id = "fips205"
+source = "NIST FIPS 205, Stateless Hash-Based Digital Signature Standard (August 2024)"
+url = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf"
+note = "§11: 'This standard approves 12 parameter sets for use with SLH-DSA.' Table 2: SLH-DSA-SHAKE-128s and -128f (category 1; signatures of 7,856 and 17,088 bytes), -192s and -192f (category 3; 16,224 and 35,664 bytes), -256s and -256f (category 5; 29,792 and 49,856 bytes). latticegate implements the six SHAKE sets only. Read from the PDF on 2026-12-08."
 
 [[basis]]
 id = "fips204"
@@ -61,7 +74,7 @@ note = "The JOSE composite ML-DSA identifiers are a working-group draft; IANA ha
 id = "nist-ir-8547"
 source = "NIST IR 8547, Transition to Post-Quantum Cryptography Standards (final, 2026-10-27)"
 url = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
-note = "All quantum-vulnerable signature and key-establishment schemes are deprecated after 2030; once a cryptographically relevant quantum computer exists, 'authentication using these algorithms will need to immediately transition'. §4.1.3: 'all NIST-approved symmetric primitives that provide at least 128 bits of classical security are believed to meet the requirements of at least Category 1 security'. The section lists hash functions, XOFs, block ciphers, KDFs, AEADs and DRBGs and does not name HMAC; treating HMAC sessions with 256-bit keys as quantum-safe is this project's inference from it."
+note = "All quantum-vulnerable signature and key-establishment schemes are deprecated after 2030; once a cryptographically relevant quantum computer exists, 'authentication using these algorithms will need to immediately transition'. §4.1.3: 'all NIST-approved symmetric primitives that provide at least 128 bits of classical security are believed to meet the requirements of at least Category 1 security'. The section lists hash functions, XOFs, block ciphers, KDFs, AEADs and DRBGs and does not name HMAC; treating HMAC sessions with 256-bit keys as quantum-safe is this project's inference from it. Table 3, 'Post-quantum digital signature algorithms', lists SLH-DSA-SHAKE-128[s/f] (category 1), -192[s/f] (category 3) and -256[s/f] (category 5) beside ML-DSA, LMS and XMSS; organizations may keep using quantum-vulnerable signatures 'as they migrate to the post-quantum signatures identified in Table 3'. Table 3 read from the PDF on 2026-12-08."
 
 [[basis]]
 id = "nist-ir-8587"
@@ -95,6 +108,12 @@ default = { value = "ML-DSA-65", basis = ["fips204"] }
 prehash = { value = false, basis = ["rfc9964"] }
 composite = { value = false, basis = ["draft-jose-composite"] }
 unlisted_basis = ["nist-ir-8547"]
+
+[[signatures.detached]]
+algorithms = ["SLH-DSA-SHAKE-128s", "SLH-DSA-SHAKE-128f", "SLH-DSA-SHAKE-192s", "SLH-DSA-SHAKE-192f", "SLH-DSA-SHAKE-256s", "SLH-DSA-SHAKE-256f"]
+use = "sign-and-verify"
+note = "SLH-DSA for detached signatures (files, releases, firmware, documents), never tokens: FIPS 205 approves these parameter sets and NIST IR 8547 Table 3 lists them among the post-quantum signatures to migrate to. Permitting them is this project's judgement from those sources. No JOSE or COSE identifier exists for SLH-DSA."
+basis = ["fips205", "nist-ir-8547"]
 
 [tokens]
 max_token_bytes = { value = 8000, basis = ["nist-ir-8587"] }

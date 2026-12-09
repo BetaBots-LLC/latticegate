@@ -17,6 +17,31 @@
 //! - [`size`]: exact JWT sizes, DPoP and JWK Set estimates, and checks of the
 //!   worst case under a profile against documented server and proxy limits.
 //!
+//! SLH-DSA (FIPS 205, the six SHAKE parameter sets) is in the registry as a
+//! signature algorithm for detached signatures only: files, releases,
+//! firmware and documents. No JOSE or COSE identifier is registered for it,
+//! so it is never a token algorithm and never in a token budget. Every
+//! built-in profile states, with its source, what it permits for each set:
+//!
+//! ```
+//! use latticegate_policy::{builtin, CivilDate, Role};
+//!
+//! let today = CivilDate::parse("2026-12-08")?;
+//! let nist = builtin("nist-default")?;
+//! let decision = nist.may_sign("SLH-DSA-SHAKE-128s", today)?;
+//! assert!(decision.basis().iter().any(|b| b.id == "fips205"));
+//! // Detached signatures only: no token is signed with it.
+//! let detached = nist.detached_signatures(Role::Sign);
+//! assert!(detached.iter().any(|a| a.name == "SLH-DSA-SHAKE-128s"));
+//! let for_tokens = nist.preferred_signatures(today);
+//! assert!(!for_tokens.iter().any(|a| a.is_detached_only()));
+//!
+//! // CNSA 2.0 does not include SLH-DSA.
+//! let cnsa = builtin("cnsa2-strict")?;
+//! assert!(cnsa.may_verify("SLH-DSA-SHAKE-256s", today)?.is_denied());
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
 //! ```
 //! use latticegate_policy::{builtin, CivilDate, Role};
 //!
@@ -55,8 +80,10 @@ pub use engine::{
     Change, Decision, MigrationReport, Reason, Role, Schedule, ScheduleChange, compare,
 };
 pub use profile::{
-    BUILTIN_NAMES, BasisEntry, CookiePolicy, Profile, ProfileError, Status, TlsVersion, builtin,
-    builtin_source, builtins,
+    BUILTIN_NAMES, BasisEntry, CookiePolicy, DetachedGroup, DetachedUse, Profile, ProfileError,
+    Status, TlsVersion, builtin, builtin_source, builtins,
 };
 pub use registry::{Algorithm, Kind, QuantumStatus, UnknownAlgorithm, lookup};
-pub use size::{Check, Severity, TokenReport, TokenSpec, Transport, check_token};
+pub use size::{
+    Check, DetachedReport, Severity, TokenReport, TokenSpec, Transport, check_detached, check_token,
+};

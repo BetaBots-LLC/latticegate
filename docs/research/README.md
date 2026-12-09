@@ -47,6 +47,7 @@ reading.
 | [G4 Side-channel evaluation and masking](G4-side-channel-evaluation-and-masking-sota.md) | State of masked implementations, attacks on them, and what can be certified |
 | [G5 Auth protocol identifiers](G5-auth-protocol-pq-identifiers.md) | Post-quantum identifiers in OAuth, OpenID, SAML, WebAuthn and FIDO profiles |
 | [G6 Gateway base and prior art](G6-gateway-base-and-prior-art.md) | Tested post-quantum behaviour of proxy frameworks, and existing profile projects |
+| [G7 SLH-DSA in the profile sources](G7-slh-dsa-in-the-profile-sources.md) | What each source of a policy profile says about SLH-DSA, quoted from the documents (2026-12-08) |
 
 ## Where the reports disagree
 

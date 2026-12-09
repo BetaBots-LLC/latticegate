@@ -21,6 +21,11 @@ computer can still forge them until they are rejected; the dates are a \
 ceiling, not a target. Plain X25519 is not a NIST-approved scheme; applying \
 IR 8547's ECDH dates to it is this project's choice. The dates are \
 provisional because NIST has announced a more aggressive timeline.
+
+SLH-DSA (FIPS 205; the six SHAKE parameter sets latticegate implements) is \
+permitted for detached signatures only, as in `pq-web`: files, releases, \
+firmware and documents, never tokens (no JOSE or COSE identifier is \
+registered for it).
 """
 
 [[basis]]
@@ -40,6 +45,12 @@ id = "fips203"
 source = "NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard (August 2024)"
 url = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf"
 note = "Defines ML-KEM-768 and ML-KEM-1024."
+
+[[basis]]
+id = "fips205"
+source = "NIST FIPS 205, Stateless Hash-Based Digital Signature Standard (August 2024)"
+url = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf"
+note = "§11: 'This standard approves 12 parameter sets for use with SLH-DSA.' Table 2: SLH-DSA-SHAKE-128s and -128f (category 1; signatures of 7,856 and 17,088 bytes), -192s and -192f (category 3; 16,224 and 35,664 bytes), -256s and -256f (category 5; 29,792 and 49,856 bytes). latticegate implements the six SHAKE sets only. Read from the PDF on 2026-12-08."
 
 [[basis]]
 id = "fips204"
@@ -63,7 +74,7 @@ note = "The JOSE composite ML-DSA identifiers are a working-group draft; IANA ha
 id = "nist-ir-8547"
 source = "NIST IR 8547, Transition to Post-Quantum Cryptography Standards (final, 2026-10-27)"
 url = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
-note = "Tables 2 and 4: ECDSA, EdDSA, RSA and ECDH are 'Deprecated after 2030; Disallowed after 2035'."
+note = "Tables 2 and 4: ECDSA, EdDSA, RSA and ECDH are 'Deprecated after 2030; Disallowed after 2035'. Table 3, 'Post-quantum digital signature algorithms', lists SLH-DSA-SHAKE-128[s/f] (category 1), -192[s/f] (category 3) and -256[s/f] (category 5) beside ML-DSA, LMS and XMSS; organizations may keep using quantum-vulnerable signatures 'as they migrate to the post-quantum signatures identified in Table 3'. Table 3 read from the PDF on 2026-12-08."
 
 [[basis]]
 id = "nist-statement-2026-12-03"
@@ -147,6 +158,12 @@ deprecated_after = "2030-12-31"
 disallowed_after = "2035-12-31"
 note = "Classical token signatures an existing deployment already issues and accepts, on NIST IR 8547's schedule."
 basis = ["nist-ir-8547", "nist-statement-2026-12-03", "rfc7518", "rfc9864"]
+
+[[signatures.detached]]
+algorithms = ["SLH-DSA-SHAKE-128s", "SLH-DSA-SHAKE-128f", "SLH-DSA-SHAKE-192s", "SLH-DSA-SHAKE-192f", "SLH-DSA-SHAKE-256s", "SLH-DSA-SHAKE-256f"]
+use = "sign-and-verify"
+note = "SLH-DSA for detached signatures (files, releases, firmware, documents), never tokens: FIPS 205 approves these parameter sets and NIST IR 8547 Table 3 lists them among the post-quantum signatures to migrate to. Permitting them is this project's judgement from those sources. No JOSE or COSE identifier exists for SLH-DSA."
+basis = ["fips205", "nist-ir-8547"]
 
 [tokens]
 max_token_bytes = { value = 8000, basis = ["nist-ir-8587"] }

@@ -9,9 +9,27 @@ use crate::error::CliError;
 use crate::output::Report;
 
 /// The plain statement `info` always makes.
+#[cfg(not(feature = "slh-dsa"))]
 pub(crate) const STATEMENT: &str = "The cryptography in this build is unaudited and is not FIPS 140-3 \
 validated. It implements FIPS 203 and FIPS 204 and is tested against the NIST ACVP, Wycheproof and \
 C2SP CCTV vectors. Do not rely on it to protect production secrets yet.";
+
+/// The plain statement `info` always makes.
+#[cfg(feature = "slh-dsa")]
+pub(crate) const STATEMENT: &str = "The cryptography in this build is unaudited and is not FIPS 140-3 \
+validated. It implements FIPS 203, FIPS 204 and FIPS 205 (the SLH-DSA SHAKE parameter sets) and is \
+tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors. Do not rely on it to protect \
+production secrets yet.";
+
+/// What `info` says about SLH-DSA in this build.
+fn slh_dsa_line() -> &'static str {
+    if cfg!(feature = "slh-dsa") {
+        "built in: the six SHAKE sets, for detached signatures (`sign`, `verify`); no JWK or JWT \
+         form"
+    } else {
+        "not built in (the `slh-dsa` feature)"
+    }
+}
 
 /// The Cargo features of this tool enabled in this build.
 fn features() -> Vec<&'static str> {
@@ -24,6 +42,9 @@ fn features() -> Vec<&'static str> {
     }
     if cfg!(feature = "dit") {
         features.push("dit");
+    }
+    if cfg!(feature = "slh-dsa") {
+        features.push("slh-dsa");
     }
     features
 }
@@ -85,7 +106,7 @@ pub(crate) fn run() -> Result<Report, CliError> {
     let _ = writeln!(human, "\n{STATEMENT}\n");
     let _ = writeln!(
         human,
-        "features:   {}   (available: hybrid, classical, dit)",
+        "features:   {}   (available: hybrid, classical, dit, slh-dsa)",
         if features.is_empty() {
             "none".to_owned()
         } else {
@@ -109,6 +130,7 @@ pub(crate) fn run() -> Result<Report, CliError> {
             .collect::<Vec<_>>()
             .join(", ")
     );
+    let _ = writeln!(human, "SLH-DSA:    {}", slh_dsa_line());
     let default_kem = KemAlgorithm::default();
     let _ = writeln!(
         human,

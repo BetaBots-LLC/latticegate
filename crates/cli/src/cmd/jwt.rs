@@ -82,6 +82,8 @@ fn jose_algorithm(name: &str) -> Result<Algorithm, CliError> {
             || name.to_ascii_uppercase().starts_with("HS")
         {
             "unsigned tokens and shared-secret (HMAC) algorithms are never accepted here".to_owned()
+        } else if name.to_ascii_uppercase().starts_with("SLH-DSA") {
+            format!("{}; {}", keys::NO_JOSE_FOR_SLH_DSA, keys::SLH_DSA_INSTEAD)
         } else {
             "JWS names are case-sensitive: ML-DSA-44, ML-DSA-65, ML-DSA-87, and, for migration, \
              ES256, Ed25519, EdDSA, RS256, PS256"

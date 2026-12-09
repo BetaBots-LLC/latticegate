@@ -1220,6 +1220,7 @@ dependencies = [
  "latticegate-mldsa",
  "latticegate-mlkem",
  "latticegate-rng",
+ "latticegate-slhdsa",
  "ml-kem",
  "x-wing",
  "x25519-dalek",

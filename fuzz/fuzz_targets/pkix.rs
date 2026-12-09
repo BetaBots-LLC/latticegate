@@ -1,11 +1,12 @@
 //! Key import from PKCS#8 (RFC 5958) and SubjectPublicKeyInfo (RFC 5280),
-//! in DER and PEM (RFC 7468), for ML-DSA (RFC 9881), ML-KEM (RFC 9935) and
-//! X-Wing (feature `hybrid`): the `latticegate` crate.
+//! in DER and PEM (RFC 7468), for ML-DSA (RFC 9881), SLH-DSA (RFC 9909,
+//! feature `slh-dsa`), ML-KEM (RFC 9935) and X-Wing (feature `hybrid`): the
+//! `latticegate` crate.
 //!
 //! Input: one mode byte, then
 //!
-//! - mode 0 / 4: an ML-DSA private key, DER / PEM;
-//! - mode 1 / 5: an ML-DSA public key, DER / PEM;
+//! - mode 0 / 4: a signature private key (ML-DSA, SLH-DSA), DER / PEM;
+//! - mode 1 / 5: a signature public key, DER / PEM;
 //! - mode 2 / 6: a KEM private key, DER / PEM;
 //! - mode 3 / 7: a KEM public key, DER / PEM.
 //!
@@ -48,12 +49,15 @@ fuzz_target!(|data: &[u8]| {
     }
 });
 
-/// Another algorithm of the same kind, for the "wrong algorithm" check.
+/// Another algorithm of the same kind, for the "wrong algorithm" check: for
+/// an SLH-DSA set, another SLH-DSA set (the two 128 sets have keys of the
+/// same size, so only the object identifier tells them apart).
 fn other_signature(algorithm: SignatureAlgorithm) -> SignatureAlgorithm {
-    if algorithm == SignatureAlgorithm::MlDsa44 {
-        SignatureAlgorithm::MlDsa65
-    } else {
-        SignatureAlgorithm::MlDsa44
+    match algorithm {
+        SignatureAlgorithm::MlDsa44 => SignatureAlgorithm::MlDsa65,
+        SignatureAlgorithm::SlhDsaShake128s => SignatureAlgorithm::SlhDsaShake128f,
+        other if other.is_slh_dsa() => SignatureAlgorithm::SlhDsaShake128s,
+        _ => SignatureAlgorithm::MlDsa44,
     }
 }
 

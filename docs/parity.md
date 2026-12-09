@@ -235,3 +235,27 @@ It reads the answers both middlewares give alike: a 401 with
 `WWW-Authenticate: Bearer error="invalid_token"` is what `AuthLayer` and
 `requireAuth` send for a token that fails verification, so the client
 refreshes against either.
+
+## SLH-DSA: the `slh-dsa` feature
+
+Rust and the command line only. With the `slh-dsa` feature, `latticegate`
+signs and verifies with the six SLH-DSA SHAKE parameter sets (FIPS 205) and
+reads and writes their keys as RFC 9909 specifies; `latticegate-cli` offers
+them for `keygen`, `sign` and `verify`, and its released binaries include
+them. The npm package and its WebAssembly module do not
+([ADR 0012](decisions/0012-slh-dsa.md), section 6):
+
+- SLH-DSA has no JOSE identifier, so nothing in the package that signs or
+  verifies tokens could use it, and `latticegate-jose` refuses it too
+  (`tests/jwk.rs` and `tests/verifier.rs` pin the refusal of the draft's
+  names).
+- The module would grow by the SLH-DSA code for that unused purpose.
+- The signing time of the "s" sets in WebAssembly (half a second to a second
+  natively, on the page's or worker's thread) has not been measured.
+
+This changes when a JavaScript use that tokens do not cover is asked for
+(signing files in Node.js, for example), with the module size and the
+WebAssembly signing time measured and stated, or when SLH-DSA gets a JOSE
+identifier. Until then, an SLH-DSA name passed to the npm package (for
+example `"SLH-DSA-SHAKE-128s"` to `mldsa.generate`) is refused with
+`ERR_ALGORITHM_NOT_ENABLED`, as the hybrid KEMs are.

@@ -9,11 +9,12 @@
 //! ```
 //!
 //! Today there is one backend, `native`: the first-party
-//! `latticegate-mlkem` and `latticegate-mldsa` crates, the first-party
-//! crates they run on (`latticegate-keccak`, `latticegate-ct`,
-//! `latticegate-rng`), the third-party `getrandom`, `zeroize` and
-//! `base64ct`, and, with the `hybrid` feature, the third-party
-//! `x25519-dalek` and `curve25519-dalek` for X25519.
+//! `latticegate-mlkem` and `latticegate-mldsa` crates (and, with the
+//! `slh-dsa` feature, `latticegate-slhdsa`), the first-party crates they run
+//! on (`latticegate-keccak`, `latticegate-ct`, `latticegate-rng`), the
+//! third-party `getrandom`, `zeroize` and `base64ct`, and, with the
+//! `hybrid` feature, the third-party `x25519-dalek` and `curve25519-dalek`
+//! for X25519.
 //! [`Backend::components`] lists them for the running build. The key
 //! types of this crate hold the backend's keys in private enums, so a
 //! second backend (for example a FIPS 140-3 validated module, see ADR 0002)
@@ -158,11 +159,17 @@ pub struct Backend {
 /// non-dev dependencies and the crates the primitives themselves run on
 /// (`tests/backend.rs` checks it against `Cargo.toml`).
 macro_rules! native_components {
-    ($keccak_use:literal $(, $extra:expr)* $(,)?) => {
+    ($keccak_use:expr $(, $extra:expr)* $(,)?) => {
         &[
             Component {
                 name: "latticegate-mldsa",
                 provides: "ML-DSA (FIPS 204)",
+                first_party: true,
+            },
+            #[cfg(feature = "slh-dsa")]
+            Component {
+                name: "latticegate-slhdsa",
+                provides: "SLH-DSA (FIPS 205), the six SHAKE parameter sets",
                 first_party: true,
             },
             Component {
@@ -213,11 +220,26 @@ macro_rules! native_components {
     };
 }
 
+/// What Keccak does in this build.
+#[cfg(all(feature = "hybrid", feature = "slh-dsa"))]
+const KECCAK_USE: &str = "SHA-3 and SHAKE (FIPS 202) inside ML-KEM and ML-DSA, every hash of \
+                          SLH-DSA, and the X-Wing seed expansion and combiner";
+/// What Keccak does in this build.
+#[cfg(all(feature = "hybrid", not(feature = "slh-dsa")))]
+const KECCAK_USE: &str = "SHA-3 and SHAKE (FIPS 202) inside ML-KEM and ML-DSA, and the X-Wing \
+                          seed expansion and combiner";
+/// What Keccak does in this build.
+#[cfg(all(not(feature = "hybrid"), feature = "slh-dsa"))]
+const KECCAK_USE: &str =
+    "SHA-3 and SHAKE (FIPS 202) inside ML-KEM and ML-DSA, and every hash of SLH-DSA";
+/// What Keccak does in this build.
+#[cfg(all(not(feature = "hybrid"), not(feature = "slh-dsa")))]
+const KECCAK_USE: &str = "SHA-3 and SHAKE (FIPS 202) inside ML-KEM and ML-DSA";
+
 /// The components of the native backend in this build.
 #[cfg(feature = "hybrid")]
 const NATIVE_COMPONENTS: &[Component] = native_components!(
-    "SHA-3 and SHAKE (FIPS 202) inside ML-KEM and ML-DSA, and the X-Wing seed \
-     expansion and combiner",
+    KECCAK_USE,
     Component {
         name: "x25519-dalek",
         provides: "X25519 (RFC 7748) for the hybrids",
@@ -231,8 +253,7 @@ const NATIVE_COMPONENTS: &[Component] = native_components!(
 );
 /// The components of the native backend in this build.
 #[cfg(not(feature = "hybrid"))]
-const NATIVE_COMPONENTS: &[Component] =
-    native_components!("SHA-3 and SHAKE (FIPS 202) inside ML-KEM and ML-DSA");
+const NATIVE_COMPONENTS: &[Component] = native_components!(KECCAK_USE);
 
 static NATIVE: Backend = Backend {
     id: BackendId::Native,
@@ -286,7 +307,17 @@ impl Backend {
             "dit",
             #[cfg(feature = "hybrid")]
             "hybrid",
+            #[cfg(feature = "slh-dsa")]
+            "slh-dsa",
         ]
+    }
+
+    /// Whether SLH-DSA (FIPS 205) is built in: the `slh-dsa` feature. When
+    /// it is, [`Backend::signature_algorithms`] lists its six parameter
+    /// sets after ML-DSA.
+    #[must_use]
+    pub fn slh_dsa_built_in(&self) -> bool {
+        cfg!(feature = "slh-dsa")
     }
 
     /// Whether operations on secret data run with the AArch64 `DIT` bit set
@@ -307,7 +338,8 @@ impl Backend {
         }
     }
 
-    /// The signature algorithms available.
+    /// The signature algorithms available: ML-DSA, and SLH-DSA with the
+    /// `slh-dsa` feature.
     #[must_use]
     pub fn signature_algorithms(&self) -> &'static [SignatureAlgorithm] {
         SignatureAlgorithm::ALL
@@ -340,6 +372,9 @@ impl fmt::Display for Backend {
         f.write_str("signature algorithms:")?;
         for algorithm in self.signature_algorithms() {
             write!(f, " {algorithm}")?;
+        }
+        if !self.slh_dsa_built_in() {
+            f.write_str(" (SLH-DSA is not built in: the `slh-dsa` feature)")?;
         }
         f.write_str("\nkey-encapsulation algorithms:")?;
         for algorithm in self.kem_algorithms() {

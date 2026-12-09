@@ -414,6 +414,7 @@ dependencies = [
  "latticegate-mldsa",
  "latticegate-mlkem",
  "latticegate-rng",
+ "latticegate-slhdsa",
  "x25519-dalek",
  "zeroize",
 ]

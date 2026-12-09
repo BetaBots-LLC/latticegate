@@ -35,7 +35,8 @@ describe("policy", () => {
     const rows = decisionsTable();
     expect(rows.length).toBeGreaterThan(30);
     for (const row of rows) {
-      const use = row.kind === "signature" ? "verify" : "key-establishment";
+      // "signature", or "signature (detached only)" for SLH-DSA.
+      const use = row.kind.startsWith("signature") ? "verify" : "key-establishment";
       for (const profile of policy.profiles) {
         const decision = await policy.check(profile, row.algorithm, use, { date: DATE });
         expect(decision.decision === "allowed", `${row.algorithm} under ${profile}: ${decision.message}`).toBe(

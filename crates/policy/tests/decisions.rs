@@ -31,7 +31,19 @@ struct Expected {
     sig_transitional: &'static [Transitional],
     prehash: bool,
     composite: bool,
+    /// SLH-DSA parameter sets permitted for detached signatures (sign and
+    /// verify); every other SLH-DSA set is denied.
+    detached_allowed: &'static [&'static str],
 }
+
+const SLH_DSA_ALL: &[&str] = &[
+    "SLH-DSA-SHAKE-128s",
+    "SLH-DSA-SHAKE-128f",
+    "SLH-DSA-SHAKE-192s",
+    "SLH-DSA-SHAKE-192f",
+    "SLH-DSA-SHAKE-256s",
+    "SLH-DSA-SHAKE-256f",
+];
 
 const NIST_CLASSICAL_SIGS: &[&str] = &[
     "ES256", "ES384", "ES512", "Ed25519", "Ed448", "PS256", "PS384", "PS512", "RS256", "RS384",
@@ -47,6 +59,7 @@ const EXPECTED: &[Expected] = &[
         sig_transitional: &[],
         prehash: false,
         composite: false,
+        detached_allowed: &[],
     },
     Expected {
         name: "cnsa2-transitional",
@@ -66,6 +79,7 @@ const EXPECTED: &[Expected] = &[
         }],
         prehash: false,
         composite: false,
+        detached_allowed: &[],
     },
     Expected {
         name: "nist-default",
@@ -93,6 +107,7 @@ const EXPECTED: &[Expected] = &[
         }],
         prehash: false,
         composite: false,
+        detached_allowed: SLH_DSA_ALL,
     },
     Expected {
         name: "eu-hybrid",
@@ -108,6 +123,12 @@ const EXPECTED: &[Expected] = &[
         }],
         prehash: false,
         composite: true,
+        detached_allowed: &[
+            "SLH-DSA-SHAKE-192s",
+            "SLH-DSA-SHAKE-192f",
+            "SLH-DSA-SHAKE-256s",
+            "SLH-DSA-SHAKE-256f",
+        ],
     },
     Expected {
         name: "pq-web",
@@ -124,6 +145,7 @@ const EXPECTED: &[Expected] = &[
         sig_transitional: &[],
         prehash: false,
         composite: false,
+        detached_allowed: SLH_DSA_ALL,
     },
     Expected {
         name: "compat",
@@ -150,6 +172,7 @@ const EXPECTED: &[Expected] = &[
         }],
         prehash: false,
         composite: false,
+        detached_allowed: SLH_DSA_ALL,
     },
 ];
 
@@ -190,6 +213,14 @@ fn expected_outcome(e: &Expected, algorithm: &Algorithm, role: Role, as_of: Civi
         Kind::KeyEstablishment => (e.ke_allowed, e.ke_transitional),
         Kind::Signature => (e.sig_allowed, e.sig_transitional),
     };
+    if algorithm.is_detached_only() {
+        // SLH-DSA: the profile's [[signatures.detached]] rule, no dates.
+        return if e.detached_allowed.contains(&algorithm.name) {
+            Outcome::Allowed
+        } else {
+            Outcome::Denied(Reason::NotListed)
+        };
+    }
     if allowed.contains(&algorithm.name) {
         return Outcome::Allowed;
     }

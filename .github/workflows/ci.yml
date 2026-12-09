@@ -179,6 +179,10 @@ jobs:
         # that an unoptimised build of it fits a Windows main thread
         # (issue 54).
         run: cargo test --workspace --all-features --locked --no-fail-fast
+      # The paths a build without the optional features takes: an SLH-DSA
+      # name or key file must name the `slh-dsa` feature (decision 0012).
+      - name: latticegate and the command line without optional features
+        run: cargo test -p latticegate -p latticegate-cli --locked --no-fail-fast
       # Measurements, printed for every platform: the smallest thread stack
       # on which each ML-DSA operation completes, under the test profile and
       # in an unoptimised build. They run even when a test above failed, so
@@ -216,6 +220,7 @@ jobs:
         run: |
           cargo "+$MSRV" check --workspace --exclude latticegate-actix --lib --bins --locked
           cargo "+$MSRV" check -p latticegate -p latticegate-cli --lib --bins --locked --features hybrid
+          cargo "+$MSRV" check -p latticegate -p latticegate-cli --lib --bins --locked --features slh-dsa
           cargo "+$MSRV" check -p latticegate-mlkem -p latticegate-mldsa -p latticegate-slhdsa --lib --locked --features hazmat,dit
           cargo "+$MSRV" check -p latticegate-tower --lib --locked --features fetch,axum,testing,telemetry,tonic
       - name: All features, `classical` included, build with its own MSRV

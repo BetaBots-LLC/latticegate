@@ -11,6 +11,13 @@ ML-DSA-44/65/87 for signatures with ML-DSA-65 as the default for new keys. \
 Classical algorithms are tolerated on NIST IR 8547's schedule: deprecated \
 after 2030 (accepted with a warning) and disallowed after 2035 (rejected).
 
+SLH-DSA (FIPS 205; the six SHAKE parameter sets latticegate implements) is \
+permitted for detached signatures only: files, releases, firmware and \
+documents. No JOSE or COSE identifier is registered for SLH-DSA, so it is \
+never a token algorithm and never counts toward the token budget; as a \
+bearer token even SLH-DSA-SHAKE-128s would exceed the nginx and Apache \
+header limits.
+
 PROVISIONAL: on 2026-12-03 NIST announced that it "will soon release a \
 revised and more aggressive deprecation timeline"; no new dates had been \
 published when this profile was revised. Expect the 2030/2035 dates here to \
@@ -39,7 +46,7 @@ deprecates TLS 1.2 after 2030 and rejects it after 2035 along with them.
 id = "nist-ir-8547"
 source = "NIST IR 8547, Transition to Post-Quantum Cryptography Standards (final, 2026-10-27)"
 url = "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf"
-note = "Tables 2 and 4: ECDSA (≥112 bits), EdDSA (≥128 bits), RSA (≥112 bits), ECDH and finite-field DH are 'Deprecated after 2030; Disallowed after 2035'. 'NIST recommends using ML-KEM-768 as the default parameter set.' Hybrid key establishment can be validated when at least one input comes from an approved scheme."
+note = "Tables 2 and 4: ECDSA (≥112 bits), EdDSA (≥128 bits), RSA (≥112 bits), ECDH and finite-field DH are 'Deprecated after 2030; Disallowed after 2035'. 'NIST recommends using ML-KEM-768 as the default parameter set.' Hybrid key establishment can be validated when at least one input comes from an approved scheme. Table 3, 'Post-quantum digital signature algorithms', lists SLH-DSA-SHAKE-128[s/f] (category 1), SLH-DSA-SHAKE-192[s/f] (category 3) and SLH-DSA-SHAKE-256[s/f] (category 5) beside ML-DSA, LMS and XMSS; organizations migrate 'to the post-quantum signatures identified in Table 3'. Table 3 read from the PDF on 2026-12-08."
 
 [[basis]]
 id = "nist-statement-2026-12-03"
@@ -51,7 +58,7 @@ note = "NIST 'will soon release a revised and more aggressive deprecation timeli
 id = "omb-m-26-15"
 source = "OMB M-26-15, Execution of the Migration to Post-Quantum Cryptography (2026-06-24)"
 url = "https://www.whitehouse.gov/wp-content/uploads/2026/06/M-26-15-Execution-of-the-Migration-to-Post-Quantum-Cryptography.pdf"
-note = "Hybrid TLS example: 'a traditional group (e.g., x25519) and a PQC KEM (e.g., FIPS 203 ML-KEM-768)'. Agencies 'must support Transport Layer Security (TLS) protocol version 1.3 or a successor version as soon as practicable, but not later than January 2, 2030'; it sets no TLS minimum. Does not apply to national security systems."
+note = "Hybrid TLS example: 'a traditional group (e.g., x25519) and a PQC KEM (e.g., FIPS 203 ML-KEM-768)'. Agencies 'must support Transport Layer Security (TLS) protocol version 1.3 or a successor version as soon as practicable, but not later than January 2, 2030'; it sets no TLS minimum. Does not apply to national security systems. Appendix A ('Technical Implementation Guidance'), section 1, 'PQC ALGORITHM SELECTION', lists 'FIPS 205 SLH-DSA (Digital Signature Algorithm)': 'Hash-based approach, robust fallback independent of lattice/code assumptions', with the con 'Larger signatures (tens of KB), slower signing.' Appendix A read from the PDF on 2026-12-08."
 
 [[basis]]
 id = "nist-sp-800-52r2"
@@ -88,6 +95,12 @@ id = "fips204"
 source = "NIST FIPS 204, Module-Lattice-Based Digital Signature Standard (August 2024)"
 url = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf"
 note = "Defines ML-DSA-44 (category 2), ML-DSA-65 (category 3) and ML-DSA-87 (category 5). 'In general, the \"pure\" ML-DSA version is preferred' over HashML-DSA. Choosing ML-DSA-65 as the default mirrors NIST's category-3 default for ML-KEM; that choice is this project's."
+
+[[basis]]
+id = "fips205"
+source = "NIST FIPS 205, Stateless Hash-Based Digital Signature Standard (August 2024)"
+url = "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf"
+note = "§11: 'This standard approves 12 parameter sets for use with SLH-DSA.' Table 2: SLH-DSA-SHAKE-128s and -128f (category 1; signatures of 7,856 and 17,088 bytes), -192s and -192f (category 3; 16,224 and 35,664 bytes), -256s and -256f (category 5; 29,792 and 49,856 bytes); public keys of 32, 48 and 64 bytes. latticegate implements the six SHAKE sets only. Permitting them for detached signatures only, never tokens, is this project's rule: no JOSE or COSE identifier is registered for SLH-DSA. Read from the PDF on 2026-12-08."
 
 [[basis]]
 id = "rfc9964"
@@ -173,6 +186,12 @@ deprecated_after = "2030-12-31"
 disallowed_after = "2035-12-31"
 note = "Classical ECDSA, EdDSA and RSA signatures on NIST IR 8547's schedule. Provisional: NIST has announced a more aggressive timeline."
 basis = ["nist-ir-8547", "nist-statement-2026-12-03", "rfc7518", "rfc9864"]
+
+[[signatures.detached]]
+algorithms = ["SLH-DSA-SHAKE-128s", "SLH-DSA-SHAKE-128f", "SLH-DSA-SHAKE-192s", "SLH-DSA-SHAKE-192f", "SLH-DSA-SHAKE-256s", "SLH-DSA-SHAKE-256f"]
+use = "sign-and-verify"
+note = "SLH-DSA for detached signatures (files, releases, firmware, documents), never tokens: FIPS 205 approves these parameter sets, IR 8547 Table 3 lists them among the post-quantum signatures to migrate to, and M-26-15 Appendix A names SLH-DSA as the hash-based fallback. No JOSE or COSE identifier exists for it."
+basis = ["fips205", "nist-ir-8547", "omb-m-26-15"]
 
 [tokens]
 max_token_bytes = { value = 8000, basis = ["nist-ir-8587"] }

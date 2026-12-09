@@ -9,7 +9,7 @@ use core::fmt;
 
 use crate::date::CivilDate;
 use crate::profile::{
-    BasisEntry, CookiePolicy, Profile, TlsVersion, TransitionalGroup, TransitionalUse,
+    BasisEntry, CookiePolicy, DetachedUse, Profile, TlsVersion, TransitionalGroup, TransitionalUse,
 };
 use crate::registry::{self, Algorithm, Family, Kind, QuantumStatus, UnknownAlgorithm};
 
@@ -52,7 +52,9 @@ impl fmt::Display for Role {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Reason {
     /// The profile does not list the algorithm for this purpose; profiles
-    /// deny everything they do not list.
+    /// deny everything they do not list. Also the reason when a
+    /// `[[signatures.detached]]` group denies an SLH-DSA parameter set
+    /// (`use = "none"`); its basis and note say why.
     NotListed,
     /// A signature algorithm was asked about for key establishment, or the
     /// reverse.
@@ -253,6 +255,9 @@ impl Profile {
                 basis: Vec::new(),
             };
         }
+        if algorithm.is_detached_only() {
+            return self.decide_detached(algorithm, role);
+        }
         let (allowed, transitional, unlisted_basis) = match role.kind() {
             Kind::KeyEstablishment => {
                 let ke = self.key_establishment();
@@ -299,6 +304,48 @@ impl Profile {
             reason,
             basis: self.resolve_basis(unlisted_basis),
         }
+    }
+
+    /// The decision for a detached-only signature algorithm (SLH-DSA): the
+    /// rule of its `[[signatures.detached]]` group, or denied when no group
+    /// names it. These rules have no dates.
+    fn decide_detached(&self, algorithm: &'static Algorithm, role: Role) -> Decision {
+        let Some(group) = self.detached_rule(algorithm) else {
+            return Decision::Denied {
+                reason: Reason::NotListed,
+                basis: self.resolve_basis(&self.signatures().unlisted_basis),
+            };
+        };
+        let basis = self.resolve_basis(&group.basis);
+        match (group.usage, role) {
+            (DetachedUse::SignAndVerify, _) | (DetachedUse::VerifyOnly, Role::Verify) => {
+                Decision::Allowed { basis }
+            }
+            (DetachedUse::VerifyOnly, _) => Decision::Denied {
+                reason: Reason::VerifyOnly,
+                basis,
+            },
+            (DetachedUse::Denied, _) => Decision::Denied {
+                reason: Reason::NotListed,
+                basis,
+            },
+        }
+    }
+
+    /// Detached-only signature algorithms (SLH-DSA) the profile permits for
+    /// `role`, in file order: for signing files, releases, firmware and
+    /// documents, never tokens. Empty for [`Role::KeyEstablishment`].
+    #[must_use]
+    pub fn detached_signatures(&self, role: Role) -> Vec<&'static Algorithm> {
+        if role.kind() != Kind::Signature {
+            return Vec::new();
+        }
+        self.signatures()
+            .detached
+            .iter()
+            .flat_map(|g| g.algorithms.iter().copied())
+            .filter(|a| self.decide_detached(a, role).is_permitted())
+            .collect()
     }
 
     /// May `algorithm` be used to verify a signature on `as_of`?
@@ -522,6 +569,17 @@ impl Profile {
     pub fn schedule(&self, algorithm: &'static Algorithm, role: Role) -> Option<Schedule> {
         if algorithm.kind != role.kind() {
             return None;
+        }
+        if algorithm.is_detached_only() {
+            // Detached rules have no dates: permitted without a time limit,
+            // or never.
+            return self
+                .decide_detached(algorithm, role)
+                .is_permitted()
+                .then_some(Schedule {
+                    deprecated_after: None,
+                    disallowed_after: None,
+                });
         }
         let (allowed, transitional) = match role.kind() {
             Kind::KeyEstablishment => (

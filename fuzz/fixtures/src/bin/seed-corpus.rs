@@ -487,7 +487,7 @@ fn mlkem(corpus: &mut Corpus) {
 
 fn pkix(corpus: &mut Corpus) {
     let mut pem_files = Vec::new();
-    for directory in ["rfc9881", "rfc9935", "xwing"] {
+    for directory in ["rfc9881", "rfc9909", "rfc9935", "xwing"] {
         let path = repository()
             .join("crates/latticegate/tests/data")
             .join(directory);
@@ -506,7 +506,7 @@ fn pkix(corpus: &mut Corpus) {
         }
     }
     for (directory, name, text) in &pem_files {
-        let kem = *directory != "rfc9881";
+        let kem = !matches!(*directory, "rfc9881" | "rfc9909");
         let public = name.contains("public");
         let mode = u8::from(public) + 2 * u8::from(kem);
         add(
@@ -575,6 +575,32 @@ fn pkix(corpus: &mut Corpus) {
             "pkix",
             format!("fixed-spki-pem-{bits}"),
             with_prefix(&[5], key.verifying_key().to_public_key_pem().as_bytes()),
+        );
+    }
+    // SLH-DSA (RFC 9909): one fixed key per set, DER and PEM.
+    for algorithm in SignatureAlgorithm::ALL.iter().filter(|a| a.is_slh_dsa()) {
+        let name = algorithm.name();
+        let key = CoreSigningKey::from_seed(*algorithm, &vec![7; algorithm.seed_len()])
+            .expect("a seed");
+        let der = key.to_pkcs8_der().expect("an SLH-DSA key exports");
+        add(
+            corpus,
+            "pkix",
+            format!("fixed-pkcs8-{name}"),
+            with_prefix(&[0], der.as_bytes()),
+        );
+        add(
+            corpus,
+            "pkix",
+            format!("fixed-spki-{name}"),
+            with_prefix(&[1], &key.verifying_key().to_public_key_der()),
+        );
+        let pem = key.to_pkcs8_pem().expect("an SLH-DSA key exports");
+        add(
+            corpus,
+            "pkix",
+            format!("fixed-pkcs8-pem-{name}"),
+            with_prefix(&[4], pem.as_str().as_bytes()),
         );
     }
     for algorithm in [

@@ -82,6 +82,7 @@ fn manifest_dependencies() -> Vec<String> {
             _ if !spec.contains("optional = true") => true,
             "x25519-dalek" => cfg!(feature = "hybrid"),
             "latticegate-dit" => cfg!(feature = "dit"),
+            "latticegate-slhdsa" => cfg!(feature = "slh-dsa"),
             other => panic!("{other} is optional: say here which feature enables it"),
         };
         if enabled {
@@ -146,7 +147,50 @@ fn reports_exactly_the_enabled_features() {
     if cfg!(feature = "hybrid") {
         expected.push("hybrid");
     }
+    if cfg!(feature = "slh-dsa") {
+        expected.push("slh-dsa");
+    }
     assert_eq!(backend::active().enabled_features(), expected);
+}
+
+/// With the `slh-dsa` feature the six SHAKE sets are listed after ML-DSA,
+/// with their component; without it the report says that SLH-DSA is not
+/// built in, and no SLH-DSA name is listed.
+#[test]
+fn slh_dsa_is_reported_exactly_when_built_in() {
+    let backend = backend::active();
+    let names: Vec<&str> = backend
+        .signature_algorithms()
+        .iter()
+        .map(|a| a.name())
+        .collect();
+    let report = backend.to_string();
+    let components: Vec<&str> = backend.components().iter().map(|c| c.name).collect();
+    assert_eq!(backend.slh_dsa_built_in(), cfg!(feature = "slh-dsa"));
+    if cfg!(feature = "slh-dsa") {
+        assert_eq!(
+            names,
+            [
+                "ML-DSA-44",
+                "ML-DSA-65",
+                "ML-DSA-87",
+                "SLH-DSA-SHAKE-128s",
+                "SLH-DSA-SHAKE-128f",
+                "SLH-DSA-SHAKE-192s",
+                "SLH-DSA-SHAKE-192f",
+                "SLH-DSA-SHAKE-256s",
+                "SLH-DSA-SHAKE-256f"
+            ]
+        );
+        assert!(components.contains(&"latticegate-slhdsa"));
+        assert!(report.contains("SLH-DSA-SHAKE-256f"));
+        assert!(!report.contains("not built in: the `slh-dsa` feature"));
+    } else {
+        assert_eq!(names, ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
+        assert!(!components.contains(&"latticegate-slhdsa"));
+        assert!(report.contains("SLH-DSA is not built in: the `slh-dsa` feature"));
+        assert!(!report.contains("SLH-DSA-SHAKE"));
+    }
 }
 
 /// With the `dit` feature the report names the guard crate and says whether

@@ -160,6 +160,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Rotate the session cookie secret: `createSessionManager({ secret: [newSecret, oldSecret], store })`.
 - Publish keys for other services: `jwk.keySet([...])` served at `/.well-known/jwks.json`.
 - Sign arbitrary bytes (documents, webhooks): `mldsa.sign` / `mldsa.verify` with a `context` string that names your application.
+- Sign release files, firmware or documents kept for years with a hash-based signature: SLH-DSA (FIPS 205), Rust and the command line only. Rust: `latticegate` with the feature `slh-dsa`, `SignatureAlgorithm::SlhDsaShake128s` (or another of the six `SLH-DSA-SHAKE-*` sets) with `SigningKey::generate`, `sign(message, context)`, PEM keys as RFC 9909 specifies; command line: `latticegate keygen --alg SLH-DSA-SHAKE-128s --out signer.pem`, then `latticegate sign` / `verify`. Signatures are 7,856 to 49,856 bytes and the "s" sets take about a second to sign. Never for tokens: SLH-DSA has no JWT or JWK form, and the npm package does not offer it.
 - Agree on a shared secret: `mlkem.encapsulate` / `mlkem.decapsulate`, then derive keys with HKDF. For TLS, enable the hybrid group X25519MLKEM768 on your servers instead.
 - Decide which algorithms to accept, and until when: `policy.check(profile, algorithm, use, { date })`.
 - Count verifications, refusals by error code and JWK Set fetches, and watch the share of classical tokens during a migration (from 0.2.0): pass `telemetry: { meter: metrics.getMeter("latticegate"), tracer: trace.getTracer("latticegate") }` (from `@opentelemetry/api`) to `requireAuth` or `createAuthenticator`; in Rust enable the `telemetry` feature of `latticegate-tower` and install a `metrics` recorder and a `tracing` subscriber. Never add the token, a claim or a key to telemetry yourself; the names and values are in the telemetry reference.
@@ -4218,9 +4219,10 @@ Apache-2.0 OR MIT.
 
 Post-quantum signatures and key establishment for Rust applications that
 pick their algorithms from configuration: ML-DSA (FIPS 204) and ML-KEM
-(FIPS 203) behind one set of types, the X25519MLKEM768 and X-Wing hybrids
-implemented exactly as specified, PKCS#8 and SubjectPublicKeyInfo key files,
-and a report of what is actually running.
+(FIPS 203) behind one set of types, SLH-DSA (FIPS 205) beside ML-DSA behind
+the `slh-dsa` feature, the X25519MLKEM768 and X-Wing hybrids implemented
+exactly as specified, PKCS#8 and SubjectPublicKeyInfo key files, and a
+report of what is actually running.
 
 > [!warning] Status: experimental — unaudited
 > The cryptography underneath ([`latticegate-mldsa`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mldsa),
@@ -4234,9 +4236,11 @@ and a report of what is actually running.
 [dependencies]
 latticegate = "0.1"                                          # ML-DSA, ML-KEM
 # latticegate = { version = "0.1", features = ["hybrid"] }   # + X25519MLKEM768, X-Wing
+# latticegate = { version = "0.1", features = ["slh-dsa"] }  # + SLH-DSA (detached signatures)
 ```
 
-Or run `cargo add latticegate` (`--features hybrid` for the hybrids). The
+Or run `cargo add latticegate` (`--features hybrid` for the hybrids,
+`--features slh-dsa` for SLH-DSA). The
 API documentation is on [docs.rs](https://docs.rs/latticegate).
 
 ## Sign and verify
@@ -4331,6 +4335,51 @@ A modified ciphertext of the right length does not cause an error: ML-KEM
 returns an unrelated secret (implicit rejection), so a mismatch shows up
 when the secrets are used.
 
+## Hash-based signatures (feature `slh-dsa`)
+
+SLH-DSA (FIPS 205) is a signature whose security rests on SHAKE256 alone,
+not on a lattice problem: the one to move to if ML-DSA's assumptions fail.
+It pays with signatures of 7,856 to 49,856 bytes and slow signing, so it is
+for signatures made rarely and kept long (releases, firmware, documents),
+never for tokens: no JOSE or COSE identifier is registered for it, and
+`latticegate-jose` has none. Read [when SLH-DSA is the right choice, and
+when its size rules it out](https://latticegate.dev/docs/project/decisions/0012-slh-dsa#4-when-slh-dsa-is-the-right-choice-and-when-its-size-rules-it-out)
+before choosing it. With the feature, the six SHAKE parameter sets are
+`SignatureAlgorithm` values like the ML-DSA ones:
+
+```rust
+use latticegate::{SignatureAlgorithm, SigningKey, VerifyingKey};
+
+fn main() -> Result<(), latticegate::Error> {
+    // "f" (fast) sets sign in tens of milliseconds; "s" (small) sets make
+    // smaller signatures and take about a second.
+    let algorithm: SignatureAlgorithm = "SLH-DSA-SHAKE-128f".parse()?;
+    let key = SigningKey::generate(algorithm)?;
+    let release = b"contents of release-1.0.tar.gz";
+    let signature = key.sign(release, b"acme-release-v1")?;
+    assert_eq!(signature.len(), 17_088);
+
+    // Keys as RFC 9909 specifies: PKCS#8 holds the 4n-byte FIPS 205 key,
+    // which begins with the seed; import recomputes PK.root and refuses a
+    // key whose PK.root does not match.
+    let private_pem = key.to_pkcs8_pem()?;
+    let public_pem = key.verifying_key().to_public_key_pem();
+    let restored = SigningKey::from_pkcs8_pem(algorithm, private_pem.as_str())?;
+    let verifier = VerifyingKey::from_public_key_pem(algorithm, &public_pem)?;
+    assert_eq!(restored.verifying_key(), verifier);
+    verifier.verify(release, b"acme-release-v1", &signature)?;
+    Ok(())
+}
+```
+
+SLH-DSA keys have no external μ (`sign_mu` fails with
+`Error::OperationNotSupported`), and pre-hash signing refuses a digest weaker
+than the set (FIPS 205, Section 10.2). Every key operation and signature
+needs at least 40 KiB of stack, plus twice the signature for signing (see
+[`latticegate-slhdsa`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/slhdsa)).
+Without the feature, an SLH-DSA name or key file is refused with
+`Error::AlgorithmNotEnabled`, which names the feature.
+
 ## Hybrid key exchange (feature `hybrid`)
 
 ```rust
@@ -4388,8 +4437,17 @@ arbitrary KEMs.
 | `ML-KEM-1024` (CNSA 2.0) | KEM | 1568 | 1568 | 32 | 64-byte seed | FIPS 203 |
 | `X25519MLKEM768` | hybrid, TLS only | 1216 | 1120 | 64 (key-schedule input) | none (ephemeral) | RFC 10024 |
 | `X-Wing` | hybrid KEM | 1216 | 1120 | 32 | 32-byte seed | draft-connolly-cfrg-xwing-kem-11 |
+| `SLH-DSA-SHAKE-128s` | signature, `slh-dsa` | 32 | 7856 | — | 48-byte seed; PKCS#8 holds 64 | FIPS 205, RFC 9909 |
+| `SLH-DSA-SHAKE-128f` | signature, `slh-dsa` | 32 | 17088 | — | 48-byte seed; PKCS#8 holds 64 | FIPS 205, RFC 9909 |
+| `SLH-DSA-SHAKE-192s` | signature, `slh-dsa` | 48 | 16224 | — | 72-byte seed; PKCS#8 holds 96 | FIPS 205, RFC 9909 |
+| `SLH-DSA-SHAKE-192f` | signature, `slh-dsa` | 48 | 35664 | — | 72-byte seed; PKCS#8 holds 96 | FIPS 205, RFC 9909 |
+| `SLH-DSA-SHAKE-256s` | signature, `slh-dsa` | 64 | 29792 | — | 96-byte seed; PKCS#8 holds 128 | FIPS 205, RFC 9909 |
+| `SLH-DSA-SHAKE-256f` | signature, `slh-dsa` | 64 | 49856 | — | 96-byte seed; PKCS#8 holds 128 | FIPS 205, RFC 9909 |
 
-Sizes in bytes. Names are exact; a near miss such as `"mldsa65"` fails with
+Sizes in bytes. Signing speed, as the `latticegate-slhdsa` README measures
+it: ML-DSA well under a millisecond; SLH-DSA 25 to 83 ms for the "f" sets
+and half a second to a second for the "s" sets, verification a few
+milliseconds or less. Names are exact; a near miss such as `"mldsa65"` fails with
 a suggestion (`did you mean "ML-DSA-65"?`). The defaults are ML-DSA-65 (this
 project's choice; FIPS 204 names none) and ML-KEM-768 (FIPS 203, Section 8).
 
@@ -4467,6 +4525,7 @@ CARGO_TARGET_DIR=target/latticegate cargo test -p latticegate          # without
 | `tests/kem.rs` | Round trips for every KEM in the build; byte-identical keys, ciphertexts and secrets to the typed `latticegate-mlkem` keys; implicit rejection; the §7.2 modulus check; expanded-key import | `latticegate-mlkem` |
 | `tests/xwing.rs` | The three test vectors of the draft (Appendix C) and its X.509 example (Appendix D, our export is byte-identical); differential test against RustCrypto `x-wing` 0.1 | draft-connolly-cfrg-xwing-kem-11; `x-wing` |
 | `tests/x25519mlkem768.rs` | Client share, server share and secret recomputed from RustCrypto `ml-kem` 0.3 and `x25519-dalek`; all-zero X25519 rejection with three low-order points on both sides; length and §7.2 checks | independent recomputation (no official vectors exist that we could find) |
+| `tests/slh_dsa.rs` | With `slh-dsa`: FIPS 205 Table 2 sizes; round trips through seed, PKCS#8, SPKI and PEM for every set; byte-identical keys and signatures to the typed `latticegate-slhdsa` keys; the RFC 9909 examples (SHA-2, refused; the DER layout with a SHAKE identifier); keys and signatures made by OpenSSL 3.5.9 (our export is byte-identical); the key check (SK.seed, PK.seed, PK.root; SK.prf cannot be checked); ML-DSA/SLH-DSA confusion refused both ways; no external μ; pre-hash strength. Without it: names and keys name the feature | FIPS 205, RFC 9909, `latticegate-slhdsa`, OpenSSL 3.5.9 |
 | `tests/pkix.rs` | Every example key of RFC 9881 and RFC 9935 Appendix C (seed, expanded, both, public; our exports are byte-identical), the inconsistent keys of Appendix C.4 (all rejected), hand-built malformed structures (including extra elements inside every nested SEQUENCE), refusal of keys of an unexpected algorithm | RFC 9881, RFC 9935 |
 | `tests/robustness.rs` | Random bytes, random PEM and mutations of valid encodings into every parser; every single-bit flip of every DER header is rejected or read as a different algorithm | — |
 | `tests/backend.rs` | The report's maturity and claims; every dependency in `Cargo.toml` appears as a component | `Cargo.toml` |
@@ -4522,7 +4581,7 @@ Or download a prebuilt binary from
 [GitHub Releases](https://github.com/BetaBots-LLC/latticegate/releases):
 archives for Linux (x86-64, arm64), macOS (arm64, x86-64) and Windows
 (x86-64), named `latticegate-<version>-<target>.tar.gz` (`.zip` for
-Windows), built with both optional features. Each archive has a signed
+Windows), built with the `hybrid`, `classical` and `slh-dsa` features. Each archive has a signed
 build attestation, and the release lists every archive's SHA-256 in
 `SHA256SUMS`:
 
@@ -4688,6 +4747,36 @@ $ latticegate verify --key issuer.pub.jwk --signature notes.sig notes.txt
 Valid ML-DSA-65 signature over notes.txt (19 bytes).
 ```
 
+Sign releases with SLH-DSA (FIPS 205), the hash-based signature, when the
+tool is built with the `slh-dsa` feature (the prebuilt binaries are). Its
+security rests on SHAKE256 alone, not on lattices; it pays with large
+signatures (7,856 to 49,856 bytes) and, for the "s" sets, about a second per
+signature. It is for detached signatures only: no JOSE identifier is
+registered for SLH-DSA, so `jwk` and `jwt` refuse its keys. Keys are PEM
+(RFC 9909) or hex; the message is read into memory (up to 1 GiB):
+
+```console
+$ latticegate keygen --alg SLH-DSA-SHAKE-128s --out release-signer.pem
+Generated an SLH-DSA-SHAKE-128s key pair (pem format).
+  private key: release-signer.pem (owner-only, mode 0600)   keep it secret
+  public key:  release-signer.pub.pem
+  SLH-DSA-SHAKE-128s signatures are 7856 bytes; they are for detached signatures (files, releases, documents), not tokens.
+Next: latticegate sign --key release-signer.pem --out FILE.sig FILE
+$ latticegate sign --key release-signer.pem --context acme-release-v1 --out notes.sig notes.txt
+warning: SLH-DSA-SHAKE-128s signs slowly: about half a second to a second per signature on a desktop processor (the "f" sets sign in tens of milliseconds)
+Signed notes.txt (19 bytes) with SLH-DSA-SHAKE-128s: 7856 bytes of signature written to notes.sig.
+$ latticegate verify --key release-signer.pub.pem --context acme-release-v1 --signature notes.sig notes.txt
+Valid SLH-DSA-SHAKE-128s signature over notes.txt (19 bytes).
+$ latticegate jwk public release-signer.pub.pem
+error: SLH-DSA-SHAKE-128s keys have no JWK or JWT form: no JOSE (JWK or JWS) identifier is registered for SLH-DSA; the only document that defines one, draft-ietf-cose-sphincs-plus, is an Internet-Draft
+hint: for SLH-DSA use PEM or hex key files and `latticegate sign` / `latticegate verify` for detached signatures; for JWKs and JSON Web Tokens use ML-DSA (for example --alg ML-DSA-65)
+```
+
+`latticegate doctor --alg SLH-DSA-SHAKE-128s` and `latticegate policy check
+SLH-DSA-SHAKE-128s` say the same, with the size its signature would have as a
+token and which header and cookie limits that would exceed, and what each
+profile permits for it.
+
 Test an ML-KEM integration (shared secrets go to owner-only files, never to
 the terminal unless you insist with `--force-terminal`):
 
@@ -4755,8 +4844,8 @@ examples and exit statuses.
 | Format | Private key | Public key | Algorithms |
 | --- | --- | --- | --- |
 | `jwk` (default for ML-DSA) | `AKP` JWK with `priv` = the 32-byte seed (RFC 9964, Section 4) | `AKP` JWK; a JWK Set with `jwk public --set` | ML-DSA |
-| `pem` (default for ML-KEM) | PKCS#8 `PRIVATE KEY`, seed form (RFC 9881, RFC 9935) | `PUBLIC KEY` (SubjectPublicKeyInfo) | all |
-| `hex` | the seed | the encoded public key | all; **does not record the algorithm**, so loading it needs `--alg` |
+| `pem` (default for ML-KEM and SLH-DSA) | PKCS#8 `PRIVATE KEY`, seed form (RFC 9881, RFC 9935); for SLH-DSA the 4n-byte FIPS 205 key (RFC 9909), which begins with the seed and is checked on import | `PUBLIC KEY` (SubjectPublicKeyInfo) | all |
+| `hex` | the seed (3n bytes for SLH-DSA) | the encoded public key | all; **does not record the algorithm**, so loading it needs `--alg` |
 
 Every command reads all three, detecting the format from the contents, and
 also reads PKCS#8 and SubjectPublicKeyInfo in binary DER. PKCS#8 keys in the
@@ -4832,15 +4921,17 @@ $ latticegate verify --json --key issuer.pub.jwk --signature notes.sig notes.txt
 | `hybrid` | off | X-Wing for `keygen` and `kem` (and the X25519MLKEM768 TLS group in `info`). X-Wing follows **draft-connolly-cfrg-xwing-kem-11**, an Internet-Draft: it is draft-pinned, and the wire format may change with a later revision. |
 | `classical` | off | Verification-only ES256, Ed25519, EdDSA, RS256 and PS256 for `jwt verify --accept-classical`, so a verifier can accept existing tokens during a migration. Every one is quantum-vulnerable and is reported as such on every token. Needs Rust 1.87 (see [latticegate-jose](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose)). |
 
+| `slh-dsa` | off | SLH-DSA (FIPS 205), the six SHAKE parameter sets `SLH-DSA-SHAKE-128s` to `-256f`, for `keygen` (PEM, hex), `sign` and `verify`: detached signatures only. `jwk` and `jwt` refuse SLH-DSA keys (no JOSE identifier is registered). `doctor` and `policy check` explain its sizes and what each profile permits. |
 | `dit` | off | On AArch64 processors that have it, sets the `DIT` bit (data-independent timing) around every operation on a private key and restores it afterwards. Does nothing on other architectures. `latticegate info` says whether it is on. It is one hardening measure, not a claim that the code is constant-time ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Since 0.1.1. |
 
 ```sh
-cargo install latticegate-cli --locked --features classical   # or --features hybrid, or several: --features classical,hybrid,dit
+cargo install latticegate-cli --locked --features classical   # or --features hybrid, or several: --features classical,hybrid,slh-dsa,dit
 ```
 
-The prebuilt binaries on GitHub Releases are built with `hybrid` and
-`classical`; each stays off until a command asks for it (`--accept-classical`,
-`--alg X-Wing`). They are not built with `dit` yet.
+The prebuilt binaries on GitHub Releases are built with `hybrid`,
+`classical` and `slh-dsa`; each stays off until a command asks for it
+(`--accept-classical`, `--alg X-Wing`, `--alg SLH-DSA-SHAKE-128s` or an
+SLH-DSA key). They are not built with `dit` yet.
 
 ## Security notes
 
@@ -4903,7 +4994,9 @@ for `/`, and another case of the name).
 ## Not implemented
 
 - Encrypted PKCS#8 keys; reading expanded ML-DSA private keys from JWK (RFC
-  9964 allows only the seed); JWK for ML-KEM keys (no standard defines it).
+  9964 allows only the seed); JWK for ML-KEM keys (no standard defines it);
+  JWK and JWT for SLH-DSA keys (only an Internet-Draft defines them); the
+  SLH-DSA-SHA2 parameter sets and HashSLH-DSA on the command line.
 - Fetching JWK Sets over HTTP: download them, then pass the file.
 - JWS other than compact JWTs (`jwt verify` needs a claims set), JWE,
   COSE, HashML-DSA and composite signatures.
@@ -5089,6 +5182,7 @@ Generated from the profile files; a test fails if this table is stale.
 | Signatures | `ML-DSA-87` | `ML-DSA-87` | `ML-DSA-65`, `ML-DSA-87`, `ML-DSA-44` | `ML-DSA-87`, `ML-DSA-65` | `ML-DSA-65`, `ML-DSA-44` | `ML-DSA-65`, `ML-DSA-44` |
 | Default for new signing keys | `ML-DSA-87` | `ML-DSA-87` | `ML-DSA-65` | `ML-DSA-87` | `ML-DSA-65` | `ML-DSA-65` |
 | Classical signatures tolerated | none | `ES384`, `RS384`, `PS384` (deprecated after 2026-12-31, disallowed after 2031-12-31) | `ES256`, `ES384`, `ES512`, `Ed25519`, `Ed448`, `PS256`, `PS384`, `PS512`, `RS256`, `RS384`, `RS512` (deprecated after 2030-12-31, disallowed after 2035-12-31) | `PS256`, `PS384`, `PS512` (deprecated after 2030-12-31, disallowed after 2035-12-31) | none | `ES256`, `ES384`, `ES512`, `Ed25519`, `Ed448`, `PS256`, `PS384`, `PS512`, `RS256`, `RS384`, `RS512` (deprecated after 2030-12-31, disallowed after 2035-12-31) |
+| Detached signatures only, never tokens (SLH-DSA) | none | none | `SLH-DSA-SHAKE-128s`, `SLH-DSA-SHAKE-128f`, `SLH-DSA-SHAKE-192s`, `SLH-DSA-SHAKE-192f`, `SLH-DSA-SHAKE-256s`, `SLH-DSA-SHAKE-256f` (sign and verify) | `SLH-DSA-SHAKE-192s`, `SLH-DSA-SHAKE-192f`, `SLH-DSA-SHAKE-256s`, `SLH-DSA-SHAKE-256f` (sign and verify) | `SLH-DSA-SHAKE-128s`, `SLH-DSA-SHAKE-128f`, `SLH-DSA-SHAKE-192s`, `SLH-DSA-SHAKE-192f`, `SLH-DSA-SHAKE-256s`, `SLH-DSA-SHAKE-256f` (sign and verify) | `SLH-DSA-SHAKE-128s`, `SLH-DSA-SHAKE-128f`, `SLH-DSA-SHAKE-192s`, `SLH-DSA-SHAKE-192f`, `SLH-DSA-SHAKE-256s`, `SLH-DSA-SHAKE-256f` (sign and verify) |
 | Minimum RSA modulus | not set | 3072 bits | 2048 bits | 3000 bits | not set | 2048 bits |
 | Pre-hash (HashML-DSA) | no | no | no | no | no | no |
 | Composite signatures | no | no | no | yes | no | no |
@@ -5129,6 +5223,12 @@ denied. Generated from the profile files.
 | `id-hash-ml-dsa-44-with-sha512` | signature | — | — | — | — | — | — |
 | `id-hash-ml-dsa-65-with-sha512` | signature | — | — | — | — | — | — |
 | `id-hash-ml-dsa-87-with-sha512` | signature | — | — | — | — | — | — |
+| `SLH-DSA-SHAKE-128s` | signature (detached only) | — | — | allowed | — | allowed | allowed |
+| `SLH-DSA-SHAKE-128f` | signature (detached only) | — | — | allowed | — | allowed | allowed |
+| `SLH-DSA-SHAKE-192s` | signature (detached only) | — | — | allowed | allowed | allowed | allowed |
+| `SLH-DSA-SHAKE-192f` | signature (detached only) | — | — | allowed | allowed | allowed | allowed |
+| `SLH-DSA-SHAKE-256s` | signature (detached only) | — | — | allowed | allowed | allowed | allowed |
+| `SLH-DSA-SHAKE-256f` | signature (detached only) | — | — | allowed | allowed | allowed | allowed |
 | `x25519` | key establishment | — | — | — | — | — | allowed |
 | `secp256r1` | key establishment | — | — | allowed | — | — | allowed |
 | `secp384r1` | key establishment | — | allowed | allowed | — | — | allowed |
@@ -5594,8 +5694,11 @@ Raised by: `jwt.verify` (a classical name in `algorithms`), `jwk.generate`,
 
 **What it means:** the algorithm exists, but this build of the npm package
 does not include it. The npm package signs and verifies ML-DSA only and
-offers no classical algorithms (`ES256`, `RS256`, `EdDSA` and the others)
-and no hybrid KEMs (`X-Wing`, `X25519MLKEM768`). The one exception is
+offers no classical algorithms (`ES256`, `RS256`, `EdDSA` and the others),
+no hybrid KEMs (`X-Wing`, `X25519MLKEM768`) and no SLH-DSA
+(`SLH-DSA-SHAKE-128s` and the other FIPS 205 sets, which the Rust crate and
+the command line offer for detached signatures; see
+[parity](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/parity.md#slh-dsa-the-slh-dsa-feature)). The one exception is
 `latticegate/exchange`, which verifies an identity provider's classical token
 once, with WebCrypto, to exchange it for an ML-DSA token; `jwt.verify` never
 accepts one.
@@ -6634,7 +6737,7 @@ there is no direct equivalent.
 
 | Code | Kind | `latticegate_jose::Error` | `latticegate::Error` | CLI exit status (`error.code`) | Possible forgery |
 | --- | --- | --- | --- | --- | --- |
-| [`ERR_INVALID_ARGUMENT`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_invalid_argument) | argument | — | — | 2 (`usage`) | no |
+| [`ERR_INVALID_ARGUMENT`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_invalid_argument) | argument | — | `OperationNotSupported` (an ML-DSA-only operation such as external μ asked of an SLH-DSA key) | 2 (`usage`) | no |
 | [`ERR_INVALID_LENGTH`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_invalid_length) | argument | — | `InvalidLength` | 3 (`invalid-key`, `invalid-input`) | no |
 | [`ERR_UNKNOWN_ALGORITHM`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_unknown_algorithm) | argument | — | `UnknownAlgorithm` | 2 (`usage`) | no |
 | [`ERR_WRONG_ALGORITHM_KIND`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_wrong_algorithm_kind) | argument | — | `WrongAlgorithmKind` | 3 (`wrong-key-kind`) | no |
@@ -12261,6 +12364,43 @@ fn main() -> Result<(), latticegate::Error> {
 latticegate = "0.1"
 ```
 
+### Release files with SLH-DSA (Rust, feature `slh-dsa`)
+
+For signatures that are made rarely and kept for years (releases,
+firmware, documents), SLH-DSA (FIPS 205) rests on SHAKE256 alone rather
+than on a lattice problem. Its signatures are large (7,856 bytes for
+SLH-DSA-SHAKE-128s, 17,088 for -128f) and the "s" sets take about a second
+to sign, so it is for detached signatures only: it has no JWT or JWK form.
+Read [when SLH-DSA is the right choice, and when its size rules it
+out](../decisions/0012-slh-dsa.md#4-when-slh-dsa-is-the-right-choice-and-when-its-size-rules-it-out).
+It is in the Rust crate and the command line, not in the npm package
+([parity](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/parity.md)).
+
+```rust
+use latticegate::{SignatureAlgorithm, SigningKey, VerifyingKey};
+
+fn main() -> Result<(), latticegate::Error> {
+    let algorithm = SignatureAlgorithm::SlhDsaShake128f;
+    let key = SigningKey::generate(algorithm)?;
+    let context = b"my-app/release/v1";
+    let release = b"contents of my-app-1.0.tar.gz";
+
+    let signature = key.sign(release, context)?;
+    // Publish the public key as PEM (RFC 9909); keep the private key PEM secret.
+    let public_pem = key.verifying_key().to_public_key_pem();
+
+    // The verifier names the algorithm it expects and refuses any other.
+    let public = VerifyingKey::from_public_key_pem(algorithm, &public_pem)?;
+    public.verify(release, context, &signature)?;
+    println!("{} bytes of SLH-DSA signature", signature.len());
+    Ok(())
+}
+```
+
+```toml
+latticegate = { version = "0.1", features = ["slh-dsa"] }
+```
+
 ## Command line
 
 Detached signatures over files, streamed, so any size works:
@@ -12277,6 +12417,11 @@ hint: the message, the key or the context string differs from what was signed
 ```
 
 The last command exits with status 1: it left out the context.
+
+With SLH-DSA (the prebuilt binaries include it), make a PEM key with
+`latticegate keygen --alg SLH-DSA-SHAKE-128s --out release-signer.pem`
+and sign and verify as above. The message is read into memory (up to
+1 GiB), and an "s"-set signature takes about a second.
 
 ## What can go wrong
 

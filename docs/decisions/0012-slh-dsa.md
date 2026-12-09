@@ -253,6 +253,98 @@ Part 2 integrates SLH-DSA above the primitive. It decides:
   signing bytes (`latticegate sign`, the "sign bytes" recipe), where its
   size does not matter.
 
+### 6. Part 2: the integration (decided 2026-12-08)
+
+The maintainer decided part 2 as follows; this section records it.
+
+1. **`latticegate` gets a Cargo feature `slh-dsa`, off by default.** With
+   it, the six SHAKE sets are `SignatureAlgorithm` values beside ML-DSA,
+   named as FIPS 205 writes them (`SLH-DSA-SHAKE-128s` …
+   `SLH-DSA-SHAKE-256f`), with the same API: `generate`, `sign` and
+   `verify` with a context string, `sign_prehashed` (the strength check of
+   FIPS 205, Section 10.2), seed export and import, PKCS#8 and
+   SubjectPublicKeyInfo in DER and PEM. ML-DSA stays the default
+   everywhere; nobody gets a 7,856- to 49,856-byte signature that takes up
+   to a second by accident. `SigningKey::sign_mu`, `VerifyingKey::verify_mu`
+   and `mu_hasher` fail for SLH-DSA with `Error::OperationNotSupported`
+   (FIPS 205 has no external μ). Without the feature, an SLH-DSA name or key
+   file fails with `Error::AlgorithmNotEnabled { feature: "slh-dsa" }`.
+   `backend::active()` lists the sets and the `latticegate-slhdsa`
+   component when the feature is on and says that SLH-DSA is not built in
+   when it is off; `latticegate info` does the same. The feature passes
+   through `latticegate-cli`, whose released binaries are built with it
+   (`.github/workflows/release.yml`), but not through `latticegate-jose`,
+   `latticegate-tower`, the WebAssembly bindings or the npm package.
+2. **Keys in files: RFC 9909, and ADR 0004.** PKCS#8 and
+   SubjectPublicKeyInfo use the identifiers of RFC 9909, Section 3
+   (2.16.840.1.101.3.4.3.26 to .31) with absent parameters. RFC 9909,
+   Section 7 puts the 4n-byte FIPS 205 private key (SK.seed ‖ SK.prf ‖
+   PK.seed ‖ PK.root) in the privateKey OCTET STRING and defines no
+   seed-only form. Export writes that encoding, derived from the key's
+   seed: it begins with the 3n-byte seed, so nothing beyond the seed and
+   the public key it determines is stored. Import accepts exactly 4n bytes
+   and goes through the checked import of `latticegate-slhdsa`, which
+   recomputes PK.root from SK.seed and PK.seed and refuses a key whose
+   PK.root differs (FIPS 205, Section 3.1). That is what ADR 0004 means by
+   "expanded keys enter only through a validating import". What cannot be
+   checked on import is SK.prf: a key with a corrupted SK.prf is accepted,
+   keeps its verifying key and still signs validly, with a different
+   randomizer. A `publicKey` field, when present, must equal the derived
+   public key. The SHA-2 identifiers (.20 to .25) and the HashSLH-DSA
+   identifiers (.35 to .46) are refused with a message that says so. The
+   `hex` key format of the command line holds the 3n-byte seed, as it holds
+   the seed for ML-DSA. RFC 9909's examples (Appendix C) use
+   id-slh-dsa-sha2-128s, which is not implemented here; the tests check
+   their refusal and, with the identifier changed to id-slh-dsa-shake-128s,
+   the DER layout. Keys and signatures made by OpenSSL 3.5.9 are vendored
+   as test data: latticegate imports them, re-exports them byte for byte,
+   and verifies OpenSSL's signatures; OpenSSL, through Node.js, reads
+   latticegate's PEM files and verifies its signatures (checked once, by
+   hand, on 2026-12-08).
+3. **No JOSE, anywhere.** No SLH-DSA identifier is registered for JOSE or
+   COSE. `latticegate-jose` gets no algorithm, no JWK form and no
+   thumbprint for SLH-DSA; a JWS or JWK naming one of the two algorithms of
+   draft-ietf-cose-sphincs-plus-11 (*SLH-DSA for JOSE and COSE*,
+   2026-11-19), `SLH-DSA-SHA2-128s` and `SLH-DSA-SHAKE-128s`, is refused
+   like any unknown algorithm (`crates/jose/tests/verifier.rs` and
+   `tests/jwk.rs` pin it). The command line refuses `--format jwk`, `jwk`
+   and every `jwt` command for an SLH-DSA key, and says to use `sign` and
+   `verify` for detached signatures and ML-DSA for tokens. **This changes
+   when** an RFC defines SLH-DSA for JOSE and IANA registers its
+   identifiers in the JOSE registries; even then only the SHAKE sets the
+   RFC names could be implemented here.
+4. **The command line.** `keygen --alg SLH-DSA-SHAKE-…` (PEM by default,
+   or hex), `sign` and `verify` with context strings, the same exit codes
+   and `--json` members as ML-DSA (JSON schema 1 is unchanged), a warning
+   before an "s"-set signature that it takes about a second, and the
+   signature's size. SLH-DSA has no streaming interface, so `sign` and
+   `verify` read the message into memory, up to 1 GiB.
+5. **Policy profiles.** Every profile says in `[[signatures.detached]]`
+   what it permits for SLH-DSA, with the source quoted
+   ([research G7](../research/G7-slh-dsa-in-the-profile-sources.md)):
+   `nist-default` permits the six sets (FIPS 205; NIST IR 8547, Table 3;
+   OMB M-26-15, Appendix A), `pq-web` and `compat` permit them (FIPS 205 and
+   NIST IR 8547, this project's judgement), `eu-hybrid` permits the 192 and
+   256 sets and denies the 128 sets (BSI TR-02102-1, Table 5.6 recommends
+   categories 3 and 5 only; ANSSI calls SPHINCS+ "a relevant and
+   conservative option"), and `cnsa2-strict` and `cnsa2-transitional` deny
+   all six (the CNSA 2.0 FAQ v2.2: SLH-DSA "is not approved for any use in
+   NSS"). A set no rule names is denied; a source that does not address
+   SLH-DSA allows nothing. SLH-DSA is in no token budget: `latticegate
+   doctor` and `policy check` explain that it is for detached signatures
+   and put its signature against the same header and cookie limits.
+6. **Not in the npm package or the WebAssembly build, for now.** The
+   module would grow by the SLH-DSA code for a use the package does not
+   have (its signing is for tokens, and SLH-DSA has no JOSE form), and the
+   signing time of the "s" sets in WebAssembly, where every operation runs
+   on the page's or the worker's thread, has not been measured. This
+   changes when a JavaScript use is asked for that tokens do not cover
+   (signing files in Node.js, say), with the module size and the
+   WebAssembly signing time measured and stated, or when SLH-DSA gets a
+   JOSE identifier (decision 3). `docs/parity.md` records the gap.
+7. **When SLH-DSA is the right choice** is section 4 above; the
+   `latticegate` README and the recipe for signing bytes link to it.
+
 ## Consequences
 
 - There is a second signature family to move to, with its own primitive,
@@ -264,7 +356,8 @@ Part 2 integrates SLH-DSA above the primitive. It decides:
   20 minutes of Valgrind per architecture for SLH-DSA, the crate's
   assurance job (about 20 runner-minutes, beside the others) and the long
   vectors; and, weekly, the Valgrind run with an "s"-set signature.
-- The decisions of part 2 (above) are open.
+- Part 2 is decided (section 6): `latticegate` and the command line offer
+  SLH-DSA behind a feature, for detached signatures only.
 
 ## Alternatives considered
 

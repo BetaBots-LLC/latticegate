@@ -30,7 +30,7 @@ pub(crate) const fn header_extra_bytes(kid_len: usize) -> usize {
 }
 
 /// One measured size, for one algorithm.
-struct Size {
+pub(crate) struct Size {
     algorithm: &'static str,
     token_bytes: usize,
     proof_bytes: Option<usize>,
@@ -38,7 +38,7 @@ struct Size {
 }
 
 /// One limit checked against the worst case.
-struct Checked {
+pub(crate) struct Checked {
     id: String,
     component: String,
     severity: Severity,
@@ -97,6 +97,70 @@ fn measure(scope: Scope, size: &Size, spec: &TokenSpec) -> Option<usize> {
             .map(|(n, v)| n.len().saturating_add(*v).saturating_add(32))
             .max(),
     }
+}
+
+/// The limit checks of the policy crate, in this command's form.
+fn map_checks(checks: Vec<size::Check>) -> Vec<Checked> {
+    checks
+        .into_iter()
+        .map(|c| {
+            let (id, source, url) = match &c.source {
+                CheckSource::Limit(limit) => (
+                    limit.id.clone(),
+                    limit.source.clone(),
+                    Some(limit.url.clone()),
+                ),
+                CheckSource::Profile { rule, basis } => (
+                    format!("profile:{rule}"),
+                    basis
+                        .iter()
+                        .map(|b| b.source.as_str())
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                    basis.first().map(|b| b.url.clone()),
+                ),
+            };
+            Checked {
+                id,
+                component: c.component,
+                severity: c.severity,
+                limit_bytes: c.limit_bytes,
+                measured_bytes: c.measured_bytes,
+                algorithm: c.algorithm.name,
+                exceeded: c.exceeded,
+                explanation: c.explanation,
+                source,
+                url,
+            }
+        })
+        .collect()
+}
+
+/// Why a detached-only algorithm (SLH-DSA) is no token algorithm.
+pub(crate) const DETACHED_ONLY: &str = "for detached signatures only (files, releases, firmware, \
+     documents): no JWS or JWK identifier is registered for SLH-DSA, so latticegate signs no token \
+     with it";
+
+/// What an SLH-DSA signature would cost as a token, which it never is:
+/// `latticegate_policy::size::check_detached`.
+pub(crate) fn detached(
+    algorithm: &'static latticegate_policy::Algorithm,
+    spec: &TokenSpec,
+) -> Result<(size::DetachedReport, Vec<Size>, Vec<Checked>), CliError> {
+    let report = size::check_detached(algorithm, spec).map_err(|e| {
+        CliError::usage(e.to_string()).hint(
+            "SLH-DSA has no JWK, so there is no DPoP proof to measure; use --transport bearer or \
+             cookie",
+        )
+    })?;
+    let sizes = vec![Size {
+        algorithm: algorithm.name,
+        token_bytes: report.as_token.token_bytes,
+        proof_bytes: report.as_token.proof_bytes,
+        header_lines: report.as_token.header_lines.clone(),
+    }];
+    let checks = map_checks(report.checks.clone());
+    Ok((report, sizes, checks))
 }
 
 fn single_algorithm(name: &str, spec: &TokenSpec) -> Result<(Vec<Size>, Vec<Checked>), CliError> {
@@ -234,41 +298,7 @@ fn with_profile(
             header_lines: s.header_lines.clone(),
         })
         .collect();
-    let checks = report
-        .checks
-        .into_iter()
-        .map(|c| {
-            let (id, source, url) = match &c.source {
-                CheckSource::Limit(limit) => (
-                    limit.id.clone(),
-                    limit.source.clone(),
-                    Some(limit.url.clone()),
-                ),
-                CheckSource::Profile { rule, basis } => (
-                    format!("profile:{rule}"),
-                    basis
-                        .iter()
-                        .map(|b| b.source.as_str())
-                        .collect::<Vec<_>>()
-                        .join("; "),
-                    basis.first().map(|b| b.url.clone()),
-                ),
-            };
-            Checked {
-                id,
-                component: c.component,
-                severity: c.severity,
-                limit_bytes: c.limit_bytes,
-                measured_bytes: c.measured_bytes,
-                algorithm: c.algorithm.name,
-                exceeded: c.exceeded,
-                explanation: c.explanation,
-                source,
-                url,
-            }
-        })
-        .collect();
-    Ok((sizes, checks))
+    Ok((sizes, map_checks(report.checks)))
 }
 
 const fn severity_name(severity: Severity) -> &'static str {
@@ -322,9 +352,21 @@ pub(crate) fn run(args: &DoctorArgs) -> Result<Report, CliError> {
         (None, Some(name)) => Some(name.clone()),
         (None, None) => Some("pq-web".to_owned()),
     };
-    let (sizes, checks) = match &args.alg {
-        Some(alg) => single_algorithm(alg, &spec)?,
-        None => with_profile(profile_name.as_deref().unwrap_or("pq-web"), &spec, date)?,
+    // SLH-DSA: what its signature would cost as a token, which it never is.
+    let detached_algorithm = args
+        .alg
+        .as_deref()
+        .and_then(|name| latticegate_policy::lookup(name).ok())
+        .filter(|a| a.is_detached_only());
+    let mut detached_report = None;
+    let (sizes, checks) = match (&args.alg, detached_algorithm) {
+        (Some(_), Some(algorithm)) => {
+            let (report, sizes, checks) = detached(algorithm, &spec)?;
+            detached_report = Some(report);
+            (sizes, checks)
+        }
+        (Some(alg), None) => single_algorithm(alg, &spec)?,
+        (None, _) => with_profile(profile_name.as_deref().unwrap_or("pq-web"), &spec, date)?,
     };
 
     let errors = checks
@@ -348,6 +390,18 @@ pub(crate) fn run(args: &DoctorArgs) -> Result<Report, CliError> {
         (None, None) => String::new(),
     };
     let _ = writeln!(h, "Token size check: {scope}, sent as {transport_name}");
+    if let Some(report) = &detached_report {
+        let _ = writeln!(
+            h,
+            "{} is {DETACHED_ONLY}.\nIts signature is {} bytes and its public key {} bytes \
+             (FIPS 205, Table 2). The sizes below are for a hypothetical compact JWS with \
+             \"alg\":\"{}\", to show why.",
+            report.algorithm.name,
+            report.signature_bytes,
+            report.public_key_bytes,
+            report.algorithm.name
+        );
+    }
     let _ = writeln!(h, "claims: {claims_bytes} bytes ({claims_source})");
     let _ = writeln!(
         h,
@@ -394,7 +448,19 @@ pub(crate) fn run(args: &DoctorArgs) -> Result<Report, CliError> {
         }
     }
     let _ = writeln!(h);
-    if errors == 0 {
+    if let Some(report) = &detached_report {
+        let _ = writeln!(
+            h,
+            "Result: {} is not a token algorithm{}. Sign files with `latticegate sign` and verify \
+             with `latticegate verify`; use ML-DSA for tokens.",
+            report.algorithm.name,
+            if errors == 0 {
+                String::new()
+            } else {
+                format!("; as one it would exceed {errors} limit(s) that reject requests")
+            }
+        );
+    } else if errors == 0 {
         let _ = writeln!(
             h,
             "Result: fits. The worst case is within every limit that rejects requests."
@@ -447,9 +513,12 @@ pub(crate) fn run(args: &DoctorArgs) -> Result<Report, CliError> {
         })).collect::<Vec<Value>>(),
         "exceeded_errors": errors,
         "exceeded_info": infos,
-        "fits": errors == 0,
+        // JSON schema 1 has no member for the explanation: `sizes` and
+        // `checks` hold the hypothetical token, and `fits` is false.
+        "fits": errors == 0 && detached_report.is_none(),
     });
-    let exit = if errors == 0 {
+    // An SLH-DSA algorithm is never a fitting token algorithm.
+    let exit = if errors == 0 && detached_report.is_none() {
         Exit::Success
     } else {
         Exit::Negative

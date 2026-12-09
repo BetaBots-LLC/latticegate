@@ -3,9 +3,14 @@
 //! Each entry is keyed by the identifier used on the wire in one protocol:
 //! JOSE `alg` names (RFC 7515/7518, RFC 9864, RFC 9964), TLS 1.3
 //! `NamedGroup` names (RFC 8446, RFC 10024, draft-ietf-tls-mlkem), FIPS
-//! parameter-set names for application-layer KEM use, and NIST object
+//! parameter-set names for application-layer KEM use and for SLH-DSA (FIPS
+//! 205, with the RFC 9909 object identifier names as aliases), and NIST object
 //! identifier names for HashML-DSA. Sizes come from the defining standards and
-//! are cross-checked by tests against the FIPS 203/204 size formulas.
+//! are cross-checked by tests against the FIPS 203/204/205 size formulas.
+//!
+//! SLH-DSA is a signature algorithm for detached signatures only (files,
+//! releases, firmware, documents): no JOSE or COSE identifier is registered
+//! for it, so it is never a token algorithm ([`Algorithm::is_detached_only`]).
 //!
 //! Unknown names are an error everywhere ([`lookup`] returns
 //! [`UnknownAlgorithm`]); nothing is allowed by default.
@@ -41,6 +46,9 @@ pub enum Family {
     Rsa,
     /// A combination of a module-lattice algorithm with an elliptic-curve one.
     Hybrid,
+    /// Stateless hash-based signatures: SLH-DSA (FIPS 205), whose security
+    /// rests on properties of the hash function, not on lattices.
+    HashBased,
 }
 
 /// Whether a cryptographically relevant quantum computer breaks the algorithm.
@@ -64,7 +72,8 @@ pub enum Protocol {
     Jose,
     /// TLS 1.3 `NamedGroup` values (key exchange).
     Tls,
-    /// Application-layer KEM use, named by the defining standard.
+    /// Application-layer use outside JOSE and TLS, named by the defining
+    /// standard: KEMs (FIPS 203) and SLH-DSA detached signatures (FIPS 205).
     Application,
     /// An X.509 / CMS algorithm named by its NIST object identifier name.
     ObjectIdentifier,
@@ -180,8 +189,9 @@ pub struct Algorithm {
     pub family: Family,
     /// Quantum status.
     pub quantum: QuantumStatus,
-    /// NIST security category (FIPS 203 Table 2, FIPS 204 Table 1), where
-    /// NIST defines one. `None` for classical algorithms and for hybrids.
+    /// NIST security category (FIPS 203 Table 2, FIPS 204 Table 1, FIPS 205
+    /// Table 2), where NIST defines one. `None` for classical algorithms and
+    /// for hybrids.
     pub nist_category: Option<u8>,
     /// Public key size as carried in [`Algorithm::protocol`]: the raw public
     /// key for JOSE (for EC, the `x‖y` coordinates), the client key share for
@@ -215,6 +225,20 @@ impl Algorithm {
     #[must_use]
     pub fn defined_for_tls12(&self) -> bool {
         self.protocol == Protocol::Tls && self.family == EllipticCurve
+    }
+
+    /// Whether this is a signature algorithm for detached signatures only
+    /// (files, releases, firmware, documents), never for tokens: SLH-DSA
+    /// (FIPS 205). No JOSE or COSE identifier is registered for SLH-DSA (only
+    /// an Internet-Draft exists), so it has neither a JWS `alg` value nor a
+    /// JWK form. Profiles state their rules for these algorithms in
+    /// `[[signatures.detached]]` groups, never in `signatures.allowed`, and
+    /// the token size budgets never include them.
+    #[must_use]
+    pub fn is_detached_only(&self) -> bool {
+        self.kind == Kind::Signature
+            && self.family == Family::HashBased
+            && self.protocol != Protocol::Jose
     }
 }
 
@@ -360,6 +384,50 @@ const fn hash_ml_dsa(
         output: Exact(signature),
         standard: Standard::Fips("FIPS 204"),
         prehash: true,
+        composite: false,
+        curve: None,
+        tls_codepoint: None,
+        jwk: None,
+        note,
+    }
+}
+
+macro_rules! slh_dsa_note {
+    ($sizes:literal, $oid:literal) => {
+        concat!(
+            "FIPS 205 Table 2: ",
+            $sizes,
+            ". RFC 9909 object identifier ",
+            $oid,
+            ". Detached signatures only: no JOSE or COSE identifier is registered for SLH-DSA \
+             (draft-ietf-cose-sphincs-plus is an Internet-Draft), so it signs no token."
+        )
+    };
+}
+
+/// An SLH-DSA parameter set (FIPS 205, Section 11.1: the SHAKE instances),
+/// for detached signatures. The canonical name is the FIPS 205 name; the
+/// alias is the RFC 9909 object identifier name.
+const fn slh_dsa(
+    name: &'static str,
+    aliases: &'static [&'static str],
+    nist_category: u8,
+    public_key: usize,
+    signature: usize,
+    note: &'static str,
+) -> Algorithm {
+    Algorithm {
+        name,
+        aliases,
+        protocol: Protocol::Application,
+        kind: Kind::Signature,
+        family: Family::HashBased,
+        quantum: Resistant,
+        nist_category: Some(nist_category),
+        public_key: Exact(public_key),
+        output: Exact(signature),
+        standard: Standard::Fips("FIPS 205"),
+        prehash: false,
         composite: false,
         curve: None,
         tls_codepoint: None,
@@ -640,6 +708,74 @@ pub static ALGORITHMS: &[Algorithm] = &[
         4627,
         hash_ml_dsa_note!(""),
     ),
+    // ---- SLH-DSA, SHAKE parameter sets (FIPS 205 §11.1, Table 2): detached
+    // signatures only ----
+    slh_dsa(
+        "SLH-DSA-SHAKE-128s",
+        &["id-slh-dsa-shake-128s"],
+        1,
+        32,
+        7856,
+        slh_dsa_note!(
+            "public key 32, signature 7856 bytes, category 1",
+            "2.16.840.1.101.3.4.3.26"
+        ),
+    ),
+    slh_dsa(
+        "SLH-DSA-SHAKE-128f",
+        &["id-slh-dsa-shake-128f"],
+        1,
+        32,
+        17_088,
+        slh_dsa_note!(
+            "public key 32, signature 17088 bytes, category 1",
+            "2.16.840.1.101.3.4.3.27"
+        ),
+    ),
+    slh_dsa(
+        "SLH-DSA-SHAKE-192s",
+        &["id-slh-dsa-shake-192s"],
+        3,
+        48,
+        16_224,
+        slh_dsa_note!(
+            "public key 48, signature 16224 bytes, category 3",
+            "2.16.840.1.101.3.4.3.28"
+        ),
+    ),
+    slh_dsa(
+        "SLH-DSA-SHAKE-192f",
+        &["id-slh-dsa-shake-192f"],
+        3,
+        48,
+        35_664,
+        slh_dsa_note!(
+            "public key 48, signature 35664 bytes, category 3",
+            "2.16.840.1.101.3.4.3.29"
+        ),
+    ),
+    slh_dsa(
+        "SLH-DSA-SHAKE-256s",
+        &["id-slh-dsa-shake-256s"],
+        5,
+        64,
+        29_792,
+        slh_dsa_note!(
+            "public key 64, signature 29792 bytes, category 5",
+            "2.16.840.1.101.3.4.3.30"
+        ),
+    ),
+    slh_dsa(
+        "SLH-DSA-SHAKE-256f",
+        &["id-slh-dsa-shake-256f"],
+        5,
+        64,
+        49_856,
+        slh_dsa_note!(
+            "public key 64, signature 49856 bytes, category 5",
+            "2.16.840.1.101.3.4.3.31"
+        ),
+    ),
     // ---- TLS 1.3 groups: classical (RFC 8446 §4.2.7; uncompressed points) ----
     group(
         "x25519",
@@ -850,6 +986,17 @@ impl fmt::Display for UnknownAlgorithm {
             shown.push_str("...");
         }
         write!(f, "unknown algorithm \"{shown}\"")?;
+        if self.suggestion.is_none()
+            && self.name.len() <= MAX_SUGGESTED_LEN
+            && unimplemented_slh_dsa(&normalise(&self.name))
+        {
+            return f.write_str(
+                "; only the six SLH-DSA SHAKE parameter sets of FIPS 205 are known \
+                 (SLH-DSA-SHAKE-128s, -128f, -192s, -192f, -256s, -256f), not the SHA2 sets or \
+                 the SP 800-230 draft sets, and a signature made with one parameter set is not \
+                 interchangeable with another; use an implementation that has the set you need",
+            );
+        }
         match self.suggestion {
             Some(suggestion) => write!(
                 f,
@@ -894,6 +1041,19 @@ pub fn lookup(name: &str) -> Result<&'static Algorithm, UnknownAlgorithm> {
 /// HMAC). They are not typos, so they get no suggestion.
 const NOT_TYPOS: [&str; 5] = ["hs256", "hs384", "hs512", "es256k", "secp256k1"];
 
+/// Whether a normalised name is an SLH-DSA parameter set the registry leaves
+/// out on purpose: the SHA2 sets of FIPS 205 §11.2 (`SLH-DSA-SHA2-128s`,
+/// `id-slh-dsa-sha2-128s`, ...) and the `-24` sets of the draft SP 800-230
+/// (`SLH-DSA-SHAKE-128-24`, ...). They are a typo or two away from a SHAKE
+/// set, but they are other parameter sets, so they get no suggestion.
+fn unimplemented_slh_dsa(normalised: &str) -> bool {
+    let name = normalised
+        .strip_prefix("idhash")
+        .or_else(|| normalised.strip_prefix("id"))
+        .unwrap_or(normalised);
+    name.starts_with("slhdsasha2") || (name.starts_with("slhdsashake") && name.ends_with("24"))
+}
+
 /// The canonical registry name `name` most likely stands for, or `None`
 /// when no registered name is close or two different ones are equally
 /// close. A name that is in the registry suggests itself (canonical form).
@@ -914,8 +1074,9 @@ const NOT_TYPOS: [&str; 5] = ["hs256", "hs384", "hs512", "es256k", "secp256k1"];
 ///    whose spelling, separators included, is closer wins; if they are
 ///    still tied, there is no suggestion.
 /// 4. No suggestion for names of real algorithms the registry leaves out
-///    on purpose (`HS256`, `ES256K`, `secp256k1` …), for an empty name, or
-///    for a name longer than 128 bytes.
+///    on purpose (`HS256`, `ES256K`, `secp256k1`, the SLH-DSA SHA2 and
+///    SP 800-230 parameter sets …), for an empty name, or for a name longer
+///    than 128 bytes.
 ///
 /// ```
 /// use latticegate_policy::registry::suggest;
@@ -933,7 +1094,7 @@ pub fn suggest(name: &str) -> Option<&'static str> {
         return None;
     }
     let wanted = normalise(name);
-    if wanted.is_empty() || NOT_TYPOS.contains(&wanted.as_str()) {
+    if wanted.is_empty() || NOT_TYPOS.contains(&wanted.as_str()) || unimplemented_slh_dsa(&wanted) {
         return None;
     }
     let limit = if wanted.chars().count() <= 4 { 1 } else { 2 };

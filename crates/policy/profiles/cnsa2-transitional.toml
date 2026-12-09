@@ -16,7 +16,9 @@ algorithms; that choice is this project's inference. A secondary report (a \
 GitHub issue; the NIAP page itself could not be read) says NIAP TD1069 does \
 not treat SecP384r1MLKEM1024 as CNSA 2.0 compliant; this is unverified. \
 Never X25519- or P-256-based hybrids, which use curves the advisory lists as \
-not approved in CNSA 2.0 or CNSA 1.0.
+not approved in CNSA 2.0 or CNSA 1.0. SLH-DSA is denied for every use, \
+detached signatures included: the CNSA 2.0 FAQ v2.2 says it "is not approved \
+for any use in NSS".
 
 The dates are derived by this project; they are not NSA algorithm sunsets. \
 The CNSA 2.0 FAQ's milestones govern acquisitions and equipment, and this \
@@ -55,7 +57,7 @@ note = "Action 2: 'If needing a hybrid key exchange, configure according to IETF
 id = "nsa-cnsa2-faq"
 source = "NSA, Commercial National Security Algorithm Suite 2.0 and Quantum Computing FAQ, U/OO/6072712-26, PP-26-3194, Ver. 2.2 (October 2026)"
 url = "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0__FAQ_v2.2.PDF"
-note = "Program milestones, not algorithm sunsets: new NSS acquisitions must be CNSA 2.0 compliant from 2027-01-01; by 2030-12-31 equipment that cannot support CNSA 2.0 is phased out and encryption is to be 'broadly QR by default'; by 2031-12-31 'CNSA 2.0 algorithms are mandated'. 'Currently, compliant devices should be using either Curve P-384, RSA with at least a 3072-bit modulus, or an NSA-approved alternative.' Where NSA provided public guidance on hybrid use, 'only the hybrid solution identified by NSA would be considered \"CNSA 2.0 compliant.\"' 'NSS systems using PKI should not use novel mechanisms to support multiple algorithms within a single certificate.' HashML-DSA: 'Not at the present time'. Confirmed by reading the PDF in a browser on 2026-12-04 (automated fetches are blocked)."
+note = "Program milestones, not algorithm sunsets: new NSS acquisitions must be CNSA 2.0 compliant from 2027-01-01; by 2030-12-31 equipment that cannot support CNSA 2.0 is phased out and encryption is to be 'broadly QR by default'; by 2031-12-31 'CNSA 2.0 algorithms are mandated'. 'Currently, compliant devices should be using either Curve P-384, RSA with at least a 3072-bit modulus, or an NSA-approved alternative.' Where NSA provided public guidance on hybrid use, 'only the hybrid solution identified by NSA would be considered \"CNSA 2.0 compliant.\"' 'NSS systems using PKI should not use novel mechanisms to support multiple algorithms within a single certificate.' HashML-DSA: 'Not at the present time'. SLH-DSA 'is not approved for any use in NSS'; the hash-based signatures CNSA 2.0 has are LMS and XMSS, single tree only ('HSS and XMSSMT are not allowed'). Confirmed by reading the PDF in a browser on 2026-12-04 (research G1; automated fetches are blocked, and one on 2026-12-08 was refused again with HTTP 403)."
 
 [[basis]]
 id = "nsa-cnsa2-tls-draft"
@@ -129,6 +131,12 @@ prehash = { value = false, basis = ["nsa-cnsa2-tls-draft", "nsa-cnsa2-faq"] }
 composite = { value = false, basis = ["nsa-cnsa2-faq"] }
 rsa_min_modulus_bits = { value = 3072, basis = ["nsa-cnsa2-faq", "nsa-advisory-pp-26-4956"] }
 unlisted_basis = ["nsa-advisory-pp-26-4956"]
+
+[[signatures.detached]]
+algorithms = ["SLH-DSA-SHAKE-128s", "SLH-DSA-SHAKE-128f", "SLH-DSA-SHAKE-192s", "SLH-DSA-SHAKE-192f", "SLH-DSA-SHAKE-256s", "SLH-DSA-SHAKE-256f"]
+use = "none"
+note = "Denied for every use, detached signatures included, also during the transition: the CNSA 2.0 FAQ v2.2 says SLH-DSA 'is not approved for any use in NSS'. The hash-based signatures CNSA 2.0 has are LMS and XMSS (single tree only), which latticegate does not implement."
+basis = ["nsa-cnsa2-faq"]
 
 [[signatures.transitional]]
 algorithms = ["ES384", "RS384", "PS384"]

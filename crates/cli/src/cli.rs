@@ -13,8 +13,9 @@ use crate::keys::KeyFormat;
     version,
     about = "Post-quantum keys, signatures, JSON Web Tokens, policy profiles and token size checks",
     long_about = "\
-latticegate generates ML-DSA (FIPS 204) and ML-KEM (FIPS 203) keys, signs and
-verifies with them, issues and verifies ML-DSA JSON Web Tokens (RFC 9964),
+latticegate generates ML-DSA (FIPS 204) and ML-KEM (FIPS 203) keys (and, built
+with the `slh-dsa` feature, SLH-DSA (FIPS 205) keys for detached signatures),
+signs and verifies with them, issues and verifies ML-DSA JSON Web Tokens (RFC 9964),
 explains what a policy profile allows, and checks before production whether
 post-quantum tokens fit through cookies, proxies and API gateways.
 
@@ -98,10 +99,14 @@ EXIT STATUS
     #[command(about = "Generate a post-quantum key pair (ML-DSA-65 unless you choose another)")]
     Keygen(KeygenArgs),
 
-    #[command(about = "Sign a file or standard input with ML-DSA (a detached signature)")]
+    #[command(
+        about = "Sign a file or standard input with ML-DSA or SLH-DSA (a detached signature)"
+    )]
     Sign(SignArgs),
 
-    #[command(about = "Verify a detached ML-DSA signature over a file or standard input")]
+    #[command(
+        about = "Verify a detached ML-DSA or SLH-DSA signature over a file or standard input"
+    )]
     Verify(VerifyArgs),
 
     /// Encapsulate and decapsulate ML-KEM shared secrets, for testing integrations.
@@ -152,8 +157,9 @@ pub(crate) struct WriteFlags {
 Generate a post-quantum key pair and write the private key and the public key
 to two files.
 
-The private key is its seed (32 bytes for ML-DSA, 64 for ML-KEM), stored in
-the chosen format in a file created with owner-only permissions (0600 on
+The private key is its seed (32 bytes for ML-DSA, 64 for ML-KEM, 48 to 96 for
+SLH-DSA; an SLH-DSA PEM file holds the 4n-byte key of RFC 9909, which begins
+with the seed), stored in the chosen format in a file created with owner-only permissions (0600 on
 Unix). The public key goes next to it: `key.jwk` gets `key.pub.jwk`, `key.pem`
 gets `key.pub.pem`. Neither file is overwritten unless you pass --force.
 
@@ -176,6 +182,9 @@ EXAMPLES
     An ML-KEM key pair for testing an integration:
         latticegate keygen --alg ML-KEM-768 --out receiver.pem
 
+    An SLH-DSA key for signing releases (with the `slh-dsa` feature; PEM):
+        latticegate keygen --alg SLH-DSA-SHAKE-128s --out release-signer.pem
+
     Straight into a secret manager, without a file:
         latticegate keygen --out - --public-out issuer.pub.jwk | vault kv put secret/issuer key=-
 
@@ -184,12 +193,16 @@ ALGORITHMS
     ML-KEM-512, ML-KEM-768, ML-KEM-1024          key encapsulation, FIPS 203
     X-Wing                                       with the `hybrid` feature;
                                                  draft-pinned (see `info`)
+    SLH-DSA-SHAKE-128s, -128f, -192s, -192f,     signatures, FIPS 205, with the
+    -256s, -256f                                 `slh-dsa` feature; detached
+                                                 signatures only (no JWK or JWT)
 
 ", "\
 EXIT STATUS
     0   The key pair was written.
     1   --profile does not allow the algorithm given with --alg.
-    2   Bad arguments (an unknown algorithm, JWK for an ML-KEM key).
+    2   Bad arguments (an unknown algorithm, JWK for an ML-KEM or SLH-DSA key,
+        an algorithm this build does not include).
     4   An output file exists (use --force), or the private key would go to
         a terminal (use --force-terminal).
     5   The random source failed, or a file could not be written.")
@@ -198,7 +211,9 @@ pub(crate) struct KeygenArgs {
     /// The algorithm. Default: ML-DSA-65, or the profile's default with --profile.
     ///
     /// Names are exact: ML-DSA-44, ML-DSA-65, ML-DSA-87, ML-KEM-512,
-    /// ML-KEM-768, ML-KEM-1024 (and X-Wing with the hybrid feature).
+    /// ML-KEM-768, ML-KEM-1024 (X-Wing with the hybrid feature;
+    /// SLH-DSA-SHAKE-128s, -128f, -192s, -192f, -256s, -256f with the slh-dsa
+    /// feature).
     #[arg(long, value_name = "ALG")]
     pub(crate) alg: Option<String>,
 
@@ -210,8 +225,9 @@ pub(crate) struct KeygenArgs {
 
     /// The file format: jwk (ML-DSA only), pem or hex.
     ///
-    /// Default: jwk for ML-DSA keys (ready for `jwt sign`), pem for ML-KEM
-    /// keys. Hex files do not record the algorithm; loading one needs --alg.
+    /// Default: jwk for ML-DSA keys (ready for `jwt sign`), pem for SLH-DSA
+    /// and ML-KEM keys. Hex files do not record the algorithm; loading one
+    /// needs --alg.
     #[arg(long, value_enum, value_name = "FORMAT")]
     pub(crate) format: Option<KeyFormat>,
 
@@ -258,7 +274,12 @@ are both valid. There is no deterministic mode. The message is streamed (FIPS
 memory; the result is an ordinary ML-DSA signature.
 
 Without --out, the signature is printed as one line of Base64. With --out, the
-raw signature bytes are written to the file.",
+raw signature bytes are written to the file.
+
+With an SLH-DSA key (FIPS 205, Algorithm 22; the `slh-dsa` feature), the whole
+message is read into memory first (FIPS 205 has no streaming interface), up to
+1 GiB. Its signatures are 7,856 to 49,856 bytes, and the \"s\" parameter sets
+take about half a second to a second per signature; a warning says so.",
     after_long_help = concat!("\
 EXAMPLES
     latticegate sign --key signer.jwk --out release.tar.gz.sig release.tar.gz
@@ -269,7 +290,7 @@ EXAMPLES
 EXIT STATUS
     0   The signature was written.
     3   The key or the message could not be read, or the key is not an
-        ML-DSA private key.
+        ML-DSA or SLH-DSA private key.
     4   --out exists (use --force).
     5   The random source failed, or the signature could not be written.")
 )]
@@ -301,8 +322,8 @@ pub(crate) struct SignArgs {
 #[derive(Debug, Args)]
 #[command(
     long_about = "\
-Verify a detached ML-DSA signature over a file, or standard input, with a
-public key.
+Verify a detached ML-DSA or SLH-DSA signature over a file, or standard input,
+with a public key.
 
 The signature file may hold the raw signature bytes, or the same bytes as Base64
 or hex text. The context string must be the one the signer used. Pass the

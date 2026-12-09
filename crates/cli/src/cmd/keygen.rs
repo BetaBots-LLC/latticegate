@@ -68,9 +68,19 @@ pub(crate) fn run(args: &KeygenArgs, json_mode: bool) -> Result<Report, CliError
         }
     }
     let format = args.format.unwrap_or(match alg {
+        Alg::Sig(a) if a.is_slh_dsa() => KeyFormat::Pem,
         Alg::Sig(_) => KeyFormat::Jwk,
         Alg::Kem(_) => KeyFormat::Pem,
     });
+    if let (Alg::Sig(a), KeyFormat::Jwk) = (alg, format) {
+        if a.is_slh_dsa() {
+            return Err(CliError::usage(format!(
+                "{a} keys have no JWK form: {}",
+                keys::NO_JOSE_FOR_SLH_DSA
+            ))
+            .hint("use --format pem (the default for SLH-DSA keys) or --format hex; for a JWK use ML-DSA (for example --alg ML-DSA-65)"));
+        }
+    }
     if let (Alg::Kem(kem), KeyFormat::Jwk) = (alg, format) {
         return Err(CliError::usage(format!(
             "JWK is defined for ML-DSA keys only (RFC 9964); {kem} has no JWK form"
@@ -126,11 +136,12 @@ pub(crate) fn run(args: &KeygenArgs, json_mode: bool) -> Result<Report, CliError
     let public = private.public()?;
     let private_text = keys::encode_private(&private, format)?;
     let public_text = keys::encode_public(&public, format)?;
+    // The RFC 7638 thumbprint is a JOSE notion: ML-DSA keys only.
     let kid = match &private {
-        PrivateKey::Sig(k) => {
+        PrivateKey::Sig(k) if !k.key.algorithm().is_slh_dsa() => {
             Some(keys::to_jose_verifying(&k.key.verifying_key(), None)?.thumbprint())
         }
-        PrivateKey::Kem(_) => None,
+        PrivateKey::Sig(_) | PrivateKey::Kem(_) => None,
     };
 
     // Both files or neither: a failure (or refusal) while writing the
@@ -168,7 +179,19 @@ pub(crate) fn run(args: &KeygenArgs, json_mode: bool) -> Result<Report, CliError
             alg.name()
         ));
     }
+    if let Alg::Sig(a) = alg {
+        if a.is_slh_dsa() {
+            human.push_str(&format!(
+                "  {a} signatures are {} bytes; they are for detached signatures (files, \
+                 releases, documents), not tokens.\n",
+                a.signature_len()
+            ));
+        }
+    }
     match (alg, &private_location) {
+        (Alg::Sig(a), Location::Path(_)) if a.is_slh_dsa() => human.push_str(&format!(
+            "Next: latticegate sign --key {private_name} --out FILE.sig FILE\n"
+        )),
         (Alg::Sig(_), Location::Path(_)) => human.push_str(&format!(
             "Next: latticegate jwt sign --key {private_name} --claims claims.json\n"
         )),

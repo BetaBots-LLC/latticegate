@@ -439,7 +439,7 @@ if (withRust && rustBlocks.length > 0) {
       "",
       "[dependencies]",
       `latticegate-jose = { path = ${crates("jose")}, features = ["classical"] }`,
-      `latticegate = { path = ${crates("latticegate")} }`,
+      `latticegate = { path = ${crates("latticegate")}, features = ["slh-dsa"] }`,
       `latticegate-policy = { path = ${crates("policy")} }`,
       `latticegate-tower = { path = ${crates("tower")}, features = ["axum", "fetch", "telemetry", "tonic"] }`,
       `latticegate-actix = { path = ${crates("actix")}, features = ["fetch"] }`,

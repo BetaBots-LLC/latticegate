@@ -20,7 +20,7 @@ members = [".", "fixtures"]
 [dependencies]
 libfuzzer-sys = "0.4.13"
 latticegate-fuzz-fixtures = { path = "fixtures" }
-latticegate = { path = "../crates/latticegate", features = ["hybrid"] }
+latticegate = { path = "../crates/latticegate", features = ["hybrid", "slh-dsa"] }
 latticegate-jose = { path = "../crates/jose", features = ["classical"] }
 latticegate-mldsa = { path = "../crates/mldsa" }
 latticegate-mlkem = { path = "../crates/mlkem" }

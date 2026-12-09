@@ -19,6 +19,8 @@ const CONFIRMED_SOURCES: &[&str] = &[
     "https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF",
     "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
     "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf",
+    // Confirmed against the document on 2026-12-08 (SLH-DSA, decision 0012).
+    "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
     "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf",
     "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8587.pdf",
     "https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security",

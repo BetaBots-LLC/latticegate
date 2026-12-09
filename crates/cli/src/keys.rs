@@ -62,6 +62,9 @@ impl Alg {
             Err(latticegate::Error::WrongAlgorithmKind { .. }) => KemAlgorithm::from_name(name)
                 .map(Self::Kem)
                 .map_err(|e| from_core(&e, "--alg")),
+            Err(error @ latticegate::Error::AlgorithmNotEnabled { .. }) => {
+                Err(from_core(&error, "--alg"))
+            }
             Err(error) => {
                 let classical = latticegate_policy::lookup(name)
                     .is_ok_and(|a| a.quantum == latticegate_policy::QuantumStatus::Vulnerable);
@@ -546,16 +549,41 @@ pub(crate) fn sig_alg(
     })
 }
 
-/// The JOSE algorithm for a core ML-DSA algorithm.
+/// Why an SLH-DSA key has no JWK or JWT form, and what to use instead.
+pub(crate) const NO_JOSE_FOR_SLH_DSA: &str = "no JOSE (JWK or JWS) identifier is registered for \
+     SLH-DSA; the only document that defines one, draft-ietf-cose-sphincs-plus, is an \
+     Internet-Draft";
+
+/// The hint that goes with [`NO_JOSE_FOR_SLH_DSA`].
+pub(crate) const SLH_DSA_INSTEAD: &str = "for SLH-DSA use PEM or hex key files and `latticegate \
+     sign` / `latticegate verify` for detached signatures; for JWKs and JSON Web Tokens use \
+     ML-DSA (for example --alg ML-DSA-65)";
+
+/// The refusal of a JOSE operation (JWK, JWT) for an SLH-DSA key.
+pub(crate) fn no_jose_for_slh_dsa(algorithm: SignatureAlgorithm) -> CliError {
+    CliError::input(
+        "wrong-key-kind",
+        format!("{algorithm} keys have no JWK or JWT form: {NO_JOSE_FOR_SLH_DSA}"),
+    )
+    .hint(SLH_DSA_INSTEAD)
+}
+
+/// The JOSE algorithm for a core ML-DSA algorithm; an SLH-DSA key is
+/// refused (see [`no_jose_for_slh_dsa`]).
 pub(crate) fn jose_alg(
     algorithm: SignatureAlgorithm,
 ) -> Result<latticegate_jose::Algorithm, CliError> {
+    if algorithm.is_slh_dsa() {
+        return Err(no_jose_for_slh_dsa(algorithm));
+    }
     latticegate_jose::Algorithm::from_name(algorithm.name())
         .ok_or_else(|| CliError::system("internal", format!("{algorithm} has no JOSE identifier")))
 }
 
 /// The JOSE signing key for an ML-DSA private key, keeping its key ID.
 pub(crate) fn to_jose_signing(key: &SigPrivate) -> Result<latticegate_jose::SigningKey, CliError> {
+    // First: an SLH-DSA key is refused for what it is.
+    let algorithm = jose_alg(key.key.algorithm())?;
     let seed = key
         .key
         .to_seed()
@@ -568,7 +596,7 @@ pub(crate) fn to_jose_signing(key: &SigPrivate) -> Result<latticegate_jose::Sign
         ));
     }
     array.copy_from_slice(seed.as_bytes());
-    let jose_key = latticegate_jose::SigningKey::from_seed(jose_alg(key.key.algorithm())?, &array)
+    let jose_key = latticegate_jose::SigningKey::from_seed(algorithm, &array)
         .map_err(|e| CliError::system("internal", e.to_string()))?;
     Ok(match &key.kid {
         Some(kid) => jose_key.with_kid(kid.clone()),
