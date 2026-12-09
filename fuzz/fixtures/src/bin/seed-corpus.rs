@@ -29,7 +29,14 @@ use serde_json::{Value, json};
 type Corpus = BTreeMap<&'static str, BTreeMap<String, Vec<u8>>>;
 
 fn add(corpus: &mut Corpus, target: &'static str, name: impl Into<String>, bytes: Vec<u8>) {
-    corpus.entry(target).or_default().insert(name.into(), bytes);
+    let name = name.into();
+    // A placeholder of the exchange cases (`{{jws:<index>}}`) is not a
+    // token: a seed holding one means the cases were read unresolved.
+    assert!(
+        !bytes.windows(6).any(|window| window == b"{{jws:"),
+        "{target}/{name}: a seed holds a {{{{jws: placeholder of the exchange cases"
+    );
+    corpus.entry(target).or_default().insert(name, bytes);
 }
 
 fn with_prefix(prefix: &[u8], body: &[u8]) -> Vec<u8> {

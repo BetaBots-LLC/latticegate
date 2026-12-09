@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Builds the fuzz targets (cargo-fuzz, libFuzzer, AddressSanitizer, debug
-# assertions on), writes their seed corpora, and runs each target for a
-# fixed time, several at once. CI runs it on pull requests for the targets
-# whose code changed (60 s each) and on main for every target (longer);
-# docs/fuzzing.md has the details and the recorded runs.
+# Runs the tests of fuzz/fixtures, builds the fuzz targets (cargo-fuzz,
+# libFuzzer, AddressSanitizer, debug assertions on), writes their seed
+# corpora, and runs each target for a fixed time, several at once. CI runs
+# it on pull requests for the targets whose code changed (60 s each) and on
+# main for every target (longer); docs/fuzzing.md has the details and the
+# recorded runs.
 #
 #   fuzz/run.sh [--seconds N] [--jobs J] [target ...]
 #
@@ -22,7 +23,7 @@
 # the result.
 #
 # Exit status: 0 if no target found anything, 1 if one did, 2 if a step
-# could not run.
+# could not run (a test of the fixtures failing among them).
 
 set -euo pipefail
 
@@ -35,7 +36,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --seconds) seconds="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
-    -h | --help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,27p' "$0"; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) targets+=("$1"); shift ;;
   esac
@@ -61,6 +62,16 @@ echo "== build ($(rustc "+$toolchain" -V), $(cargo-fuzz --version 2>/dev/null ||
 # cargo-fuzz has no --locked: check that fuzz/Cargo.lock is current first.
 if ! cargo "+$toolchain" metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml >/dev/null; then
   echo "fuzz/Cargo.lock is not up to date: run cargo update --manifest-path fuzz/Cargo.toml --workspace" >&2
+  exit 2
+fi
+# The fixtures' own tests before the long build: a target whose fixtures no
+# longer read their data (the exchange cases above all) does not fail, it
+# fuzzes less; these tests fail instead, and say why. Release mode, so that
+# the seed-corpus run below reuses the build.
+echo "== fixtures" >&2
+if ! cargo "+$toolchain" test --quiet --release --locked --manifest-path fuzz/Cargo.toml \
+  -p latticegate-fuzz-fixtures >&2; then
+  echo "the tests of fuzz/fixtures fail (above): the targets would fuzz without the fixtures they need" >&2
   exit 2
 fi
 if ! cargo "+$toolchain" fuzz build -O --debug-assertions >&2; then

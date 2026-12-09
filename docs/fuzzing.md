@@ -28,6 +28,23 @@ APIs only, and checks a property beyond "no panic" where one exists. Fixed
 keys, tokens, verifiers and token exchanges come from
 [`fuzz/fixtures`](../fuzz/fixtures/src/lib.rs), deterministically.
 
+The token exchanges, their provider tokens and the seeds of `exchange` and
+`json_parity` come from the exchange cases that latticegate-tower shares
+with the npm package (`crates/tower/tests/exchange-cases/cases.json`). That
+file stores each provider token once, in parts, and holds
+`{{jws:<index>}}` wherever the token goes; the fixtures read it through
+the same resolution as the tests: they include
+`crates/tower/tests/exchange_support/resolve.rs`, the file that puts the
+tokens back for latticegate-tower's tests (`resolveCaseFile` does the same
+for the npm package's). A target whose fixtures stop reading that file
+does not fail, it fuzzes less, so the fixtures check themselves: their
+tests (`cargo test` in `fuzz/fixtures`, which `fuzz/run.sh` and
+`fuzz/planted-panics.sh` run before anything else) fail if the fixtures
+build fewer than 10 exchanges (one per preset) or find fewer than 1,000
+provider tokens, if an exchange accepts none of its preset's tokens, or if a
+`{{jws:` placeholder is left after resolution; `seed-corpus` refuses to
+write a seed that holds one.
+
 | Target | Drives | Checks beyond "no panic" |
 | --- | --- | --- |
 | `jws` | latticegate-jose: compact JWS and JWT parsing and verification, the post-quantum `Verifier`, the migration verifier (feature `classical`: RS256, PS256, ES256, EdDSA, Ed25519 keys), `jws::verify`; tokens as they are, or claims or a header signed by the target | A token that verifies is a known one (ML-DSA signatures are not malleable; for classical tokens, the signing input is a known one); accepted claims meet the policy (`iss`, `aud`, integer `exp`, `nbf`, `iat`, string `sub` and `jti`), re-checked independently; an accepted header names the key's algorithm, lists only `b64` in `crit`, has type `at+jwt` and the key's `kid` or none |
@@ -62,7 +79,8 @@ fuzz/planted-panics.sh                    # each target finds a panic planted in
 cargo +nightly-2026-12-01 fuzz run jws fuzz/artifacts/jws/<file>   # replay an input a target failed on
 ```
 
-`fuzz/run.sh` builds the targets, writes the seed corpora into
+`fuzz/run.sh` runs the fixtures' tests (exit status 2 if one fails:
+nothing is fuzzed), builds the targets, writes the seed corpora into
 `fuzz/corpus/<target>/` (inputs the fuzzer added stay), and prints one
 line per target: seconds, executions, libFuzzer's coverage counters
 (`cov`: edges reached, `ft`: features) and corpus size. An input a target
@@ -77,10 +95,16 @@ in the crate's ordinary test suite with the fix.
 | Pull request | `assurance / fuzzing finds planted panics`: `fuzz/planted-panics.sh` for the same targets | One rebuild and at most 60 s per target |
 | Push to `main`, weekly, by hand | Every target for 10 minutes; the corpus they grow is saved to the cache, which pull requests restore (read only, like the build caches); every planted panic | About 30 minutes |
 
-Inputs a target fails on are uploaded as the `fuzz-findings` artifact. The
-nightly compiler is pinned by date and cargo-fuzz by version
-(`FUZZ_TOOLCHAIN`, `CARGO_FUZZ_VERSION` in `.github/workflows/ci.yml`);
-change them deliberately, and run the planted panics when you do.
+Both jobs run the fixtures' tests first (the scripts do) and stop there,
+with the failing test's message, when the fixtures cannot be built from the
+data they read. Inputs a target fails on are uploaded as the
+`fuzz-findings` artifact. The nightly compiler is pinned by date and
+cargo-fuzz by version (`FUZZ_TOOLCHAIN`, `CARGO_FUZZ_VERSION` in
+`.github/workflows/ci.yml`); change them deliberately, and run the planted
+panics when you do. An older nightly can fail before any input: the
+AddressSanitizer runtime of `nightly-2025-05-07` deadlocks while it starts
+on macOS 26 (in `get_dyld_hdr`), so its targets print nothing and never
+end.
 
 ## Planted panics
 
@@ -94,7 +118,8 @@ rebuilds the target that covers it, runs it from its seed corpus for the
 target stopped on a panic in that crate.
 
 Run on 2026-12-08 on the tree of the recorded run below (same machine and
-toolchain), 60 seconds allowed for each:
+toolchain), 60 seconds allowed for each, before the exchange cases came to
+store their tokens in parts (see [Recorded runs](#recorded-runs)):
 
 | Target | Planted panic | File | Found after | Executions | Found by |
 | --- | --- | --- | --- | --- | --- |
@@ -131,6 +156,21 @@ Each entry: the date, the tree, the machine and toolchain, and what
 `fuzz/run.sh` printed. `cov` and `ft` are libFuzzer's counters of edges and
 features reached, from the seed corpus at the start.
 
+> [!warning] Made before the case-file change
+> The five-minute run and the planted-panic run above were made while the
+> exchange cases still held their provider tokens inline. When the file
+> came to store them in parts (`{{jws:<index>}}`), the fixtures went on
+> reading it without putting them back, until the fix of 2026-12-08: in
+> that time `json_parity` stopped at set-up (no exchange for the clerk
+> preset, CI's first sign), and `exchange` passed while fuzzing one preset
+> of ten (oidc) whose exchange accepted none of the 3 tokens the fixtures
+> found, from 1,195 seeds of which 1,175 were placeholders rather than
+> tokens. Since the fix the fixtures build 10 exchanges, find all 1,050
+> tokens and every exchange accepts some of its preset's (3 to 17), which
+> their tests check. A one-minute run of every target and the planted-panic
+> run were made again after the fix (below); the five-minute run was not,
+> and its record is of the earlier tree.
+
 ### Found and fixed
 
 - 2026-12-08, the first five-minute run: the `jws` target (after 223 s,
@@ -147,7 +187,34 @@ features reached, from the seed corpus at the start.
   `crates/tower/tests/verify.rs`. The token exchange's own type comparison
   uses `strip_prefix` and was not affected.
 
-### 2026-12-08, five minutes per target
+### 2026-12-08, one minute per target, after the case-file fix
+
+Tree: the branch of pull request 65 with the fix of the fixtures (not a
+release commit). Machine and toolchain as in the run below: Apple M2 Ultra,
+macOS 26.5.1, `rustc 1.102.0-nightly (75a3786af 2026-11-30)`
+(`nightly-2026-12-01`), cargo-fuzz 0.13.2, AddressSanitizer and debug
+assertions on. `FUZZ_TOOLCHAIN=nightly-2026-12-01 fuzz/run.sh --seconds 60`,
+four targets at a time. Nothing was found in that time.
+
+| Target | Seconds | Executions | cov | ft | Corpus at the end | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `bearer` | 61 | 1,959,527 | 5,231 | 7,079 | 597 | nothing found |
+| `exchange` | 62 | 816,428 | 8,429 | 13,854 | 839 | nothing found |
+| `json_parity` | 62 | 911,028 | 7,146 | 13,428 | 1,656 | nothing found |
+| `jwk` | 63 | 264,255 | 3,590 | 9,758 | 846 | nothing found |
+| `jws` | 62 | 767,657 | 6,900 | 13,870 | 1,443 | nothing found |
+| `mldsa` | 61 | 163,688 | 3,879 | 5,939 | 315 | nothing found |
+| `mlkem` | 62 | 487,231 | 2,698 | 4,539 | 97 | nothing found |
+| `pkix` | 61 | 774,425 | 5,149 | 10,193 | 576 | nothing found |
+| `policy` | 62 | 412,515 | 5,588 | 21,422 | 2,317 | nothing found |
+
+The planted panics, run again on the same tree
+(`FUZZ_TOOLCHAIN=nightly-2026-12-01 fuzz/planted-panics.sh`), were all found
+within the 60 seconds allowed: `jws` 0.8 s, `jwk` 0.6 s, `json_parity` 1.4 s,
+`bearer` 1.9 s, `exchange` 2.3 s, `pkix` 0.9 s, `policy` 0.9 s, `mlkem`
+0.7 s, and `mldsa` 0.5 s (by a seed).
+
+### 2026-12-08, five minutes per target (before the case-file change)
 
 Tree: commit `c2addbe` with the changes of the fuzzing branch, the fix above
 included (not a release commit: run again on the release commit, as

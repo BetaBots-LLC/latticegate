@@ -30,12 +30,13 @@
 // of UTF-8 text, a deliberately malformed one, as the hex of its characters),
 // and every string that held it holds `{{jws:<index>}}` instead, form bodies
 // and headers included. Both languages' loaders put the tokens back before a
-// case runs (resolveTokens in packages/latticegate/test/exchange-cases.ts,
-// exchange_support in Rust). Before writing, this script rebuilds every string
-// from the stored form and fails unless it is byte for byte the original, and
-// fails if any string of the file still contains a compact JWS; both test
-// suites check the second again, and scripts/check-no-token-fixtures.py looks
-// for provider tokens in every tracked file.
+// case runs (resolveTokens in packages/latticegate/test/exchange-cases.ts;
+// exchange_support/resolve.rs in Rust, which the fuzz fixtures include as
+// well). Before writing, this script rebuilds every string from the stored
+// form and fails unless it is byte for byte the original, and fails if any
+// string of the file still contains a compact JWS; both test suites check
+// the second again, and scripts/check-no-token-fixtures.py looks for
+// provider tokens in every tracked file.
 
 import { createHash, createPublicKey } from "node:crypto";
 import { writeFileSync } from "node:fs";

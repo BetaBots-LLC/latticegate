@@ -96,17 +96,20 @@ _MLDSA = r"^crates/mldsa/(src/|Cargo\.toml$)"
 _MLKEM = r"^crates/mlkem/(src/|Cargo\.toml$)"
 _LATTICEGATE = r"^crates/latticegate/(src/|Cargo\.toml$|tests/data/)"
 _JOSE = r"^crates/jose/(src/|Cargo\.toml$|tests/vectors/)"
-_TOWER = r"^crates/tower/(src/|Cargo\.toml$|tests/exchange-cases/)"
+# The exchange cases, and the file that puts their tokens back, which the
+# fuzz fixtures include.
+_EXCHANGE_CASES = r"^crates/tower/tests/(exchange-cases/|exchange_support/resolve\.rs$)"
+_TOWER = r"^crates/tower/(src/|Cargo\.toml$)"
 _WYCHEPROOF = r"^vectors/wycheproof/"
 FUZZ_TARGETS = {
     "jws": [*_ALL, _CORE, _MLDSA, _JOSE],
-    "jwk": [*_ALL, _CORE, _MLDSA, _JOSE, r"^crates/tower/tests/exchange-cases/"],
-    "json_parity": [*_ALL, _CORE, _MLDSA, _JOSE, _TOWER],
+    "jwk": [*_ALL, _CORE, _MLDSA, _JOSE, _EXCHANGE_CASES],
+    "json_parity": [*_ALL, _CORE, _MLDSA, _JOSE, _TOWER, _EXCHANGE_CASES],
     "mldsa": [*_ALL, _CORE, _MLDSA, _LATTICEGATE, _WYCHEPROOF],
     "mlkem": [*_ALL, _CORE, _MLKEM, _LATTICEGATE, _WYCHEPROOF],
     "pkix": [*_ALL, _CORE, _MLDSA, _MLKEM, _LATTICEGATE, _WYCHEPROOF],
-    "bearer": [*_ALL, _CORE, _MLDSA, _JOSE, _TOWER],
-    "exchange": [*_ALL, _CORE, _MLDSA, _JOSE, _TOWER],
+    "bearer": [*_ALL, _CORE, _MLDSA, _JOSE, _TOWER, _EXCHANGE_CASES],
+    "exchange": [*_ALL, _CORE, _MLDSA, _JOSE, _TOWER, _EXCHANGE_CASES],
     "policy": [*_ALL, r"^crates/policy/(src/|Cargo\.toml$|profiles/|data/|tests/common/)"],
 }
 

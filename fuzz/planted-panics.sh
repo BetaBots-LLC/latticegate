@@ -70,7 +70,16 @@ build() {
 
 now() { perl -MTime::HiRes=time -e 'printf "%.1f", time'; }
 
-echo "== build every target and write the seed corpora (unmodified code)" >&2
+echo "== test the fixtures, build every target and write the seed corpora (unmodified code)" >&2
+# A target whose fixtures no longer read their data would stop on their
+# panic, not on the planted one: the fixtures' tests say so first.
+if ! (cd "$WORK/tree" && cargo "+$toolchain" test --quiet --release --locked \
+  --target-dir "$TARGET_DIR" --manifest-path fuzz/Cargo.toml \
+  -p latticegate-fuzz-fixtures) >"$WORK/fixtures.log" 2>&1; then
+  cat "$WORK/fixtures.log" >&2
+  echo "the tests of fuzz/fixtures fail (above): fix the fixtures before planting panics" >&2
+  exit 2
+fi
 build ""
 if ! (cd "$WORK/tree" && cargo "+$toolchain" run --quiet --release --locked \
   --target-dir "$TARGET_DIR" --manifest-path fuzz/Cargo.toml \

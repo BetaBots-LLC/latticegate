@@ -48,9 +48,23 @@ pub const CLASSICAL_RFC: &str =
 /// Ed25519 and PS256 tokens made with Node.js.
 pub const CLASSICAL_NODE: &str =
     include_str!("../../../crates/jose/tests/vectors/classical/node-generated.json");
-/// The token-exchange cases shared by latticegate-tower and the npm package.
+/// The token-exchange cases shared by latticegate-tower and the npm package,
+/// as checked in: each provider token is stored once, in parts, in the
+/// file's `tokens` table, and every string that held it holds
+/// `{{jws:<index>}}`. Read it through [`exchange_file`], which puts the
+/// tokens back.
 pub const EXCHANGE_CASES: &str =
     include_str!("../../../crates/tower/tests/exchange-cases/cases.json");
+
+/// The fewest token exchanges [`exchange_setups`] may build from the
+/// exchange cases: one per provider preset, ten when this was written
+/// (auth0, clerk, cognito, entra, firebase, keycloak, oidc, okta, supabase,
+/// workos). Fewer means the fixtures no longer read the case file.
+pub const MIN_EXCHANGE_SETUPS: usize = 10;
+
+/// The fewest provider tokens [`exchange_tokens`] may find in the exchange
+/// cases (1,050 when this was written).
+pub const MIN_EXCHANGE_TOKENS: usize = 1_000;
 
 /// The RFC 7515 example claims expire at 1300819380; the migration
 /// verifier's clock stands a minute before, so that they verify.
@@ -372,14 +386,76 @@ pub struct ExchangeSetup {
     pub header_b64: String,
 }
 
-/// The parsed exchange cases.
+// How the provider tokens of the exchange cases are put back: the very file
+// latticegate-tower's tests use (`resolve_case_file`, `rebuild_token`), so
+// that the targets read the cases as those tests run them.
+#[path = "../../../crates/tower/tests/exchange_support/resolve.rs"]
+mod resolve;
+
+/// The exchange cases as the tests run them: parsed, every
+/// `{{jws:<index>}}` replaced by its provider token and the `tokens` table
+/// removed, by the code latticegate-tower's tests use
+/// (`crates/tower/tests/exchange_support/resolve.rs`).
 ///
 /// # Panics
 ///
-/// If the vendored file is not JSON.
+/// If the vendored file is not JSON, names a token its table does not
+/// have, or still holds a `{{jws:` placeholder after resolution (outside
+/// `about`, which describes them): no target may see one.
 #[must_use]
 pub fn exchange_file() -> Value {
-    serde_json::from_str(EXCHANGE_CASES).expect("cases.json is JSON")
+    let file = resolve::resolve_case_file(
+        serde_json::from_str(EXCHANGE_CASES).expect("cases.json is JSON"),
+    );
+    let mut left = Vec::new();
+    for (name, member) in file.as_object().expect("cases.json is an object") {
+        if name != "about" {
+            placeholders(member, &mut left);
+        }
+    }
+    if let Some(first) = left.first() {
+        panic!(
+            "crates/tower/tests/exchange-cases/cases.json: {} strings still hold a {{{{jws: \
+             placeholder after resolution, the first {:?}; change the resolution \
+             (crates/tower/tests/exchange_support/resolve.rs) with the format",
+            left.len(),
+            first.chars().take(80).collect::<String>()
+        );
+    }
+    file
+}
+
+/// Every string of `value` that holds `{{jws:`.
+fn placeholders(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) if text.contains("{{jws:") => out.push(text.clone()),
+        Value::Array(items) => items.iter().for_each(|item| placeholders(item, out)),
+        Value::Object(map) => map.values().for_each(|item| placeholders(item, out)),
+        _ => {}
+    }
+}
+
+/// Every provider token of the exchange cases, in the order of the file's
+/// `tokens` table, as a compact JWS.
+///
+/// # Panics
+///
+/// If the vendored file is not what it was, or holds fewer than
+/// [`MIN_EXCHANGE_TOKENS`] tokens.
+#[must_use]
+pub fn exchange_tokens() -> Vec<String> {
+    let file: Value = serde_json::from_str(EXCHANGE_CASES).expect("cases.json is JSON");
+    let tokens: Vec<String> = file["tokens"]
+        .as_array()
+        .map(|table| table.iter().map(resolve::rebuild_token).collect())
+        .unwrap_or_default();
+    assert!(
+        tokens.len() >= MIN_EXCHANGE_TOKENS,
+        "crates/tower/tests/exchange-cases/cases.json: {} provider tokens in its `tokens` table, \
+         at least {MIN_EXCHANGE_TOKENS} expected; the fuzz fixtures no longer read the file",
+        tokens.len()
+    );
+    tokens
 }
 
 /// The exchange cases' clock time.
@@ -394,7 +470,8 @@ pub fn exchange_now() -> i64 {
 ///
 /// # Panics
 ///
-/// If the vendored file is not what it was.
+/// If the vendored file is not what it was: a preset of its cases gets no
+/// exchange, or there are fewer than [`MIN_EXCHANGE_SETUPS`].
 #[must_use]
 pub fn exchange_setups() -> Vec<ExchangeSetup> {
     let file = exchange_file();
@@ -458,12 +535,30 @@ pub fn exchange_setups() -> Vec<ExchangeSetup> {
             header_b64,
         });
     }
+    let missing: BTreeSet<&str> = file["cases"]
+        .as_array()
+        .expect("cases")
+        .iter()
+        .filter(|case| case["setup"]["jwks"].is_array())
+        .filter_map(|case| case["setup"]["preset"].as_str())
+        .filter(|preset| !setups.iter().any(|setup| setup.preset == *preset))
+        .collect();
+    assert!(
+        missing.is_empty() && setups.len() >= MIN_EXCHANGE_SETUPS,
+        "the fuzz fixtures built {} token exchanges from \
+         crates/tower/tests/exchange-cases/cases.json, at least {MIN_EXCHANGE_SETUPS} expected, \
+         none for the presets {missing:?}: they no longer read the case file as \
+         latticegate-tower's tests do (run `cargo test` in fuzz/fixtures)",
+        setups.len()
+    );
     setups
 }
 
 /// Every compact-JWS-shaped string inside a JSON value: three non-empty
 /// base64url parts, the first of which encodes a JSON object (it starts
-/// with `eyJ`, `{"`), also inside longer strings such as form bodies.
+/// with `eyJ`, `{"`), also inside longer strings such as form bodies. Give
+/// it part of [`exchange_file`]: in the file as checked in, a token is a
+/// `{{jws:<index>}}` placeholder, which this does not find.
 #[must_use]
 pub fn case_tokens(value: &Value) -> Vec<String> {
     let mut out = Vec::new();
@@ -491,13 +586,16 @@ fn collect_tokens(value: &Value, out: &mut Vec<String>) {
 }
 
 /// The signing input (`header.payload`) of every token in the exchange
-/// cases. A provider token the exchange accepts must have one of these: a
-/// new one would need a new classical signature from the case keys.
+/// cases: those of the `tokens` table, and any other compact JWS a case
+/// spells out. A provider token the exchange accepts must have one of
+/// these: a new one would need a new classical signature from the case
+/// keys.
 #[must_use]
 pub fn exchange_signing_inputs() -> BTreeSet<String> {
-    case_tokens(&exchange_file())
-        .iter()
-        .map(|token| signing_input(token).to_owned())
+    exchange_tokens()
+        .into_iter()
+        .chain(case_tokens(&exchange_file()))
+        .map(|token| signing_input(&token).to_owned())
         .collect()
 }
 
@@ -583,6 +681,7 @@ pub fn hex(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use latticegate_tower::exchange::ExchangeOptions;
 
     #[test]
     fn fixed_tokens_verify() {
@@ -608,17 +707,82 @@ mod tests {
         );
     }
 
+    // The `exchange` and `json_parity` targets and the seed corpora of
+    // `exchange`, `json_parity` and `jwk` read the exchange cases. If the
+    // fixtures stop reading that file as latticegate-tower's tests do, the
+    // targets do not fail: they fuzz fewer presets, from seeds that are not
+    // tokens, against a property nothing can reach. These tests fail
+    // instead; fuzz/run.sh and fuzz/planted-panics.sh run them first.
+
+    #[test]
+    fn the_exchange_cases_are_read_with_their_tokens_put_back() {
+        let file = exchange_file();
+        assert!(file.get("tokens").is_none(), "the table is removed");
+        let table = exchange_tokens();
+        let found = case_tokens(&file);
+        assert!(
+            found.len() >= MIN_EXCHANGE_TOKENS,
+            "{} compact JWS in the cases after resolution",
+            found.len()
+        );
+        let first = file["cases"][0]["steps"][0]["exchange"]["token"].as_str();
+        assert_eq!(first, Some(table[0].as_str()), "{{{{jws:0}}}} is token 0");
+        let inputs = exchange_signing_inputs();
+        assert!(
+            table
+                .iter()
+                .all(|token| inputs.contains(signing_input(token))),
+            "every token of the table has its signing input known"
+        );
+    }
+
     #[test]
     fn exchanges_build_and_accept_their_cases() {
+        let file = exchange_file();
         let setups = exchange_setups();
-        assert!(setups.len() >= 8, "one exchange per preset");
-        assert!(exchange_signing_inputs().len() > 100);
+        assert!(
+            setups.len() >= MIN_EXCHANGE_SETUPS,
+            "one exchange per preset"
+        );
+        let known = exchange_signing_inputs();
+        let mut counts = Vec::new();
+        for setup in &setups {
+            let tokens: BTreeSet<String> = file["cases"]
+                .as_array()
+                .expect("cases")
+                .iter()
+                .filter(|case| case["setup"]["preset"].as_str() == Some(setup.preset.as_str()))
+                .flat_map(case_tokens)
+                .collect();
+            let options = ExchangeOptions::new().audience(setup.audience.clone());
+            let mut accepted = 0;
+            for token in &tokens {
+                if block_on(setup.exchange.exchange(token, &options)).is_ok() {
+                    assert!(known.contains(signing_input(token)), "{token}");
+                    accepted += 1;
+                }
+            }
+            assert!(
+                setup.header_b64.starts_with("eyJ") && !setup.header_b64.contains("{{jws:"),
+                "{}: {}",
+                setup.preset,
+                setup.header_b64
+            );
+            counts.push((setup.preset.as_str(), tokens.len(), accepted));
+        }
+        // Accepted tokens per preset on 2026-12-08: auth0 17, clerk 16,
+        // firebase 12, supabase 9, okta 7, keycloak 6, oidc 5, workos 5,
+        // cognito 3, entra 3.
+        assert!(
+            counts.iter().all(|&(_, _, accepted)| accepted >= 1),
+            "an exchange accepts none of its preset's tokens: (preset, tokens, accepted) {counts:?}"
+        );
     }
 
     #[test]
     fn base64url_round_trips() {
-        for len in 0..10 {
-            let bytes: Vec<u8> = (0..len).map(|i| i * 37).collect();
+        for len in 0..10_u8 {
+            let bytes: Vec<u8> = (0..len).map(|i| i.wrapping_mul(37)).collect();
             assert_eq!(base64_decode(&b64url(&bytes)), Some(bytes));
         }
     }
