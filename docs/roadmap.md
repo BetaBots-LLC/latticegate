@@ -171,8 +171,10 @@ Four rules hold for every piece, and decide what gets built next:
   ([#37](https://github.com/BetaBots-LLC/latticegate/issues/37)).
 - **Native-first in JavaScript.** Use the runtime's own ML-KEM and ML-DSA
   where it exists (Node.js, Deno, Bun, Chromium, Cloudflare Workers) and fall
-  back to WebAssembly elsewhere, behind the same API
-  ([research/12](research/12-frontend-mobile.md),
+  back to WebAssembly elsewhere, behind the same API. Done on `main`:
+  Node.js and Chrome get the runtime's, after a self-test
+  ([ADR 0014](decisions/0014-runtime-cryptography-in-javascript.md),
+  [research/12](research/12-frontend-mobile.md),
   [#38](https://github.com/BetaBots-LLC/latticegate/issues/38)).
 - **A second backend.** AWS-LC through `aws-lc-rs` behind the backend
   interface, for deployments that want an independently developed
