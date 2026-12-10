@@ -474,7 +474,9 @@ impl DecapsulationInner {
     }
 
     /// `algorithm` is ML-KEM and `bytes` has its expanded length (checked
-    /// by the caller).
+    /// by the caller). The primitive's validating import makes the
+    /// deterministic checks (FIPS 203 Sections 7.2 and 7.3, `ŝ` below `q`,
+    /// the relation check); then one pairwise-consistency trial with `rng`.
     fn from_expanded_bytes_with_rng<R: SecureRandom + ?Sized>(
         algorithm: KemAlgorithm,
         bytes: &[u8],
@@ -733,38 +735,82 @@ impl DecapsulationKey {
 
     /// Imports an ML-KEM decapsulation key in the expanded encoding of
     /// FIPS 203 (`dk_PKE‖ek‖H(ek)‖z`), for interoperability with systems
-    /// that do not keep seeds. Uses the operating system's random source for
-    /// the consistency test below.
+    /// that do not keep seeds. A key imported this way has no seed; store
+    /// keys as seeds where you can ([`DecapsulationKey::from_seed`], decision
+    /// record 0004). When you know which encapsulation key the key must
+    /// have, use [`DecapsulationKey::from_expanded_bytes_expecting`].
     ///
-    /// Checks: the length and hash checks of FIPS 203, Section 7.3, the
-    /// Section 7.2 check of the embedded encapsulation key (and the
-    /// primitive's stricter range checks on `ŝ`), then one trial of the
-    /// pairwise-consistency test of Section 7.1: one encapsulation with
-    /// fresh randomness, decapsulated with the imported key. A key imported
-    /// this way has no seed.
+    /// Checks, in this order, the same under either backend:
     ///
-    /// That trial is probabilistic, not a proof that the secret part belongs
-    /// to the public part. It catches most such keys (RFC 9935, Appendix
-    /// C.4, second example), not all: of the 36 keys of the NIST ACVP
-    /// FIPS203-tr1 vectors whose secret part was altered on purpose ("m'
-    /// mismatch"), 6 to 12 imported in each of six test runs, three per
-    /// backend, and such a key then decapsulates some ciphertexts to its
-    /// implicit-rejection secret instead of the shared secret. Import
-    /// expanded keys only from a source you trust; a key kept as its seed
-    /// ([`DecapsulationKey::from_seed`]) has no such gap, since everything
-    /// is recomputed from the seed.
+    /// 1. the length, and the hash check of FIPS 203, Section 7.3 (`H(ek)`
+    ///    as stored), with the Section 7.2 check of the embedded
+    ///    encapsulation key: all on public data, refused at once;
+    ///    then every coefficient of `ŝ` below `q`;
+    /// 2. the relation check: `s = NTT⁻¹(ŝ)` and `e = NTT⁻¹(t̂ − Â ∘ ŝ)`
+    ///    must have every coefficient in `[−η1, η1]`, as every key from
+    ///    ML-KEM.KeyGen has (FIPS 203, Algorithm 13, lines 9–18). This is
+    ///    computed from the bytes alone: the same bytes always give the same
+    ///    answer;
+    /// 3. one trial of the pairwise-consistency test of Section 7.1, item
+    ///    4: one encapsulation with fresh randomness, decapsulated with the
+    ///    imported key (a check of the implementation and the platform with
+    ///    this key; it fails for a key that passed 2 only on a decryption
+    ///    failure or a fault).
     ///
-    /// With the `aws-lc` feature AWS-LC makes the checks: the Section 7.2
-    /// check of the embedded encapsulation key (in a trial encapsulation),
-    /// the Section 7.3 hash check (in decapsulation) and the trial, with
-    /// AWS-LC's own randomness. It does not make the stricter range check
-    /// on `ŝ`, so it accepts the keys with a coefficient of `ŝ` at or above
-    /// q that Section 7.3 accepts.
+    /// Refused by 1 and 2 every time: all 36 NIST ACVP FIPS203-tr1 "m'
+    /// mismatch" keys (an error vector sampled with η from 157 to 503), and
+    /// any change of one stored coefficient of `ŝ` (or of the two of one
+    /// NTT pair), by any amount (it moves at least 122 coefficients of `s`
+    /// out of range). Refused except with negligible probability: a secret
+    /// vector taken from another key, and a secret part of random bytes
+    /// (accepted with probability at most `((2η1 + 1)/q)^(256k)`, below
+    /// 2^-4553 for every parameter set).
+    ///
+    /// Not detected: a different secret that also satisfies the relation
+    /// for the same encapsulation key. Such a second solution would
+    /// decapsulate like the first; for a matrix derived from `ρ` modelled as
+    /// uniformly random, a union bound puts the probability that one exists
+    /// at most `((4η1 + 1)²/q)^(256k)`: 2^-2201.6, 2^-4117.3 and 2^-5489.7
+    /// for ML-KEM-512, -768 and -1024 (rigorous when the difference of the
+    /// two secrets is non-zero in every NTT slot, a heuristic otherwise).
+    /// Nor do they say where a key came from, or anything about its
+    /// quality: a key generated honestly by someone else, or chosen with
+    /// `s` and `e` anywhere in `[−η1, η1]` (`s = 0` included), is accepted,
+    /// and is that party's key. (A key with every coefficient of `s` and
+    /// `e` at `±η1`, which KeyGen practically never produces, passes, and
+    /// fails to decapsulate about one ciphertext in 2^22.5, 2^42.1 and
+    /// 2^43.5 for ML-KEM-512, -768 and -1024, against FIPS 203 Table 1's
+    /// 2^-138.8 to 2^-174.8 for generated keys; the trial of 3 then refuses
+    /// it with about that probability.) `z`, the implicit-rejection value,
+    /// has no check: any 32 bytes are valid.
+    ///
+    /// **The answer depends on the secret part when the public part has
+    /// been altered.** Once `t̂` is not the one the key was made with,
+    /// whether check 2 passes depends on `e`. Someone who can write a
+    /// stored key but not read it (for example a key kept under encryption
+    /// without integrity protection: `ek` and `H(ek)` are public, so the
+    /// changes to make are known) can add `c·X^j` to one polynomial of `t`,
+    /// recompute `H(ek)`, and learn from each import whether
+    /// `e[i][j] + c` is within the range: on average 2.3 to 2.6 imports per
+    /// coefficient give all of `e` (about 1 800 for ML-KEM-768), and then
+    /// `ŝ`. Before this check the same write access already made
+    /// decapsulation a decryption-failure oracle for someone who could also
+    /// see whether decapsulations of their ciphertexts succeed; the import
+    /// now answers more cheaply and without that (decision record 0021).
+    /// Keep an expanded key only in storage with integrity protection (an
+    /// AEAD or a MAC, not encryption alone), keep seeds where you can, or
+    /// use [`DecapsulationKey::from_expanded_bytes_expecting`].
+    ///
+    /// With the `aws-lc` feature (decision record 0016) checks 1 and 2 run
+    /// in `latticegate-mlkem` on the bytes before AWS-LC receives them
+    /// (decision record 0021); AWS-LC then makes its own Section 7.2 and
+    /// 7.3 checks and the trial of 3 with its own randomness, and holds the
+    /// key.
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidLength`], [`Error::InvalidPrivateKey`],
-    /// [`Error::RandomSource`], [`Error::NoEncoding`] for a hybrid.
+    /// [`Error::InvalidLength`], [`Error::InvalidPrivateKey`] (1, 2 or 3
+    /// failed), [`Error::RandomSource`], [`Error::NoEncoding`] for a hybrid.
     pub fn from_expanded_bytes(algorithm: KemAlgorithm, bytes: &[u8]) -> Result<Self, Error> {
         #[cfg(feature = "dit")]
         let _dit = latticegate_dit::Guard::enable();
@@ -774,14 +820,65 @@ impl DecapsulationKey {
         })
     }
 
+    /// Like [`DecapsulationKey::from_expanded_bytes`], for a key that must
+    /// contain `expected`: the encapsulation key you know belongs to it,
+    /// from a source that whoever could alter the stored private key cannot
+    /// alter (your configuration, a certificate, the peer that holds it).
+    /// The algorithm is `expected`'s.
+    ///
+    /// Before any other check, on public data only, the encapsulation key
+    /// inside `bytes` must be byte for byte `expected`; otherwise the key
+    /// is refused with [`Error::InconsistentPrivateKey`] before anything
+    /// that depends on the secret part runs, so that answer says nothing
+    /// about the secret. Then every check of
+    /// [`DecapsulationKey::from_expanded_bytes`], under either backend.
+    ///
+    /// This closes the dependence of the answer on the secret part
+    /// described there for every change of `t̂`, `ρ` or `H(ek)`. A change
+    /// of `ŝ` alone is refused whatever `ŝ` was: within one NTT pair
+    /// always, and in general unless a nonzero `x` exists with `x` and
+    /// `Â·x` both in `[−2η1, 2η1]` (probability at most
+    /// `((4η1 + 1)²/q)^(256k)` for a uniform `Â`), a property of `ρ` and
+    /// not of the secret. `z` is not checked. The `publicKey` field of a
+    /// PKCS#8 key travels with the private key and is no such source.
+    ///
+    /// # Errors
+    ///
+    /// As [`DecapsulationKey::from_expanded_bytes`], and
+    /// [`Error::InconsistentPrivateKey`] if the embedded encapsulation key
+    /// is not `expected`.
+    pub fn from_expanded_bytes_expecting(
+        expected: &EncapsulationKey,
+        bytes: &[u8],
+    ) -> Result<Self, Error> {
+        #[cfg(feature = "dit")]
+        let _dit = latticegate_dit::Guard::enable();
+        let algorithm = expected.algorithm();
+        Self::check_expanded_len(algorithm, bytes)?;
+        let expected_bytes = expected.to_bytes();
+        // dk_PKE (384k bytes), then ek, H(ek) and z (32 bytes each).
+        let embedded = bytes
+            .len()
+            .checked_sub(expected_bytes.len() + 64)
+            .and_then(|start| bytes.get(start..start + expected_bytes.len()));
+        if embedded != Some(&expected_bytes[..]) {
+            return Err(Error::InconsistentPrivateKey);
+        }
+        Ok(Self {
+            inner: DecapsulationInner::from_expanded_bytes(algorithm, bytes)?,
+        })
+    }
+
     /// Like [`DecapsulationKey::from_expanded_bytes`], with the randomness
-    /// of the consistency test drawn from `rng`.
+    /// of the pairwise-consistency trial drawn from `rng`. The deterministic
+    /// checks run first and draw nothing: a key they refuse is refused
+    /// whatever `rng` does.
     ///
     /// # Errors
     ///
     /// As [`DecapsulationKey::from_expanded_bytes`]. With the `aws-lc`
-    /// feature, [`Error::NotSupportedByBackend`] for a valid key: AWS-LC
-    /// draws the test's randomness itself; use
+    /// feature, [`Error::NotSupportedByBackend`] for a key that passes the
+    /// deterministic checks: AWS-LC draws the test's randomness itself; use
     /// [`DecapsulationKey::from_expanded_bytes`].
     pub fn from_expanded_bytes_with_rng<R: SecureRandom + ?Sized>(
         algorithm: KemAlgorithm,

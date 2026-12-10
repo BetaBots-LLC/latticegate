@@ -176,10 +176,14 @@ planted "SLH-DSA verification: a longer signature is not refused before it is sp
   crates/slhdsa/src/scheme.rs \
   'if signature.len() != P::SIG_LEN {' \
   'if signature.len() < P::SIG_LEN {'
+# Two lines, because the length test alone also opens `encodes_as`, which
+# only compares and cannot panic.
 planted "ML-KEM encapsulation key: a longer key is decoded" mlkem \
   crates/mlkem/src/kem.rs \
-  'if ek.len() != Self::LEN {' \
-  'if ek.len() < Self::LEN {'
+  'if ek.len() != Self::LEN {
+            return Err(Error::InvalidLength);' \
+  'if ek.len() < Self::LEN {
+            return Err(Error::InvalidLength);'
 
 if [ "$missed" -ne 0 ]; then
   echo "At least one planted panic was missed: its target would not have noticed that bug in $seconds s." >&2

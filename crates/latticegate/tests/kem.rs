@@ -150,12 +150,22 @@ fn expanded_import() {
         DecapsulationKey::from_expanded_bytes(KemAlgorithm::MlKem768, &bad_hash).unwrap_err(),
         Error::InvalidPrivateKey
     );
-    // A coefficient of s modified (still below q): Section 7.3 accepts it,
-    // the pairwise-consistency test on import does not.
+    // A coefficient of ŝ modified (still below q): Section 7.3 accepts it,
+    // the relation check of the import does not, under either backend and
+    // before any randomness is drawn.
     let mut bad_secret = expanded.to_vec();
     bad_secret[0] ^= 1;
     assert_eq!(
         DecapsulationKey::from_expanded_bytes(KemAlgorithm::MlKem768, &bad_secret).unwrap_err(),
+        Error::InvalidPrivateKey
+    );
+    assert_eq!(
+        DecapsulationKey::from_expanded_bytes_with_rng(
+            KemAlgorithm::MlKem768,
+            &bad_secret,
+            &mut Failing
+        )
+        .unwrap_err(),
         Error::InvalidPrivateKey
     );
     // The consistency test needs randomness; failure is reported as such.
@@ -175,6 +185,141 @@ fn expanded_import() {
         DecapsulationKey::from_expanded_bytes(KemAlgorithm::MlKem768, &expanded[1..]),
         Err(Error::InvalidLength { .. })
     ));
+}
+
+/// The import gives the same outcome for the same bytes, every time and
+/// under either backend: keys whose secret part does not belong to their
+/// public part are refused by the deterministic relation check (here: the
+/// secret vector of another key, one polynomial of it, and one coefficient
+/// of `ŝ` set to every value but its own in a sample of positions); the
+/// keys of the primitive import.
+#[test]
+fn expanded_import_outcome_depends_only_on_the_bytes() {
+    for algorithm in [
+        KemAlgorithm::MlKem512,
+        KemAlgorithm::MlKem768,
+        KemAlgorithm::MlKem1024,
+    ] {
+        let k = (algorithm.encapsulation_key_len() - 32) / 384;
+        let s_len = 384 * k;
+        let own = common::mlkem_expanded(algorithm, &[0x61; 64]);
+        let other = common::mlkem_expanded(algorithm, &[0x62; 64]);
+        DecapsulationKey::from_expanded_bytes(algorithm, &own).unwrap();
+        let mut refused = Vec::new();
+        let mut swapped = own.clone();
+        swapped[..s_len].copy_from_slice(&other[..s_len]);
+        refused.push(swapped);
+        let mut one = own.clone();
+        one[..384].copy_from_slice(&other[..384]);
+        refused.push(one);
+        for (position, value) in [(0usize, 1u16), (1, 1664), (255, 3328), (256 * k - 1, 7)] {
+            let mut changed = own.clone();
+            let byte = 3 * (position / 2);
+            let current = if position % 2 == 0 {
+                u16::from(changed[byte]) | (u16::from(changed[byte + 1] & 0x0f) << 8)
+            } else {
+                u16::from(changed[byte + 1] >> 4) | (u16::from(changed[byte + 2]) << 4)
+            };
+            let new = (current + value) % 3329;
+            let [low, high] = new.to_le_bytes();
+            if position % 2 == 0 {
+                changed[byte] = low;
+                changed[byte + 1] = (changed[byte + 1] & 0xf0) | high;
+            } else {
+                changed[byte + 1] = (changed[byte + 1] & 0x0f) | (low << 4);
+                changed[byte + 2] = u8::try_from(new >> 4).unwrap();
+            }
+            refused.push(changed);
+        }
+        for bad in &refused {
+            for _ in 0..3 {
+                assert_eq!(
+                    DecapsulationKey::from_expanded_bytes(algorithm, bad).unwrap_err(),
+                    Error::InvalidPrivateKey,
+                    "{algorithm}"
+                );
+                assert_eq!(
+                    DecapsulationKey::from_expanded_bytes_with_rng(algorithm, bad, &mut Failing)
+                        .unwrap_err(),
+                    Error::InvalidPrivateKey,
+                    "{algorithm}"
+                );
+            }
+        }
+    }
+}
+
+/// `from_expanded_bytes_expecting`, under either backend: the key's own
+/// encapsulation key imports; another key's is refused with
+/// `InconsistentPrivateKey` before the secret part is looked at. And the
+/// limit it closes, pinned: `t̂` altered so that `e` changes in one
+/// coefficient (the constant `c` added to the last polynomial of `e`),
+/// `H(ek)` recomputed. The plain import then accepts exactly while that
+/// coefficient stays within `[−η1, η1]`, an answer that depends on the
+/// secret (a prefix `c = 1..=m` is accepted, with `m` depending on `e`);
+/// the expecting import refuses every such key on public data.
+#[test]
+fn expanded_import_expecting_the_encapsulation_key() {
+    for (algorithm, eta1) in [
+        (KemAlgorithm::MlKem512, 3u16),
+        (KemAlgorithm::MlKem768, 2),
+        (KemAlgorithm::MlKem1024, 2),
+    ] {
+        let ek_len = algorithm.encapsulation_key_len();
+        let k = (ek_len - 32) / 384;
+        let own = common::mlkem_expanded(algorithm, &[0x71; 64]);
+        let other = common::mlkem_expanded(algorithm, &[0x72; 64]);
+        let own_ek = &own[384 * k..384 * k + ek_len];
+        let expected = EncapsulationKey::from_bytes(algorithm, own_ek).unwrap();
+        let stranger =
+            EncapsulationKey::from_bytes(algorithm, &other[384 * k..384 * k + ek_len]).unwrap();
+        let key = DecapsulationKey::from_expanded_bytes_expecting(&expected, &own).unwrap();
+        assert_eq!(
+            key.encapsulation_key().to_bytes(),
+            own_ek.to_vec(),
+            "{algorithm}"
+        );
+        assert_eq!(
+            DecapsulationKey::from_expanded_bytes_expecting(&stranger, &own).unwrap_err(),
+            Error::InconsistentPrivateKey,
+            "{algorithm}"
+        );
+        assert!(matches!(
+            DecapsulationKey::from_expanded_bytes_expecting(&expected, &own[1..]),
+            Err(Error::InvalidLength { .. })
+        ));
+
+        let mut accepted = Vec::new();
+        for c in 1..=2 * eta1 + 1 {
+            let mut altered = own.clone();
+            let last = &mut altered[384 * k + 384 * (k - 1)..768 * k];
+            for pair in last.chunks_exact_mut(3) {
+                let value = u16::from(pair[0]) | (u16::from(pair[1] & 0x0f) << 8);
+                let [low, high] = ((value + c) % 3329).to_le_bytes();
+                pair[0] = low;
+                pair[1] = (pair[1] & 0xf0) | high;
+            }
+            let h = latticegate_keccak::Sha3_256::digest(&altered[384 * k..768 * k + 32]);
+            altered[768 * k + 32..768 * k + 64].copy_from_slice(&h);
+            let plain = DecapsulationKey::from_expanded_bytes(algorithm, &altered);
+            if let Err(error) = &plain {
+                assert_eq!(*error, Error::InvalidPrivateKey, "{algorithm} c {c}");
+            }
+            accepted.push(plain.is_ok());
+            assert_eq!(
+                DecapsulationKey::from_expanded_bytes_expecting(&expected, &altered).unwrap_err(),
+                Error::InconsistentPrivateKey,
+                "{algorithm} c {c}"
+            );
+        }
+        // Accepted for c = 1..=m and refused after, with m = η1 − e < 2η1 + 1.
+        let m = accepted.iter().take_while(|&&ok| ok).count();
+        assert!(
+            accepted[m..].iter().all(|&ok| !ok),
+            "{algorithm}: {accepted:?}"
+        );
+        assert!(m < accepted.len(), "{algorithm}");
+    }
 }
 
 #[test]

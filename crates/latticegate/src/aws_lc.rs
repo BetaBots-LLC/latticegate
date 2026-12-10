@@ -9,13 +9,18 @@
 //!
 //! No silent fallback: what AWS-LC cannot do exactly as this crate's API
 //! defines it is refused with [`Error::NotSupportedByBackend`], and the
-//! first-party primitives never do it instead. The only first-party code on
-//! these paths makes no signature or key decision for the caller: the
-//! external-μ hash of public values ([`VerifyingInner::mu_hasher`]), the
-//! SubjectPublicKeyInfo wrapping of a raw public key, the byte comparisons
-//! of the pairwise-consistency tests, and the inputs of the self-test
-//! (`selftest.rs`). The facts behind every refusal (aws-lc-rs 1.19.0) are
-//! in the decision record.
+//! first-party primitives never do it instead. The first-party code on
+//! these paths: the external-μ hash of public values
+//! ([`VerifyingInner::mu_hasher`]), the SubjectPublicKeyInfo wrapping of a
+//! raw public key, the byte comparisons of the pairwise-consistency tests,
+//! the inputs of the self-test (`selftest.rs`), and one key decision, the
+//! same under either backend: an expanded ML-KEM key must pass the
+//! validating import of `latticegate-mlkem` (FIPS 203 Section 7.3 and the
+//! relation check of `ŝ` with the encapsulation key, which AWS-LC does not
+//! make) before AWS-LC receives it ([`DecapsulationInner::from_expanded_bytes`],
+//! decision record 0021). AWS-LC then imports the same bytes and makes every
+//! ML-KEM operation itself. The facts behind every refusal (aws-lc-rs
+//! 1.19.0) are in the decision record.
 //!
 //! The import checks this crate documents rely on how AWS-LC behaves, which
 //! was established for `aws-lc-sys` 0.47.0 (AWS-LC 5.12.0). Before the first
@@ -33,9 +38,10 @@ use aws_lc_rs::signature::{
     PqdsaVerificationAlgorithm,
 };
 use latticegate_mldsa::{MuHasher, PreHash, mldsa44, mldsa65, mldsa87};
+use latticegate_mlkem::{mlkem512, mlkem768, mlkem1024};
 use latticegate_rng::{SecureRandom, SystemRandom};
 
-use crate::secret::{SecretBytes, ct_eq};
+use crate::secret::{SecretBytes, boxed, ct_eq, key_scrub_words};
 use crate::{Error, KemAlgorithm, SignatureAlgorithm};
 
 /// The backend's name, as [`crate::backend::Backend::name`] reports it.
@@ -124,7 +130,9 @@ pub(crate) const ENCAPSULATION_RANDOMNESS: &str = "ML-KEM encapsulation with ran
 /// randomness.
 pub(crate) const KEY_CHECK_RANDOMNESS: &str = "the pairwise-consistency test of an expanded ML-KEM \
                                                key with randomness from the caller (AWS-LC draws \
-                                               it itself; `from_expanded_bytes` runs the test)";
+                                               it itself; `from_expanded_bytes` runs the test, \
+                                               after the same deterministic checks as the native \
+                                               backend)";
 /// A refused capability: SLH-DSA.
 pub(crate) const SLH_DSA: &str = "SLH-DSA (aws-lc-rs 1.19 has no SLH-DSA)";
 /// A refused capability: X-Wing.
@@ -643,17 +651,26 @@ impl DecapsulationInner {
     }
 
     /// `bytes` is an expanded ML-KEM key of the algorithm's length
-    /// (checked by the caller): `dk_PKE ‖ ek ‖ H(ek) ‖ z`. AWS-LC checks
-    /// the embedded `ek` (Section 7.2, through [`EncapsulationInner`]),
-    /// `H(ek)` (Section 7.3, inside every decapsulation) and, with one
-    /// encapsulation and decapsulation, that `dk_PKE` belongs to `ek` (the
-    /// pairwise-consistency test of Section 7.1).
+    /// (checked by the caller): `dk_PKE ‖ ek ‖ H(ek) ‖ z`.
+    ///
+    /// First the checks of the native backend, on the bytes, in
+    /// `latticegate-mlkem` ([`first_party_import_check`]): the Section 7.2
+    /// check of the embedded `ek`, the Section 7.3 hash check, every
+    /// coefficient of `ŝ` below `q`, and the relation check (`s` and
+    /// `e = NTT⁻¹(t̂ − Â ∘ ŝ)` within `[−η1, η1]`), which AWS-LC does not
+    /// make. A key the native backend refuses is refused here, with the same
+    /// error, before AWS-LC sees it. Then AWS-LC imports the bytes and
+    /// checks, again, the embedded `ek` (Section 7.2, through
+    /// [`EncapsulationInner`]), `H(ek)` (Section 7.3, inside every
+    /// decapsulation) and, with one encapsulation and decapsulation, the
+    /// pairwise-consistency test of Section 7.1.
     pub(crate) fn from_expanded_bytes(
         algorithm: KemAlgorithm,
         bytes: &[u8],
     ) -> Result<Self, Error> {
         kem_algorithm(algorithm)?;
         ml_kem_ready()?;
+        first_party_import_check(algorithm, bytes)?;
         Self::from_expanded_bytes_unchecked(algorithm, bytes)
     }
 
@@ -687,12 +704,18 @@ impl DecapsulationInner {
         })
     }
 
+    /// The deterministic checks of [`DecapsulationInner::from_expanded_bytes`]
+    /// (a key they refuse is [`Error::InvalidPrivateKey`], as with the
+    /// native backend), then refused: AWS-LC draws the randomness of the
+    /// pairwise-consistency test itself.
     pub(crate) fn from_expanded_bytes_with_rng<R: SecureRandom + ?Sized>(
         algorithm: KemAlgorithm,
-        _bytes: &[u8],
+        bytes: &[u8],
         _rng: &mut R,
     ) -> Result<Self, Error> {
         kem_algorithm(algorithm)?;
+        ml_kem_ready()?;
+        first_party_import_check(algorithm, bytes)?;
         refuse(KEY_CHECK_RANDOMNESS)
     }
 
@@ -722,6 +745,37 @@ impl DecapsulationInner {
             .decapsulate(kem::Ciphertext::from(ciphertext))
             .map_err(|_| Error::InvalidPrivateKey)?;
         Ok(SecretBytes::copy_from(secret.as_ref()))
+    }
+}
+
+/// The validating import of `latticegate-mlkem` on an expanded ML-KEM key
+/// (FIPS 203 Sections 7.2 and 7.3, `ŝ` below `q`, and the relation check of
+/// `ŝ` with the encapsulation key): the checks the native backend makes,
+/// run on the same bytes so that both backends refuse the same keys. The
+/// key it builds is dropped (and zeroized) here; AWS-LC imports the bytes.
+/// `bytes` has the algorithm's expanded length (checked by the caller).
+fn first_party_import_check(algorithm: KemAlgorithm, bytes: &[u8]) -> Result<(), Error> {
+    match algorithm {
+        KemAlgorithm::MlKem512 => {
+            boxed::<_, { key_scrub_words::<mlkem512::DecapsulationKey>() }>(|| {
+                Ok(mlkem512::DecapsulationKey::from_expanded_bytes(bytes)?)
+            })
+            .map(drop)
+        }
+        KemAlgorithm::MlKem768 => {
+            boxed::<_, { key_scrub_words::<mlkem768::DecapsulationKey>() }>(|| {
+                Ok(mlkem768::DecapsulationKey::from_expanded_bytes(bytes)?)
+            })
+            .map(drop)
+        }
+        KemAlgorithm::MlKem1024 => {
+            boxed::<_, { key_scrub_words::<mlkem1024::DecapsulationKey>() }>(|| {
+                Ok(mlkem1024::DecapsulationKey::from_expanded_bytes(bytes)?)
+            })
+            .map(drop)
+        }
+        #[cfg(feature = "hybrid")]
+        _ => kem_algorithm(algorithm).map(|_| ()),
     }
 }
 

@@ -23,7 +23,11 @@
 //!   through the third-party `aws-lc-rs`. What AWS-LC cannot do exactly as
 //!   this crate's API defines it is refused with
 //!   [`crate::Error::NotSupportedByBackend`] ([`Backend::refused`] lists
-//!   it), never done by the first-party code instead.
+//!   it), never done by the first-party code instead. One check runs in
+//!   first-party code under this backend as well: an expanded ML-KEM key
+//!   must pass the validating import of `latticegate-mlkem` before AWS-LC
+//!   receives it, so that both backends refuse the same keys (decision
+//!   record 0021; [`Backend::components`] says so).
 //!
 //! [`Backend::components`] lists the libraries of the running build. The
 //! key types of this crate hold the backend's keys in private types, so the
@@ -324,21 +328,25 @@ macro_rules! aws_lc_components {
             },
             Component {
                 name: "latticegate-mlkem",
-                provides: "the ML-KEM sizes, and the expanded keys of the self-test's known answers \
-                           (AWS-LC takes no seed); no key generation, encapsulation or decapsulation \
-                           for the caller",
+                provides: "the ML-KEM sizes, the expanded keys of the self-test's known answers \
+                           (AWS-LC takes no seed), and the checks of every expanded ML-KEM key \
+                           before AWS-LC receives it (FIPS 203 Section 7.3, and that the secret \
+                           part belongs to the public part), the same as under the native \
+                           backend; no key generation, encapsulation or decapsulation for the \
+                           caller",
                 first_party: true,
             },
             Component {
                 name: "latticegate-keccak",
-                provides: "SHAKE256 for the external-μ hash, and SHA-3 for the self-test's known \
-                           answers; AWS-LC has its own SHA-3 for ML-DSA and ML-KEM",
+                provides: "SHAKE256 for the external-μ hash, SHA-3 for the self-test's known answers, \
+                           and SHA3-256 and SHAKE128 in the checks of an expanded ML-KEM key; AWS-LC \
+                           has its own SHA-3 for ML-DSA and ML-KEM",
                 first_party: true,
             },
             Component {
                 name: "latticegate-ct",
-                provides: "linked through latticegate-mldsa and latticegate-mlkem; no operation of this \
-                           backend uses it",
+                provides: "constant-time comparison in the checks of an expanded ML-KEM key (through \
+                           latticegate-mlkem); no other operation of this backend uses it",
                 first_party: true,
             },
             Component {

@@ -107,6 +107,20 @@ fn mlkem_agrees_with_every_rust_oracle() {
             agreed(&report, mlkem::HARNESS_SPEC, mlkem::op::DK_VERDICT, ps),
             KEM_CASES
         );
+        assert_eq!(
+            agreed(&report, mlkem::HARNESS_SPEC, mlkem::op::DK_ALIAS, ps),
+            KEM_CASES
+        );
+        // A key with a zero coefficient in ŝ: about one in five.
+        assert!(
+            agreed(&report, mlkem::HARNESS_SPEC, mlkem::op::DK_ALIAS_Q, ps) > 0,
+            "{ps}: no key with a zero coefficient of ŝ"
+        );
+        // Every eighth case, eight keys: s and e, ±(η1 + 1) and ±η1.
+        assert_eq!(
+            agreed(&report, mlkem::HARNESS_SPEC, mlkem::op::DK_RANGE_EDGE, ps),
+            8 * KEM_CASES.div_ceil(8)
+        );
     }
 }
 

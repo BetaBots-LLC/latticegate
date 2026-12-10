@@ -14,8 +14,9 @@
 //!   implicit-rejection values `J(z‖c)` must agree;
 //! * the verdict on a mutated encapsulation key (Section 7.2), compared with
 //!   every oracle and with the modulus check computed by this harness;
-//! * the verdict on a mutated expanded decapsulation key (Section 7.3), and
-//!   for keys that both sides accept, decapsulation with the mutated key;
+//! * the verdict on a mutated expanded decapsulation key (Section 7.3, and
+//!   latticegate's relation check, computed independently here), and for
+//!   keys that both sides accept, decapsulation with the mutated key;
 //! * in cases 0-23 of every suite, deterministic boundary values instead of
 //!   a random mutation: a coefficient set to q − 1, q, q + 1 or 4095 at the
 //!   first, middle and last position of ek (cases 0-11), of ŝ (cases 0-11)
@@ -40,7 +41,7 @@ pub const FIPS203: &str = "fips203 0.5.0";
 /// AWS-LC through `aws-lc-rs`.
 pub const AWS_LC: &str = "aws-lc-rs 1.19.0 (AWS-LC via aws-lc-sys 0.47.0)";
 /// The checks of FIPS 203 Sections 7.2 and 7.3, computed by this harness
-/// from the text of the standard (plus latticegate's two documented extra
+/// from the text of the standard (plus latticegate's three documented extra
 /// checks where marked).
 pub const HARNESS_SPEC: &str = "FIPS 203 input checks (computed by the harness)";
 
@@ -68,10 +69,22 @@ pub mod op {
     pub const DK_VERDICT: &str = "expanded decapsulation-key check verdict (mutated keys)";
     /// Decapsulation with a mutated key that both sides accepted.
     pub const DECAPS_MUTATED_DK: &str = "decaps with a mutated decapsulation key both accept";
+    /// The key's own ŝ with one coefficient `v < 767` written as `v + q`:
+    /// the same key modulo q, so the relation check holds and only the
+    /// range check on ŝ can refuse it (harness only).
+    pub const DK_ALIAS: &str =
+        "expanded decapsulation-key check verdict (s-hat re-encoded at or above q)";
+    /// The key's own ŝ with a coefficient equal to 0 written as `q` itself:
+    /// a bound on ŝ off by one accepts it (harness only).
+    pub const DK_ALIAS_Q: &str =
+        "expanded decapsulation-key check verdict (s-hat zero re-encoded as q)";
+    /// Keys with one coefficient of `s` or `e` at `±(η1 + 1)` (refused) or
+    /// at `±η1` (accepted), the rest of the key consistent (harness only).
+    pub const DK_RANGE_EDGE: &str = "expanded decapsulation-key check verdict (one coefficient of s or e at the edge of the range)";
 }
 
 /// Why a documented difference on expanded-key import is not a defect.
-pub const DK_DOCUMENTED: &str = "latticegate rejects an expanded key whose s-hat has a coefficient >= q or whose embedded ek fails the Section 7.2 modulus check; FIPS 203 Section 7.3 requires only the length and hash checks (documented in crates/mlkem/README.md, 'Expanded-key import is stricter')";
+pub const DK_DOCUMENTED: &str = "latticegate rejects an expanded key whose s-hat has a coefficient >= q, whose embedded ek fails the Section 7.2 modulus check, or whose s-hat does not belong to its ek (s or e = NTT^-1(t-hat - A o s-hat) outside [-eta1, eta1], the relation check); FIPS 203 Section 7.3 requires only the length and hash checks (documented in crates/mlkem/README.md, 'Expanded-key import', and ADR 0021)";
 
 const Q: u16 = 3329;
 
@@ -96,6 +109,17 @@ pub fn modulus_check(encoded: &[u8]) -> bool {
 #[must_use]
 pub fn sha3_256(data: &[u8]) -> [u8; 32] {
     sha3::Sha3_256::digest(data).into()
+}
+
+/// Reads the 12-bit value of coefficient `index` of a `ByteEncode12` area.
+#[must_use]
+pub fn coefficient(encoded: &[u8], index: usize) -> u16 {
+    let base = 3 * (index / 2);
+    if index % 2 == 0 {
+        u16::from(encoded[base]) | (u16::from(encoded[base + 1] & 0x0f) << 8)
+    } else {
+        u16::from(encoded[base + 1] >> 4) | (u16::from(encoded[base + 2]) << 4)
+    }
 }
 
 /// Writes a 12-bit value (`value < 4096`) into coefficient `index` of a
@@ -154,16 +178,244 @@ struct DkExpectation {
     ek_ok: bool,
     /// Every coefficient of s-hat below q.
     s_ok: bool,
+    /// latticegate's relation check: `s = NTT⁻¹(ŝ)` and
+    /// `e = NTT⁻¹(t̂ − Â ∘ ŝ)` within `[−η1, η1]` (ADR 0021), computed by
+    /// [`relation_holds`].
+    relation_ok: bool,
 }
 
-fn dk_expectation(dk: &[u8], k: usize) -> DkExpectation {
+impl DkExpectation {
+    /// Every check latticegate makes on an expanded key.
+    fn latticegate_accepts(&self) -> bool {
+        self.hash_ok && self.ek_ok && self.s_ok && self.relation_ok
+    }
+}
+
+fn dk_expectation(dk: &[u8], k: usize, eta1: i64) -> DkExpectation {
     let s_end = 384 * k;
     let ek_end = s_end + 384 * k + 32;
     DkExpectation {
         hash_ok: sha3_256(&dk[s_end..ek_end]) == dk[ek_end..ek_end + 32],
         ek_ok: modulus_check(&dk[s_end..s_end + 384 * k]),
         s_ok: modulus_check(&dk[..s_end]),
+        relation_ok: relation_holds(dk, k, eta1),
     }
+}
+
+/// `BitRev_7(i)` (FIPS 203, Section 4.3).
+fn bit_rev7(i: usize) -> usize {
+    (0..7).fold(0, |reversed, bit| {
+        reversed | (((i >> bit) & 1) << (6 - bit))
+    })
+}
+
+/// `base^exponent mod q`.
+fn pow_mod_q(base: i64, exponent: usize) -> i64 {
+    (0..exponent).fold(1, |acc, _| acc * base % i64::from(Q))
+}
+
+/// `ζ^BitRev_7(i) mod q`, `ζ = 17`, for `i` in `0..128`.
+fn zetas() -> Vec<i64> {
+    (0..128).map(|i| pow_mod_q(17, bit_rev7(i))).collect()
+}
+
+/// FIPS 203, Algorithm 6 with `d = 12`, of consecutive polynomials: each
+/// 12-bit value reduced modulo q.
+fn decode12(bytes: &[u8]) -> Vec<[i64; 256]> {
+    let q = i64::from(Q);
+    bytes
+        .chunks_exact(384)
+        .map(|chunk| {
+            let mut f = [0i64; 256];
+            for (pair, c) in chunk.chunks_exact(3).enumerate() {
+                f[2 * pair] = (i64::from(c[0]) | (i64::from(c[1] & 0x0f) << 8)) % q;
+                f[2 * pair + 1] = ((i64::from(c[1]) >> 4) | (i64::from(c[2]) << 4)) % q;
+            }
+            f
+        })
+        .collect()
+}
+
+/// FIPS 203, Algorithm 5 with `d = 12`, of consecutive polynomials with
+/// coefficients in `[0, q)`.
+fn encode12(polys: &[[i64; 256]]) -> Vec<u8> {
+    let mut out = vec![0u8; 384 * polys.len()];
+    for (f, chunk) in polys.iter().zip(out.chunks_exact_mut(384)) {
+        for (index, &c) in f.iter().enumerate() {
+            set_coefficient(chunk, index, u16::try_from(c).unwrap_or(0));
+        }
+    }
+    out
+}
+
+/// FIPS 203, Algorithm 9 (NTT).
+fn ntt(f: &[i64; 256]) -> [i64; 256] {
+    let q = i64::from(Q);
+    let zetas = zetas();
+    let mut f = *f;
+    let mut i = 1;
+    let mut len = 128;
+    while len >= 2 {
+        for start in (0..256).step_by(2 * len) {
+            let zeta = zetas[i];
+            i += 1;
+            for j in start..start + len {
+                let t = zeta * f[j + len] % q;
+                f[j + len] = (f[j] - t).rem_euclid(q);
+                f[j] = (f[j] + t) % q;
+            }
+        }
+        len /= 2;
+    }
+    f
+}
+
+/// FIPS 203, Algorithm 10 (NTT⁻¹).
+fn inverse_ntt(f: &[i64; 256]) -> [i64; 256] {
+    let q = i64::from(Q);
+    let zetas = zetas();
+    let mut f = *f;
+    let mut i = 127;
+    let mut len = 2;
+    while len <= 128 {
+        for start in (0..256).step_by(2 * len) {
+            let zeta = zetas[i];
+            i -= 1;
+            for j in start..start + len {
+                let t = f[j];
+                f[j] = (t + f[j + len]) % q;
+                f[j + len] = (zeta * (f[j + len] - t)).rem_euclid(q);
+            }
+        }
+        len *= 2;
+    }
+    f.map(|c| c * 3303 % q)
+}
+
+/// FIPS 203, Algorithms 11 and 12: `f̂ ×_{T_q} ĝ`.
+fn multiply_ntts(f: &[i64; 256], g: &[i64; 256]) -> [i64; 256] {
+    let q = i64::from(Q);
+    let mut h = [0i64; 256];
+    for pair in 0..128 {
+        let gamma = pow_mod_q(17, 2 * bit_rev7(pair) + 1);
+        let (a0, a1) = (f[2 * pair], f[2 * pair + 1]);
+        let (b0, b1) = (g[2 * pair], g[2 * pair + 1]);
+        h[2 * pair] = (a0 * b0 + a1 * b1 % q * gamma) % q;
+        h[2 * pair + 1] = (a0 * b1 + a1 * b0) % q;
+    }
+    h
+}
+
+/// FIPS 203, Algorithm 7 (SampleNTT) of `ρ‖j‖i`, with RustCrypto `sha3`.
+fn sample_ntt(rho: &[u8], j: usize, i: usize) -> [i64; 256] {
+    use sha3::digest::{ExtendableOutput, Update, XofReader};
+    let q = i64::from(Q);
+    let mut xof = sha3::Shake128::default();
+    xof.update(rho);
+    xof.update(&[u8::try_from(j).unwrap_or(0), u8::try_from(i).unwrap_or(0)]);
+    let mut reader = xof.finalize_xof();
+    let mut out = [0i64; 256];
+    let mut filled = 0;
+    while filled < 256 {
+        let mut c = [0u8; 3];
+        reader.read(&mut c);
+        let d1 = i64::from(c[0]) + 256 * (i64::from(c[1]) % 16);
+        let d2 = i64::from(c[1]) / 16 + 16 * i64::from(c[2]);
+        for d in [d1, d2] {
+            if d < q && filled < 256 {
+                out[filled] = d;
+                filled += 1;
+            }
+        }
+    }
+    out
+}
+
+/// `x` mod q as an integer in `(−q/2, q/2]`.
+fn centred(x: i64) -> i64 {
+    let q = i64::from(Q);
+    if x > q / 2 { x - q } else { x }
+}
+
+/// `s = NTT⁻¹(ŝ)` and `e = NTT⁻¹(t̂ − Â ∘ ŝ)` of an expanded key of rank
+/// `k`, as centred integers, with `ŝ` and `t̂` decoded by Algorithm 6 and
+/// `Â[i][j] = SampleNTT(ρ‖j‖i)` (Algorithms 7, 10 to 12).
+fn secret_and_error(dk: &[u8], k: usize) -> (Vec<[i64; 256]>, Vec<[i64; 256]>) {
+    let q = i64::from(Q);
+    let s_hat = decode12(&dk[..384 * k]);
+    let t_hat = decode12(&dk[384 * k..768 * k]);
+    let rho = &dk[768 * k..768 * k + 32];
+    let s = s_hat.iter().map(|p| inverse_ntt(p).map(centred)).collect();
+    let e = (0..k)
+        .map(|i| {
+            let mut acc = t_hat[i];
+            for (j, s_j) in s_hat.iter().enumerate() {
+                let product = multiply_ntts(&sample_ntt(rho, j, i), s_j);
+                for (x, y) in acc.iter_mut().zip(product) {
+                    *x = (*x - y).rem_euclid(q);
+                }
+            }
+            inverse_ntt(&acc).map(centred)
+        })
+        .collect();
+    (s, e)
+}
+
+/// The relation check of latticegate's expanded-key import, written here
+/// from FIPS 203 with plain integer arithmetic and RustCrypto `sha3` (no
+/// code of any implementation under test): whether `s = NTT⁻¹(ŝ)` and
+/// `e = NTT⁻¹(t̂ − Â ∘ ŝ)` ([`secret_and_error`]) have every coefficient in
+/// `[−η1, η1]`, as K-PKE.KeyGen makes them (Algorithm 13).
+#[must_use]
+pub fn relation_holds(dk: &[u8], k: usize, eta1: i64) -> bool {
+    let (s, e) = secret_and_error(dk, k);
+    s.iter().chain(e.iter()).flatten().all(|c| c.abs() <= eta1)
+}
+
+/// A copy of the valid expanded key `dk` (rank `k`) with one coefficient,
+/// `[i][j]` of `s` (`in_s`) or of `e`, set to `value` and the rest of the
+/// key made consistent with that: `ŝ` and `t̂ = Â ∘ ŝ + ê` recomputed, and
+/// `H(ek)`. For the range-edge cases: `value = ±(η1 + 1)` must be refused,
+/// `±η1` accepted.
+fn with_one_coefficient(
+    dk: &[u8],
+    k: usize,
+    in_s: bool,
+    i: usize,
+    j: usize,
+    value: i64,
+) -> Vec<u8> {
+    let q = i64::from(Q);
+    let (s, e) = secret_and_error(dk, k);
+    let old = if in_s { s[i][j] } else { e[i][j] };
+    let mut monomial = [0i64; 256];
+    monomial[j] = (value - old).rem_euclid(q);
+    let shift = ntt(&monomial);
+    let mut s_hat = decode12(&dk[..384 * k]);
+    let mut t_hat = decode12(&dk[384 * k..768 * k]);
+    let rho = dk[768 * k..768 * k + 32].to_vec();
+    let add = |target: &mut [i64; 256], delta: &[i64; 256]| {
+        for (x, y) in target.iter_mut().zip(delta) {
+            *x = (*x + y) % q;
+        }
+    };
+    if in_s {
+        // ŝ[i] += NTT(δ·X^j); every row r of t̂ += Â[r][i] ∘ NTT(δ·X^j),
+        // which leaves e unchanged.
+        add(&mut s_hat[i], &shift);
+        for (r, t_r) in t_hat.iter_mut().enumerate() {
+            add(t_r, &multiply_ntts(&sample_ntt(&rho, i, r), &shift));
+        }
+    } else {
+        add(&mut t_hat[i], &shift);
+    }
+    let mut ek = encode12(&t_hat);
+    ek.extend_from_slice(&rho);
+    let mut out = encode12(&s_hat);
+    out.extend_from_slice(&ek);
+    out.extend_from_slice(&sha3_256(&ek));
+    out.extend_from_slice(&dk[768 * k + 64..]);
+    out
 }
 
 /// Mutates an encapsulation key according to `class` (0..5).
@@ -250,17 +502,22 @@ fn record_dk_verdict(
             true,
             String::new,
         );
-    } else if !ours && theirs && expectation.hash_ok && !(expectation.ek_ok && expectation.s_ok) {
+    } else if !ours
+        && theirs
+        && expectation.hash_ok
+        && !(expectation.ek_ok && expectation.s_ok && expectation.relation_ok)
+    {
         report.documented(implementation, op::DK_VERDICT, parameter_set, DK_DOCUMENTED);
     } else {
         report.check(implementation, op::DK_VERDICT, parameter_set, false, || {
             format!(
-                "latticegate {} / {implementation} {}; hash_ok {} ek_ok {} s_ok {}; {}",
+                "latticegate {} / {implementation} {}; hash_ok {} ek_ok {} s_ok {} relation_ok {}; {}",
                 verdict(ours),
                 verdict(theirs),
                 expectation.hash_ok,
                 expectation.ek_ok,
                 expectation.s_ok,
+                expectation.relation_ok,
                 describe()
             )
         });
@@ -282,7 +539,8 @@ macro_rules! mlkem_suite {
         libcrux: $lc:ident,
         fips203: $fips:ident,
         aws: $aws:ident,
-        k: $k:literal $(,)?
+        k: $k:literal,
+        eta1: $eta1:literal $(,)?
     ) => {
         $(#[$attr])*
         #[allow(deprecated, clippy::too_many_lines)]
@@ -304,6 +562,7 @@ macro_rules! mlkem_suite {
             const SUITE: &str = $suite;
             const PS: &str = $name;
             const K: usize = $k;
+            const ETA1: i64 = $eta1;
             const CT_LEN: usize = ours::CIPHERTEXT_LEN;
             let aws_alg = &aws_lc_rs::kem::$aws;
 
@@ -503,7 +762,7 @@ macro_rules! mlkem_suite {
                     }
                     None => mutate_dk(&mut mdk, K, case, &mut rng),
                 }
-                let expectation = dk_expectation(&mdk, K);
+                let expectation = dk_expectation(&mdk, K, ETA1);
                 let ours_dk = ours::DecapsulationKey::from_expanded_bytes(&mdk);
                 let ours_ok = ours_dk.is_ok();
                 let describe = || at(&format!("mutated dk {}", hx(&mdk)));
@@ -511,9 +770,73 @@ macro_rules! mlkem_suite {
                     HARNESS_SPEC,
                     op::DK_VERDICT,
                     PS,
-                    ours_ok == (expectation.hash_ok && expectation.ek_ok && expectation.s_ok),
-                    || format!("latticegate {} (expected: hash check plus the two documented extra checks); {}", verdict(ours_ok), describe()),
+                    ours_ok == expectation.latticegate_accepts(),
+                    || format!("latticegate {} (expected: hash check plus the three documented extra checks); {}", verdict(ours_ok), describe()),
                 );
+                // The same key with one coefficient of ŝ re-encoded at or
+                // above q: the relation check cannot tell it from the key,
+                // so this is what keeps the range check on ŝ under test.
+                let mut alias = dkx.clone();
+                let index = (0..256 * K)
+                    .map(|i| (i + usize::try_from(case % 256).unwrap_or(0)) % (256 * K))
+                    .find(|&i| coefficient(&alias[..384 * K], i) < 4096 - Q);
+                if let Some(index) = index {
+                    let value = coefficient(&alias[..384 * K], index);
+                    set_coefficient(&mut alias[..384 * K], index, value + Q);
+                    let alias_expectation = dk_expectation(&alias, K, ETA1);
+                    let alias_ok = ours::DecapsulationKey::from_expanded_bytes(&alias).is_ok();
+                    report.check(
+                        HARNESS_SPEC,
+                        op::DK_ALIAS,
+                        PS,
+                        !alias_ok
+                            && alias_expectation.relation_ok
+                            && !alias_expectation.s_ok
+                            && !alias_expectation.latticegate_accepts(),
+                        || at(&format!("latticegate {} for dk {}", verdict(alias_ok), hx(&alias))),
+                    );
+                }
+                // q itself over a coefficient of ŝ equal to 0 (about one key
+                // in five has one): only a bound off by one accepts this.
+                if let Some(index) = (0..256 * K).find(|&i| coefficient(&dkx[..384 * K], i) == 0) {
+                    let mut at_q = dkx.clone();
+                    set_coefficient(&mut at_q[..384 * K], index, Q);
+                    let at_q_expectation = dk_expectation(&at_q, K, ETA1);
+                    let at_q_ok = ours::DecapsulationKey::from_expanded_bytes(&at_q).is_ok();
+                    report.check(
+                        HARNESS_SPEC,
+                        op::DK_ALIAS_Q,
+                        PS,
+                        !at_q_ok && at_q_expectation.relation_ok && !at_q_expectation.s_ok,
+                        || at(&format!("latticegate {} for dk {}", verdict(at_q_ok), hx(&at_q))),
+                    );
+                }
+                // Every eighth case: one coefficient of s, then of e, at
+                // ±(η1 + 1), one step outside the range (refused), and at
+                // ±η1 (accepted); both ends of the range.
+                if case % 8 == 0 {
+                    let i = usize::try_from(case / 8).unwrap_or(0) % K;
+                    let j = usize::try_from(case.wrapping_mul(37)).unwrap_or(0) % 256;
+                    for in_s in [true, false] {
+                        for value in [ETA1 + 1, -(ETA1 + 1), ETA1, -ETA1] {
+                            let edge = with_one_coefficient(&dkx, K, in_s, i, j, value);
+                            let inside = value.abs() <= ETA1;
+                            let edge_ok = ours::DecapsulationKey::from_expanded_bytes(&edge).is_ok();
+                            report.check(
+                                HARNESS_SPEC,
+                                op::DK_RANGE_EDGE,
+                                PS,
+                                edge_ok == inside && relation_holds(&edge, K, ETA1) == inside,
+                                || at(&format!(
+                                    "{}[{i}][{j}] = {value}: latticegate {} for dk {}",
+                                    if in_s { "s" } else { "e" },
+                                    verdict(edge_ok),
+                                    hx(&edge)
+                                )),
+                            );
+                        }
+                    }
+                }
                 let mdk_array: [u8; ours::DECAPSULATION_KEY_LEN] = mdk.as_slice().try_into().unwrap_or([0; ours::DECAPSULATION_KEY_LEN]);
                 let rc_key = Array::try_from(&mdk[..]).ok().and_then(|a| RcDk::from_expanded(&a).ok());
                 record_dk_verdict(report, RUSTCRYPTO, PS, ours_ok, rc_key.is_some(), &expectation, describe);
@@ -573,6 +896,7 @@ mlkem_suite! {
     fips203: ml_kem_512,
     aws: ML_KEM_512,
     k: 2,
+    eta1: 3,
 }
 
 mlkem_suite! {
@@ -586,6 +910,7 @@ mlkem_suite! {
     fips203: ml_kem_768,
     aws: ML_KEM_768,
     k: 3,
+    eta1: 2,
 }
 
 mlkem_suite! {
@@ -599,6 +924,7 @@ mlkem_suite! {
     fips203: ml_kem_1024,
     aws: ML_KEM_1024,
     k: 4,
+    eta1: 2,
 }
 
 #[cfg(test)]

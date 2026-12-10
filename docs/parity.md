@@ -489,7 +489,11 @@ the seed under both backends. What differs is the Rust API under
 `aws-lc`: the `*_with_rng` signing functions return `Error::Configuration`,
 since AWS-LC draws the signing randomness itself, and `latticegate` refuses
 contexts, HashML-DSA, external μ, ML-KEM seeds, SLH-DSA and the hybrids
-(the table is in ADR 0016). The npm package has no such backend: its
+(the table is in ADR 0016). Expanded ML-KEM private keys import under both
+backends with the same outcome for the same bytes: the checks of
+`latticegate-mlkem` (FIPS 203 Section 7.3, and that the secret part belongs
+to the public part) run in this project's code before AWS-LC receives the
+key ([ADR 0021](decisions/0021-expanded-ml-kem-key-import-check.md)). The npm package has no such backend: its
 WebAssembly module is always the first-party code, and its runtime path
 (ADR 0014) is a different mechanism. Nor has the Go module: it is always
 Go's `crypto/mldsa`.

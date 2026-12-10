@@ -31,7 +31,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::ct_util::{conditional_assign_if_equal, declassify_bytes_in_place, declassify_choice};
 use crate::encode::{byte_decode_12, byte_encode_12};
 use crate::hash::{hash_g, hash_h, hash_j};
-use crate::kpke::{expand_a, kpke_decrypt, kpke_encrypt, kpke_keygen};
+use crate::kpke::{expand_a, key_relation, kpke_decrypt, kpke_encrypt, kpke_keygen};
 use crate::poly::Poly;
 use crate::{Error, SEED_LEN};
 
@@ -127,6 +127,24 @@ impl<const K: usize> EncapsulationKeyInner<K> {
         expand_a::<K>(&self.rho, &mut self.a_hat);
         self.h = hash_h(ek);
         Ok(())
+    }
+
+    /// Whether `ek` is exactly this key's encoding `ByteEncode_12(t̂)‖ρ`.
+    /// Public data, variable time.
+    pub(crate) fn encodes_as(&self, ek: &[u8]) -> bool {
+        if ek.len() != Self::LEN {
+            return false;
+        }
+        let (t_bytes, rho_bytes) = ek.split_at(384 * K);
+        let mut encoded = [0u8; 384];
+        self.t_hat
+            .iter()
+            .zip(t_bytes.chunks_exact(384))
+            .all(|(t_i, chunk)| {
+                byte_encode_12(t_i, &mut encoded);
+                encoded[..] == *chunk
+            })
+            && self.rho[..] == *rho_bytes
     }
 }
 
@@ -250,23 +268,110 @@ impl<const K: usize> DecapsulationKeyInner<K> {
     /// 2. *Decapsulation key type check:* `dk` is `768k + 96` bytes long.
     /// 3. *Hash check:* `H(dk[384k : 768k + 32]) = dk[768k + 32 : 768k + 64]`.
     ///
-    /// Two additional robustness checks, beyond Section 7.3, reject inputs
-    /// that ML-KEM.KeyGen can never produce, so that the invariants of the
-    /// key objects hold:
+    /// Three additional checks, beyond Section 7.3, reject inputs that
+    /// ML-KEM.KeyGen can never produce:
     ///
     /// * the embedded encapsulation key passes the Section 7.2 checks (the
     ///   [`EncapsulationKeyInner`] type invariant, which
     ///   `encapsulation_key()` hands out);
     /// * every coefficient of `ŝ` is encoded below `q` (the [`crate::field`]
-    ///   invariant; ByteDecode_12 alone would silently reduce it).
+    ///   invariant; ByteDecode_12 alone would silently reduce it);
+    /// * `ŝ` belongs to the embedded encapsulation key: `s = NTT^{-1}(ŝ)`
+    ///   and `e = NTT^{-1}(t̂ − Â ∘ ŝ)` have every coefficient in
+    ///   `[−η1, η1]`, as K-PKE.KeyGen makes them
+    ///   ([`crate::kpke::key_relation`]).
     ///
-    /// These two checks make the import stricter than Section 7.3: such a
-    /// key passes the standard's checks, and Algorithm 18 would have a
-    /// defined output for it, but it is refused here.
+    /// These checks make the import stricter than Section 7.3: such a key
+    /// passes the standard's checks, and Algorithm 18 would have a defined
+    /// output for it, but it is refused here. The last two run on the
+    /// secret `ŝ` to completion and are disclosed as one bit.
+    ///
+    /// Order: every check on public data (length, Section 7.2, the hash
+    /// check) returns early, before anything that depends on `ŝ` runs; a key
+    /// whose `ek` was changed without recomputing `H(ek)` is refused there,
+    /// whatever `ŝ` is. The disclosed bit depends on `e`, which is secret,
+    /// once `t̂` is not the one the key was made with: see the DECLASSIFY
+    /// comment below and [`Self::decode_checked_expecting`].
     ///
     /// On an error `self` must be discarded (the callers drop it, which
     /// zeroizes it).
-    pub(crate) fn decode_checked(&mut self, dk: &[u8]) -> Result<(), Error> {
+    pub(crate) fn decode_checked<const ETA1: usize>(&mut self, dk: &[u8]) -> Result<(), Error> {
+        let all_reduced = self.decode_parts(dk)?;
+        let (s_within, e_within) = key_relation::<K, ETA1>(&self.s_hat, &self.ek);
+        // DECLASSIFY: one bit, "ŝ is encoded below q, and s = NTT⁻¹(ŝ) and
+        // e = NTT⁻¹(t̂ − Â ∘ ŝ) are within [−η1, η1]", returned to the caller
+        // as the result of the import. It is accumulated over every
+        // coefficient of ŝ, s and e first: which check or coefficient failed
+        // is not revealed. For a key produced by ML-KEM.KeyGen the bit is
+        // always 1, so it says nothing about the key. That rests on an
+        // assumption: the bytes were not chosen adaptively by someone who
+        // sees this bit. Whoever can write t̂ and H(ek) of a stored key
+        // without reading ŝ learns, per import, whether e + δ stays in range
+        // for a δ of their choice (2.3 to 2.6 imports per coefficient of e
+        // on average, then ŝ by linear algebra). The callers document this,
+        // and
+        // `decode_checked_expecting` closes it when the caller knows the
+        // encapsulation key; storage of an expanded key needs integrity
+        // protection (ADR 0021).
+        if !declassify_choice(all_reduced & s_within & e_within) {
+            return Err(Error::InvalidDecapsulationKey);
+        }
+        Ok(())
+    }
+
+    /// [`Self::decode_checked`] for a key that must belong to `expected`:
+    /// first, on public data only, the length and whether the embedded
+    /// encapsulation key is byte for byte `expected`'s encoding; a key whose
+    /// embedded key differs is refused with
+    /// [`Error::EncapsulationKeyMismatch`] before anything that depends on
+    /// `ŝ` runs, so that refusal says nothing about the secret part. Then
+    /// every check of [`Self::decode_checked`].
+    ///
+    /// With `t̂` and `ρ` fixed, only `ŝ` and `z` remain for someone who
+    /// alters a stored key. A change of `ŝ` is refused whatever `ŝ` was: in
+    /// one NTT pair always (at least 122 coefficients of `s` leave the
+    /// range), and in general unless a nonzero `x` exists with `x` and
+    /// `Â·x` both in `[−2η1, 2η1]`, which for a uniform `Â` has probability
+    /// at most `((4η1+1)²/q)^(256k)`, a property of `ρ` and not of the
+    /// secret. `z` has no check.
+    pub(crate) fn decode_checked_expecting<const ETA1: usize>(
+        &mut self,
+        dk: &[u8],
+        expected: &EncapsulationKeyInner<K>,
+    ) -> Result<(), Error> {
+        if dk.len() != Self::LEN {
+            return Err(Error::InvalidLength);
+        }
+        let ek = &dk[384 * K..768 * K + 32];
+        // DECLASSIFY: ek is the public encapsulation key inside the expanded
+        // key (FIPS 203, Algorithm 16 line 3); comparing it with the
+        // caller's expected key may branch on it.
+        declassify_bytes(ek);
+        if !expected.encodes_as(ek) {
+            return Err(Error::EncapsulationKeyMismatch);
+        }
+        self.decode_checked::<ETA1>(dk)
+    }
+
+    /// [`Self::decode_checked`] without the relation check of `ŝ` and the
+    /// encapsulation key: for the tests that run Algorithm 18 with the
+    /// malformed keys of the ACVP vectors, which the import refuses.
+    #[cfg(test)]
+    pub(crate) fn decode_without_relation_check(&mut self, dk: &[u8]) -> Result<(), Error> {
+        let all_reduced = self.decode_parts(dk)?;
+        // DECLASSIFY (test builds only): the range-check bit, as in
+        // `decode_checked`.
+        if !declassify_choice(all_reduced) {
+            return Err(Error::InvalidDecapsulationKey);
+        }
+        Ok(())
+    }
+
+    /// The decoding of [`Self::decode_checked`] and its checks on public
+    /// data (length, Section 7.2 on the embedded key, the hash check), with
+    /// an early return for those; returns whether every coefficient of `ŝ`
+    /// was encoded below `q`, undisclosed.
+    fn decode_parts(&mut self, dk: &[u8]) -> Result<latticegate_ct::Choice, Error> {
         if dk.len() != Self::LEN {
             return Err(Error::InvalidLength);
         }
@@ -292,18 +397,10 @@ impl<const K: usize> DecapsulationKeyInner<K> {
         for (s_i, chunk) in self.s_hat.iter_mut().zip(dk_pke.chunks_exact(384)) {
             all_reduced = all_reduced & byte_decode_12(chunk, s_i);
         }
-        // DECLASSIFY: whether an imported decapsulation key is well formed is
-        // the result this function returns to its caller. It is accumulated
-        // over every coefficient first, so only this one bit is revealed, not
-        // which coefficient was out of range. A key produced by
-        // ML-KEM.KeyGen always passes.
-        if !declassify_choice(all_reduced) {
-            return Err(Error::InvalidDecapsulationKey);
-        }
         self.z.copy_from_slice(z);
         self.seed = [0; SEED_LEN];
         self.has_seed = false;
-        Ok(())
+        Ok(all_reduced)
     }
 }
 

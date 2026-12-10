@@ -5,7 +5,6 @@ use core::fmt;
 
 use zeroize::Zeroize;
 
-#[cfg(any(not(feature = "aws-lc"), feature = "hybrid"))]
 use crate::Error;
 
 /// Secret bytes: a private-key seed or a PKCS#8 document.
@@ -155,10 +154,9 @@ pub(crate) fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 /// module; like it, it is a mitigation whose effect depends on the
 /// compiler's stack layout and is not a guarantee. It has not been measured
 /// with a stack-residue tool for this crate.
-// The helpers below build first-party keys: unused when the `aws-lc`
-// backend holds every key (the hybrids' code is still compiled with
-// `hybrid`).
-#[cfg(any(not(feature = "aws-lc"), feature = "hybrid"))]
+// The helpers below build first-party keys: every key of the `native`
+// backend, and under `aws-lc` the ML-KEM key that the import check of an
+// expanded key builds and drops before AWS-LC receives the bytes.
 #[inline(never)]
 pub(crate) fn scrub_stack<const WORDS: usize>() {
     let mut area = [0u64; WORDS];
@@ -168,7 +166,6 @@ pub(crate) fn scrub_stack<const WORDS: usize>() {
 
 /// Stack (in 8-byte words) overwritten after a key of type `K` has
 /// been built and boxed: two copies of the key object plus 4 KiB.
-#[cfg(any(not(feature = "aws-lc"), feature = "hybrid"))]
 pub(crate) const fn key_scrub_words<K>() -> usize {
     (size_of::<K>() >> 2) + 512
 }
@@ -176,7 +173,6 @@ pub(crate) const fn key_scrub_words<K>() -> usize {
 /// Builds a key with `build` in a frame of its own, boxes it, and then
 /// overwrites that dead frame (see [`scrub_stack`]).
 #[inline(always)]
-#[cfg(any(not(feature = "aws-lc"), feature = "hybrid"))]
 pub(crate) fn boxed<K, const WORDS: usize>(
     build: impl FnOnce() -> Result<K, Error>,
 ) -> Result<Box<K>, Error> {
@@ -211,7 +207,6 @@ mod tests {
         assert_eq!(format!("{text:?}"), "SecretString { len: 4, .. }");
     }
 
-    #[cfg(any(not(feature = "aws-lc"), feature = "hybrid"))]
     #[test]
     fn scrub_runs() {
         scrub_stack::<512>();

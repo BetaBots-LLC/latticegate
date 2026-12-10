@@ -1,6 +1,8 @@
 //! Times the operations whose speed changes with the backend: ML-DSA
-//! signing and verification, ML-KEM encapsulation and decapsulation, and
-//! key generation where the backend has it. Run it under each backend
+//! signing and verification, ML-KEM expanded-key import (its checks run in
+//! `latticegate-mlkem` under either backend, decision record 0021),
+//! encapsulation and decapsulation, and key generation where the backend
+//! has it. Run it under each backend
 //! (decision record 0016):
 //!
 //! ```sh
@@ -114,6 +116,13 @@ fn main() -> Result<(), latticegate::Error> {
         } else {
             println!("{:<12} {name:<12} {:>12}", "keygen", "refused");
         }
+        line(
+            "import",
+            name,
+            median(200, || {
+                DecapsulationKey::from_expanded_bytes(algorithm, &expanded).expect("import");
+            }),
+        );
         let receiver = DecapsulationKey::from_expanded_bytes(algorithm, &expanded)?;
         let public =
             EncapsulationKey::from_bytes(algorithm, &receiver.encapsulation_key().to_bytes())?;

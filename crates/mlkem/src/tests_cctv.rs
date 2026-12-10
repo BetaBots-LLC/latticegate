@@ -185,9 +185,12 @@ fn check_intermediate_file<const K: usize, const ETA1: usize, const DU: usize, c
     dk.extend_from_slice(&z);
     check("dk", dk.clone(), bytes(&v, "dk", 0));
 
-    // The expanded dk of the file passes the Section 7.3 checks.
+    // The expanded dk of the file passes the Section 7.3 checks and the
+    // relation check of the import.
     let mut dk_inner = DecapsulationKeyInner::<K>::EMPTY;
-    dk_inner.decode_checked(&dk).expect("dk passes the checks");
+    dk_inner
+        .decode_checked::<ETA1>(&dk)
+        .expect("dk passes the checks");
 
     // --- ML-KEM.Encaps_internal and K-PKE.Encrypt.
     let m = array32(&v, "m");

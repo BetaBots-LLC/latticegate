@@ -106,6 +106,20 @@ macro_rules! ops_for {
                     black_box($m::DecapsulationKey::from_expanded_bytes(&*b).expect("ok"));
                 })
             }),
+            (
+                format!("{} from_expanded_bytes_expecting", $name),
+                $dk_import,
+                {
+                    let b = dk_bytes.clone();
+                    let ek = ek.clone();
+                    Box::new(move || {
+                        black_box(
+                            $m::DecapsulationKey::from_expanded_bytes_expecting(&ek, &*b)
+                                .expect("ok"),
+                        );
+                    })
+                },
+            ),
             (format!("{} encapsulate", $name), $encapsulate, {
                 let ek = ek.clone();
                 Box::new(move || {
@@ -127,7 +141,8 @@ macro_rules! ops_for {
 fn all_ops() -> Vec<Operation> {
     let mut out: Vec<Operation> = vec![("noop".to_owned(), 0, Box::new(|| {}))];
     // Budgets: generate, from_seed, EncapsulationKey::from_bytes,
-    // from_expanded_bytes, encapsulate, decapsulate.
+    // from_expanded_bytes (also for from_expanded_bytes_expecting),
+    // encapsulate, decapsulate.
     ops_for!(
         mlkem512,
         "ML-KEM-512",
@@ -237,7 +252,7 @@ fn stack_use_is_within_budget() {
             over.push(format!("{name}: {used} > {budget}"));
         }
     }
-    assert_eq!(ops.len(), 1 + 3 * 6);
+    assert_eq!(ops.len(), 1 + 3 * 7);
     assert!(over.is_empty(), "over budget: {over:?}");
 }
 

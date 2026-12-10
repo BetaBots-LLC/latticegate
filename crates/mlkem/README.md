@@ -63,8 +63,9 @@ Section 8). ML-KEM-1024 is the CNSA 2.0 parameter set.
 Each parameter-set module provides:
 
 * `DecapsulationKey` (secret): `generate`, `from_seed`, `from_seed_slice`,
-  `to_seed`, `from_expanded_bytes`, `to_expanded_bytes`,
-  `encapsulation_key`, `check_key_pair`, `decapsulate`, `decapsulate_slice`.
+  `to_seed`, `from_expanded_bytes`, `from_expanded_bytes_expecting`,
+  `to_expanded_bytes`, `encapsulation_key`, `check_key_pair`,
+  `decapsulate`, `decapsulate_slice`.
 * `EncapsulationKey` (public): `from_bytes`, `to_bytes`, `encapsulate`, and
   with the test-only `hazmat` feature `encapsulate_deterministic`.
 * `ENCAPSULATION_KEY_LEN`, `DECAPSULATION_KEY_LEN`, `CIPHERTEXT_LEN`.
@@ -79,9 +80,10 @@ Things to know when calling it:
   key-generation function (Algorithm 16). FIPS 203 Section 3.3 allows
   re-expanding a stored seed from `generate`/`to_seed`; it does not allow an
   application to choose `d` and `z`. A predictable seed gives a predictable
-  key, and `from_seed` runs no pairwise-consistency test. For a seed or an
-  expanded key from anywhere else, call `check_key_pair` (the optional key
-  pair check of FIPS 203 Section 7.1) before first use.
+  key, and `from_seed` runs no pairwise-consistency test. For a seed from
+  anywhere else, call `check_key_pair` (the optional key pair check of FIPS
+  203 Section 7.1) before first use. An expanded key from elsewhere is
+  checked by `from_expanded_bytes` itself (below).
 * **Seeds carry no parameter set.** The same 64 bytes expand to an unrelated
   valid key under another parameter set; store the set with the seed.
 * **An ML-KEM-1024 ciphertext and encapsulation key are both
@@ -89,17 +91,111 @@ Things to know when calling it:
   encapsulation key returns the implicit-rejection key, not an error.
 * **Expanded-key import is stricter than FIPS 203 Section 7.3.** Besides the
   standard's length and hash checks, `from_expanded_bytes` rejects an
-  embedded encapsulation key that fails the Section 7.2 modulus check and any
-  coefficient of `ŝ` encoded as `≥ q`. Keys from key generation always pass;
-  some inputs that Section 7.3 accepts are refused. Conversely, Section 7.3
-  does not check that `ŝ` belongs to the encapsulation key: a stored key whose
-  `ŝ` was damaged (but stays below `q`) imports, and then every
-  decapsulation silently yields the implicit-rejection key. `check_key_pair`
-  detects that.
+  embedded encapsulation key that fails the Section 7.2 modulus check, any
+  coefficient of `ŝ` encoded as `≥ q`, and a secret part that does not
+  belong to the public part (the relation check, next section). Keys from
+  key generation always pass; some inputs that Section 7.3 accepts are
+  refused. Its answer depends on the secret part once the public part has
+  been altered: store an expanded key only with integrity protection, or
+  import it with `from_expanded_bytes_expecting` (next section).
 * **Exported secrets are `zeroize::Zeroizing` arrays.** `to_seed` and
   `to_expanded_bytes` wipe their result on drop, but `Zeroizing` implements
   `Clone` and a variable-time `==`; compare exported secrets with
   `latticegate_ct::eq_bytes` and do not clone them.
+
+### Expanded-key import
+
+FIPS 203 Section 7.3 checks an expanded key `dk_PKE‖ek‖H(ek)‖z` only for
+its length and for `H(ek)`, and says that "this checking process does not
+guarantee that dk is a properly produced output of ML-KEM.KeyGen". Its
+optional key pair check (Section 7.1) adds a pairwise-consistency test, one
+encapsulation and decapsulation, which "can detect certain corruptions" but
+is a single random trial: a key whose secret part does not belong to its
+public part still decrypts some messages correctly. Of the 36 such keys in
+the NIST ACVP `FIPS203-tr1` vectors (`m' mismatch`), 21 pass one trial in 22%
+to 50% of runs (measured over 4000 trials each; the other 15 never did).
+
+`from_expanded_bytes` checks the relation itself instead. K-PKE.KeyGen
+(Algorithm 13) samples `s` and `e` with every coefficient in `[−η1, η1]`
+(Algorithm 8, line 5) and sets `t̂ = Â ∘ ŝ + ê`. The import recomputes
+`Â` from `ρ`, then `s = NTT⁻¹(ŝ)` and `e = NTT⁻¹(t̂ − Â ∘ ŝ)`, and refuses the
+key unless every coefficient of both lies in `[−η1, η1]`. The answer depends
+on the bytes alone (no randomness), and it is computed without a branch or
+memory index on secret data and disclosed as one bit
+(`src/kpke.rs`, `key_relation`).
+
+| | ML-KEM-512 (`k = 2`, `η1 = 3`) | ML-KEM-768 (`k = 3`, `η1 = 2`) | ML-KEM-1024 (`k = 4`, `η1 = 2`) |
+| --- | --- | --- | --- |
+| A key from KeyGen | always accepted | always accepted | always accepted |
+| The ACVP `m' mismatch` keys (`e` sampled with `η` 157 to 503) | all 12 refused | all 12 refused | all 12 refused |
+| One stored coefficient of `ŝ` changed, by any amount | always refused | always refused | always refused |
+| `ŝ` of random bytes: accepted with probability at most `((2η1+1)/q)^(256k)` | 2^-4553 | 2^-7203 | 2^-9604 |
+| `ŝ` of another key, or `s` moved by ±1 in one coefficient (`e` must then absorb `Â·δ`) | refused (all tested) | refused (all tested) | refused (all tested) |
+| One coefficient of `s` or of `e` at `±(η1 + 1)`, the rest of the key consistent | refused | refused | refused |
+| A second secret that satisfies the relation: exists with probability at most `((4η1+1)²/q)^(256k)` (`Â` modelled as uniform; a union bound) | 2^-2201.6 | 2^-4117.3 | 2^-5489.7 |
+| A key with every coefficient of `s` and `e` at `±η1`: accepted; it fails to decapsulate about one ciphertext in | 2^22.5 | 2^42.1 | 2^43.5 |
+| Degenerate keys (`s = 0`, `e = 0`, the all-zero key): accepted. The check gives no assurance about the quality of a key, only that its two parts fit | accepted | accepted | accepted |
+
+Why a changed coefficient is always refused: a change confined to one NTT
+pair `ŝ[i][2ℓ], ŝ[i][2ℓ+1]` by `(a, b)` adds to `s[i]` the polynomial
+`128⁻¹·(a + bX)·Σ_{j<128} γ_ℓ^{−j}·X^{2j}` (`γ_ℓ` the root of that pair's
+factor, of order 256). Its 128 even (or odd) coefficients are distinct and
+no two are negatives of each other, so at most `2η1` of them fit in
+`[−2η1, 2η1]`; at least 122 coefficients of `s` leave the range. Why the
+other numbers: a uniformly random `ŝ` gives a uniformly random `s`; a
+secret `s + δ` with `δ` invertible (for example `±X^j`, one coefficient
+moved by one) needs `e − Â·δ` small, and `Â·δ` is as random as `Â`; and a
+second solution `(s', e')` makes `(s − s', e' − e)` a nonzero solution of
+`Â·x = y` with every coefficient in `[−2η1, 2η1]`, of which there are at
+most `(4η1+1)^(512k)` candidates, each a solution with probability
+`q^(−256k)` for a uniform `Â`; summing over the candidates (a union bound)
+gives the table's figure. That is rigorous for the `x` that are non-zero
+in every NTT slot (then `Â·x` is uniform) and a heuristic for the rest. The failure rates follow the method of the Kyber team's
+failure analysis (the exact distribution of one coefficient of the
+decryption noise by convolution, compression errors modelled as for a
+uniform input, a union bound over the 256 coefficients), run for keys at
+the extremes of the range; for keys as KeyGen samples them the same
+computation gives 2^-139.1, 2^-165.2 and 2^-175.2, within 0.4 bits of FIPS
+203 Table 1's 2^-138.8, 2^-164.8 and 2^-174.8.
+
+What this does not tell you: where the key came from, or whether it is a
+good key. A key that someone else generated honestly, or built from any `s`
+and `e` in the range (`s = 0` included), is accepted and is that party's
+key. `z` has no check (any 32 bytes are a valid implicit-rejection value).
+A key made from its seed (`from_seed`) is consistent by construction; seeds
+remain the recommended form (ADR 0004). `check_key_pair` still runs the
+pairwise-consistency test on demand: after this import, a check of the
+implementation and the platform with the key.
+
+**The answer depends on the secret part once the public part is altered.**
+For a key from KeyGen the import always succeeds and says nothing. But
+someone who can write a stored expanded key without reading it (a key kept
+under encryption without integrity protection, for example: `ek` and
+`H(ek)` are public, so the changes to make are known) can add `c·X^j` to
+one polynomial of `t`, recompute `H(ek)`, and learn from whether the import
+succeeds whether `e[i][j] + c` is in `[−η1, η1]`. On average 2.56, 2.31 and
+2.31 imports per coefficient give all of `e` (about 1 300, 1 800 and
+2 400), and `ŝ` follows. Before this check, the same write access turned
+decapsulation into a decryption-failure oracle for someone who could also
+learn whether decapsulations of their ciphertexts succeed; the import now
+gives the answer more cheaply and without that access. ADR 0021 ("What the
+check gives an attacker who can alter a stored key") has the comparison and
+measurements. So:
+
+* store an expanded key only with integrity protection (an AEAD or a MAC;
+  encryption alone is not enough, and the hash check of Section 7.3 is no
+  MAC, since anyone can recompute `H(ek)`), or store the seed;
+* when you know the encapsulation key the private key must have, from a
+  source the attacker cannot alter, import with
+  `from_expanded_bytes_expecting(&expected, bytes)`. It compares the
+  embedded encapsulation key with `expected` first, on public data, and
+  refuses a mismatch (`Error::EncapsulationKeyMismatch`) before anything
+  that depends on the secret part runs. What remains to an attacker is
+  `ŝ` and `z`: a change of `ŝ` is refused whatever `ŝ` was (in one NTT
+  pair always; in general unless a nonzero `x` with `x` and `Â·x` both in
+  `[−2η1, 2η1]` exists, the second-solution bound above, a property of `ρ`
+  rather than of the secret), and `z` changes only the implicit-rejection
+  key.
 
 ### Features
 
@@ -146,7 +242,7 @@ error. Alternatively build with `--no-default-features` and supply your own
 
 * *Input checks are types.* An `EncapsulationKey` exists only after the
   modulus check of FIPS 203 Section 7.2; a `DecapsulationKey` only after key
-  generation or the checks of Section 7.3 (plus the two stricter checks
+  generation or the checks of Section 7.3 (plus the three stricter checks
   above). Ciphertext lengths are fixed by the array type, or checked by
   `decapsulate_slice`.
 * *Implicit rejection in constant time.* Decapsulation always computes
@@ -193,12 +289,18 @@ is *moved* leaves its old copy behind undropped. The crate therefore:
 
 `residue-probe/` checks this on the compiled binary: it runs every public
 operation of all three parameter sets, drops the results in place, and scans
-the dead stack for `d`, `z`, `σ`, `ŝ`, `m`, `r`, `K`, `K_bar`, the
-pairwise-consistency message and the first PRF output blocks, with a planted
-copy as a positive control. With rustc 1.96 it finds no copy at opt-levels
-3, 2, 1, `s` and `z`, on aarch64-apple-darwin, aarch64-unknown-linux-gnu and
-x86_64-unknown-linux-gnu (the last run under emulation in Docker). Before
-this design it found copies after 33 of 39 operations on each of them.
+the dead stack for `d`, `z`, `σ`, `ŝ`, `s = NTT⁻¹(ŝ)`, `e`, `m`, `r`, `K`,
+`K_bar`, the pairwise-consistency message and the first PRF output blocks,
+with a planted copy as a positive control. The expanded-key import is
+probed on an accepted key, on a key it refuses after computing `s` and `e`
+(one coefficient of `e` moved out of range through `t̂`), and through
+`from_expanded_bytes_expecting`. With rustc 1.96 it finds no copy at
+opt-levels 3, 2, 1, `s` and `z`, on aarch64-apple-darwin,
+aarch64-unknown-linux-gnu and x86_64-unknown-linux-gnu (the last run under
+emulation in Docker); the `s` and `e` needles and the refused and expecting
+imports were added on 2026-12-09 and have run on aarch64-apple-darwin only
+(51 operations, no copy at any of the five levels). Before this design it
+found copies after 33 of 39 operations on each of them.
 
 What remains outside the crate's reach:
 
@@ -268,18 +370,20 @@ CARGO_TARGET_DIR=target/mlkem-probe cargo run --release --manifest-path crates/m
 
 | Suite | Source | Cases |
 |---|---|---|
-| `tests/acvp.rs` | NIST ACVP-Server sample vectors (`internalProjection.json`) | 75 keyGen; 75 encapsulation (each also decapsulated with its `dk`), 30 decapsulation, 30 + 30 key checks; the `ek` inside every `dk` compared. Test revision `FIPS203-tr1`: 75 encapsulation, 45 decapsulations from the seed `d‖z` and 81 from the expanded key (66 of the 126 implicitly rejected), 30 + 30 key checks |
+| `tests/acvp.rs` | NIST ACVP-Server sample vectors (`internalProjection.json`) | 75 keyGen (each expanded key also imported); 75 encapsulation (each also decapsulated with its `dk`), 30 decapsulation, 30 + 30 key checks; the `ek` inside every `dk` compared. Test revision `FIPS203-tr1`: 75 encapsulation, 45 decapsulations from the seed `d‖z` and 45 from the expanded key (30 of the 90 implicitly rejected), the 36 `m' mismatch` keys refused by the import, each pinned by `tcId`, 30 + 30 key checks |
+| `src/tests_import.rs` | Algorithm 18 with the keys the import refuses | the 36 `m' mismatch` decapsulations (each `J(z‖c)`, as the vectors say) and the boundary digests of `tests/boundaries.rs`, run without the relation check; every one-coefficient change of `ŝ` refused |
+| `tests/import_check.rs` | The relation check against an independent reference (`tests/common/relation.rs`), and `from_expanded_bytes_expecting` | 2 000 generated keys per set imported; swapped secret vectors, every one-coefficient change of `ŝ`, nearby small secrets, one coefficient of `s` or `e` at `±(η1 + 1)` refused; at `±η1` and at the extremes of the range accepted; the documented limit pinned (an altered `t̂` with `H(ek)` recomputed is accepted exactly when `e` stays in range, refused by the expecting import) |
 | `tests/wycheproof.rs` | C2SP Wycheproof `mlkem_*` | 1 725 cases in 12 files |
 | `tests/cctv.rs` | C2SP CCTV `modulus`, `strcmp`, `unluckysample`, `intermediate` | 2 595 invalid keys; 3 + 3 + 3 files |
 | `src/tests_cctv.rs` | CCTV intermediate values, step by step | 34 values per parameter set |
 | `tests/accumulated.rs` | Go `TestAccumulated` procedure | 100, 10 000 (and 1 000 000 ignored) iterations per set |
-| `tests/boundaries.rs` | Boundary keys and ciphertexts, digests confirmed by libcrux-ml-kem and fips203 | 66 cases per set |
+| `tests/boundaries.rs` | Boundary keys and ciphertexts (digests confirmed by libcrux-ml-kem and fips203, computed in `src/tests_import.rs`); which boundary keys the import accepts | 66 cases per set |
 | `tests/properties.rs` | Round trips, per-byte implicit rejection, lengths, RNG failure | |
 | `tests/robustness.rs` | Every length, random and structured keys, every single-bit flip | over 500 000 inputs |
 | `tests/api_behaviour.rs` | Caller mistakes, randomized vs internal algorithms, `check_key_pair` | |
-| `tests/stack_usage.rs` | Peak stack per operation against budgets (release) | 18 operations |
+| `tests/stack_usage.rs` | Peak stack per operation against budgets (release) | 21 operations |
 | `tests/ct_valgrind.rs` | Valgrind taint check (functional test outside Valgrind) | 0 errors at opt-levels 3, 2, 1, `s`, `z` on aarch64 and x86-64 Linux |
-| `residue-probe/` | Dead-stack scan for secret copies (separate crate: needs `unsafe`) | 42 operations, 0 copies at opt-levels 3, 2, 1, `s`, `z` on AArch64 and x86-64 |
+| `residue-probe/` | Dead-stack scan for secret copies (separate crate: needs `unsafe`) | 51 operations, 0 copies at opt-levels 3, 2, 1, `s`, `z` on aarch64-apple-darwin; the 42 that predate 2026-12-09 also on aarch64 and x86-64 Linux |
 | unit tests | Exhaustive field, Barrett, compression; NTT tables against Appendix A; the constant-time helpers | |
 
 The CCTV ML-KEM files were generated against the FIPS 203 draft; the tests

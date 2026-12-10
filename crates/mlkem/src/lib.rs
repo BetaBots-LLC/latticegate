@@ -40,7 +40,10 @@
 //! key-generation function and runs no pairwise-consistency test (use
 //! [`mlkem768::DecapsulationKey::check_key_pair`] for a key of uncertain
 //! origin). The expanded encoding of FIPS 203 is available for
-//! interoperability.
+//! interoperability; keep an expanded key only where it cannot be altered
+//! unnoticed (the import's answer depends on the secret part once the
+//! public part has been changed: see
+//! [`mlkem768::DecapsulationKey::from_expanded_bytes`]).
 //!
 //! # Which parameter set
 //!
@@ -55,9 +58,10 @@
 //!   (the random-source trait) and `zeroize`.
 //! * Input checks are enforced by the types: an [`mlkem768::EncapsulationKey`]
 //!   can only be built through the modulus check of Section 7.2, and a
-//!   decapsulation key only through key generation or the hash check of
-//!   Section 7.3; ciphertext lengths are fixed by the array type or checked
-//!   by `decapsulate_slice`.
+//!   decapsulation key only through key generation or the validating import
+//!   of an expanded key (the hash check of Section 7.3, and a check that its
+//!   secret part belongs to its public part); ciphertext lengths are fixed
+//!   by the array type or checked by `decapsulate_slice`.
 //! * Every random value is drawn from the caller's [`SecureRandom`], and a
 //!   failure is returned as [`Error::RandomSource`], never replaced.
 //! * Key generation runs the pairwise-consistency test of FIPS 140-3
@@ -107,6 +111,8 @@ mod sample;
 mod test_util;
 #[cfg(test)]
 mod tests_cctv;
+#[cfg(test)]
+mod tests_import;
 
 // The README's code blocks are compiled and run as doctests.
 #[cfg(doctest)]
@@ -201,14 +207,26 @@ pub enum Error {
     /// Section 7.2: an encoded coefficient was not below `q`.
     InvalidEncapsulationKey,
     /// A decapsulation key failed the hash check of FIPS 203 Section 7.3,
-    /// or held an embedded encapsulation key or a coefficient of `ŝ` that is
-    /// not reduced modulo `q`.
+    /// held an embedded encapsulation key or a coefficient of `ŝ` that is
+    /// not reduced modulo `q`, or failed the relation check: its secret
+    /// part does not belong to its public part (`s = NTT⁻¹(ŝ)` or
+    /// `e = NTT⁻¹(t̂ − Â ∘ ŝ)` has a coefficient outside `[−η1, η1]`).
     InvalidDecapsulationKey,
     /// A key pair failed the pairwise-consistency test of FIPS 140-3
-    /// IG 10.3.A: after key generation this indicates a fault in the
-    /// platform, and the key has been discarded; from `check_key_pair` it
-    /// means the key's secret part does not match its public part.
+    /// IG 10.3.A: an encapsulation to the key's own encapsulation key did
+    /// not decapsulate to the same secret. After key generation this
+    /// indicates a fault in the platform, and the key has been discarded.
+    /// From `check_key_pair`, for a key that passed the import's relation
+    /// check (every `DecapsulationKey` has), it indicates a decryption
+    /// failure (for a key from ML-KEM.KeyGen at most 2^-138.8 per trial,
+    /// FIPS 203 Table 1; more often for keys built with `s` and `e` at the
+    /// extremes of the range) or a fault.
     PairwiseConsistency,
+    /// The encapsulation key inside an expanded decapsulation key is not
+    /// the one the caller expected (`from_expanded_bytes_expecting`).
+    /// Decided on public data only, before any check that depends on the
+    /// secret part.
+    EncapsulationKeyMismatch,
 }
 
 impl fmt::Display for Error {
@@ -217,8 +235,14 @@ impl fmt::Display for Error {
             Self::RandomSource => "the random source failed",
             Self::InvalidLength => "input has the wrong length for the ML-KEM parameter set",
             Self::InvalidEncapsulationKey => "encapsulation key failed the FIPS 203 modulus check",
-            Self::InvalidDecapsulationKey => "decapsulation key failed the FIPS 203 input checks",
+            Self::InvalidDecapsulationKey => {
+                "decapsulation key failed the FIPS 203 input checks or its secret part does not \
+                 belong to its public part"
+            }
             Self::PairwiseConsistency => "key pair failed the pairwise-consistency test",
+            Self::EncapsulationKeyMismatch => {
+                "decapsulation key does not contain the expected encapsulation key"
+            }
         })
     }
 }
@@ -438,27 +462,79 @@ macro_rules! parameter_set {
                 }
 
                 /// Imports a decapsulation key in the expanded encoding of
-                /// FIPS 203, `dk_PKE‖ek‖H(ek)‖z`, running the
-                /// decapsulation-key checks of Section 7.3.
+                /// FIPS 203, `dk_PKE‖ek‖H(ek)‖z`, with the decapsulation-key
+                /// checks of Section 7.3 and a check that the secret part
+                /// belongs to the public part. Prefer seeds
+                /// ([`DecapsulationKey::from_seed`]): a key made from its seed
+                /// is consistent by construction. When you know which
+                /// encapsulation key the key must have, use
+                /// [`DecapsulationKey::from_expanded_bytes_expecting`].
                 ///
                 /// Checks: the length (type check) and `H(ek)` against the
-                /// stored hash (hash check), as Section 7.3 requires; and two
-                /// additional robustness checks that keys from ML-KEM.KeyGen
-                /// always pass: the modulus check of Section 7.2 on the
-                /// embedded encapsulation key, and the range `[0, q)` of every
-                /// coefficient of `ŝ`. Because of these two, the import
+                /// stored hash (hash check), as Section 7.3 requires; and
+                /// three checks that every key from ML-KEM.KeyGen passes:
+                /// the modulus check of Section 7.2 on the embedded
+                /// encapsulation key, the range `[0, q)` of every coefficient
+                /// of `ŝ`, and the relation check: `s = NTT⁻¹(ŝ)` and
+                /// `e = NTT⁻¹(t̂ − Â ∘ ŝ)` must have every coefficient in
+                /// `[−η1, η1]`, as K-PKE.KeyGen makes them (Algorithm 13,
+                /// lines 9–18). Because of these three, the import
                 /// **rejects some inputs that FIPS 203 Section 7.3 accepts**
-                /// (Algorithm 18 would reduce such coefficients modulo `q`).
-                /// The checks run once here, so that decapsulation never runs
-                /// with an unchecked key (requirement KEM-R21).
+                /// (Algorithm 18 has a defined output for them). The checks
+                /// run once here, so that decapsulation never runs with an
+                /// unchecked key (requirement KEM-R21), and they are a
+                /// function of the bytes alone: no randomness, the same
+                /// answer every time. The checks on public data (length,
+                /// Section 7.2, hash) come first and return early.
                 ///
-                /// The checks of Section 7.3 do not cover the consistency of
-                /// `ŝ` with the encapsulation key: a stored key whose `ŝ` was
-                /// corrupted but stays below `q` imports successfully, and
-                /// every later decapsulation then silently yields the
-                /// implicit-rejection key. Run
-                /// [`DecapsulationKey::check_key_pair`] after importing a key
-                /// that may have been damaged, or store keys as seeds.
+                /// Refused always: the NIST ACVP FIPS203-tr1 "m' mismatch"
+                /// keys (an error vector sampled with a much larger η), and
+                /// any change of one stored coefficient of `ŝ` (or of the
+                /// two of one NTT pair), by any amount (it moves at least
+                /// 122 coefficients of `s` out of range). Refused except
+                /// with negligible probability: a secret vector from another
+                /// key, and a secret part of random bytes. Not detected: a
+                /// different secret that satisfies the relation too (it
+                /// would decapsulate the same; for a uniformly random `Â`,
+                /// a union bound puts the probability that one exists at
+                /// most `((4η1 + 1)²/q)^(256k)`, 2^-2201.6 for ML-KEM-512,
+                /// rigorous when the difference of the two secrets is
+                /// non-zero in every NTT slot and a heuristic otherwise),
+                /// a change of `z` (any 32 bytes are valid), and where the
+                /// key came from: a key someone else generated, or chose
+                /// with `s` and `e` anywhere in the range, is accepted. The
+                /// check says nothing about the quality of a key (`s = 0`
+                /// passes), only that its two parts fit. The README
+                /// ("Expanded-key import") has the details and the numbers.
+                ///
+                /// **The answer depends on the secret part when the public
+                /// part has been altered.** Once `t̂` is not the one the key
+                /// was made with, whether the import succeeds depends on
+                /// `e`. Someone who can write a stored key but not read it
+                /// (for example a key kept under encryption without
+                /// integrity protection: `ek` and `H(ek)` are public, so
+                /// the changes to make are known) can add `c·X^j` to one
+                /// polynomial of `t`, recompute `H(ek)`, and learn from each
+                /// import whether `e[i][j] + c` is within the range: on
+                /// average 2.3 to 2.6 imports per coefficient give all of
+                /// `e` (about 1 800 for ML-KEM-768), and then `ŝ`. Before
+                /// this check, the same write access already let such a
+                /// person turn decapsulation into a decryption-failure
+                /// oracle, if they could also see whether decapsulations of
+                /// their ciphertexts succeed; the import now answers more
+                /// cheaply and without that. Keep an expanded key only in
+                /// storage with integrity protection (an AEAD or a MAC,
+                /// not encryption alone), keep seeds where you can (ADR
+                /// 0004), or use
+                /// [`DecapsulationKey::from_expanded_bytes_expecting`],
+                /// which refuses an altered `t̂` or `ρ` before any check
+                /// that depends on the secret part.
+                ///
+                /// The range and relation checks are written without a
+                /// branch, memory index or early exit that depends on `ŝ`;
+                /// they run to completion and only their combined verdict is
+                /// disclosed (see "Security notes" in the README for what
+                /// that discipline does and does not establish).
                 ///
                 /// # Errors
                 ///
@@ -466,7 +542,49 @@ macro_rules! parameter_set {
                 /// [`Error::InvalidDecapsulationKey`] for a failed check.
                 pub fn from_expanded_bytes(bytes: &[u8]) -> Result<Self, Error> {
                     let _dit = crate::dit::Guard::enable();
-                    build_in_place(Self::empty, |key| key.inner.decode_checked(bytes))
+                    build_in_place(Self::empty, |key| key.inner.decode_checked::<ETA1>(bytes))
+                }
+
+                /// Like [`DecapsulationKey::from_expanded_bytes`], for a key
+                /// that must contain `expected`: the encapsulation key you
+                /// know belongs to it, from a source that whoever could
+                /// alter the stored private key cannot alter (your
+                /// configuration, a certificate, the peer that holds it).
+                ///
+                /// First, on public data only, the length and whether the
+                /// encapsulation key inside `bytes` is byte for byte
+                /// `expected`; if not, the key is refused with
+                /// [`Error::EncapsulationKeyMismatch`] before anything that
+                /// depends on the secret part runs, so that answer says
+                /// nothing about the secret. Then every check of
+                /// [`DecapsulationKey::from_expanded_bytes`].
+                ///
+                /// This closes the dependence of the answer on the secret
+                /// part described there for every change of `t̂`, `ρ` or
+                /// `H(ek)`. What a person who can alter the stored key
+                /// still controls is `ŝ` and `z`. A change of `ŝ` is
+                /// refused whatever `ŝ` was: within one NTT pair always,
+                /// and in general unless a nonzero `x` exists with `x` and
+                /// `Â·x` both in `[−2η1, 2η1]`, which for a uniform `Â` has
+                /// probability at most `((4η1 + 1)²/q)^(256k)` (the bound
+                /// above), a property of `ρ` and not of the secret. `z` is
+                /// not checked and changes only the implicit-rejection key.
+                ///
+                /// # Errors
+                ///
+                /// [`Error::InvalidLength`] for a wrong length,
+                /// [`Error::EncapsulationKeyMismatch`] if the embedded
+                /// encapsulation key is not `expected`, and
+                /// [`Error::InvalidDecapsulationKey`] for a failed check.
+                pub fn from_expanded_bytes_expecting(
+                    expected: &EncapsulationKey,
+                    bytes: &[u8],
+                ) -> Result<Self, Error> {
+                    let _dit = crate::dit::Guard::enable();
+                    build_in_place(Self::empty, |key| {
+                        key.inner
+                            .decode_checked_expecting::<ETA1>(bytes, &expected.inner)
+                    })
                 }
 
                 /// The expanded encoding of FIPS 203,
@@ -501,8 +619,12 @@ macro_rules! parameter_set {
                 /// `DecapsulationKey`: every constructor runs them or
                 /// produces keys that pass them by construction. Item 1
                 /// (seed consistency) holds by construction for a key
-                /// created from a seed, since everything is derived from it.
-                /// This method runs item 4, the pairwise-consistency test:
+                /// created from a seed, since everything is derived from it,
+                /// and an imported expanded key has passed the relation
+                /// check, which a key whose secret part does not belong to
+                /// its public part fails. This method runs item 4, the
+                /// pairwise-consistency test, a check of the implementation
+                /// and the platform with this key:
                 /// it encapsulates to the key's own encapsulation key with a
                 /// fresh 32-byte message from `rng`, decapsulates, and
                 /// compares the two shared secrets. This is the same test
@@ -512,8 +634,11 @@ macro_rules! parameter_set {
                 /// # Errors
                 ///
                 /// [`Error::RandomSource`] if `rng` fails, and
-                /// [`Error::PairwiseConsistency`] if the key's secret part
-                /// does not match its public part.
+                /// [`Error::PairwiseConsistency`] if the encapsulation did
+                /// not decapsulate to the same secret: a decryption failure
+                /// or a fault (a secret part that does not belong to the
+                /// public part never gets this far; every constructor
+                /// refuses or never makes one).
                 pub fn check_key_pair<R: SecureRandom + ?Sized>(&self, rng: &mut R) -> Result<(), Error> {
                     let _dit = crate::dit::Guard::enable();
                     let mut m = Zeroizing::new([0u8; 32]);

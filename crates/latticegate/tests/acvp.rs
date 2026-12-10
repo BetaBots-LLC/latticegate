@@ -20,7 +20,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use common::{AWS_LC, assert_refused, hex};
+use common::{AWS_LC, Failing, assert_refused, hex};
 use latticegate::{
     DecapsulationKey, EncapsulationKey, Error, KemAlgorithm, PreHash, RandomError, SecureRandom,
     SignatureAlgorithm, SigningKey, VerifyingKey,
@@ -73,18 +73,6 @@ impl Tally {
 
     fn totals(&self) -> (usize, usize) {
         (self.ran.values().sum(), self.not_runnable.values().sum())
-    }
-
-    /// As [`Tally::totals`], leaving out the categories that contain
-    /// `random`: cases whose outcome depends on a randomized check.
-    fn totals_without(&self, random: &str) -> (usize, usize) {
-        let sum = |map: &BTreeMap<String, usize>| {
-            map.iter()
-                .filter(|(category, _)| !category.contains(random))
-                .map(|(_, count)| count)
-                .sum()
-        };
-        (sum(&self.ran), sum(&self.not_runnable))
     }
 
     fn print(&self, title: &str) {
@@ -529,7 +517,15 @@ fn ml_kem_key_generation() {
     assert_eq!(tally.totals(), expected);
 }
 
-fn run_encapsulation_decapsulation(file: &str, tally: &mut Tally) {
+/// `tcId` -> the outcome of importing the case's expanded key, for the
+/// "m' mismatch" cases of `FIPS203-tr1`.
+type MismatchOutcomes = BTreeMap<u64, Result<(), Error>>;
+
+fn run_encapsulation_decapsulation(
+    file: &str,
+    tally: &mut Tally,
+    mismatches: &mut MismatchOutcomes,
+) {
     let set = load(file);
     for group in set["testGroups"].as_array().unwrap() {
         let algorithm = kem_algorithm(text(group, "parameterSet"));
@@ -579,37 +575,42 @@ fn run_encapsulation_decapsulation(file: &str, tally: &mut Tally) {
                             key.unwrap()
                         }
                         _ => {
-                            let key = DecapsulationKey::from_expanded_bytes(
-                                algorithm,
-                                &bytes(case, "dk"),
-                            );
-                            match key {
-                                Ok(key) => key,
-                                // A dk malformed on purpose: the validating
-                                // import's pairwise-consistency test (random
-                                // under either backend) may catch it, and
-                                // then the case's decapsulation cannot run.
-                                Err(error) if reason.starts_with("m' mismatch") => {
-                                    assert_eq!(error, Error::InvalidPrivateKey, "{id}");
-                                    tally.not_runnable(format!(
-                                        "{algorithm} decapsulation VAL, expanded key: m' \
-                                         mismatch (the import refused the malformed dk)"
-                                    ));
-                                    continue;
-                                }
-                                Err(error) => panic!("{id}: {error:?}"),
+                            let dk = bytes(case, "dk");
+                            let key = DecapsulationKey::from_expanded_bytes(algorithm, &dk);
+                            // A dk malformed on purpose (its error vector e
+                            // was sampled with a much larger η): the
+                            // import's relation check refuses it under
+                            // either backend, from the bytes alone, before
+                            // any randomness is drawn (a failing random
+                            // source changes nothing); the case's
+                            // decapsulation cannot run. The primitive's
+                            // unit tests run Algorithm 18 with these keys.
+                            if reason.starts_with("m' mismatch") {
+                                let with_failing = DecapsulationKey::from_expanded_bytes_with_rng(
+                                    algorithm,
+                                    &dk,
+                                    &mut Failing,
+                                );
+                                assert_eq!(
+                                    with_failing.map(|_| ()),
+                                    Err(Error::InvalidPrivateKey),
+                                    "{id}"
+                                );
+                                let tc_id = case["tcId"].as_u64().expect("tcId");
+                                mismatches.insert(tc_id, key.map(|_| ()));
+                                tally.not_runnable(format!(
+                                    "{algorithm} decapsulation VAL, expanded key: m' mismatch \
+                                     (the import refuses the malformed dk)"
+                                ));
+                                continue;
                             }
+                            key.unwrap_or_else(|error| panic!("{id}: {error:?}"))
                         }
                     };
                     // K is the expected output in every case: for a
                     // modified ciphertext, the implicit-rejection secret.
                     let k = key.decapsulate(&bytes(case, "c")).unwrap();
                     assert_eq!(k.as_bytes(), &bytes(case, "k")[..], "{id} ({reason})");
-                    let reason = if reason.starts_with("m' mismatch") {
-                        "m' mismatch (the import accepted the malformed dk)"
-                    } else {
-                        reason
-                    };
                     tally.ran(format!(
                         "{algorithm} decapsulation VAL, {format} key: {reason}"
                     ));
@@ -661,30 +662,49 @@ fn run_encapsulation_decapsulation(file: &str, tally: &mut Tally) {
 #[test]
 fn ml_kem_encapsulation_and_decapsulation() {
     let mut tally = Tally::default();
+    let mut mismatches = MismatchOutcomes::new();
     run_encapsulation_decapsulation(
         "acvp/ML-KEM-encapDecap-FIPS203/internalProjection.json",
         &mut tally,
+        &mut mismatches,
     );
     tally.print("ML-KEM encapDecap (FIPS203)");
     let expected = if AWS_LC { (90, 75) } else { (165, 0) };
     assert_eq!(tally.totals(), expected);
+    assert!(mismatches.is_empty());
 }
 
+/// The "m' mismatch" cases of `FIPS203-tr1` by `tcId` (12 per parameter
+/// set: ML-KEM-512, ML-KEM-768, ML-KEM-1024 in turn). How the server made
+/// each key wrong, and the size of its error vector, is pinned per case in
+/// `crates/mlkem/tests/acvp.rs`.
+const MISMATCH_TC_IDS: [u64; 36] = [
+    16, 20, 22, 23, 24, 28, 29, 30, 35, 37, 39, 41, // ML-KEM-512
+    60, 62, 65, 69, 70, 71, 74, 75, 79, 82, 83, 84, // ML-KEM-768
+    100, 101, 102, 103, 105, 106, 107, 109, 110, 112, 115, 121, // ML-KEM-1024
+];
+
 /// encapDecap, revision FIPS203-tr1: 261 cases, decapsulation keys given as
-/// seeds and as expanded keys. Of the 36 cases with a deliberately
-/// malformed expanded dk ("m' mismatch"), the import's randomized
-/// pairwise-consistency test refuses some; the rest decapsulate to the
-/// vector's K. Only their sum is pinned.
+/// seeds and as expanded keys. Each of the 36 cases with a deliberately
+/// malformed expanded dk ("m' mismatch") has the same outcome under either
+/// backend, every run: the import refuses the key with
+/// `InvalidPrivateKey` (its relation check; before it, a single randomized
+/// pairwise-consistency trial let 6 to 12 of them through per run).
 #[test]
 fn ml_kem_encapsulation_and_decapsulation_tr1() {
     let mut tally = Tally::default();
+    let mut mismatches = MismatchOutcomes::new();
     run_encapsulation_decapsulation(
         "acvp/ML-KEM-encapDecap-FIPS203-tr1/internalProjection.json",
         &mut tally,
+        &mut mismatches,
     );
     tally.print("ML-KEM encapDecap (FIPS203-tr1)");
-    let (ran, not_runnable) = tally.totals();
-    assert_eq!(ran + not_runnable, 261);
-    let expected = if AWS_LC { (105, 120) } else { (225, 0) };
-    assert_eq!(tally.totals_without("m' mismatch"), expected);
+    let expected = if AWS_LC { (105, 156) } else { (225, 36) };
+    assert_eq!(tally.totals(), expected);
+    let refused: MismatchOutcomes = MISMATCH_TC_IDS
+        .iter()
+        .map(|&id| (id, Err(Error::InvalidPrivateKey)))
+        .collect();
+    assert_eq!(mismatches, refused);
 }

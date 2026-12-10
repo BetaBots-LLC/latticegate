@@ -1,8 +1,8 @@
 //! ML-KEM (latticegate-mlkem, and the run-time API of `latticegate` over
 //! it): encapsulation-key decoding (the modulus check of FIPS 203, Section
-//! 7.2), expanded decapsulation-key import (the hash check of Section 7.3),
-//! and decapsulation of arbitrary ciphertexts, for ML-KEM-512, -768 and
-//! -1024.
+//! 7.2), expanded decapsulation-key import (the hash check of Section 7.3
+//! and the relation check of `ŝ` with the encapsulation key), and
+//! decapsulation of arbitrary ciphertexts, for ML-KEM-512, -768 and -1024.
 //!
 //! Input: one byte that selects the parameter set (byte % 3) and the mode
 //! (byte / 3 % 4), then
@@ -15,12 +15,14 @@
 //!
 //! Checked beyond "no panic": an accepted key encodes back to the same
 //! bytes; the primitive and `latticegate` accept the same encapsulation
-//! keys, and every expanded key `latticegate` accepts (it adds a
-//! pairwise-consistency test) the primitive accepts (with the AWS-LC
-//! backend: once ŝ is reduced mod q, the one documented difference); decapsulation is
-//! deterministic, fails exactly on a wrong length, and both APIs derive the
-//! same secret; a changed ciphertext never yields the encapsulated secret
-//! (implicit rejection) and the unchanged one does.
+//! keys and, under either backend, the same expanded decapsulation keys
+//! (`latticegate` runs the primitive's checks first, then a
+//! pairwise-consistency trial, which a key that passed them fails only on a
+//! decryption failure: a refusal there is a finding); a refused key is
+//! `InvalidPrivateKey`; decapsulation is deterministic, fails exactly on a
+//! wrong length, and both APIs derive the same secret; a changed ciphertext
+//! never yields the encapsulated secret (implicit rejection) and the
+//! unchanged one does.
 
 #![no_main]
 
@@ -35,23 +37,6 @@ fn aws_lc() -> bool {
     latticegate::backend::active().id() == latticegate::backend::BackendId::AwsLc
 }
 
-/// `bytes` with every coefficient of ŝ (the first `s_hat_len` bytes of an
-/// expanded decapsulation key, ByteEncode12, FIPS 203 Algorithm 5) reduced
-/// mod q = 3329.
-fn reduce_s_hat(bytes: &[u8], s_hat_len: usize) -> Vec<u8> {
-    let mut out = bytes.to_vec();
-    for chunk in out[..s_hat_len].chunks_exact_mut(3) {
-        let first = (u16::from(chunk[0]) | (u16::from(chunk[1] & 0x0f) << 8)) % 3329;
-        let second = (u16::from(chunk[1] >> 4) | (u16::from(chunk[2]) << 4)) % 3329;
-        let [first_low, first_high] = first.to_le_bytes();
-        let [second_low, second_high] = (second << 4).to_le_bytes();
-        chunk[0] = first_low;
-        chunk[1] = first_high | second_low;
-        chunk[2] = second_high;
-    }
-    out
-}
-
 /// The 64-byte seed (d ‖ z) of the fixed key of each parameter set.
 fn kem_seed(index: u8) -> [u8; 64] {
     [0x20_u8.wrapping_add(index); 64]
@@ -62,7 +47,8 @@ macro_rules! parameter_set {
         mod $name {
             use super::*;
             use latticegate_mlkem::$module::{
-                CIPHERTEXT_LEN, DecapsulationKey, ENCAPSULATION_KEY_LEN, EncapsulationKey,
+                CIPHERTEXT_LEN, DECAPSULATION_KEY_LEN, DecapsulationKey, ENCAPSULATION_KEY_LEN,
+                EncapsulationKey,
             };
 
             const ALGORITHM: KemAlgorithm = $algorithm;
@@ -129,23 +115,25 @@ macro_rules! parameter_set {
             fn decapsulation_key(bytes: &[u8]) {
                 let primitive = DecapsulationKey::from_expanded_bytes(bytes);
                 let wrapped = latticegate::DecapsulationKey::from_expanded_bytes(ALGORITHM, bytes);
-                // AWS-LC makes the checks of FIPS 203, Section 7.3 and a
-                // pairwise-consistency test, but not the primitive's stricter
-                // range check on ŝ (a documented difference, interop/README.md).
-                // So with the AWS-LC backend a key the primitive refuses may be
-                // accepted only for that reason: with ŝ reduced mod q, the
-                // primitive must accept it.
-                if wrapped.is_ok() && primitive.is_err() {
-                    assert!(aws_lc(), "latticegate accepted a key the primitive refuses");
-                    assert!(
-                        DecapsulationKey::from_expanded_bytes(&reduce_s_hat(
-                            bytes,
-                            ENCAPSULATION_KEY_LEN - 32
-                        ))
-                        .is_ok(),
-                        "latticegate (aws-lc) accepted a key the primitive refuses for a \
-                         reason other than a coefficient of ŝ at or above q"
-                    );
+                // Both backends run the primitive's checks on the bytes first
+                // (decision record 0021), so they refuse exactly the keys the
+                // primitive refuses, and with the same error.
+                match (&primitive, &wrapped) {
+                    (Ok(_), Ok(_)) => {}
+                    (Err(_), Err(error)) => {
+                        if bytes.len() == DECAPSULATION_KEY_LEN {
+                            assert_eq!(
+                                *error,
+                                latticegate::Error::InvalidPrivateKey,
+                                "a refused key of the right length"
+                            );
+                        }
+                    }
+                    (Err(_), Ok(_)) => panic!("latticegate accepted a key the primitive refuses"),
+                    (Ok(_), Err(error)) => panic!(
+                        "latticegate refused a key the primitive accepts ({error:?}): its \
+                         pairwise-consistency trial failed on a key that passed the relation check"
+                    ),
                 }
                 let Ok(key) = primitive else {
                     return;
