@@ -65,6 +65,54 @@ Deliberate differences:
 | `crypto/mldsa` with the FIPS 140-3 Go Cryptographic Module v1.0.0 (`GOFIPS140=v1.0.0`) | — | — | refused at start-up (`ERR_CONFIGURATION`) | that module version has no ML-DSA |
 | Minimum runtime | Node.js 20 | Rust 1.85 | Go 1.27 | `crypto/mldsa` is new in Go 1.27 |
 
+## Python: the Rust core, through PyO3
+
+> [!note] Not in 0.1.1
+> The Python package (`bindings/python/`, [ADR 0017](decisions/0017-python-package.md),
+> [guide](../bindings/python/README.md)) is published on PyPI with the next
+> release.
+
+The Python package is not a fourth implementation: its checks are the Rust
+core's (`latticegate-jose`, and `latticegate-tower`'s
+`AuthLayer::authenticate_values`), compiled into the package. What it has,
+in the column of each language:
+
+| Piece | TypeScript | Rust | Go | Python |
+| --- | --- | --- | --- | --- |
+| ML-DSA tokens and AKP JWKs, thumbprints, JWK Sets | `jwt`, `jwk` | `latticegate-jose` | `latticegate` | `jwt.sign`, `jwt.verify`, `jwk.generate`, `load_private`, `to_public`, `thumbprint`, `key_set` |
+| The checks, their order and their error codes | the Rust core in WebAssembly | `Verifier` | `Verifier` | the Rust core (`Verifier`) |
+| Access-token issuer, JWK Set, rotation | `createIssuer` | `AccessTokenIssuer` | `issuer.New` | `create_issuer` (`AccessTokenIssuer`) |
+| Cached remote JWK Set | `createRemoteJwkSet` | `RemoteJwks` | `jwks.New` | `create_remote_jwk_set` (Python, `urllib.request`; the document checked by the Rust core) |
+| HTTP middleware | `requireAuth`, `createAuthenticator` | `AuthLayer`, `latticegate-actix` | `middleware.New` | `create_authenticator`; FastAPI `require_auth`, ASGI `AuthMiddleware` (FastAPI, Starlette), Django `require_auth` and `AuthMiddleware`, Flask `require_auth` and `protect` |
+| The adapter kit's 48 request cases | `checkAdapter` | — (its own cases) | from `cases.json` | from `cases.json`, on FastAPI (dependency and middleware), Starlette, Django (middleware and decorator) and Flask (decorator and blueprint), each on a real server |
+| Typed claims | a Standard Schema | your `Deserialize` type | `Claims`, `Payload` | a Pydantic model class (`claims=`) |
+| Test helper | `latticegate/testing` | the `testing` feature | `latticegatetest` | `latticegate.testing` |
+| Policy profiles | `policy.check` | `latticegate-policy` | `policy.Check` | not in Python: pass `algorithms=` |
+| Token exchange, sessions, telemetry, the client fetch, SLH-DSA, ML-KEM, raw ML-DSA | yes (no SLH-DSA) | yes | not in Go | not in Python |
+
+The same: everything the Go section lists, with Python as a fourth
+producer and verifier in `scripts/interop.sh`, step 4.
+
+Deliberate differences of Python:
+
+| Behaviour | Python | Why |
+| --- | --- | --- |
+| Two credentials in one `Authorization` value (`Basic x, Bearer y`) | `ERR_BEARER_MULTIPLE`, 400, as TypeScript and Go | the adapter kit's cases; WSGI servers join two `Authorization` lines with a comma, so this is also how two headers reach a WSGI application |
+| Response bodies | the JSON body of TypeScript and Go | Python frameworks expect a body; the kit's cases check it |
+| An `Authorization` value over 16,448 characters | `ERR_JWT_TOO_LARGE` before parsing, as TypeScript and Go | the kit's rule |
+| A claims model and the required scopes | the scopes are checked first (403), then the model (401) | TypeScript checks its schema before the scopes; Python keeps the Rust layer's order, which checks scopes inside the core |
+| An invalid key in a token's verification (`ERR_JWK_INVALID`) | 401, as Rust | the Rust layer's answer |
+| A clock that goes back | as Rust: the cache uses a monotonic clock | Python has one in every runtime |
+| A fetched set whose keys fit none of the accepted algorithms | installed, as TypeScript; each request then gets 503 `ERR_JWKS_INVALID` until it expires | the cache does not know the verifiers' algorithms; the answer is the Rust layer's for a set it cannot use |
+| Duplicate member names in the JWK Set document | refused, as Rust | the Rust core parses it |
+| Refusing before the body is read | the ASGI middleware, Django and Flask: always (both parse a body only when the view asks); the FastAPI dependency: after FastAPI parses a body the route declares | FastAPI solves dependencies after it reads the body |
+| Where the verified token goes | `request.auth` (`scope["auth"]` in ASGI; Django), `g.auth` (Flask) | each framework's place for it |
+| The issuer's audience | one string per issuer | as one TypeScript audience; Rust's per-token choice among several is not exposed |
+| Durations | `int` seconds; the remote set's options also take `float` | Python's numbers |
+| Keeping the test helper out of production | runs only under pytest, `python -m unittest` or Django's test runner, unless `dangerously_allow_outside_tests=True` | Python's test runners |
+| Wiping a private key | the seed lives in Rust memory, zeroized when the key is collected; the strings it came from or was exported to cannot be wiped | Python strings are immutable and copied by the interpreter |
+| Minimum runtime | CPython 3.11 (one abi3 wheel per platform covers 3.11 to 3.15) | the versions not past their end of life; free-threaded builds build from the sdist |
+
 ## Issuing: `createIssuer` and `AccessTokenIssuer`
 
 The same:

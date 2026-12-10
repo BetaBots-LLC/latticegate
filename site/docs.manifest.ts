@@ -57,6 +57,7 @@ export const docsManifest: DocsGroup[] = [
       { source: "crates/latticegate/README.md", slug: "guides/rust-core", title: "Rust: algorithms and hybrids" },
       { source: "crates/policy/README.md", slug: "guides/rust-policy", title: "Rust: policy engine" },
       { source: "go/README.md", slug: "guides/go", title: "Go" },
+      { source: "bindings/python/README.md", slug: "guides/python", title: "Python" },
       { source: "packages/mcp/README.md", slug: "guides/mcp", title: "MCP server" },
     ],
   },
@@ -147,6 +148,7 @@ export const docsManifest: DocsGroup[] = [
       decision("0014-runtime-cryptography-in-javascript"),
       decision("0015-go-module"),
       decision("0016-a-second-backend-aws-lc"),
+      decision("0017-python-package"),
     ],
   },
 ];

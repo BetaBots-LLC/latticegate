@@ -1,0 +1,313 @@
+# latticegate
+
+Post-quantum authentication for Python: ML-DSA signed JSON Web Tokens
+(FIPS 204, as [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964) puts them
+in JOSE), an access-token issuer with key rotation, a cached remote JWK Set,
+and middleware for **FastAPI**, **Django** and **Flask** (and Starlette, or
+any ASGI application). Every signature, key, token and header check is done
+by the latticegate Rust core, the one the Rust crates, the command-line tool
+and the npm package use, compiled into this package: the same checks, in the
+same order, with the same error codes and the same answers.
+
+> [!warning] Experimental and unaudited
+> latticegate's ML-DSA implementation follows FIPS 204 and is tested against
+> NIST ACVP, Wycheproof and C2SP CCTV vectors and against independent
+> implementations, but it has **not** been independently audited and is
+> **not** FIPS 140-3 validated, and there is **no timing guarantee**. Do not
+> rely on it to protect production secrets yet. See
+> [what this build does not protect against](#what-this-build-does-not-protect-against).
+
+> [!note] Not in 0.1.1
+> The Python package is published with the next release (0.2.0). Until
+> then, build it from a clone (see [Building from source](#building-from-source)).
+
+## Install
+
+```sh
+pip install latticegate                 # or: uv add latticegate
+pip install "latticegate[fastapi]"      # with FastAPI; also [django], [flask], [pydantic]
+```
+
+Python 3.11 to 3.15 (CPython). Wheels for Linux (glibc and musl, x86-64 and
+ARM64), macOS (Apple silicon and Intel) and Windows (x86-64) contain the
+compiled core, so nothing is compiled when you install. The package itself
+has no dependencies; the frameworks and Pydantic are optional and imported
+only by the modules that use them.
+
+## Protect a route
+
+One authenticator per issuer and audience, made at start-up; it checks its
+options at once and fetches the issuer's keys at the first request:
+
+```python
+from latticegate import create_authenticator
+
+auth = create_authenticator(
+    issuer="https://id.example.com",
+    audience="orders-api",
+    jwks_uri="https://id.example.com/.well-known/jwks.json",
+    scopes=["orders:read"],
+)
+```
+
+**FastAPI**: `require_auth` is a dependency.
+
+```python
+from fastapi import Depends, FastAPI
+from latticegate.fastapi import exception_handlers, require_auth
+
+app = FastAPI(exception_handlers=exception_handlers)
+
+
+@app.get("/api/orders")
+def orders(token=Depends(require_auth(auth))):
+    return {"user": token.claims["sub"]}
+```
+
+FastAPI parses a body the route declares *before* it runs the route's
+dependencies. To refuse a request before any body is read, protect the
+application (or a mounted sub-application) with the middleware, which runs
+before routing; it also serves Starlette and any other ASGI application:
+
+```python
+from fastapi import FastAPI, Request
+from latticegate.fastapi import AuthMiddleware
+
+api = FastAPI()
+api.add_middleware(AuthMiddleware, auth=auth)
+
+
+@api.post("/orders")
+def create_order(order: dict, request: Request):
+    return {"user": request.auth.claims["sub"], "order": order}
+```
+
+**Django**: a view decorator; the verified token is `request.auth`.
+
+```python
+from django.http import JsonResponse
+from latticegate.django import require_auth
+
+
+@require_auth(auth)
+def orders(request):
+    return JsonResponse({"user": request.auth.claims["sub"]})
+```
+
+Or the middleware, for every request under the paths you list, before URL
+resolution and before any other middleware's view hook:
+
+```python no-run
+# settings.py
+MIDDLEWARE = ["latticegate.django.AuthMiddleware", ...]  # before CsrfViewMiddleware
+LATTICEGATE = {"AUTHENTICATOR": "orders.auth.auth", "PATHS": ["/api/"]}
+```
+
+**Flask**: a view decorator; the verified token is `g.auth`.
+`protect(blueprint, auth)` checks every route of a blueprint.
+
+```python
+from flask import Flask, g
+from latticegate.flask import require_auth
+
+app = Flask(__name__)
+
+
+@app.get("/api/orders")
+@require_auth(auth)
+def orders():
+    return {"user": g.auth.claims["sub"]}
+```
+
+Without a framework, `auth.check(authorization_lines)` returns the verified
+token (an `AuthResult`) or the answer to send (an `AuthFailure`: `status`,
+`headers`, `body`); `auth.check_async` is the same for async code.
+
+## What a refused request gets
+
+The answer never says why: the reason, with its stable code, goes to
+`on_error=` (your logs). The table is the Rust core's, and every
+latticegate middleware (Python, TypeScript, Go, Rust) answers the same
+requests alike: the 48 request cases of the adapter kit run against each
+framework here.
+
+| Status | `WWW-Authenticate` | Body `error` | When |
+| --- | --- | --- | --- |
+| 401 | `Bearer` | `unauthorized` | no `Authorization` header, or another scheme (`ERR_BEARER_MISSING`) |
+| 400 | `Bearer error="invalid_request"` | `invalid_request` | two headers or two credentials (`ERR_BEARER_MULTIPLE`), no token, whitespace or a character outside `b64token`, bytes that are not visible ASCII (`ERR_BEARER_MALFORMED`) |
+| 401 | `Bearer error="invalid_token"` | `invalid_token` | a token that fails verification: forged, expired, another issuer, audience, key or `typ`, a classical algorithm (`ERR_JWT_*`), a test token |
+| 403 | `Bearer error="insufficient_scope", scope="..."` | `insufficient_scope` | a valid token without a required scope (`ERR_INSUFFICIENT_SCOPE`) |
+| 503 | none; `Retry-After` | `temporarily_unavailable` | the issuer's JWK Set cannot be fetched or used (`ERR_JWKS_*`) |
+
+Every refusal has `Cache-Control: no-store` and the JSON body
+`{"error": ..., "message": ...}`. The token is read from the `Authorization`
+header only, never from the URL, a cookie or the body.
+
+## Issue tokens
+
+```python
+import os
+from latticegate import create_issuer
+
+issuer = create_issuer(
+    issuer="https://id.example.com",
+    key=os.environ["ISSUER_PRIVATE_JWK"],  # the private JWK, from your secret manager
+    audience="orders-api",
+)
+token = issuer.sign({"sub": "user-123", "scope": "orders:read"})
+jwks = issuer.jwks()  # serve at /.well-known/jwks.json, with latticegate.JWKS_HEADERS
+```
+
+Tokens are RFC 9068 access tokens (`typ: "at+jwt"`) with `iss`, `aud`,
+`iat`, `exp` (five minutes by default, at most a day) and a random `jti`,
+which the issuer sets and refuses from the caller. To make a key without
+printing it, into a new file only you can read (then move it into your
+secret manager and delete the file):
+
+```sh
+python -c "import os, latticegate; fd = os.open('issuer.jwk', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600); os.write(fd, latticegate.jwk.generate().export_private_jwk().encode())"
+```
+
+Rotation: `create_issuer(..., next_keys=[...])` publishes the key you will
+sign with next; once every verifier has it, sign with it and keep the old
+public key in `previous_keys=[...]` until its last token has expired.
+
+## Tokens and keys
+
+```python
+from latticegate import jwk, jwt
+
+key = jwk.generate("ML-DSA-65")
+token = jwt.sign({"iss": "https://id.example.com", "sub": "user-123", "aud": "orders-api"}, key)
+verified = jwt.verify(
+    token,
+    jwk.to_public(key),
+    algorithms=["ML-DSA-65"],
+    issuer="https://id.example.com",
+    audience="orders-api",
+)
+assert verified.claims["sub"] == "user-123"
+```
+
+`algorithms`, `issuer` and `audience` are required: they come from your
+configuration, never from the token. An option `jwt.verify` does not
+implement is an error, never ignored. Errors are `LatticegateError`s with a
+stable `code` (`ERR_JWT_EXPIRED`, `ERR_JWT_SIGNATURE_INVALID`, ...; the
+[error reference](https://latticegate.dev/docs/reference/errors) says what
+each means and what to change). `jwt.verify` also takes a remote JWK Set
+(`create_remote_jwk_set(url)`); `jwt.verify_async` fetches it off the
+event loop.
+
+A `PrivateJwk` holds secret material: it never shows it (`repr`, `str`),
+and refuses pickling and copying; `key.export_private_jwk()` is the one way
+out, for a secret manager. The Rust memory holding the seed is wiped when
+the key is collected, but Python cannot wipe the strings a key came from or
+was exported to.
+
+## Typed claims
+
+Give a Pydantic model class (`pip install "latticegate[pydantic]"`); the
+verified token's `claims` are then an instance of it, and a token whose
+claims it refuses is answered 401 (`ERR_JWT_CLAIMS_REJECTED`):
+
+```python
+from pydantic import BaseModel
+
+
+class OrderClaims(BaseModel):
+    sub: str
+    org_id: str
+
+
+typed_auth = create_authenticator(
+    issuer="https://id.example.com",
+    audience="orders-api",
+    jwks_uri="https://id.example.com/.well-known/jwks.json",
+    claims=OrderClaims,
+)
+```
+
+A model may require and narrow the claims the token decides (`sub`, `aud`,
+`exp`, `scope`, ...), never supply or change them.
+
+## Test your routes
+
+`latticegate.testing` makes a test issuer with a key that exists only in
+the test process, the tokens your tests need (valid ones, and expired,
+wrong audience, wrong issuer, tampered and classical ones), and the options
+of the authenticator under test. It refuses to run outside a test run
+(pytest, `python -m unittest`, Django's test runner), and its tokens carry
+`latticegate_test_token: true`, which every other verifier refuses.
+
+```python
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+from latticegate.fastapi import exception_handlers, require_auth
+from latticegate.testing import create_test_issuer
+
+
+def create_app(auth):
+    app = FastAPI(exception_handlers=exception_handlers)
+
+    @app.get("/api/orders")
+    def orders(token=Depends(require_auth(auth))):
+        return {"user": token.claims["sub"]}
+
+    return app
+
+
+def test_orders():
+    issuer = create_test_issuer(audience="orders-api")
+    client = TestClient(create_app(issuer.authenticator(scopes=["orders:read"])))
+    token = issuer.token_for({"sub": "user-123", "scope": "orders:read"})
+    answer = client.get("/api/orders", headers={"Authorization": f"Bearer {token}"})
+    assert answer.json() == {"user": "user-123"}
+    expired = issuer.token_for({"sub": "user-123", "scope": "orders:read"}, expired=True)
+    assert client.get("/api/orders", headers={"Authorization": f"Bearer {expired}"}).status_code == 401
+```
+
+## What this build does not protect against
+
+- Experimental and unaudited: the ML-DSA code has not been independently
+  audited and is not FIPS 140-3 validated.
+- No timing guarantee: the Rust core avoids secret-dependent branches,
+  memory accesses and divisions at the source level, and the compiled code
+  is checked for some targets only.
+- Python cannot wipe the strings a private key came from or was exported
+  to; any code in the same process can read them.
+- Randomness comes from the operating system at each call, with no
+  fallback.
+
+`latticegate.info()` returns these, with the version and what does the work.
+
+## What is in Python, and what is not
+
+The token layer of the other kits: `jwt.sign`, `jwt.verify`,
+`jwk.generate`, `to_public`, `thumbprint`, `key_set`, `create_issuer`,
+`create_remote_jwk_set`, `create_authenticator`, the framework adapters and
+`latticegate.testing`. Not in Python: the token exchange, sessions,
+telemetry, the client fetch, the policy profiles, SLH-DSA, ML-KEM and raw
+ML-DSA. The differences from the other languages are listed in
+[docs/parity.md](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/parity.md),
+and the design in
+[decision record 0017](https://github.com/BetaBots-LLC/latticegate/blob/main/docs/decisions/0017-python-package.md).
+
+## Building from source
+
+The source distribution builds with [maturin](https://www.maturin.rs) and
+a Rust toolchain (1.85 or later): `pip install latticegate --no-binary
+latticegate`. From a clone of the repository:
+
+```sh
+cd bindings/python
+uv venv && uv pip install maturin
+maturin develop --uv && uv run --no-project pytest
+```
+
+Free-threaded CPython builds (3.14t, 3.15t) are not covered by the wheels
+(their stable ABI is new in 3.15); pip builds from the source distribution
+there.
+
+## Licence
+
+Apache-2.0 OR MIT, at your option.

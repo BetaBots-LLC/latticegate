@@ -245,6 +245,13 @@ matrix` prints all six directions. Default: 4 keys per parameter set and
 producer, so 240 tokens per producer and direction;
 `LATTICEGATE_INTEROP_SCALE` multiplies the keys.
 
+The Python package (`python/tokens.py`, on `bindings/python`, which
+reaches the Rust core through PyO3 and has its own JSON, base64url and
+remote JWK Set code around it) is a fourth producer and checker, so the
+matrix has twelve directions. `scripts/interop.sh` builds the package into a
+virtual environment with `python3` (3.11 or later) and pip, or uses the
+interpreter `LATTICEGATE_INTEROP_PYTHON` names.
+
 ```sh
 LATTICEGATE_INTEROP_ONLY=tokens scripts/interop.sh   # this step alone, after pnpm --filter latticegate build
 ```

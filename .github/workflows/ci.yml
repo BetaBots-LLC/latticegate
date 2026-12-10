@@ -16,6 +16,12 @@ name: ci
 #                          go / ...          the Go module: lint, tests on Linux, macOS and
 #                                            Windows with Go 1.27.0 and the current release,
 #                                            fuzzing, and tokens across Go, Rust and TypeScript
+#                          py / ...          the Python package: lint and types, tests of the
+#                                            built wheel on Linux, macOS and Windows with the
+#                                            lowest and highest supported CPython (the adapter
+#                                            kit's cases on FastAPI, Starlette, Django and
+#                                            Flask), and the Linux wheels and the sdist tested
+#                                            in clean containers without Rust
 #   Push to main,        everything, including the slow known-answer runs
 #   weekly, by hand      and a longer run of every fuzz target.
 #
@@ -71,6 +77,7 @@ jobs:
       js: ${{ steps.areas.outputs.js }}
       site: ${{ steps.areas.outputs.site }}
       go: ${{ steps.areas.outputs.go }}
+      py: ${{ steps.areas.outputs.py }}
       fuzz: ${{ steps.areas.outputs.fuzz }}
       fuzz_targets: ${{ steps.areas.outputs.fuzz_targets }}
     steps:
@@ -910,6 +917,116 @@ jobs:
           LATTICEGATE_INTEROP_BACKEND: aws-lc
         run: scripts/interop.sh
 
+  # ------------------------------------------------------------------ python
+
+  py-lint:
+    name: py / lint and types
+    needs: changes
+    if: needs.changes.outputs.py == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: bindings/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy && rustup default "$RUST_VERSION"
+      - name: The development tools, on Python 3.11 (the lowest supported)
+        run: uv venv --python 3.11 && uv pip install --group dev
+      - name: ruff
+        run: uv run --no-project ruff check . && uv run --no-project ruff format --check .
+      - name: mypy --strict
+        run: uv run --no-project mypy
+      - name: The binding crate, rustfmt and clippy
+        run: |
+          cargo fmt --check
+          PYO3_PYTHON="$PWD/.venv/bin/python" cargo clippy --locked --all-targets -- -D warnings
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: bindings/python/Cargo.toml
+
+  py-test:
+    name: py / test (${{ matrix.os }}, Python ${{ matrix.python }})
+    needs: changes
+    if: needs.changes.outputs.py == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        # The lowest and the highest CPython that is not past its end of life
+        # (decision record 0017).
+        python: ["3.11", "3.15"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: bindings/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: bindings/python -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the wheel, and install it with the test dependencies
+        run: |
+          uv venv --python "${{ matrix.python }}"
+          uvx maturin@1.16.0 build --release --locked --out dist -i "$(uv python find "${{ matrix.python }}")"
+          uv pip install --group dev dist/*.whl
+      - name: The tests against the installed wheel (the 48 adapter cases on each framework, the README, the JWK Set cache)
+        env:
+          LATTICEGATE_EXPECT_INSTALLED: "1"
+        run: uv run --no-project python -m pytest -q
+
+  # The Linux wheels (manylinux and musllinux) and the source distribution, as
+  # the release workflow builds them, each installed and tested in a clean
+  # container without Rust.
+  py-build:
+    name: py / Linux wheels and sdist, tested without Rust
+    needs: changes
+    if: needs.changes.outputs.py == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Source distribution
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: sdist
+          args: --out dist
+          working-directory: bindings/python
+          maturin-version: v1.16.0
+      - name: manylinux_2_28 wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          args: --release --locked --compatibility pypi --out dist
+          manylinux: "2_28"
+          working-directory: bindings/python
+          maturin-version: v1.16.0
+          rust-toolchain: ${{ env.RUST_VERSION }}
+      - name: musllinux_1_2 wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          args: --release --locked --compatibility pypi --out dist
+          manylinux: musllinux_1_2
+          working-directory: bindings/python
+          maturin-version: v1.16.0
+          rust-toolchain: ${{ env.RUST_VERSION }}
+      - name: Each wheel in clean containers (Debian with Python 3.11 and 3.15, Alpine with 3.15)
+        run: |
+          ls -l bindings/python/dist
+          for image in python:3.11-slim python:3.15-slim python:3.15-alpine; do
+            echo "== $image"
+            docker run --rm -v "$PWD:/repo:ro" "$image" sh /repo/bindings/python/scripts/test-wheel.sh /repo /repo/bindings/python/dist
+          done
+
   # ------------------------------------------------------------------ gate
 
   ci:
@@ -945,6 +1062,9 @@ jobs:
       - go-test
       - go-fuzz
       - go-interop
+      - py-lint
+      - py-test
+      - py-build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

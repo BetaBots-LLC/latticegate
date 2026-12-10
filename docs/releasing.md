@@ -29,6 +29,7 @@ number.
 | The same binaries for JavaScript projects (not in 0.1.1) | npm | `latticegate-cli` (the launcher, command `latticegate`) and `latticegate-cli-linux-x64`, `-linux-arm64`, `-darwin-arm64`, `-darwin-x64`, `-win32-x64` (one binary each) |
 | Homebrew formula (not in 0.1.1) | GitHub Releases | `latticegate.rb`, copied by hand into a tap ([below](#homebrew-tap)) |
 | Go module (not in 0.1.1) | a git tag of this repository, served by the Go module proxy | `github.com/BetaBots-LLC/latticegate/go`, tag `go/vx.y.z` ([below](#the-go-module)) |
+| Python package (not in 0.1.1): seven abi3 wheels (manylinux_2_28 and musllinux_1_2 x86-64 and ARM64, macOS ARM64 and x86-64, Windows x86-64) and the sdist, with PEP 740 attestations | [PyPI](https://pypi.org) | `latticegate` ([below](#the-python-package)) |
 
 `cargo binstall latticegate-cli` needs nothing published: it reads
 `[package.metadata.binstall]` from the crate on crates.io and downloads the
@@ -187,6 +188,8 @@ registries check the workflow's signed identity.
   `release`. Then, under Publishing access, choose "Require two-factor
   authentication and disallow tokens". The six command-line packages are
   published by the `npm-cli` job; npm checks the workflow, not the job.
+- **PyPI**, for `latticegate`: a pending publisher before its first release
+  ([below](#the-python-package)); nothing after it.
 - Delete the crates.io API token from the first release.
 
 The `release` environment in this repository's settings requires a
@@ -238,14 +241,15 @@ and the steps that submit the fuzz targets to OSS-Fuzz, are in
 3. Merge the branch. When CI is green on `main`, rehearse: Actions → release →
    Run workflow. A run started by hand publishes nothing.
 4. Tag and push: `git tag vx.y.z && git push origin vx.y.z`.
-5. Approve the three publishing jobs when GitHub asks. The workflow publishes
+5. Approve the publishing jobs when GitHub asks. The workflow publishes
    the crates and the npm packages, builds the binaries on five targets
    (static musl on Linux), attaches a signed build attestation to each
    archive, assembles the six npm packages of the command-line tool from
    those archives and tries them in clean `node:24-bookworm-slim` and
    `node:24-alpine` containers, publishes them, and creates the GitHub
    release with the changelog section as its notes, the archives,
-   `SHA256SUMS` and the Homebrew formula `latticegate.rb`.
+   `SHA256SUMS` and the Homebrew formula `latticegate.rb`. It also builds,
+   tests and publishes the Python package to PyPI ([below](#the-python-package)).
 6. Check: `cargo install latticegate-cli --locked`, `npm view latticegate`
    and `npm view latticegate-cli` show the new version; `npx
    latticegate-cli@x.y.z --version` and `cargo binstall latticegate-cli`
@@ -263,6 +267,52 @@ and the steps that submit the fuzz targets to OSS-Fuzz, are in
 
 If a job fails, fix the cause and re-run the failed jobs: nothing is
 published twice.
+
+## The Python package
+
+The Python package in `bindings/python/` ([ADR 0017](decisions/0017-python-package.md))
+is published by the release workflow, the first release included: its job
+`pypi` uploads the wheels and the sdist with `pypa/gh-action-pypi-publish`,
+through PyPI's trusted publishing, with a PEP 740 attestation for every
+file. No token exists.
+
+**Once, before the first release that contains it** (0.2.0), a maintainer
+signs in to PyPI (with two-factor authentication) and adds a *pending
+publisher*, which creates the project `latticegate` at the workflow's first
+upload: <https://pypi.org/manage/account/publishing/> → "Add a new pending
+publisher" → GitHub, with exactly:
+
+| Field | Value |
+| --- | --- |
+| PyPI Project Name | `latticegate` |
+| Owner | `BetaBots-LLC` |
+| Repository name | `latticegate` |
+| Workflow name | `release.yml` |
+| Environment name | `release` |
+
+A pending publisher does not reserve the name: if someone registers
+`latticegate` on PyPI first, it stops working, so add it well before the
+release (the name was free on 2026-12-09). After the first upload it is an
+ordinary trusted publisher of the project, and nothing else is to be done
+for later releases. Its version is the workspace version
+(`bindings/python/Cargo.toml`, set with the others in step 1 below; run
+`cargo update --workspace --manifest-path bindings/python/Cargo.toml`).
+
+What a release does for it: `python-wheels` builds the seven wheels with
+`PyO3/maturin-action` and `python-sdist` the source distribution, in jobs
+without credentials; `python-test` checks that all eight are there and
+that PyPI will render their metadata (`twine check`), installs each wheel
+where it runs (the Linux ones in clean `python:3.11-slim`,
+`python:3.15-slim` and `python:3.15-alpine` containers without Rust, on
+x86-64 and ARM64; the others on macOS and Windows runners) and runs the
+package's tests, the 48 adapter cases among them, against the installed
+wheel; then `pypi`, in the `release` environment, waits for approval and
+publishes. A rehearsal builds and tests everything and stops before
+`pypi`. A re-run after a partial upload publishes only what is missing.
+
+Check after the release: `pip install latticegate==x.y.z` in a clean
+environment, `python -c "import latticegate; print(latticegate.info())"`,
+and the attestations on the project's page ("Provenance" for each file).
 
 ## The Go module
 

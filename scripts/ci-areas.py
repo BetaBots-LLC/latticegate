@@ -29,6 +29,9 @@ Areas:
   go          the Go module (go/) and what it is checked against: the
               adapter cases it runs, the policy profiles it copies, its
               generator, the token interop with Rust and TypeScript
+  py          the Python package (bindings/python/) and what it is built
+              from and checked against: the Rust crates it binds, the
+              adapter cases it runs, its side of the token interop
   fuzz        at least one fuzz target (fuzz/fuzz_targets/) is to run: the
               ones whose code changed (FUZZ_TARGETS below), every one when
               the fuzz crate, the lockfiles or the CI definition change
@@ -109,6 +112,15 @@ RULES = {
         # AWS-LC backend of latticegate (decision record 0016).
         r"^crates/latticegate/src/(aws_lc|sig)\.rs$",
         r"^docs/profiles\.md$",
+        # The token interop has a Python side too (interop/python/tokens.py).
+        r"^interop/python/",
+        r"^bindings/python/(src/|python/|Cargo\.(toml|lock)$|pyproject\.toml$)",
+    ],
+    "py": [
+        r"^bindings/python/",
+        r"^crates/",
+        r"^vectors/adapter-cases/",
+        r"^interop/python/",
     ],
 }
 

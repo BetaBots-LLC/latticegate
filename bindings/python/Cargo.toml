@@ -1,0 +1,69 @@
+[package]
+name = "latticegate-python"
+description = "The compiled core of the latticegate Python package (PyO3): RFC 9964 ML-DSA JWT and JWK, the access-token issuer and the bearer-token checks of latticegate-tower, for Python. Unaudited; not FIPS 140-3 validated."
+version = "0.1.1"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0 OR MIT"
+authors = ["The latticegate authors"]
+repository = "https://github.com/BetaBots-LLC/latticegate"
+homepage = "https://latticegate.dev"
+publish = false
+readme = "README.md"
+
+# Deliberately its own workspace, with its own Cargo.lock, as bindings/wasm:
+# PyO3 stays out of the main workspace's dependency graph. Built by maturin
+# (pyproject.toml in this directory; decision record 0017).
+[workspace]
+
+[lib]
+# The private extension module `latticegate._core`; the public API is the
+# typed Python package in python/latticegate.
+name = "_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+# abi3-py311: one wheel per platform for every supported CPython (3.11 and
+# later, GIL builds); see decision record 0017 for the versions and for
+# free-threaded builds.
+pyo3 = { version = "=0.30.1", features = ["abi3-py311"] }
+latticegate-jose = { path = "../../crates/jose", version = "0.1.1" }
+# The framework-neutral core every adapter uses (`AuthLayer::authenticate_values`,
+# `Rejection`), without `fetch`, `axum`, `exchange`, `telemetry` or `tonic`:
+# no HTTP client, no TLS library, and no runtime is ever started (the
+# binding never builds a `RemoteJwks`; the JWK Set cache is the Python
+# package's). `testing` adds no dependency: it is `TestIssuer`, through which
+# a verifier built from the test helpers' keys accepts test tokens.
+latticegate-tower = { path = "../../crates/tower", version = "0.1.1", default-features = false, features = ["testing"] }
+# Raw ML-DSA signatures over a signing input, for the test helpers and the
+# token interop only (`_core.sign_signing_input`).
+latticegate-mldsa = { path = "../../crates/mldsa", version = "0.1.1" }
+http = "1.1"
+serde_json = "1.0.157"
+base64ct = { version = "1.8", features = ["alloc"] }
+zeroize = { version = "1.8", default-features = false, features = ["alloc"] }
+
+# Size and speed: one optimised, stripped module. Panics unwind (the default),
+# so that a bug surfaces as a Python exception instead of ending the process.
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "fat"
+strip = "symbols"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+trivial_numeric_casts = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+cast_possible_wrap = "warn"
+float_arithmetic = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"

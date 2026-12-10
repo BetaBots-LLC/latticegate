@@ -1,0 +1,112 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "latticegate"
+description = "Post-quantum authentication for Python: ML-DSA signed JWTs (RFC 9964), an access-token issuer, a cached remote JWK Set, and FastAPI, Django and Flask middleware, on the latticegate Rust core. Experimental and unaudited."
+readme = "README.md"
+# CPython versions that are not past their end of life (decision record 0017);
+# one abi3 wheel per platform serves all of them.
+requires-python = ">=3.11"
+license = "Apache-2.0 OR MIT"
+license-files = ["LICENSE-APACHE", "LICENSE-MIT"]
+authors = [{ name = "The latticegate authors" }]
+keywords = ["jwt", "jose", "ml-dsa", "post-quantum", "rfc9964", "fastapi", "django", "flask"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Framework :: FastAPI",
+    "Framework :: Django",
+    "Framework :: Flask",
+    "Topic :: Security :: Cryptography",
+    "Typing :: Typed",
+]
+dynamic = ["version"]
+# No dependency: the frameworks and Pydantic are optional, imported only by
+# the modules that use them.
+dependencies = []
+
+[project.optional-dependencies]
+fastapi = ["fastapi>=0.115"]
+django = ["django>=5.2"]
+flask = ["flask>=3.1"]
+pydantic = ["pydantic>=2.9"]
+
+[project.urls]
+Homepage = "https://latticegate.dev"
+Documentation = "https://latticegate.dev/docs/guides/python"
+Source = "https://github.com/BetaBots-LLC/latticegate/tree/main/bindings/python"
+Issues = "https://github.com/BetaBots-LLC/latticegate/issues"
+Changelog = "https://github.com/BetaBots-LLC/latticegate/blob/main/CHANGELOG.md"
+
+[tool.maturin]
+# The mixed layout: python/latticegate is the package; the compiled module
+# is its private submodule latticegate._core.
+python-source = "python"
+module-name = "latticegate._core"
+bindings = "pyo3"
+compatibility = "pypi"
+locked = true
+strip = true
+
+[dependency-groups]
+dev = [
+    "pytest>=9",
+    "mypy>=2",
+    "ruff>=0.17",
+    "pydantic>=2.9",
+    "fastapi>=0.115",
+    "uvicorn>=0.35",
+    "django>=5.2",
+    "flask>=3.1",
+    "httpx2",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+xfail_strict = true
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+files = ["python/latticegate", "tests"]
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["django.*"]
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["python", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "A", "C4", "RUF", "PL", "SIM", "PT", "RET", "TRY", "ANN"]
+ignore = [
+    "PLR0913",  # options are keyword arguments, as in the other kits
+    "PLR0917",
+    "PLR2004",  # HTTP status codes are read as numbers
+    "TRY003",   # every message says what to do next, at the raise
+    "PLR0911",
+    "PLR0912",
+    "PLR0915",
+    "E501",     # the formatter wraps code; messages stay whole
+    "ANN401",   # framework glue takes the frameworks' own untyped values
+    "S101",     # asserts state invariants for the type checker; no check of input relies on one
+    "SIM105",   # an explicit try/except says why an exception is ignored
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "PLC0415", "ANN", "PT011", "PT018", "PT022", "B008", "RUF012", "BLE001", "TRY", "PLW0603", "PLW2901"]

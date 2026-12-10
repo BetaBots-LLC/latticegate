@@ -1268,6 +1268,34 @@ never on the message. These are the codes it returns, and where:
 The middleware answers each code as the npm package's does (400, 401, 403,
 503 with `Retry-After`, 500 for the rest), with the same JSON bodies.
 
+## In Python
+
+> [!note] Not in 0.1.1
+> The Python package ([guide](../bindings/python/README.md)) is published
+> on PyPI with the next release.
+
+The Python package raises `latticegate.LatticegateError`, whose `code` is
+the code of this page, `kind` its kind, `message` what to do next (never a
+key or a token) and `docs` the URL of the code's section here. Match on the
+code, never on the message. The codes come from the Rust core it is built
+on; these are the codes it raises, and where:
+
+| Code | Raised by (Python) |
+| --- | --- |
+| `ERR_INVALID_ARGUMENT` | `jwt.sign` (claims that are not a dict, of the wrong types, or in milliseconds; a lifetime outside 1 s to 24 h), `Issuer.sign` (claims the issuer sets, an empty `sub`, a scope that is not scope tokens, a token over 16 KiB), pickling or copying a private key or an issuer |
+| `ERR_UNKNOWN_ALGORITHM`, `ERR_ALGORITHM_NOT_ENABLED` | `jwk.generate`, `jwt.verify` (a name that is not ML-DSA; classical names are refused) |
+| `ERR_CONFIGURATION` | `jwt.verify`, `create_authenticator`, `create_issuer`, `create_remote_jwk_set`, `latticegate.testing` outside a test run, and every option that is not implemented (with what to use instead); at request time, a claims model that changes a claim the token decides (answered 500) |
+| `ERR_JWK_INVALID` | `jwk.load_private`, `jwk.to_public`, `jwk.thumbprint`, `jwk.key_set`, `jwt.sign` with a public key |
+| `ERR_JWT_*` (every code of kinds `malformed`, `policy` and `signature` above) | `jwt.verify` and the authenticator (`check`, `authenticate`, the framework adapters); `ERR_JWT_CLAIMS_REJECTED` for a `claims=` Pydantic model that refuses the claims; `ERR_JWT_TOO_LARGE` also for an `Authorization` value over 16,448 characters |
+| `ERR_BEARER_MISSING`, `ERR_BEARER_MULTIPLE`, `ERR_BEARER_MALFORMED`, `ERR_INSUFFICIENT_SCOPE` | the authenticator and the adapters (`on_error=`) |
+| `ERR_JWKS_UNAVAILABLE`, `ERR_JWKS_INVALID` | `RemoteJwkSet.current`, and `jwt.verify` or an authenticator that uses one |
+| `ERR_RANDOM_SOURCE` | `jwk.generate`, signing |
+| `ERR_INTERNAL` | a bug: please report it |
+
+The adapters (FastAPI, Starlette and any ASGI application, Django, Flask)
+answer each code as the npm package's middleware does, with the same JSON
+bodies.
+
 ## Rust and CLI equivalents
 
 The Rust crates return the same conditions as typed errors. The CLI
@@ -1340,7 +1368,7 @@ an operation the AWS-LC backend cannot perform (a non-empty context,
 HashML-DSA, external μ, caller-supplied randomness, ML-KEM seeds, SLH-DSA,
 the hybrids), or every operation of a family whose self-test the linked
 AWS-LC failed (the message names the check; `backend::active().self_test_failures()`
-lists them). It has no npm or Go code; the CLI reports it with exit status 2 and
+lists them). It has no npm, Go or Python code; the CLI reports it with exit status 2 and
 `error.code` `not-supported-by-backend`, and `latticegate-jose` as
 `Configuration`. Build without `aws-lc` to use the operation.
 

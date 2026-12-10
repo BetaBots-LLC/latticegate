@@ -104,7 +104,9 @@ def findings(line):
 def tracked_files():
     output = subprocess.run(
         # Tracked files, and new files not yet added (but not ignored ones),
-        # so that a fixture is caught before it is committed: the Go module
+        # so that a fixture is caught before it is committed: the Python
+        # package (bindings/python/, which signs its test tokens at run time
+        # and ignores its build output and environments), the Go module
         # (go/), the adapter cases (vectors/adapter-cases/) and everything else.
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         cwd=ROOT,

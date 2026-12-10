@@ -15,13 +15,16 @@
 #   2. Go standard library crypto/mlkem and Cloudflare circl sign/slhdsa,
 #      both directions, via interop/go.
 #   3. Node.js node:crypto, both directions, via interop/node.
-#   4. Tokens and JWKs across the three kits, every direction: latticegate-jose
-#      (interop/src/tokens.rs), the Go module (interop/go-tokens, on go/) and
+#   4. Tokens and JWKs across the four kits, every direction: latticegate-jose
+#      (interop/src/tokens.rs), the Go module (interop/go-tokens, on go/),
 #      the npm package (interop/node/tokens.mjs, on packages/latticegate/dist,
-#      which `pnpm --filter latticegate build` makes). Each emits keys (private
-#      and public AKP JWKs, a JWK Set) and, per key, a valid access token and
-#      19 mutations of it with the error code a verifier must give; each of
-#      the other two imports the keys and verifies every token.
+#      which `pnpm --filter latticegate build` makes) and the Python package
+#      (interop/python/tokens.py, on bindings/python, installed into a
+#      virtual environment here unless LATTICEGATE_INTEROP_PYTHON names an
+#      interpreter that has it). Each emits keys (private and public AKP
+#      JWKs, a JWK Set) and, per key, a valid access token and 19 mutations
+#      of it with the error code a verifier must give; each of the other
+#      three imports the keys and verifies every token.
 #   5. The public API of the `latticegate` crate with its backend as the
 #      implementation under test (the `backend` step, src/backend.rs): the
 #      first-party backend by default. With LATTICEGATE_INTEROP_BACKEND=aws-lc
@@ -43,6 +46,8 @@
 #   LATTICEGATE_INTEROP_SKIP="go node"      skip a toolchain that is not installed; "tokens" skips step 4
 #   LATTICEGATE_INTEROP_ONLY=tokens         run step 4 only (CI job go / interop)
 #   LATTICEGATE_INTEROP_BACKEND=aws-lc      the backend of latticegate in steps 4 and 5: native (default) or aws-lc
+#   LATTICEGATE_INTEROP_PYTHON=python       a Python 3.11+ with the latticegate package installed
+#                                           (default: build bindings/python into a venv with python3)
 #   CARGO_TARGET_DIR                        default: target/interop
 #
 # Exit status: 0 if every comparison agreed, 1 on any disagreement, 2 if a
@@ -125,7 +130,7 @@ esac
 
 must build cargo build --release --locked --manifest-path "$ROOT/interop/Cargo.toml" ${features[@]+"${features[@]}"}
 
-# Step 4: tokens and JWKs across latticegate-jose, the Go module and the npm package.
+# Step 4: tokens and JWKs across latticegate-jose, the Go module, the npm package and the Python package.
 tokens_step() {
   if skipped tokens; then
     echo "== tokens: skipped (LATTICEGATE_INTEROP_SKIP)" >&2
@@ -140,18 +145,27 @@ tokens_step() {
     exit 2
   fi
   local n=$((4 * SCALE)) producer checker
+  local python="${LATTICEGATE_INTEROP_PYTHON:-}"
+  if [ -z "$python" ]; then
+    # The package from bindings/python, built by pip with maturin (and the
+    # Rust toolchain this script already needs) into its own environment.
+    must tokens-python-build sh -c "python3 -m venv '$CARGO_TARGET_DIR/python-interop' && '$CARGO_TARGET_DIR/python-interop/bin/python' -m pip install --quiet '$ROOT/bindings/python'"
+    python="$CARGO_TARGET_DIR/python-interop/bin/python"
+  fi
   must tokens-go-build sh -c "cd '$ROOT/interop/go-tokens' && go vet ./... && go build -buildvcs=false -o '$CARGO_TARGET_DIR/go-tokens' ."
   must tokens-emit-rust "$BIN" tokens emit "$RESULTS/tokens-rust.json" "$n"
   must tokens-emit-go "$CARGO_TARGET_DIR/go-tokens" emit "$RESULTS/tokens-go.json" "$n"
   must tokens-emit-typescript node "$ROOT/interop/node/tokens.mjs" emit "$RESULTS/tokens-typescript.json" "$n"
-  for producer in rust go typescript; do
-    for checker in rust go typescript; do
+  must tokens-emit-python "$python" "$ROOT/interop/python/tokens.py" emit "$RESULTS/tokens-python.json" "$n"
+  for producer in rust go typescript python; do
+    for checker in rust go typescript python; do
       [ "$producer" = "$checker" ] && continue
       local out="$RESULTS/tokens-$producer-$checker.json"
       case "$checker" in
         rust) compare "tokens-$producer-$checker" "$out" "$BIN" tokens check "$RESULTS/tokens-$producer.json" "$out" ;;
         go) compare "tokens-$producer-$checker" "$out" "$CARGO_TARGET_DIR/go-tokens" check "$RESULTS/tokens-$producer.json" "$out" ;;
         typescript) compare "tokens-$producer-$checker" "$out" node "$ROOT/interop/node/tokens.mjs" check "$RESULTS/tokens-$producer.json" "$out" ;;
+        python) compare "tokens-$producer-$checker" "$out" "$python" "$ROOT/interop/python/tokens.py" check "$RESULTS/tokens-$producer.json" "$out" ;;
       esac
     done
   done
