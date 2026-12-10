@@ -179,6 +179,26 @@ const SCHEMA: &[(&str, &[&str])] = &[
             "fits",
         ],
     ),
+    (
+        "scan code",
+        &[
+            "root",
+            "profile",
+            "date",
+            "findings",
+            "suppressed",
+            "stale_suppressions",
+            "suppression_file",
+            "excluded",
+            "files",
+            "notes",
+            "complete",
+            "strict",
+            "strict_failures",
+            "cbom",
+            "note",
+        ],
+    ),
 ];
 
 fn keys(value: &Value) -> BTreeSet<String> {
@@ -314,6 +334,11 @@ fn every_command_matches_its_documented_schema() {
         run(&["doctor", "--transport", "cookie"]).expect(1),
         "doctor",
     );
+    // A scan that finds nothing, and one that finds something (`scan tls`
+    // is checked in tests/scan_tls.rs, against servers it starts).
+    assert_schema(run(&["scan", "code", "m"]).expect(0), "scan code");
+    dir.write("jwks.json", r#"{"keys": [{"kty": "RSA", "alg": "RS256"}]}"#);
+    assert_schema(run(&["scan", "code", "jwks.json"]).expect(1), "scan code");
 }
 
 #[test]

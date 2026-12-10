@@ -29,8 +29,9 @@ copy() {
   mkdir -p "$destination/crates" "$destination/vectors"
   cp "$ROOT/Cargo.toml" "$destination/"
   # slhdsa: the harness depends on it (src/slhdsa.rs); no SLH-DSA mutant
-  # is applied yet.
-  for crate in ct keccak rng mlkem mldsa slhdsa; do
+  # is applied yet. latticegate and jose (with dit, which they name): the
+  # `backend` and token steps of the harness depend on them.
+  for crate in ct keccak rng dit mlkem mldsa slhdsa latticegate jose; do
     rsync -a --exclude target "$ROOT/crates/$crate" "$destination/crates/"
   done
   rsync -a --exclude target "$ROOT/interop" "$destination/"
@@ -74,7 +75,7 @@ mutant() {
 
 echo "== baseline (no mutation): every suite used below must agree" >&2
 build
-for suite in mlkem512 mlkem768 mldsa44 mldsa65 wycheproof; do
+for suite in mlkem512 mlkem768 mlkem1024 mldsa44 mldsa65 wycheproof; do
   if ! "$BIN" rust --only "$suite" >"$WORK/run.log" 2>&1; then
     tail -20 "$WORK/run.log" >&2
     echo "baseline suite $suite does not agree on the unmodified code" >&2
@@ -91,6 +92,26 @@ mutant "ML-KEM s-hat import accepts a coefficient equal to q" \
   crates/mlkem/src/encode.rs mlkem768 \
   'all_reduced = all_reduced & lt_u32(value, Q);' \
   'all_reduced = all_reduced & lt_u32(value, Q + 1);'
+mutant "ML-KEM s-hat import accepts a coefficient at or above q" \
+  crates/mlkem/src/encode.rs mlkem768 \
+  'all_reduced = all_reduced & lt_u32(value, Q);' \
+  'all_reduced = all_reduced & lt_u32(value, 4096);'
+mutant "ML-KEM import without the relation check of e" \
+  crates/mlkem/src/kem.rs mlkem512 \
+  'if !declassify_choice(all_reduced & s_within & e_within) {' \
+  'if !declassify_choice(all_reduced & s_within) {'
+mutant "ML-KEM relation check range widened by one" \
+  crates/mlkem/src/kpke.rs mlkem512 \
+  'let eta = u32::try_from(ETA).expect' \
+  'let eta = u32::try_from(ETA + 1).expect'
+mutant "ML-KEM relation check range one larger at the top" \
+  crates/mlkem/src/kpke.rs mlkem1024 \
+  'le_u32((c + shift).value(), 2 * eta)' \
+  'le_u32((c + shift).value(), 2 * eta + 1)'
+mutant "ML-KEM relation check with eta1 = 3 for every parameter set" \
+  crates/mlkem/src/kem.rs mlkem768 \
+  'key_relation::<K, ETA1>(&self.s_hat, &self.ek)' \
+  'key_relation::<K, 3>(&self.s_hat, &self.ek)'
 mutant "ML-DSA HintBitUnpack accepts repeated indices (line 9)" \
   crates/mldsa/src/encode.rs mldsa44 \
   'y[index - 1] >= y[index]' \

@@ -10,7 +10,8 @@
 // TypeScript compiler of packages/latticegate under `strict` and
 // `noUncheckedIndexedAccess`, and run with Node.js (which strips the types;
 // a block that imports node:test runs under `node --test`),
-// importing "latticegate" from the built workspace package and the
+// importing "latticegate" and "latticegate-aws-kms" from the built workspace
+// packages (and @aws-sdk/client-kms from the latter's devDependencies), and the
 // frameworks (hono, express, fastify, @tanstack/react-start, koa, elysia,
 // better-auth), zod, jose (for the guide that migrates from it) and the
 // OpenTelemetry API and metrics SDK (for the telemetry recipe) from
@@ -39,14 +40,22 @@
 // ENTRA_ACCESS_TOKEN, OKTA_ACCESS_TOKEN and KEYCLOAK_ACCESS_TOKEN each hold a
 // fresh token of one of them, as the provider would hand it to an app.
 // Every other network request is refused, except to loopback addresses, so a
-// block cannot depend on the internet.
+// block cannot depend on the internet. The local stand-in for AWS KMS
+// (tools/kms-stand-in) runs for the whole check, and every block runs with
+// the environment an AWS SDK client reads pointed at it
+// (AWS_ENDPOINT_URL_KMS, AWS_REGION, dummy static credentials, no shared
+// config files), ISSUER_KMS_KEY_ID naming its ML-DSA-65 key and
+// ISSUER_KEY_THUMBPRINT pinning it, so the recipe for AWS KMS runs as
+// written with the real SDK clients.
 //
 // Rust (--rust): every block fenced ```rust is a complete program with
 // `fn main`. Each becomes an example of a throwaway crate under
 // target/check-recipes/rust that depends on the workspace crates
 // (latticegate-jose with the `classical` feature, latticegate,
 // latticegate-policy, latticegate-tower with `axum`, `fetch`, `telemetry`
-// and `tonic`, latticegate-actix with `fetch`) plus axum, actix-web (with
+// and `tonic`, latticegate-actix with `fetch`), latticegate-aws-kms
+// (signers/aws-kms, outside the workspace) with aws-sdk-kms and aws-config,
+// plus axum, actix-web (with
 // its macros), tonic (with its transport), tonic-health (a generated gRPC
 // service for the gRPC recipe), tokio, tokio-stream, tower, serde (with
 // `derive`, for claims types of your own), serde_json and
@@ -54,18 +63,21 @@
 // recipe), and is built and run. Blocks fenced ```rust no-run are
 // fragments.
 //
-// Needs: the built package (pnpm --filter latticegate build); for --rust,
-// cargo. Exit status 1 if any block fails.
+// Needs: the built packages (pnpm --filter latticegate build, then
+// pnpm --filter latticegate-aws-kms build); for --rust, cargo. Exit status 1
+// if any block fails.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const recipesDir = join(root, "docs", "recipes");
 const workDir = join(root, "target", "check-recipes");
 const packageDir = join(root, "packages", "latticegate");
+const awsKmsDir = join(root, "packages", "aws-kms");
 const withRust = process.argv.includes("--rust");
 const unknownFlags = process.argv.slice(2).filter((arg) => arg !== "--rust");
 if (unknownFlags.length > 0) {
@@ -276,13 +288,53 @@ if (!existsSync(join(packageDir, "dist", "node.js")) || !existsSync(join(package
   console.error("packages/latticegate is not built. Run: pnpm install && pnpm --filter latticegate build");
   process.exit(1);
 }
+if (!existsSync(join(awsKmsDir, "dist", "index.js"))) {
+  console.error("packages/aws-kms is not built. Run: pnpm --filter latticegate-aws-kms build");
+  process.exit(1);
+}
+
+// The local stand-in for AWS KMS, for the whole check; every block gets the
+// environment an AWS SDK client reads, pointed at it.
+const standIn = spawn(process.execPath, [join(root, "tools", "kms-stand-in", "kms-stand-in.mjs")], {
+  stdio: ["pipe", "pipe", "inherit"],
+});
+const standInReady = await new Promise((resolve, reject) => {
+  standIn.once("exit", (code) => reject(new Error(`the KMS stand-in exited with status ${code}`)));
+  createInterface({ input: standIn.stdout }).once("line", (line) => resolve(JSON.parse(line)));
+});
+const blockEnv = {
+  ...process.env,
+  NODE_OPTIONS: "",
+  AWS_ENDPOINT_URL_KMS: standInReady.endpoint,
+  AWS_REGION: standInReady.region,
+  AWS_ACCESS_KEY_ID: "AKIDSTANDIN",
+  AWS_SECRET_ACCESS_KEY: "stand-in-secret-not-a-credential",
+  AWS_SESSION_TOKEN: undefined,
+  AWS_PROFILE: undefined,
+  AWS_CONFIG_FILE: join(workDir, "no-aws-config"),
+  AWS_SHARED_CREDENTIALS_FILE: join(workDir, "no-aws-credentials"),
+  AWS_EC2_METADATA_DISABLED: "true",
+  ISSUER_KMS_KEY_ID: "alias/latticegate-65",
+  ISSUER_KEY_THUMBPRINT: standInReady.thumbprints["alias/latticegate-65"],
+};
+const stopStandIn = () => {
+  standIn.stdin.end();
+  standIn.kill();
+};
 
 const tsDir = join(workDir, "ts");
 rmSync(tsDir, { recursive: true, force: true });
 mkdirSync(join(tsDir, "node_modules", "@tanstack"), { recursive: true });
 mkdirSync(join(tsDir, "node_modules", "@types"), { recursive: true });
 mkdirSync(join(tsDir, "node_modules", "@opentelemetry"), { recursive: true });
+mkdirSync(join(tsDir, "node_modules", "@aws-sdk"), { recursive: true });
 symlinkSync(packageDir, join(tsDir, "node_modules", "latticegate"), "dir");
+symlinkSync(awsKmsDir, join(tsDir, "node_modules", "latticegate-aws-kms"), "dir");
+symlinkSync(
+  join(awsKmsDir, "node_modules", "@aws-sdk", "client-kms"),
+  join(tsDir, "node_modules", "@aws-sdk", "client-kms"),
+  "dir",
+);
 // The frameworks the recipes use, from packages/latticegate's devDependencies.
 for (const name of [
   "hono",
@@ -386,7 +438,7 @@ for (const block of tsBlocks) {
     cwd: tsDir,
     encoding: "utf8",
     timeout: 120_000,
-    env: { ...process.env, NODE_OPTIONS: "" },
+    env: blockEnv,
   });
   if (run.error || run.status !== 0) {
     const output = `${run.stdout ?? ""}${run.stderr ?? ""}`.trim().split("\n").slice(-15).join("\n    ");
@@ -404,7 +456,7 @@ for (const tested of testedFiles) {
     cwd: dirname(tested.file),
     encoding: "utf8",
     timeout: 120_000,
-    env: { ...process.env, NODE_OPTIONS: "" },
+    env: blockEnv,
   });
   const shown = relative(root, tested.source);
   if (run.error || run.status !== 0) {
@@ -443,6 +495,9 @@ if (withRust && rustBlocks.length > 0) {
       `latticegate-policy = { path = ${crates("policy")} }`,
       `latticegate-tower = { path = ${crates("tower")}, features = ["axum", "fetch", "telemetry", "tonic"] }`,
       `latticegate-actix = { path = ${crates("actix")}, features = ["fetch"] }`,
+      `latticegate-aws-kms = { path = ${JSON.stringify(join(root, "signers", "aws-kms"))} }`,
+      'aws-sdk-kms = { version = "1.76", default-features = false, features = ["default-https-client", "rt-tokio"] }',
+      'aws-config = { version = "1.13", features = ["behavior-version-latest"] }',
       'axum = { version = "0.8", default-features = false, features = ["tokio", "http1"] }',
       'actix-web = { version = "4.21", default-features = false, features = ["macros"] }',
       'tonic = { version = "0.14.5", default-features = false, features = ["transport", "router", "codegen"] }',
@@ -471,6 +526,7 @@ if (withRust && rustBlocks.length > 0) {
         cwd: crateDir,
         encoding: "utf8",
         timeout: 120_000,
+        env: blockEnv,
       });
       if (run.error || run.status !== 0) {
         const output = `${run.stdout ?? ""}${run.stderr ?? ""}`.trim().split("\n").slice(-15).join("\n    ");
@@ -483,6 +539,7 @@ if (withRust && rustBlocks.length > 0) {
   }
 }
 
+stopStandIn();
 for (const problem of problems) console.log(`FAIL ${problem}`);
 const rustSummary = withRust
   ? `; ${rustPassed}/${rustBlocks.length} Rust blocks compiled and ran, ${rustFragments} Rust fragments`

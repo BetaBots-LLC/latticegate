@@ -8,9 +8,17 @@
 # which crates.io requires to be published with a personal token
 # (docs/releasing.md).
 #
+# Also publishes the crates outside the workspace (OUTSIDE below), last, and
+# never at a version below FIRST_WITH_SIGNER, whose core crates lack the
+# interface they implement.
+#
 # Usage: scripts/publish-crates.sh --pending     list the crates whose current version is not on crates.io yet
 #        scripts/publish-crates.sh --dry-run     package and build everything, upload nothing
 #        scripts/publish-crates.sh --dry-run --allow-dirty   the same, with uncommitted changes
+#        scripts/publish-crates.sh --check-outside DIR [--allow-dirty]
+#            what --dry-run does after packaging the workspace, alone: build each
+#            crate outside the workspace, as packaged, against the workspace's
+#            packaged crates in DIR (the .crate files of `cargo package --workspace`)
 #        scripts/publish-crates.sh --execute     publish (irreversible: a version can be yanked, never replaced)
 #
 # Publishing needs a clean working tree: what is uploaded is what is committed.
@@ -39,14 +47,28 @@ CRATES=(
   latticegate-cli
 )
 
+# Crates outside the workspace, each with its own lockfile, published after
+# the workspace's crates by --manifest-path: latticegate-aws-kms keeps the
+# AWS SDK out of the workspace (decision record 0019). It depends on
+# latticegate-jose and latticegate, so it comes last.
+OUTSIDE=(signers/aws-kms)
+# The first version of latticegate-jose with the Signer trait: the crates in
+# OUTSIDE are never published at a lower version.
+FIRST_WITH_SIGNER=0.2.0
+
 mode="${1:-}"
 case "$mode" in
-  --pending | --dry-run | --execute) ;;
+  --pending | --dry-run | --execute | --check-outside) ;;
   *)
-    echo "usage: scripts/publish-crates.sh --pending | --dry-run | --execute" >&2
+    echo "usage: scripts/publish-crates.sh --pending | --dry-run | --check-outside DIR | --execute" >&2
     exit 2
     ;;
 esac
+
+# Whether version $1 is $2 or later (major.minor.patch).
+at_least() {
+  python3 -c 'import sys; v = lambda t: [int(x) for x in t.split("-")[0].split(".")]; sys.exit(0 if v(sys.argv[1]) >= v(sys.argv[2]) else 1)' "$1" "$2"
+}
 
 check_order() {
   cargo metadata --format-version 1 --no-deps --quiet | python3 -c '
@@ -92,10 +114,72 @@ published() {
   esac
 }
 
+# The name of the crate whose manifest is directory $1's Cargo.toml (its
+# workspace may have other, unpublished members).
+crate_name() {
+  cargo metadata --format-version 1 --no-deps --quiet --manifest-path "$1/Cargo.toml" \
+    | python3 -c 'import json, os, sys
+manifest = os.path.realpath(sys.argv[1])
+print(next(p["name"] for p in json.load(sys.stdin)["packages"] if os.path.realpath(p["manifest_path"]) == manifest))' "$1/Cargo.toml"
+}
+
+# Builds each crate of OUTSIDE as `cargo package` makes it, against the
+# workspace's packaged crates in $1 (a directory of .crate files), patched in
+# for crates.io: what crates.io's build will see once they are published. So
+# a crate outside the workspace that does not build against the release fails
+# here, before anything is uploaded, not half-way through a release. The
+# crate's own lockfile is the starting point, so its other dependencies are
+# the versions it is tested with.
+check_outside() {
+  local packages="$1" work directory crate unpacked
+  work="$(mktemp -d)"
+  mkdir -p "$work/registry"
+  for file in "$packages"/*.crate; do
+    tar -xzf "$file" -C "$work/registry"
+  done
+  for directory in "${OUTSIDE[@]}"; do
+    crate="$(crate_name "$directory")"
+    cargo package --manifest-path "$directory/Cargo.toml" --locked --no-verify --target-dir "$work/target" \
+      ${dirty[@]+"${dirty[@]}"} >/dev/null
+    tar -xzf "$work/target/package/$crate-$version.crate" -C "$work"
+    unpacked="$work/$crate-$version"
+    {
+      echo
+      echo "[patch.crates-io]"
+      for source in "$work/registry"/*-"$version"/; do
+        name="$(basename "$source")"
+        echo "\"${name%-"$version"}\" = { path = \"$source\" }"
+      done
+    } >>"$unpacked/Cargo.toml"
+    cp "$directory/Cargo.lock" "$unpacked/Cargo.lock"
+    echo "check   $crate $version, as packaged, against the packaged workspace crates"
+    (cd "$unpacked" && CARGO_TARGET_DIR="$work/target" cargo build --quiet)
+    if ! at_least "$version" "$FIRST_WITH_SIGNER"; then
+      echo "note    $crate $version builds, and --execute would refuse it: it is first published with $FIRST_WITH_SIGNER"
+    fi
+  done
+  rm -rf "$work"
+}
+
+if [ "$mode" = "--check-outside" ]; then
+  dirty=()
+  [ "${3:-}" = "--allow-dirty" ] && dirty=(--allow-dirty)
+  [ -d "${2:-}" ] || { echo "usage: scripts/publish-crates.sh --check-outside DIR [--allow-dirty]" >&2; exit 2; }
+  check_outside "$2"
+  echo "publish-crates: ${#OUTSIDE[@]} crate(s) outside the workspace build against the packaged workspace crates; nothing was uploaded"
+  exit 0
+fi
+
 if [ "$mode" = "--pending" ]; then
   for crate in "${CRATES[@]}"; do
     published "$crate" || echo "$crate"
   done
+  if at_least "$version" "$FIRST_WITH_SIGNER"; then
+    for directory in "${OUTSIDE[@]}"; do
+      crate="$(crate_name "$directory")"
+      published "$crate" || echo "$crate"
+    done
+  fi
   exit 0
 fi
 
@@ -125,7 +209,8 @@ if [ "$mode" = "--dry-run" ]; then
     rm -rf "$cargo_home"/registry/src/-*/"$crate-$version"
   done
   cargo publish --workspace --locked --dry-run ${dirty[@]+"${dirty[@]}"}
-  echo "publish-crates: dry run of ${#CRATES[@]} crates at version $version succeeded; nothing was uploaded"
+  check_outside "$CARGO_TARGET_DIR/package"
+  echo "publish-crates: dry run of ${#CRATES[@]} crates and ${#OUTSIDE[@]} outside the workspace at version $version succeeded; nothing was uploaded"
   exit 0
 fi
 
@@ -139,4 +224,21 @@ for crate in "${CRATES[@]}"; do
   # the next crate can depend on it.
   cargo publish --locked -p "$crate"
 done
-echo "publish-crates: ${#CRATES[@]} crates at version $version are on crates.io"
+for directory in "${OUTSIDE[@]}"; do
+  crate="$(crate_name "$directory")"
+  if ! at_least "$version" "$FIRST_WITH_SIGNER"; then
+    echo "refuse  $crate $version: the core crates of $version lack the Signer trait; it is first published with $FIRST_WITH_SIGNER"
+    continue
+  fi
+  if published "$crate"; then
+    echo "skip    $crate $version (already on crates.io)"
+    continue
+  fi
+  echo "publish $crate $version"
+  # The crate's lockfile names latticegate-* as path packages; packaging
+  # turns them into the crates.io versions just published above (cargo
+  # waited for each to be in the index), and the build crates.io makes is
+  # the one check_outside rehearsed.
+  cargo publish --locked --manifest-path "$directory/Cargo.toml"
+done
+echo "publish-crates: ${#CRATES[@]} crates and ${#OUTSIDE[@]} outside the workspace at version $version are on crates.io"

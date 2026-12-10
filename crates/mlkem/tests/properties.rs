@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{ALL, implicit_rejection_key};
+use common::{ALL, coefficient12, implicit_rejection_key, set_coefficient12};
 use latticegate_mlkem::{
     Error, RandomError, SEED_LEN, SecureRandom, SystemRandom, mlkem512, mlkem768, mlkem1024,
 };
@@ -215,10 +215,14 @@ macro_rules! property_tests {
                     DecapsulationKey::from_expanded_bytes(&bad).map(|_| ()),
                     Err(Error::InvalidDecapsulationKey)
                 );
-                // A coefficient of ŝ set to 4095 (≥ q).
+                // A coefficient v < 4096 − q of ŝ written as v + q (≥ q): the
+                // same key modulo q, so only the range check on ŝ refuses it.
                 let mut bad = *good;
-                bad[0] = 0xff;
-                bad[1] |= 0x0f;
+                let index = (0..2 * k / 3)
+                    .find(|&i| coefficient12(&bad[..], i) < 4096 - 3329)
+                    .expect("a coefficient below 767");
+                let v = coefficient12(&bad[..], index);
+                set_coefficient12(&mut bad[..], index, v + 3329);
                 assert_eq!(
                     DecapsulationKey::from_expanded_bytes(&bad).map(|_| ()),
                     Err(Error::InvalidDecapsulationKey)

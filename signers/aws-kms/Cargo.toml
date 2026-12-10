@@ -1,0 +1,65 @@
+[package]
+name = "latticegate-aws-kms"
+description = "A latticegate-jose signer for AWS KMS: issue post-quantum (ML-DSA, RFC 9964) access tokens with a key held in AWS KMS. Unaudited."
+version = "0.1.1"
+edition = "2024"
+# The MSRV of aws-sdk-kms (its rust-version), above the 1.85 of the
+# latticegate workspace, which is why this crate is not in that workspace.
+rust-version = "1.94.1"
+license = "Apache-2.0 OR MIT"
+authors = ["The latticegate authors"]
+repository = "https://github.com/BetaBots-LLC/latticegate"
+homepage = "https://latticegate.dev"
+categories = ["cryptography", "authentication"]
+keywords = ["jwt", "ml-dsa", "post-quantum", "aws-kms", "kms"]
+readme = "README.md"
+# The tests run a script of the repository (tools/kms-stand-in) and are not
+# published; nor is the member below.
+include = ["/src", "/README.md"]
+
+# Deliberately its own workspace, with its own Cargo.lock (as bindings/python
+# and fuzz/): the AWS SDK stays out of the main workspace's dependency graph,
+# its lockfile, its `cargo deny` check and its MSRV (decision record 0019).
+[workspace]
+# The offline test of the signatures recorded from AWS KMS (vectors/aws-kms).
+members = ["recorded"]
+
+[dependencies]
+# The Signer trait and the issuer that verifies what this crate returns.
+latticegate-jose = { path = "../../crates/jose", version = "0.1.1" }
+# Only to read the SubjectPublicKeyInfo that GetPublicKey answers (RFC 9881).
+latticegate = { path = "../../crates/latticegate", version = "0.1.1", default-features = false }
+# The client is the caller's: this crate builds requests and reads answers,
+# and needs neither an HTTP client, a TLS library nor a runtime of its own.
+# 1.76.0 (2025-06-12) is the first release with the ML-DSA key specs,
+# ML_DSA_SHAKE_256 and the EXTERNAL_MU message type (its src/types/). The
+# lockfile pins a release at least 14 days old (docs/releasing.md).
+aws-sdk-kms = { version = "1.76", default-features = false }
+
+[dev-dependencies]
+# The real SDK client, with its default HTTP client and Tokio, against the
+# local stand-in for KMS (tools/kms-stand-in).
+# Its HTTPS client and Tokio, without the legacy `rustls` feature that the
+# defaults of releases before 1.136 enable (rustls 0.21, rustls-webpki 0.101:
+# RUSTSEC-2026-0098 and -0099).
+aws-sdk-kms = { version = "1.76", default-features = false, features = ["default-https-client", "rt-tokio"] }
+aws-config = { version = "1.13", features = ["behavior-version-latest"] }
+tokio = { version = "1.48", features = ["macros", "rt-multi-thread", "time"] }
+serde_json = "1.0.157"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+trivial_numeric_casts = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+cast_possible_wrap = "warn"
+float_arithmetic = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"

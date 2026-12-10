@@ -97,6 +97,7 @@ mod jwk;
 pub mod jws;
 mod jwt;
 pub mod profile;
+mod signer;
 pub mod size;
 mod verifier;
 
@@ -109,6 +110,10 @@ pub use issuer::{
 pub use jwk::{JwkSet, SigningKey, SkippedKey, VerifyingKey};
 pub use jwt::{Audience, Claims, Clock, DEFAULT_LIFETIME_SECS, FixedClock, SystemClock};
 pub use latticegate_rng::{RandomError, SecureRandom, SystemRandom};
+pub use signer::{
+    DEFAULT_MAX_SIGNATURES_IN_FLIGHT, DEFAULT_SIGNER_TIMEOUT, MAX_SIGNATURES_IN_FLIGHT,
+    MAX_SIGNER_TIMEOUT, SignFuture, Signer, SignerError,
+};
 pub use verifier::{
     DEFAULT_LEEWAY_SECS, Issuer, MAX_LEEWAY_SECS, Metrics, MigrationPhase, Verified, Verifier,
     VerifierBuilder,

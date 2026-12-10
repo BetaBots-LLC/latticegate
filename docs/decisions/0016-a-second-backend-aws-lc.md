@@ -117,7 +117,12 @@ this backend. What AWS's own documentation says, attributed:
    that accepts μ), wrapping a raw ML-DSA public key in this crate's own
    SubjectPublicKeyInfo before AWS-LC parses it, the inputs of the
    self-test (decision 7), and the constant-time byte comparisons of the
-   PKCS#8 `both` check and of the pairwise-consistency tests.
+   PKCS#8 `both` check and of the pairwise-consistency tests. One check on
+   secret data is added in front of AWS-LC (ADR 0021, proposed): an
+   expanded ML-KEM key must pass `latticegate-mlkem`'s validating import,
+   the relation check of `ŝ` with the encapsulation key included, before
+   AWS-LC receives it, so that both backends refuse the same keys; AWS-LC
+   still imports, holds and uses the key.
    The table:
 
    | Operation | `native` | `aws-lc` |
@@ -136,8 +141,8 @@ this backend. What AWS's own documentation says, attributed:
    | `mu_hasher` | first-party | first-party (a hash of public values) |
    | `VerifyingKey::from_bytes`, `verify` (empty context) | first-party | AWS-LC; a raw key is handed over in this crate's SubjectPublicKeyInfo for its parameter set |
    | ML-KEM `generate`, `generate_with_rng`, `from_seed`, `to_seed`, PKCS#8 seed and `both` forms | first-party | **refused** (no seeds in `aws-lc-rs`: below) |
-   | ML-KEM `from_expanded_bytes`, PKCS#8 expanded form | first-party (and a stricter range check on ŝ) | AWS-LC: the Section 7.2 check of the embedded `ek`, the Section 7.3 hash check and one pairwise-consistency trial, with AWS-LC's randomness |
-   | ML-KEM `from_expanded_bytes_with_rng` | first-party | **refused** |
+   | ML-KEM `from_expanded_bytes`, PKCS#8 expanded form | first-party: Sections 7.2 and 7.3, `ŝ` below q, the relation check (ADR 0021), then one pairwise-consistency trial | the same first-party checks on the bytes, then AWS-LC: the Section 7.2 check of the embedded `ek`, the Section 7.3 hash check and one pairwise-consistency trial, with AWS-LC's randomness |
+   | ML-KEM `from_expanded_bytes_with_rng` | first-party | the same first-party checks, then **refused** |
    | `EncapsulationKey::from_bytes` | first-party | AWS-LC; one encapsulation at import runs its Section 7.2 check |
    | `encapsulate`, `decapsulate` | first-party | AWS-LC |
    | `encapsulate_with_rng` | first-party | **refused** |
@@ -146,21 +151,21 @@ this backend. What AWS's own documentation says, attributed:
    | X25519MLKEM768 (`hybrid` feature) | first-party, X25519 from `x25519-dalek` | **refused** for now: building it on AWS-LC needs X25519 from AWS-LC too (`aws_lc_rs::agreement`), so that one algorithm does not mix two backends; that is follow-up work |
    | the `dit` feature | DIT around first-party operations | DIT around every AWS-LC operation on secret data |
 
-   The ML-KEM import accepts what FIPS 203 Section 7.3 accepts, so it
-   accepts the keys with a coefficient of ŝ at or above q that the
-   first-party import refuses (a difference the interop harness already
-   documented for AWS-LC).
+   The ML-KEM import of AWS-LC accepts what FIPS 203 Section 7.3 accepts,
+   including keys with a coefficient of ŝ at or above q, which the
+   first-party import refuses. Since ADR 0021 the first-party checks run in
+   front of AWS-LC, so `latticegate` refuses those keys under either
+   backend.
 
-   Under either backend the expanded ML-KEM import's consistency test is
-   one trial (one encapsulation with fresh randomness), so it is
-   probabilistic: it catches most keys whose secret part does not belong to
-   their public part, not all. Of the 36 keys of the ACVP FIPS203-tr1
-   vectors altered that way ("m' mismatch"), 6 to 12 imported in each of six
-   runs (three per backend); such a key then decapsulates some ciphertexts
-   to its implicit-rejection secret. This predates the backend. The tests
-   pin the outcome of every other case (`tests/acvp.rs`: 225 cases run with
-   `native`, 105 run and 120 refused with `aws-lc`) and only the total of
-   the 36, since their split varies from run to run.
+   Until ADR 0021 the expanded ML-KEM import's consistency test was, under
+   either backend, one trial (one encapsulation with fresh randomness), so
+   it was probabilistic: of the 36 keys of the ACVP FIPS203-tr1 vectors
+   whose secret part does not belong to their public part ("m' mismatch"),
+   6 to 12 imported in each of six runs (three per backend), and the tests
+   pinned only their total (issue 70). The relation check of ADR 0021
+   refuses all 36, every time, under both backends; `tests/acvp.rs` pins
+   each by `tcId` (225 cases run and 36 refused with `native`, 105 run and
+   156 refused with `aws-lc`).
 
 3. **Seed-only keys stay seed-only (ADR 0004).** For ML-DSA they do: the key
    a user holds, stores and exports is ξ under either backend, and keys are

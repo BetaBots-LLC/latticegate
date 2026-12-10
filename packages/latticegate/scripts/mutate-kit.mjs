@@ -1828,11 +1828,76 @@ const MUTANTS = [
     "void environmentPath;",
     "test/crypto-path.test.ts",
   ],
+  // Remote signers (decision record 0019).
+  [
+    "signer: a token is returned only if its signature verifies under the key read at creation",
+    "issuer.js",
+    "        await verifyJwt(token, publicKey, {",
+    "        if (false) await verifyJwt(token, publicKey, {",
+    "test/signer.test.ts",
+  ],
+  [
+    "signer: a signature of the wrong length is refused",
+    "issuer.js",
+    "    if (signature.length !== signatureLength) {",
+    "    if (false) {",
+    "test/signer.test.ts",
+  ],
+  [
+    "signer: the signature is copied before it is checked (a signer that changes it later changes nothing)",
+    "issuer.js",
+    "        copy = Uint8Array.prototype.slice.call(result);",
+    "        copy = result instanceof Uint8Array ? result : Uint8Array.prototype.slice.call(result);",
+    "test/signer.test.ts",
+  ],
+  [
+    "signer: an answer after the deadline (a signer that blocked the event loop) is discarded",
+    "issuer.js",
+    "    if (performance.now() >= due)",
+    "    if (false)",
+    "test/signer.test.ts",
+  ],
+  [
+    "signer: the deadline rejects before the abort, whose listeners may throw",
+    "issuer.js",
+    "            reject(error);\n            try {\n                controller.abort(error);",
+    "            controller.abort(error);\n            reject(error);\n            try {",
+    "test/signer.test.ts",
+  ],
+  [
+    "signer: past maxSignaturesInFlight, a signature is refused without asking the signer",
+    "issuer.js",
+    "    if (remote.slots.inFlight >= remote.maxInFlight) {",
+    "    if (false) {",
+    "test/signer.test.ts",
+  ],
+  [
+    "signer: a signing input over the signer's limit is refused before it is sent",
+    "issuer.js",
+    "    if (remote.maxMessageLength !== undefined && message.length > remote.maxMessageLength) {",
+    "    if (false) {",
+    "test/signer.test.ts",
+  ],
+  [
+    "signer: the signer's algorithm must be its public key's, checked at creation",
+    "issuer.js",
+    "    if (key.alg !== remote.algorithm) {",
+    "    if (false) {",
+    "test/signer.test.ts",
+  ],
+  [
+    "signer: what sign resolves to must be a Uint8Array (an array of the right bytes is refused)",
+    "issuer.js",
+    "        copy = Uint8Array.prototype.slice.call(result);",
+    "        copy = new Uint8Array(result);",
+    "test/signer.test.ts",
+  ],
 ];
 
 const vitest = join(packageDir, "node_modules/.bin/vitest");
 const rows = [];
 let survivors = 0;
+let hung = 0;
 const only = process.argv[2];
 for (const [what, file, find, replace, test] of MUTANTS) {
   if (only !== undefined && !what.includes(only)) continue;
@@ -1853,27 +1918,34 @@ for (const [what, file, find, replace, test] of MUTANTS) {
     }
     mutated.set(name, mutated.get(name).replace(text, replaces[index]));
   }
-  let status;
+  let run;
   try {
     for (const [name, text] of mutated) writeFileSync(join(packageDir, "dist", name), text);
-    status = spawnSync(vitest, ["run", test, "--testTimeout=20000", "--hookTimeout=20000"], {
+    // Bounded: a mutant must make a test fail, not hang it. A run still going after ten minutes is stopped and
+    // reported, and the script fails, so that the hang is fixed in the test rather than counted as a kill.
+    run = spawnSync(vitest, ["run", test, "--testTimeout=20000", "--hookTimeout=20000"], {
       cwd: packageDir,
       encoding: "utf8",
       env: { ...process.env, FUZZ_SEED: "1" },
-    }).status;
+      timeout: 600_000,
+      killSignal: "SIGKILL",
+    });
   } finally {
     for (const [name, text] of originals) writeFileSync(join(packageDir, "dist", name), text);
   }
-  const killed = status !== 0;
-  if (!killed) survivors += 1;
+  const timedOut = run.error !== undefined && /ETIMEDOUT/.test(String(run.error));
+  const killed = !timedOut && run.status !== 0;
+  if (timedOut) hung += 1;
+  else if (!killed) survivors += 1;
   const shown = [...originals.keys()].map((name) => `\`dist/${name}\``).join(", ");
-  rows.push(`| ${what} | ${shown} | \`${test}\` | ${killed ? "fails (killed)" : "PASSES (survived)"} |`);
-  console.error(`${killed ? "killed  " : "SURVIVED"} ${what}`);
+  const result = timedOut ? "HANGS (a test waits without a limit)" : killed ? "fails (killed)" : "PASSES (survived)";
+  rows.push(`| ${what} | ${shown} | \`${test}\` | ${result} |`);
+  console.error(`${timedOut ? "HANGS   " : killed ? "killed  " : "SURVIVED"} ${what}`);
 }
 console.log("| Line broken | File | Test run | Result |\n| --- | --- | --- | --- |");
 for (const row of rows) console.log(row);
-if (survivors > 0) {
-  console.log(`\n${survivors} mutant(s) survived`);
+if (survivors > 0 || hung > 0) {
+  console.log(`\n${survivors} mutant(s) survived, ${hung} hung`);
   process.exit(1);
 }
 console.log(`\nall ${rows.length} mutants killed`);

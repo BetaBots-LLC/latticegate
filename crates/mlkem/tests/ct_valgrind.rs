@@ -32,8 +32,10 @@
 //! encapsulation message `m`, and an imported expanded decapsulation key.
 //! What the library declassifies is exactly its list of `DECLASSIFY:` sites
 //! (ρ, t̂, the ciphertext output by encapsulation, the public parts of an
-//! imported decapsulation key, the outcome of the import's range check, and
-//! the outcome of the pairwise-consistency test). Test assertions declassify
+//! imported decapsulation key, the outcome of the import's range and
+//! relation checks, and the outcome of the pairwise-consistency test).
+//! Expanded keys are imported valid, and invalid in two ways the relation
+//! check refuses (another key's `ŝ`; one coefficient of `ŝ` moved). Test assertions declassify
 //! the values they inspect, with `unpoison`, because the test itself
 //! branches on them.
 //!
@@ -117,8 +119,9 @@ macro_rules! taint_tests {
                 let accepted_random = dk.decapsulate(&c_random);
 
                 // Import of an expanded decapsulation key whose bytes are
-                // secret: only the declassified range-check bit and the
-                // public ek and H(ek) may be branched on.
+                // secret: only the declassified bit of the range and
+                // relation checks and the public ek and H(ek) may be
+                // branched on.
                 let expanded = dk.to_expanded_bytes();
                 let mut secret_bytes = *expanded;
                 poison(&secret_bytes);
@@ -129,6 +132,41 @@ macro_rules! taint_tests {
                 );
                 let imported = imported.expect("valid");
                 let imported_result = imported.decapsulate(&c);
+                // The same through the import that compares the embedded ek
+                // with the expected one first (public data, declassified),
+                // with the key's own ek and with another key's (refused
+                // before anything that depends on ŝ runs).
+                let expecting = DecapsulationKey::from_expanded_bytes_expecting(&ek, &secret_bytes);
+                assert!(
+                    expecting.is_ok(),
+                    "only the public Ok/Err shape is inspected"
+                );
+                let stranger = DecapsulationKey::from_seed(&[0x6b; 64]).encapsulation_key();
+                assert!(
+                    DecapsulationKey::from_expanded_bytes_expecting(&stranger, &secret_bytes)
+                        .is_err()
+                );
+
+                // Two secret keys the import must refuse, through the same
+                // code: ŝ of another key (its s is small, its e is not, as
+                // with the ACVP "m' mismatch" keys) and one coefficient of
+                // ŝ moved by one (its s is not small). Only the refusal, one
+                // declassified bit, may be branched on.
+                let other = DecapsulationKey::from_seed(&[0x5a; 64]).to_expanded_bytes();
+                let s_len = (other.len() - 96) / 2;
+                let mut swapped = *expanded;
+                swapped[..s_len].copy_from_slice(&other[..s_len]);
+                poison(&swapped);
+                assert!(DecapsulationKey::from_expanded_bytes(&swapped).is_err());
+                let mut nudged = *expanded;
+                let low = u16::from(nudged[0]) | (u16::from(nudged[1] & 0x0f) << 8);
+                let moved = (low + 1) % 3329;
+                nudged[0] = moved.to_le_bytes()[0];
+                nudged[1] = (nudged[1] & 0xf0) | moved.to_le_bytes()[1];
+                poison(&nudged);
+                assert!(DecapsulationKey::from_expanded_bytes(&nudged).is_err());
+                swapped.fill(0);
+                nudged.fill(0);
 
                 // The test inspects the results: declassify them first.
                 let mut results = [[0u8; 32]; 6];

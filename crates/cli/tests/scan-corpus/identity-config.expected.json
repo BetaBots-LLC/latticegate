@@ -1,0 +1,24 @@
+{
+  "about": "Configuration only: OIDC discovery metadata, a JWE key set (RSA-OAEP-256, which latticegate's algorithm registry does not list, so its judgement is unknown, and an X25519 key without alg), a JWT header, a gateway's YAML, Spring properties and an INI file. Not reported: an INI comment.",
+  "exit_code": 1,
+  "complete": true,
+  "findings": [
+    ["application.properties", 3, "RS384", "config", "high", "unknown", null, "security.jwt.algorithm", "denied"],
+    ["auth.ini", 3, "ES256", "config", "high", "unknown", null, "algorithm", "denied"],
+    ["gateway/routes.yaml", 5, "PS256", "config", "medium", "verify", null, "allowed_algs", "denied"],
+    ["gateway/routes.yaml", 5, "RS256", "config", "medium", "verify", null, "allowed_algs", "denied"],
+    ["keys/encryption.jwks", 2, "RSA-OAEP-256", "jwk", "high", "key-establishment", null, "alg", "unknown"],
+    ["keys/encryption.jwks", 3, "OKP X25519 key", "jwk", "high", "key-establishment", null, "kty", "unknown"],
+    ["keys/token-header.json", 1, "ES512", "config", "high", "unknown", null, "alg", "denied"],
+    ["openid-configuration.json", 4, "ES256", "config", "medium", "verify", null, "id_token_signing_alg_values_supported", "denied"],
+    ["openid-configuration.json", 4, "RS256", "config", "medium", "verify", null, "id_token_signing_alg_values_supported", "denied"],
+    ["openid-configuration.json", 5, "PS256", "config", "medium", "verify", null, "token_endpoint_auth_signing_alg_values_supported", "denied"]
+  ],
+  "suppressed": [],
+  "not_read": {},
+  "out_of_scope": {},
+  "skipped_directories": [],
+  "excluded": [],
+  "stale_suppressions": 0,
+  "notes": 0
+}

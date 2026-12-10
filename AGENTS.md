@@ -57,6 +57,9 @@ task with the same API shape in Rust, the CLI and TypeScript.
 | `crates/tower` | Tower and axum bearer-token layer, its gRPC forms (feature `tonic`), and the core every adapter uses (`AuthLayer::authenticate_values`, `Rejection`); remote JWK Set cache; with `crates/actix`, the only crates with an async runtime, HTTP and TLS (ADR 0005, ADR 0013) |
 | `crates/actix` | `latticegate-actix`: actix-web middleware and extractor over `crates/tower`'s core; actix-web's HTTP stack stays here; needs Rust 1.89 (ADR 0013). Every Rust adapter runs the adapter kit's cases (`vectors/adapter-cases/`) through `crates/tower/tests/adapter_cases/` |
 | `crates/policy` | Profiles as data (`profiles/*.toml`), decision engine, size budgets |
+| `signers/aws-kms` | `latticegate-aws-kms`: a `latticegate-jose` `Signer` for AWS KMS (ADR 0019); outside the workspace with its own lockfile and `deny.toml`, so that the AWS SDK enters neither the workspace's lockfile nor its MSRV (it needs Rust 1.94.1, the MSRV of `aws-sdk-kms`) |
+| `packages/aws-kms` | The npm package `latticegate-aws-kms`: `createAwsKmsSigner` for `createIssuer({ signer })`; `@aws-sdk/client-kms` and `latticegate` are peer dependencies |
+| `tools/kms-stand-in` | A local stand-in for AWS KMS (Node.js, the KMS JSON protocol, first-party ML-DSA through the npm package's WebAssembly), told to misbehave by alias; the tests of both AWS signers and the AWS recipe run the real SDK clients against it; needs the npm build |
 | `crates/cli` | The `latticegate` binary |
 | `bindings/wasm`, `packages/latticegate` | WebAssembly bindings and the npm package |
 | `packages/create-latticegate` | The starter that `npm create latticegate` runs: no dependencies; what it writes, `templates.json`, is made by `scripts/build-templates.mjs` from `site/start.manifest.ts`, the tested examples it names and `apps/` (ADR 0009) |
@@ -67,6 +70,7 @@ task with the same API shape in Rust, the CLI and TypeScript.
 | `site/` | The website, latticegate.dev (TanStack Start, prerendered; port 3050). Its documentation pages are built from the repository's Markdown; `site/docs.manifest.ts` says which file is published where |
 | `interop/` | Differential tests against other implementations; `mutants.sh` |
 | `tools/backend-unification` | A package outside the workspace that enables `latticegate/aws-lc` and uses jose and tower with default features: their tokens must run on the backend `latticegate` reports (ADR 0016) |
+| `tools/tls-test-servers` | The loopback TLS servers the tests of `latticegate scan tls` start (rustls with AWS-LC), outside the workspace with their own lockfile so that AWS-LC never reaches the command-line tool (ADR 0020); `smoke --bin PATH` checks a built tool |
 | `fuzz/` | cargo-fuzz targets, outside the workspace with their own lockfile; `run.sh`, `planted-panics.sh` ([docs/fuzzing.md](docs/fuzzing.md)) |
 | `vectors/` | Pinned NIST ACVP, Wycheproof and CCTV vectors; never edit by hand |
 | `vectors/adapter-cases/` | The adapter kit's request cases as data (`cases.json`), written by `packages/latticegate/scripts/export-adapter-cases.mjs` from `src/testing.ts`, read by the tests of the Go middleware, the Python adapters and the axum, actix-web and tonic adapters; and `bearer-values.json`, the `Authorization` header rules as data (written by `crates/tower/src/bearer_values.rs`, run by the npm, Go and Python tests); never edit by hand |
@@ -95,6 +99,7 @@ scripts/check-no-division.sh              # no division instructions in the prim
 scripts/interop.sh                        # agreement with other implementations; needs Go and Node.js 26
 LATTICEGATE_INTEROP_BACKEND=aws-lc scripts/interop.sh   # the token and `backend` steps with the AWS-LC backend under test (ADR 0016); needs the npm build
 cargo test --locked --manifest-path tools/backend-unification/Cargo.toml   # one backend per build, whichever crate enables aws-lc
+scripts/scan-tls-openssl.sh [target/debug/latticegate]   # scan tls against OpenSSL 3.5+ for every hybrid and ML-KEM group; by hand
 scripts/publish-crates.sh --dry-run       # packaging rehearsal; never run --execute unless asked to release
 FUZZ_TOOLCHAIN=nightly-2026-12-01 fuzz/run.sh [--seconds N] [target ...]   # fuzz targets; needs cargo-fuzz
 FUZZ_TOOLCHAIN=nightly-2026-12-01 fuzz/planted-panics.sh                   # each target finds a planted panic
@@ -112,6 +117,10 @@ LATTICEGATE_INTEROP_ONLY=tokens scripts/interop.sh            # tokens and JWKs 
 cd bindings/python && uv venv && uv pip install --require-hashes -r requirements-dev.txt && maturin develop --uv --features test-hooks   # into .venv; test-hooks never in a published wheel
 cd bindings/python && LATTICEGATE_NO_SKIP=1 uv run --no-project pytest -W error && uv run --no-project mypy && uv run --no-project ruff check . && uv run --no-project ruff format --check .
 cd bindings/python && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo deny check   # its crate (PYO3_PYTHON=.venv/bin/python)
+
+pnpm --filter latticegate-aws-kms build && pnpm --filter latticegate-aws-kms test   # the npm AWS KMS signer, against tools/kms-stand-in; needs the npm build
+cd signers/aws-kms && cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked && cargo deny check   # the crate and its recorded/ test; its tests need Node.js and both npm builds
+python3 scripts/check-lock-age.py signers/aws-kms/Cargo.lock   # after updating that lockfile: nothing younger than 14 days but the listed exceptions (docs/releasing.md)
 
 pnpm install
 pnpm --filter latticegate build           # needs the wasm32-unknown-unknown Rust target
@@ -133,7 +142,10 @@ scripts for any change to a primitive. Run the `go` lines for any change under
 `go/`, `vectors/adapter-cases/` or `crates/policy/profiles/` (then the
 generator too), and the export script's `--check` for any change to the
 adapter kit. Run the `bindings/python` lines for any change there, under
-`crates/` or to `vectors/adapter-cases/`. Use a separate `CARGO_TARGET_DIR` if you run alongside
+`crates/` or to `vectors/adapter-cases/`. Run the `latticegate-aws-kms` lines
+for any change under `signers/`, `packages/aws-kms/`, `tools/kms-stand-in/`
+or to the issuer's signer code (`crates/jose/src/signer.rs`,
+`crates/jose/src/issuer.rs`, `packages/latticegate/src/issuer.ts`). Use a separate `CARGO_TARGET_DIR` if you run alongside
 another build.
 
 Toolchain: Rust 1.96 for development; the minimum supported version is 1.85

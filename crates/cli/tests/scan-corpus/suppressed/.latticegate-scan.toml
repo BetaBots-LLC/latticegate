@@ -1,0 +1,13 @@
+# Test fixtures hold sample headers, not configuration.
+exclude = ["fixtures/"]
+
+[[suppress]]
+path = "legacy/"
+algorithm = "RS256"
+reason = "Partner tokens until the partner migrates (ticket SEC-42, review 2027-06)"
+
+[[suppress]]
+path = "src/new.js"
+algorithm = "ES256"
+line = 99
+reason = "A suppression for a line that does not exist: reported as stale"

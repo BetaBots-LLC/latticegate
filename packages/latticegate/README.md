@@ -1263,6 +1263,24 @@ the command that makes one) and returns:
 `previousKeys` and `nextKeys` take public JWKs; an entry with private
 material, or a key published twice, is refused at start-up.
 
+**A key in a key-management service** (from 0.2.0; not in 0.1.1): pass a
+`signer` instead of `key`, for example `await createAwsKmsSigner({ client,
+kmsKeyId })` from the package
+[`latticegate-aws-kms`](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/aws-kms)
+([recipe](https://latticegate.dev/docs/recipes/sign-with-aws-kms),
+[ADR 0019](https://latticegate.dev/docs/project/decisions/0019-remote-signers)).
+The issuer reads the signer's `algorithm`, `publicKey` and
+`maxMessageLength` once and checks that they agree; for every token it
+sends the signing input (the token's header and claims) to `sign(message,
+{ signal })`, waits at most `signerTimeout` seconds (default 5, at most
+60) and for at most `maxSignaturesInFlight` signatures at once (default
+128; one more is refused at once), and verifies the signature with that public key through `jwt.verify`
+before it returns the token. A signer that throws or times out is
+`ERR_SIGNER_UNAVAILABLE`, a service that refuses `ERR_SIGNER_REFUSED`, and
+a signature that is wrong, of the wrong length or by another key
+`ERR_SIGNER_SIGNATURE_INVALID`; no token is returned. The `Signer` type is
+exported by `latticegate/issuer` for signers of other services.
+
 **One issuer serves one audience.** Every token an issuer signs has the
 `aud` of its `audience` option, and `sign` refuses an `aud` in the claims
 (`ERR_INVALID_ARGUMENT`), so a token minted for one API can never be

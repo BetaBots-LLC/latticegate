@@ -1,0 +1,22 @@
+{
+  "about": "A Rust service on the jsonwebtoken crate: Algorithm variants in Header::new, Validation::new and an allow-list, a constant, and TOML configuration. Not reported: documentation comments, strings that only mention a variant, a test name, Cargo.toml's description; not entered: target/ next to Cargo.toml; out of scope: Cargo.lock.",
+  "exit_code": 1,
+  "complete": true,
+  "findings": [
+    ["config/app.toml", 7, "ES256", "config", "high", "unknown", null, "algorithm", "denied"],
+    ["config/app.toml", 9, "ES256", "config", "medium", "verify", null, "accepted_algorithms", "denied"],
+    ["config/app.toml", 10, "RS256", "config", "medium", "verify", null, "accepted_algorithms", "denied"],
+    ["src/main.rs", 7, "ES256", "library-call", "high", "sign", "jsonwebtoken (Rust)", "Header::new", "denied"],
+    ["src/main.rs", 12, "RS256", "library-call", "high", "verify", "jsonwebtoken (Rust)", "Validation::new", "denied"],
+    ["src/main.rs", 13, "PS256", "library-call", "high", "unknown", "jsonwebtoken (Rust)", "Algorithm::PS256", "denied"],
+    ["src/main.rs", 13, "RS256", "library-call", "high", "unknown", "jsonwebtoken (Rust)", "Algorithm::RS256", "denied"],
+    ["src/main.rs", 18, "EdDSA", "source-setting", "medium", "unknown", null, "JWT_ALG", "denied"]
+  ],
+  "suppressed": [],
+  "not_read": {},
+  "out_of_scope": {"lockfile": 1},
+  "skipped_directories": ["target: next to Cargo.toml"],
+  "excluded": [],
+  "stale_suppressions": 0,
+  "notes": 0
+}

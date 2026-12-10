@@ -24,19 +24,19 @@ requirements that a library cannot discharge on its own.
 | KEM-R07 | Further keys shall be derived from `K` with an approved KDF | Caller responsibility; stated in the `SharedSecret` documentation | — |
 | KEM-R08 | Assess the security of combined (hybrid) KEMs | Caller responsibility (SP 800-227) | — |
 | KEM-R09 | Fresh randomness per invocation, from an approved RBG of sufficient strength | Fresh bytes are drawn on every `generate` and `encapsulate` call (`src/lib.rs`). The RBG's approval and strength (128/192/256 bits) are the caller's responsibility; each module's documentation states the strength. `SystemRandom` is the OS generator, not a validated DRBG | `random_keys_round_trip` (two encapsulations differ) |
-| KEM-R10 | Encaps and Decaps only on checked inputs | Enforced by types: `EncapsulationKey` only from `from_bytes` (Section 7.2) or key generation; `DecapsulationKey` only from key generation or `from_expanded_bytes` (Section 7.3); ciphertext length fixed by `&[u8; CIPHERTEXT_LEN]` or checked by `decapsulate_slice` | See KEM-R20, KEM-R21 |
+| KEM-R10 | Encaps and Decaps only on checked inputs | Enforced by types: `EncapsulationKey` only from `from_bytes` (Section 7.2) or key generation; `DecapsulationKey` only from key generation, `from_expanded_bytes` or `from_expanded_bytes_expecting` (Section 7.3, and the relation check below); ciphertext length fixed by `&[u8; CIPHERTEXT_LEN]` or checked by `decapsulate_slice` | See KEM-R20, KEM-R21 |
 | KEM-R11 | Destroy intermediate values before returning | `Zeroizing` for `σ`, PRF outputs, `s`/`e`/`y`/`e1`/`e2`/`u`/`v`/`w`, `m'`, `K'`, `r`, `r'` and the re-encryption `c'` (`src/kpke.rs`, `src/kem.rs`); `G`'s digest wiped explicitly (`src/hash.rs`). Keys and shared secrets are built in their final storage (`kem.rs`: `expand_seed`, `decode_checked`, out-parameters of `encaps_internal`/`decaps_internal`) and handed to the caller with `mem::replace`, whose leftover empty value is dropped and so zeroizes the working storage (`lib.rs`: `hand_over`, `build_in_place`). Every Keccak variable that `finalize(self)` moved from is re-initialised so that it is dropped, and zeroized, in place (`src/hash.rs`). Limits: registers; at opt-level 0, the by-value argument copy made for `latticegate-keccak`'s `finalize(self)`; copies the caller makes by moving a returned value | `residue-probe/` (dead-stack scan for `d`, `z`, `σ`, `ŝ`, `m`, `r`, `K`, `K_bar`, PRF output, the self-test message; 42 operations; 0 copies at opt-levels 3, 2, 1, `s`, `z` on aarch64 macOS and Linux and on x86-64 Linux; 33 of 39 operations left copies before the change) |
 | KEM-R12 | A stored seed is as sensitive as the decapsulation key | The seed is held inside `DecapsulationKey`, zeroized on drop, and returned only as `Zeroizing<[u8; 64]>` (`to_seed`, built in place and handed over without a stale copy); the `to_seed` documentation warns that `Zeroizing` can be cloned and compared with a variable-time `==` | `seed_and_expanded_imports_agree`; `residue-probe/` (`to_seed`) |
 | KEM-R13 | `Â` may be cached | `EncapsulationKeyInner::a_hat` (`src/kem.rs`), expanded once per key, in place | All vector suites; `tests/stack_usage.rs` (the cost of caching, in stack) |
 | KEM-R14 | No floating-point arithmetic | None used; workspace lint `clippy::float_arithmetic = "deny"` | `cargo clippy` gate |
 | KEM-R15 | `PRF`, `H`, `J`, `G`, `XOF` instantiated as specified | `src/hash.rs` (`prf`, `hash_h`, `hash_j`, `hash_g`), `src/sample.rs` (SHAKE128 XOF) | `tests_cctv::cctv_intermediate_values` (H(ek), K, r, K̄, every PRF-derived polynomial); ACVP |
-| KEM-R16 | The implicit-reject flag is secret, destroyed, never output | `kem::decaps_internal` (`src/kem.rs`): `J(z‖c)` always computed into the output; `ct_util::conditional_assign_if_equal` (`src/ct_util.rs`) compares every byte of `c` and `c'` and overwrites the output with `K'` under a mask. The OR of the differences and the mask (the flag in two forms) live only in a two-byte scratch array behind `black_box(&mut …)` barriers, zeroized before returning; nothing derived from the flag is returned | `every_single_byte_modification_is_implicitly_rejected` (all positions, all sets, against an independent `J(z‖c')`); ACVP decapsulation (`FIPS203`: 30, 15 rejected; `FIPS203-tr1`: 45 from the seed and 81 from the expanded key, 66 rejected, among them 36 ciphertexts for a key with an enlarged error vector that decrypt to the wrong `m'`; every outcome also checked against an independent `J(z‖c)`); Wycheproof `Strcmp`, `MalleableCiphertext`; CCTV `strcmp`; `ct_util::tests` (exhaustive mask, every single-bit difference); `tests/ct_valgrind.rs` (rejection at the first and last byte, both sides of the `c1`/`c2` boundary, every 64-byte block, all-0x00 and all-0xff) |
+| KEM-R16 | The implicit-reject flag is secret, destroyed, never output | `kem::decaps_internal` (`src/kem.rs`): `J(z‖c)` always computed into the output; `ct_util::conditional_assign_if_equal` (`src/ct_util.rs`) compares every byte of `c` and `c'` and overwrites the output with `K'` under a mask. The OR of the differences and the mask (the flag in two forms) live only in a two-byte scratch array behind `black_box(&mut …)` barriers, zeroized before returning; nothing derived from the flag is returned | `every_single_byte_modification_is_implicitly_rejected` (all positions, all sets, against an independent `J(z‖c')`); ACVP decapsulation (`FIPS203`: 30, 15 rejected; `FIPS203-tr1`: 45 from the seed and 45 from the expanded key, 30 rejected, and the 36 ciphertexts for keys with an enlarged error vector that decrypt to the wrong `m'`, run in `src/tests_import.rs` with those keys, which the import refuses, all 36 rejected; every outcome also checked against an independent `J(z‖c)`); Wycheproof `Strcmp`, `MalleableCiphertext`; CCTV `strcmp`; `ct_util::tests` (exhaustive mask, every single-bit difference); `tests/ct_valgrind.rs` (rejection at the first and last byte, both sides of the `c1`/`c2` boundary, every 64-byte block, all-0x00 and all-0xff) |
 | KEM-R17 | Valid parameter set; Encaps/Decaps use the parameter set of their inputs | One module per parameter set with distinct types; lengths checked on every import | `keys_of_other_parameter_sets_are_rejected`; `seeds_are_bound_to_the_parameter_set` |
 | KEM-R18 | The decapsulation key shall remain private | Caller responsibility; the type does not print, clone or compare its contents | `debug_output_is_redacted` |
-| KEM-R19 | Optional key-pair check (seed consistency, ek check, dk check, pairwise consistency) | `DecapsulationKey::check_key_pair` runs item 4 (pairwise consistency) with a fresh message from the caller's source; items 2 and 3 hold for every `DecapsulationKey` by construction (its constructors run the Section 7.2/7.3 checks or produce keys that pass them), and item 1 holds by construction for keys created from a seed. A stored seed and a stored expanded key can be compared with `from_seed(seed).to_expanded_bytes()`. `generate` runs the pairwise-consistency test itself | `tests::pairwise_consistency_test_detects_a_corrupted_key`; `api_behaviour::key_pair_check_detects_a_corrupted_expanded_key_*`; key-check vectors; ACVP `FIPS203-tr1` decapsulation (item 1: `d‖z` expands to the case's `ek` and `dk`, and decapsulation from the seed and from the expanded key agree, in 90 cases) |
+| KEM-R19 | Optional key-pair check (seed consistency, ek check, dk check, pairwise consistency) | `DecapsulationKey::check_key_pair` runs item 4 (pairwise consistency) with a fresh message from the caller's source; items 2 and 3 hold for every `DecapsulationKey` by construction (its constructors run the Section 7.2/7.3 checks or produce keys that pass them), and item 1 holds by construction for keys created from a seed. For an imported expanded key, which has no seed, the import's relation check (below) establishes deterministically what item 4 can only sample: that the secret part belongs to the public part. A stored seed and a stored expanded key can be compared with `from_seed(seed).to_expanded_bytes()`. `generate` runs the pairwise-consistency test itself | `tests::pairwise_consistency_test_detects_a_corrupted_key`; `api_behaviour::a_corrupted_expanded_key_is_refused_on_import_*`; key-check vectors; ACVP `FIPS203-tr1` decapsulation (item 1: `d‖z` expands to the case's `ek` and `dk`, and decapsulation from the seed and from the expanded key agree, in 90 cases) |
 | KEM-R20 | Encapsulation-key check: type check and modulus check | `EncapsulationKeyInner::decode_checked` (`src/kem.rs`): length, then `ByteEncode_12(ByteDecode_12(ek)) = ek` literally as equation (7.1) | ACVP `encapsulationKeyCheck` (30 in `FIPS203` and 30 in `FIPS203-tr1`; accepts exactly the 15 of each marked `testPassed`); Wycheproof `ModulusOverflow`, "Public key not reduced", wrong lengths; CCTV `modulus` (775 + 780 + 1040 keys) |
-| KEM-R21 | Decapsulation input checks: ciphertext type check on every call; dk type and hash checks | `DecapsulationKeyInner::decode_checked` (length, hash check, plus the two stricter checks below); `decapsulate` takes `&[u8; CIPHERTEXT_LEN]`; `decapsulate_slice` checks the length on every call | ACVP `decapsulationKeyCheck` (30 in `FIPS203` and 30 in `FIPS203-tr1`; accepts exactly the 15 of each marked `testPassed`); Wycheproof `IncorrectCiphertextLength`, `IncorrectDecapsulationKeyLength`, `InvalidDecapsulationKey`; `wrong_lengths_are_rejected`; `corrupted_decapsulation_keys_are_rejected`; `boundaries::expanded_key_with_unreduced_s_hat_is_rejected_beyond_section_7_3` |
-| KEM-R22 | Return `⊥` when random bit generation fails | `generate`, `encapsulate` and `check_key_pair` propagate `RandomError` as `Error::RandomSource`; no fallback exists | `random_source_failure_is_an_error` (failure at each of the three draws of `generate`, and in `encapsulate`); `api_behaviour::key_pair_check_detects_a_corrupted_expanded_key_*` (failing source) |
+| KEM-R21 | Decapsulation input checks: ciphertext type check on every call; dk type and hash checks | `DecapsulationKeyInner::decode_checked` (length, hash check, plus the three stricter checks below); `decapsulate` takes `&[u8; CIPHERTEXT_LEN]`; `decapsulate_slice` checks the length on every call | ACVP `decapsulationKeyCheck` (30 in `FIPS203` and 30 in `FIPS203-tr1`; accepts exactly the 15 of each marked `testPassed`); Wycheproof `IncorrectCiphertextLength`, `IncorrectDecapsulationKeyLength`, `InvalidDecapsulationKey`; `wrong_lengths_are_rejected`; `corrupted_decapsulation_keys_are_rejected`; `boundaries::expanded_key_with_unreduced_s_hat_is_rejected_beyond_section_7_3` (a coefficient `v < 767` written as `v + q`, and `q` over a zero coefficient: the same key modulo `q`, so only the range check on `ŝ` refuses them); `properties::corrupted_decapsulation_keys_are_rejected`; `tests/import_check.rs` (also one coefficient of `s` or `e` at `±(η1 + 1)`, and `from_expanded_bytes_expecting`); the 36 ACVP `FIPS203-tr1` `m' mismatch` keys, each refused (`acvp.rs`, by `tcId`) |
+| KEM-R22 | Return `⊥` when random bit generation fails | `generate`, `encapsulate` and `check_key_pair` propagate `RandomError` as `Error::RandomSource`; no fallback exists | `random_source_failure_is_an_error` (failure at each of the three draws of `generate`, and in `encapsulate`); `api_behaviour::a_corrupted_expanded_key_is_refused_on_import_*` (failing source) |
 | KEM-R23 | Use the strongest practical parameter set; ML-KEM-768 is the recommended default | Caller responsibility; documented in the crate and README | — |
 | KEM-R24 | SampleNTT should not bound its loop (a bound, if any, ≥ 280 iterations with a constant error) | `sample::sample_ntt` (`src/sample.rs`) has no bound | `tests_cctv::cctv_unlucky_rho_needs_more_than_575_xof_bytes`; `tests/cctv.rs` unlucky vectors; Wycheproof "Rho leads to frequent rejection" |
 | KEM-R25 | The responsible authority ensures overall security | Caller responsibility | — |
@@ -49,21 +49,59 @@ defined output. Besides the length and hash checks it also rejects (as
 `Error::InvalidDecapsulationKey`):
 
 * an embedded encapsulation key that fails the Section 7.2 modulus check, so
-  that `encapsulation_key()` can only hand out checked keys; and
+  that `encapsulation_key()` can only hand out checked keys;
 * a coefficient of `ŝ` encoded as a value `≥ q`, which `ByteDecode_12` would
   otherwise reduce silently, so that the field-element invariant `[0, q)`
-  holds for every key object.
+  holds for every key object; and
+* a secret part that does not belong to the public part: the relation check
+  (`kpke::key_relation`) recomputes `s = NTT⁻¹(ŝ)` and
+  `e = NTT⁻¹(t̂ − Â ∘ ŝ)` and requires every coefficient of both in
+  `[−η1, η1]`. FIPS 203 says of its own checks that they do "not guarantee
+  that dk is a properly produced output of ML-KEM.KeyGen" (Section 7.3) and
+  that the optional key pair check "can detect certain corruptions"
+  (Section 7.1); it names no check of this relation, and none of the
+  standard's checks is weakened by adding it.
 
 ML-KEM.KeyGen never produces such keys, so no key from key generation is
-rejected; libcrux-ml-kem 0.0.12 accepts such inputs, fips203 0.5.0 rejects
-them like this crate. The range check on `ŝ` accumulates over all
-coefficients before one declassified decision. The ACVP
-`decapsulationKeyCheck` vectors of both `FIPS203` and `FIPS203-tr1` only use a
-modified `H(ek)` as the invalid case, and every expanded key of the
-`FIPS203-tr1` decapsulation groups imports, including the `m' mismatch` keys
-built with an enlarged error vector; re-check this behaviour when newer
-vectors are vendored (pinned by
-`boundaries::expanded_key_with_unreduced_s_hat_is_rejected_beyond_section_7_3`).
+rejected: Algorithm 13 samples `s` and `e` with SamplePolyCBD_η1, whose
+output satisfies "0 ≤ f[i] ≤ η or q − η ≤ f[i] ≤ q − 1" (Algorithm 8,
+line 5), and sets `t̂ ← Â ∘ ŝ + ê` (line 18); the NTT is inverted exactly
+and ByteEncode_12/ByteDecode_12 are exact on `[0, q)`. Tested with the 75
+ACVP keyGen keys and 2 000 generated keys per parameter set. libcrux-ml-kem
+0.0.12 accepts keys with `ŝ ≥ q`, fips203 0.5.0 rejects them like this
+crate; neither makes the relation check. The range and relation checks
+accumulate over all coefficients before one declassified decision. The ACVP
+`decapsulationKeyCheck` vectors of both `FIPS203` and `FIPS203-tr1` only use
+a modified `H(ek)` as the invalid case. The 36 `m' mismatch` keys of the
+`FIPS203-tr1` decapsulation groups (error vector sampled with `η` 157 to
+503) are refused, each pinned by `tcId` in `tests/acvp.rs`; their
+decapsulation known answers run in `src/tests_import.rs` without the
+relation check. Re-check this behaviour when newer vectors are vendored
+(pinned by `boundaries::expanded_key_with_unreduced_s_hat_is_rejected_beyond_section_7_3`
+and `tests/acvp.rs`). What the relation check does and does not detect,
+with the numbers, is in the README ("Expanded-key import").
+
+**Limit: the answer depends on the secret part once the public part has
+been altered.** The checks on public data (length, Section 7.2, hash) run
+first and return early. After them, the import's one disclosed bit is a
+function of `e` for a key whose `t̂` is not the one it was made with:
+someone who can write a stored key without reading it, and recompute
+`H(ek)` (it is public), learns per import whether `e[i][j] + c` is within
+the range, on average 2.3 to 2.6 imports per coefficient, and then `ŝ`.
+Before the relation check, the same access gave a decryption-failure
+oracle at decapsulation to someone who could also see whether
+decapsulations succeed, and, for this crate's own import, the range check
+on `ŝ` answered whether a blind bit flip of a coefficient left it below
+`q`. ADR 0021 compares the two. An expanded key must therefore be stored
+with integrity protection (an AEAD or a MAC, not encryption alone), or kept
+as its seed (ADR 0004). `from_expanded_bytes_expecting(expected, bytes)`
+compares the embedded encapsulation key with `expected`, on public data,
+before anything that depends on `ŝ` runs, and refuses a mismatch with
+`Error::EncapsulationKeyMismatch`; with it, a change of `ŝ` is refused
+whatever `ŝ` was (one NTT pair always; otherwise except with the
+second-solution probability, a property of `ρ`), and `z` changes only the
+implicit-rejection key. Pinned by
+`import_check::an_altered_public_part_is_answered_by_e_unless_the_encapsulation_key_is_expected`.
 
 ### FIPS 140-3 Implementation Guidance
 
@@ -100,6 +138,7 @@ vectors are vendored (pinned by
 | Equations (4.7), (4.8) Compress_d, Decompress_d | `field::compress`, `field::decompress` |
 | Section 7.2 encapsulation-key check | `kem::EncapsulationKeyInner::decode_checked` |
 | Section 7.3 decapsulation input check | `kem::DecapsulationKeyInner::decode_checked`, `decapsulate_slice` |
+| Algorithm 13 lines 9–18, checked backwards on an imported key (not a FIPS 203 check) | `kpke::key_relation` |
 | Section 7.1 key-pair check (item 4) | `DecapsulationKey::check_key_pair`, `kem::pairwise_consistency_test` |
 
 ## Declassification sites
@@ -107,7 +146,7 @@ vectors are vendored (pinned by
 Every deliberate disclosure of a value computed from secrets, with its
 justification. In ordinary builds these calls cost at most a store and a
 load; with the test-only `valgrind` feature they inform Valgrind. Value
-declassifications (`t̂`, the range-check bit, the self-test outcome) and the
+declassifications (`t̂`, the import-check bit, the self-test outcome) and the
 in-place byte declassifications (`ρ`, `c`) go through `src/ct_util.rs`, which
 stores the value, issues the Valgrind request between two `black_box(&mut …)`
 barriers and reloads it, so that the declassified copy is the one used at
@@ -121,7 +160,8 @@ not reliable below opt-level 3 until it was fixed the same way;
 | `src/kpke.rs`, `kpke_keygen_from_seeds` | `t̂` | The encryption key, published as the first `384k` bytes of `ek` (Algorithm 13 line 19; Algorithm 16 line 2) |
 | `src/kem.rs`, `encaps_internal` | the ciphertext `c` | The public output of encapsulation, sent to the other party (FIPS 203 Section 3.1). The re-encryption `c'` inside decapsulation is *not* declassified |
 | `src/kem.rs`, `DecapsulationKeyInner::decode_checked` | the `ek` and `H(ek)` fields of an imported expanded key | They are the public key and its hash (Algorithm 16 line 3); the Section 7.2/7.3 checks branch on them |
-| `src/kem.rs`, `DecapsulationKeyInner::decode_checked` | whether every coefficient of `ŝ` is below `q` | The import's success or failure is the function's result. The bit is accumulated over all coefficients first, so which coefficient failed is not revealed; keys from KeyGen always pass |
+| `src/kem.rs`, `DecapsulationKeyInner::decode_checked` | one bit: every coefficient of `ŝ` is below `q`, and `s = NTT⁻¹(ŝ)` and `e = NTT⁻¹(t̂ − Â ∘ ŝ)` are within `[−η1, η1]` | The import's success or failure is the function's result. The bit is accumulated over every coefficient of `ŝ`, `s` and `e` first, so which check or coefficient failed is not revealed. For a key from KeyGen it is always 1 and says nothing. That rests on an assumption: the key bytes were not chosen adaptively by someone who sees the bit. Someone who can alter `t̂` and `H(ek)` of a stored key learns whether `e[i][j] + c` is in range, per import (below, and ADR 0021); `from_expanded_bytes_expecting` removes that case |
+| `src/kem.rs`, `DecapsulationKeyInner::decode_checked_expecting` | the `ek` field of an imported expanded key, compared with the caller's expected key | The public key (Algorithm 16 line 3); the comparison branches on it and returns before anything that depends on `ŝ` runs |
 | `src/kem.rs`, `pairwise_consistency_test` | whether `K = K'` in the self-test | The pass/fail result of a health test that FIPS 140-3 IG 10.3.A requires the module to act on; for a correctly generated key it is "pass" except with probability ≤ 2^-138.8 (FIPS 203 Table 1) |
 
 ## Binary checks

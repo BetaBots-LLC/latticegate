@@ -1,0 +1,9 @@
+{
+  "port": 3000,
+  "jwt": {
+    "algorithm": "RS256",
+    "issuer": "https://id.example.com",
+    "audience": "orders-api"
+  },
+  "session": { "cookieName": "sid" }
+}

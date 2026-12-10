@@ -1,0 +1,7 @@
+routes:
+  - path: /orders
+    jwt:
+      issuer: https://id.example.com
+      allowed_algs: [RS256, "PS256"]
+  - path: /health
+    jwt: {}

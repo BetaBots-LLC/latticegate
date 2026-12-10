@@ -26,11 +26,14 @@ const COMMANDS: &[&[&str]] = &[
     &["policy", "show"],
     &["policy", "check"],
     &["doctor"],
+    &["scan"],
+    &["scan", "code"],
+    &["scan", "tls"],
 ];
 
 /// Groups of subcommands list their members; leaf commands have the full
 /// page.
-const GROUPS: &[&[&str]] = &[&["kem"], &["jwt"], &["jwk"], &["policy"]];
+const GROUPS: &[&[&str]] = &[&["kem"], &["jwt"], &["jwk"], &["policy"], &["scan"]];
 
 #[test]
 fn every_command_has_a_full_help_page() {

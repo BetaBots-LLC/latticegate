@@ -15,10 +15,12 @@
 //! every parameter set), and the compression widths `DU` and `DV`. Byte
 //! lengths derived from them are public and checked with assertions.
 
+use latticegate_ct::{Choice, le_u32};
 use zeroize::Zeroizing;
 
 use crate::ct_util::declassify_bytes_in_place;
 use crate::encode::{compress_and_encode, decode_and_decompress, decode_message, encode_message};
+use crate::field::Fe;
 use crate::hash::{hash_g, prf};
 use crate::kem::EncapsulationKeyInner;
 use crate::poly::{Poly, inverse_ntt, multiply_ntts_accumulate, ntt};
@@ -142,6 +144,79 @@ pub(crate) fn kpke_keygen<const K: usize, const ETA1: usize>(
     // protections" (FIPS 203, Section 3.3); SampleNTT may branch on it.
     declassify_bytes_in_place(&mut *rho);
     kpke_keygen_from_seeds::<K, ETA1>(&rho, &sigma, s_hat, ek);
+}
+
+/// The relation that K-PKE.KeyGen establishes between a decryption key and
+/// its encryption key, checked from the keys alone: whether
+///
+/// * `s = NTT^{-1}(ŝ)` and
+/// * `e = NTT^{-1}(t̂ − Â ∘ ŝ)`
+///
+/// both have every coefficient in `[−η1, η1]`. Returns the two answers,
+/// `(s within, e within)`.
+///
+/// Every key that Algorithm 13 produces satisfies both, exactly: lines 9
+/// and 13 sample `s` and `e` with SamplePolyCBD_η1, whose every output
+/// coefficient satisfies "0 ≤ f[i] ≤ η or q − η ≤ f[i] ≤ q − 1" (Algorithm
+/// 8, line 5); line 18 sets `t̂ ← Â ∘ ŝ + ê`, so `t̂ − Â ∘ ŝ = ê` in `T_q`;
+/// the NTT is a bijection of `Z_q^256` that Algorithm 10 inverts exactly;
+/// and ByteEncode_12 and ByteDecode_12 carry values in `[0, q)` unchanged.
+/// So this never refuses a generated key, and a key it refuses cannot have
+/// come from Algorithm 13. What an accepted key does and does not prove is
+/// in the README ("Expanded-key import").
+///
+/// `ŝ` and everything computed from it here (`s`, `Â ∘ ŝ`, `e`) are secret.
+/// Constant time: the transforms and products are those of decryption, and
+/// the range test of every one of the `2·256·k` coefficients is folded into
+/// the two returned [`Choice`]s without a branch, an index or an early exit
+/// that depends on a coefficient; the caller discloses only their
+/// combination. The working polynomial is wiped before returning.
+pub(crate) fn key_relation<const K: usize, const ETA1: usize>(
+    s_hat: &[Poly; K],
+    ek: &EncapsulationKeyInner<K>,
+) -> (Choice, Choice) {
+    let mut work = Zeroizing::new(Poly::ZERO);
+
+    // s = NTT^{-1}(ŝ), one polynomial at a time.
+    let mut s_within = Choice::TRUE;
+    for s_i in s_hat {
+        for (w, &c) in work.0.iter_mut().zip(s_i.0.iter()) {
+            *w = c;
+        }
+        inverse_ntt(&mut work);
+        s_within = s_within & coefficients_within::<ETA1>(&work);
+    }
+
+    // e = NTT^{-1}(t̂ − Â ∘ ŝ): row i of Algorithm 13 line 18 solved for ê.
+    let mut e_within = Choice::TRUE;
+    for (t_i, a_row) in ek.t_hat.iter().zip(ek.a_hat.iter()) {
+        *work = Poly::ZERO;
+        for (a_ij, s_j) in a_row.iter().zip(s_hat.iter()) {
+            multiply_ntts_accumulate(&mut work, a_ij, s_j);
+        }
+        work.reverse_sub_assign(t_i);
+        inverse_ntt(&mut work);
+        e_within = e_within & coefficients_within::<ETA1>(&work);
+    }
+    (s_within, e_within)
+}
+
+/// Whether every coefficient of `f` lies in `[−η, η]`, that is, is at most
+/// `η` or at least `q − η` (the range of SamplePolyCBD_η, FIPS 203,
+/// Algorithm 8, line 5).
+///
+/// Tested as `(f[i] + η) mod q ≤ 2η`, which maps `q − η, …, q − 1, 0, …, η`
+/// onto `0, …, 2η` and every other value of `[0, q)` above `2η`. Constant
+/// time: a field addition ([`Fe::reduce_once`] is a masked select) and
+/// [`latticegate_ct::le_u32`] per coefficient, accumulated with `&`.
+fn coefficients_within<const ETA: usize>(f: &Poly) -> Choice {
+    let eta = u32::try_from(ETA).expect("η is 2 or 3 (FIPS 203, Table 2)");
+    let shift = Fe::reduce_once(eta);
+    let mut within = Choice::TRUE;
+    for &c in &f.0 {
+        within = within & le_u32((c + shift).value(), 2 * eta);
+    }
+    within
 }
 
 /// FIPS 203, Algorithm 14 (K-PKE.Encrypt): encrypts the 32-byte message `m`

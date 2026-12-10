@@ -1,0 +1,4 @@
+[[package]]
+name = "pyjwt"
+version = "2.10.1"
+description = "JSON Web Token implementation; algorithm = RS256"

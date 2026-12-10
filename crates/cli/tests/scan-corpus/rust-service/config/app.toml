@@ -1,0 +1,11 @@
+# Billing service configuration.
+[server]
+port = 8080
+
+[auth]
+issuer = "https://id.example.com"
+algorithm = "ES256"   # was "RS256"
+accepted_algorithms = [
+  "ES256",
+  "RS256",
+]

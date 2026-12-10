@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds, packs and publishes the npm packages: latticegate, then
-# latticegate-mcp (which depends on it), then create-latticegate (the
-# starter that `npm create latticegate` runs; ADR 0009).
+# latticegate-mcp and latticegate-aws-kms (which depend on it; the signer for
+# AWS KMS, ADR 0019), then create-latticegate (the starter that
+# `npm create latticegate` runs; ADR 0009).
 #
 # Safe to re-run: a version that is already on npm is skipped. The packages
 # are packed with pnpm, which replaces the `workspace:*` dependency with the
@@ -46,21 +47,42 @@ registry() {
   esac
 }
 
-PACKAGES=(latticegate latticegate-mcp create-latticegate)
+PACKAGES=(latticegate latticegate-mcp latticegate-aws-kms create-latticegate)
+# The first version of latticegate with createIssuer's signer: the AWS KMS
+# signer, whose peer dependency is latticegate ^<its version>, is never
+# published at a lower one.
+FIRST_WITH_SIGNER=0.2.0
+at_least() {
+  node -e 'const v = (t) => t.split("-")[0].split(".").map(Number); const [a, b] = [v(process.argv[1]), v(process.argv[2])];
+    process.exit((a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) >= 0 ? 0 : 1)' "$1" "$2"
+}
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 
 pnpm install --frozen-lockfile
 pnpm --filter latticegate build
 pnpm --filter latticegate-mcp build
+pnpm --filter latticegate-aws-kms build
 # The starter's templates must be what the tested examples make (ADR 0009),
 # and it carries the licences, as the build copies them into packages/latticegate.
 node packages/create-latticegate/scripts/build-templates.mjs --check
 cp LICENSE-MIT LICENSE-APACHE packages/create-latticegate/
 
 for package in "${PACKAGES[@]}"; do
-  directory="packages/${package/latticegate-mcp/mcp}"
+  case "$package" in
+    latticegate-mcp) directory=packages/mcp ;;
+    latticegate-aws-kms) directory=packages/aws-kms ;;
+    *) directory="packages/$package" ;;
+  esac
   version="$(node -p "require('./$directory/package.json').version")"
+  too_early=""
+  if [ "$package" = latticegate-aws-kms ] && ! at_least "$version" "$FIRST_WITH_SIGNER"; then
+    if [ "$mode" = "--execute" ]; then
+      echo "refuse  $package $version: latticegate $version has no signer option; it is first published with $FIRST_WITH_SIGNER"
+      continue
+    fi
+    too_early=" (--execute would refuse it: it is first published with $FIRST_WITH_SIGNER)"
+  fi
   if npm view "$package@$version" version >/dev/null 2>&1; then
     echo "skip    $package $version (already on npm)"
     continue
@@ -77,7 +99,7 @@ for package in "${PACKAGES[@]}"; do
     exit 1
   fi
   if [ "$mode" = "--dry-run" ]; then
-    echo "dry run $package $version"
+    echo "dry run $package $version$too_early"
     npm publish "$tarball" --access public --dry-run
   else
     echo "publish $package $version"

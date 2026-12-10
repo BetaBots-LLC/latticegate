@@ -55,9 +55,27 @@ and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-c
    the set of `DECLASSIFY:` comments in the source.
 4. **Every input is validated.** Encapsulation keys pass the modulus check
    before they can be used; imported private keys are range- and
-   consistency-checked (an SLH-DSA private key, which RFC 9909 stores
-   whole, has its PK.root recomputed; its SK.prf cannot be checked);
-   signature and hint encodings are parsed strictly; lengths are exact.
+   consistency-checked (an expanded ML-KEM key must satisfy the relation
+   `t̂ = Â ∘ ŝ + ê` with small `s` and `e`, under either backend, which
+   refuses a secret part that does not belong to its public part but says
+   nothing about who made the key or how good it is, and leaves `z`
+   unchecked
+   ([ADR 0021](decisions/0021-expanded-ml-kem-key-import-check.md)).
+   **Limit:** whether that import succeeds is a function of the secret
+   part once the public part is not the one the key was made with. Someone
+   who can write a stored expanded key without reading it (encryption
+   without integrity protection, for example: `ek` and `H(ek)` are public)
+   can change `t̂`, recompute `H(ek)` and learn one coefficient of `e` per
+   two or three imports: about 1 800 imports give an ML-KEM-768 key. With
+   the same access they could already make decapsulation a
+   decryption-failure oracle, if they could also see whether decapsulations
+   of their ciphertexts succeed; the import is cheaper and needs no such
+   access. Store expanded keys with integrity protection (an AEAD or a MAC),
+   keep seeds, or import with `from_expanded_bytes_expecting`, which
+   compares the encapsulation key you expect before anything that depends
+   on the secret part runs. An SLH-DSA private key, which RFC 9909 stores
+   whole, has its PK.root recomputed (its SK.prf cannot be checked).
+   Signature and hint encodings are parsed strictly; lengths are exact.
 5. **Randomness failures are errors**, never silent fallbacks, and every
    random value comes from the operating system on each call (no generator
    state in the process to be duplicated by `fork` or a virtual-machine
@@ -226,7 +244,18 @@ It is the one place the project trusts a classical signature.
 - **A trustworthy random source.** The library calls the operating system; if
   that source is weak, so are the keys.
 - **Key management.** Storage, access control, rotation and destruction of
-  seeds are the application's job.
+  seeds are the application's job. Stored keys need integrity protection as
+  well as confidentiality (an AEAD or a MAC, not encryption alone): an
+  expanded ML-KEM key that can be altered unnoticed can be recovered
+  through the answers of its import (design goal 4,
+  [ADR 0021](decisions/0021-expanded-ml-kem-key-import-check.md)). An issuer
+  can instead sign through a key held by a key-management service
+  ([ADR 0019](decisions/0019-remote-signers.md)): the seed is then never in
+  the process, each token's header and claims leave it for the service to
+  sign, and the issuer verifies every signature it gets back with the public
+  key it read at start-up before it returns a token. The service's own
+  protection of the key, its side channels and its availability are the
+  provider's, not this project's.
 - **Protocol-level protections.** Replay, downgrade and key-binding attacks
   are addressed by the protocols built on the primitives, and in this project
   by the toolkit layer (explicit algorithm allow-lists, key identifiers bound

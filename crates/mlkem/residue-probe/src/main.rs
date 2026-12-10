@@ -7,8 +7,13 @@
 //! back go out of scope *in place* (so its `Drop` zeroizes it where it
 //! lives), then scan the dead stack below the padding for copies of known
 //! secret values: the seed halves `d` and `z`, `σ`, the first coefficients of
-//! `ŝ` in their in-memory form, the message `m`, `r`, the shared secret `K`
-//! and the implicit-rejection key `K_bar`. Any copy found is a secret the
+//! `ŝ`, of `s = NTT⁻¹(ŝ)` and of `e` (which the expanded-key import
+//! recomputes) in their in-memory form, the message `m`, `r`, the shared
+//! secret `K` and the implicit-rejection key `K_bar`. The import is probed
+//! on an accepted key, on a refused one (its `t̂` altered so that one
+//! coefficient of `e` leaves the range, `H(ek)` recomputed: the refusal
+//! path computes `s` and `e` too) and through
+//! `from_expanded_bytes_expecting`. Any copy found is a secret the
 //! library left behind in its stack frames (or in the caller's frame, for
 //! the `#[inline(always)]` constructors, which become part of the caller).
 //!
@@ -176,8 +181,46 @@ fn s_hat_in_memory(expanded: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The first 16 coefficients of `SamplePolyCBD_η(PRF_η(σ, n))` (FIPS 203,
+/// Algorithms 8 and 13) as they sit in memory (`u16` in `[0, q)`,
+/// little-endian): `s[i]` for `n = i`, `e[i]` for `n = k + i`.
+fn cbd_in_memory(sigma: &[u8], n: u8, eta: usize) -> Vec<u8> {
+    let mut xof = Shake256::new();
+    xof.absorb(sigma);
+    xof.absorb(&[n]);
+    let mut bytes = vec![0u8; 64 * eta];
+    xof.finalize().squeeze(&mut bytes);
+    let bit = |i: usize| u16::from((bytes[i / 8] >> (i % 8)) & 1);
+    let mut out = Vec::new();
+    for i in 0..16 {
+        let x: u16 = (0..eta).map(|j| bit(2 * i * eta + j)).sum();
+        let y: u16 = (0..eta).map(|j| bit(2 * i * eta + eta + j)).sum();
+        out.extend_from_slice(&((x + 3329 - y) % 3329).to_le_bytes());
+    }
+    out
+}
+
+/// The expanded key with `d` added to every even-indexed coefficient of the
+/// last polynomial of `t̂` (the NTT form of the constant `d`), `H(ek)`
+/// recomputed: its `e` differs only in coefficient 0 of the last
+/// polynomial, which leaves the range for `d = 2η1 + 1`, so the import
+/// refuses it after computing `s` and `e`.
+fn with_last_error_shifted(expanded: &[u8], k: usize, d: u16) -> Box<[u8]> {
+    let mut out = expanded.to_vec();
+    let last = &mut out[384 * k + 384 * (k - 1)..384 * k + 384 * k];
+    for pair in last.chunks_exact_mut(3) {
+        let value = u16::from(pair[0]) | (u16::from(pair[1] & 15) << 8);
+        let shifted = (value + d) % 3329;
+        pair[0] = shifted.to_le_bytes()[0];
+        pair[1] = (pair[1] & 0xf0) | shifted.to_le_bytes()[1];
+    }
+    let h = Sha3_256::digest(&out[384 * k..768 * k + 32]);
+    out[768 * k + 32..768 * k + 64].copy_from_slice(&h);
+    out.into_boxed_slice()
+}
+
 macro_rules! probe_parameter_set {
-    ($report:ident, $module:ident, $k:literal) => {{
+    ($report:ident, $module:ident, $k:literal, $eta1:literal) => {{
         use $module::{CIPHERTEXT_LEN, DecapsulationKey, EncapsulationKey};
         println!("{}:", stringify!($module));
 
@@ -196,6 +239,8 @@ macro_rules! probe_parameter_set {
         let ek = Box::new(dk.encapsulation_key());
         let ek_bytes: Box<[u8]> = Box::new(ek.to_bytes());
         let expanded: Box<[u8]> = Box::from(&dk.to_expanded_bytes()[..]);
+        let refused = with_last_error_shifted(&expanded, $k, 2 * $eta1 + 1);
+        let other_ek = Box::new(DecapsulationKey::from_seed(&[0x77; 64]).encapsulation_key());
         let (c, k) = ek.encapsulate_deterministic(&m);
         let c: Box<[u8; CIPHERTEXT_LEN]> = Box::new(c);
         let mut bad: Box<[u8; CIPHERTEXT_LEN]> = c.clone();
@@ -210,6 +255,8 @@ macro_rules! probe_parameter_set {
                 ("z", seed[32..].to_vec()),
                 ("sigma", g_d[32..].to_vec()),
                 ("s_hat", s_hat_in_memory(&expanded)),
+                ("s", cbd_in_memory(&g_d[32..], 0, $eta1)),
+                ("e", cbd_in_memory(&g_d[32..], $k, $eta1)),
                 ("m", m.to_vec()),
                 ("r", g_m[32..].to_vec()),
                 ("K", k.as_bytes().to_vec()),
@@ -241,6 +288,28 @@ macro_rules! probe_parameter_set {
             let key = DecapsulationKey::from_expanded_bytes(&expanded);
             black_box(&key);
         });
+        $report.check(
+            "from_expanded_bytes (refused: e out of range)",
+            &needles,
+            &|| {
+                let key = DecapsulationKey::from_expanded_bytes(&refused);
+                assert!(key.is_err(), "the altered key must be refused");
+                black_box(&key);
+            },
+        );
+        $report.check("from_expanded_bytes_expecting", &needles, &|| {
+            let key = DecapsulationKey::from_expanded_bytes_expecting(&ek, &expanded);
+            black_box(&key);
+        });
+        $report.check(
+            "from_expanded_bytes_expecting (another key)",
+            &needles,
+            &|| {
+                let key = DecapsulationKey::from_expanded_bytes_expecting(&other_ek, &expanded);
+                assert!(key.is_err(), "another key's ek must be refused");
+                black_box(&key);
+            },
+        );
         $report.check("to_seed", &needles, &|| {
             let exported = dk.to_seed();
             black_box(&exported);
@@ -312,9 +381,9 @@ fn main() {
         failures: 0,
         operations: 0,
     };
-    probe_parameter_set!(report, mlkem512, 2);
-    probe_parameter_set!(report, mlkem768, 3);
-    probe_parameter_set!(report, mlkem1024, 4);
+    probe_parameter_set!(report, mlkem512, 2, 3);
+    probe_parameter_set!(report, mlkem768, 3, 2);
+    probe_parameter_set!(report, mlkem1024, 4, 2);
 
     println!(
         "{} of {} operations left secret copies in dead stack; controls {}",

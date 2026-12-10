@@ -32,6 +32,10 @@ Areas:
   py          the Python package (bindings/python/) and what it is built
               from and checked against: the Rust crates it binds, the
               adapter cases it runs, its side of the token interop
+  signers     the AWS KMS signers (signers/aws-kms, outside the Cargo
+              workspace, and packages/aws-kms), the local stand-in for KMS
+              they are tested against (tools/kms-stand-in), and what they
+              are built on: latticegate-jose, the npm package
   fuzz        at least one fuzz target (fuzz/fuzz_targets/) is to run: the
               ones whose code changed (FUZZ_TARGETS below), every one when
               the fuzz crate, the lockfiles or the CI definition change
@@ -42,6 +46,9 @@ import sys
 
 EVERYTHING = r"^\.github/(workflows/ci\.yml|actions/)|^scripts/ci-areas\.py$|^\.gitattributes$"
 
+# A negative lookahead: the path is not test data of `latticegate scan`.
+SCAN_DATA_EXCEPT = r"^(?!crates/cli/tests/(scan-corpus|cyclonedx)/)"
+
 RULES = {
     "rust": [
         r"^crates/",
@@ -51,6 +58,8 @@ RULES = {
         r"^examples/axum/",
         r"^bindings/",
         r"^tools/backend-unification/",
+        # The TLS servers the tests of `latticegate scan tls` start.
+        r"^tools/tls-test-servers/",
         r"^Cargo\.(toml|lock)$",
         r"^deny\.toml$",
         r"^docs/telemetry\.json$",
@@ -75,7 +84,14 @@ RULES = {
         r"^packages/",
         r"^examples/",
         r"^bindings/",
-        r"^crates/",
+        # Every crate but the test data of `latticegate scan` (its corpus and
+        # the vendored CycloneDX schema), which only the rust jobs read.
+        SCAN_DATA_EXCEPT + r"^crates/",
+        # The AWS KMS recipe runs against the stand-in with both signers.
+        r"^signers/",
+        r"^tools/kms-stand-in/",
+        r"^vectors/aws-kms/",
+        r"^scripts/(publish-crates\.sh|record-aws-kms-vector\.mjs)$",
         r"^Cargo\.(toml|lock)$",
         r"^pnpm-(lock|workspace)\.yaml$",
         r"^docs/recipes/",
@@ -91,7 +107,7 @@ RULES = {
     ],
     "site": [
         r"^site/",
-        r"\.md$",
+        SCAN_DATA_EXCEPT + r".*\.md$",
         r"^llms(-full)?\.txt$",
         r"^Cargo\.toml$",
         r"^pnpm-(lock|workspace)\.yaml$",
@@ -121,9 +137,24 @@ RULES = {
     ],
     "py": [
         r"^bindings/python/",
-        r"^crates/",
+        SCAN_DATA_EXCEPT + r"^crates/",
         r"^vectors/adapter-cases/",
         r"^interop/python/",
+    ],
+    # Every path here also turns on js, whose build the job downloads.
+    "signers": [
+        r"^signers/",
+        r"^packages/(aws-kms|latticegate)/",
+        r"^tools/kms-stand-in/",
+        # Every crate latticegate-aws-kms builds (path dependencies of
+        # latticegate-jose and latticegate, optional ones included) and the
+        # workspace manifest they inherit from.
+        r"^crates/(jose|latticegate|mldsa|mlkem|slhdsa|dit|keccak|ct|rng)/",
+        r"^Cargo\.toml$",
+        r"^bindings/wasm/",
+        r"^pnpm-(lock|workspace)\.yaml$",
+        r"^vectors/aws-kms/",
+        r"^scripts/(publish-crates\.sh|record-aws-kms-vector\.mjs)$",
     ],
 }
 

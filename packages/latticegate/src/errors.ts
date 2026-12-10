@@ -71,6 +71,10 @@ export type ErrorCode =
   | "ERR_CLIENT_REFRESH_FAILED"
   | "ERR_CLIENT_BODY_NOT_REPLAYABLE"
   | "ERR_CLIENT_REDIRECT_REFUSED"
+  // A key in a key-management service (createIssuer with a signer)
+  | "ERR_SIGNER_UNAVAILABLE"
+  | "ERR_SIGNER_REFUSED"
+  | "ERR_SIGNER_SIGNATURE_INVALID"
   // Runtime
   | "ERR_RANDOM_SOURCE"
   | "ERR_WASM_LOAD"
@@ -81,7 +85,9 @@ export type ErrorCode =
  * A coarse grouping of codes, for logs and metrics.
  *
  * - `argument`: a value passed in has the wrong type, length or name.
- * - `configuration`: options contradict each other or are missing.
+ * - `configuration`: options contradict each other or are missing, or a
+ *   signer's answer contradicts what it stated (`ERR_SIGNER_REFUSED`,
+ *   `ERR_SIGNER_SIGNATURE_INVALID`).
  * - `key`: a key could not be imported.
  * - `malformed`: a token is not well formed. Nothing was verified.
  * - `policy`: a well-formed token was rejected by your options (algorithm,
@@ -92,8 +98,10 @@ export type ErrorCode =
  * - `request`: an HTTP request does not carry exactly one bearer token
  *   (none, or more than one), or a token-exchange request is not a valid
  *   RFC 8693 request. Nothing was verified.
- * - `unavailable`: the issuer's JWK Set could not be fetched or used.
- *   Nothing about the token was decided; answer 503 and retry later.
+ * - `unavailable`: the issuer's JWK Set could not be fetched or used
+ *   (nothing about the token was decided), or a signer in a key-management
+ *   service did not sign (`ERR_SIGNER_UNAVAILABLE`; no token was issued);
+ *   answer 503 and retry later.
  * - `client`: `latticegate/client` could not complete a call to an API:
  *   `getToken` or `refresh` failed, a body could not be sent again, or a
  *   redirect was refused.

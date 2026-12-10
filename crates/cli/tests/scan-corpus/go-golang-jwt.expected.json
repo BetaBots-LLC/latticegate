@@ -1,0 +1,20 @@
+{
+  "about": "A Go service on golang-jwt: a signing method, a WithValidMethods allow-list, a variable, an env file, and Parse through an aliased import without WithValidMethods. Not reported: comments, a string that names a signing method, Parse on a parser made with WithValidMethods, a Parse whose key function checks the method's type; not entered: vendor/ next to go.mod; out of scope: go.mod and go.sum.",
+  "exit_code": 1,
+  "complete": true,
+  "findings": [
+    ["deploy/.env.production", 2, "RS256", "config", "medium", "unknown", null, "SIGNING_ALGORITHM", "denied"],
+    ["internal/auth/auth.go", 13, "ES256", "library-call", "high", "sign", "golang-jwt", "jwt.NewWithClaims", "denied"],
+    ["internal/auth/auth.go", 19, "PS256", "library-call", "high", "verify", "golang-jwt", "jwt.WithValidMethods", "denied"],
+    ["internal/auth/auth.go", 19, "RS256", "library-call", "high", "verify", "golang-jwt", "jwt.WithValidMethods", "denied"],
+    ["internal/auth/auth.go", 26, "ES512", "source-setting", "medium", "unknown", null, "defaultAlg", "denied"],
+    ["internal/auth/legacy.go", 9, "(not pinned)", "unpinned", "high", "verify", "golang-jwt", "jwtv5.Parse", "unknown"]
+  ],
+  "suppressed": [],
+  "not_read": {},
+  "out_of_scope": {"lockfile": 1, "other-type": 1},
+  "skipped_directories": ["vendor: next to go.mod"],
+  "excluded": [],
+  "stale_suppressions": 0,
+  "notes": 0
+}

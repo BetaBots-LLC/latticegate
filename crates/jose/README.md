@@ -183,6 +183,31 @@ give it and checks nothing: no `exp` or a century-long one, no `jti`, any
 size. It is not a way around the issuer's rules; use it only for tokens the
 issuer cannot express, and check their claims yourself.
 
+### A key in a key-management service
+
+> [!note] Not in 0.1.1
+> Remote signers are published with the next release.
+
+`AccessTokenIssuerBuilder::signer` takes a [`Signer`](https://docs.rs/latticegate-jose/latest/latticegate_jose/trait.Signer.html)
+in place of a `SigningKey`: a key held by a key-management service, which
+signs the bytes it is given ([ADR 0019](https://latticegate.dev/docs/project/decisions/0019-remote-signers);
+AWS KMS: the crate [`latticegate-aws-kms`](https://github.com/BetaBots-LLC/latticegate/tree/main/signers/aws-kms)).
+The issuer reads the signer's algorithm and public key once, when it is
+built, and checks that they agree. It signs with `sign_async` or
+`sign_with_async`: the token's signing input (its header and claims) goes
+to the signer, and the signature that comes back is verified with that
+public key, by a `Verifier` that requires this issuer, the token's audience
+and `at+jwt`, before the token is returned. A signer that fails or does not
+answer within `signer_timeout` (default 5 s), or finds
+`max_signatures_in_flight` (default 128) signatures already waiting, is
+`Error::SignerUnavailable`,
+a service that refuses is `Error::SignerRefused`, and a signature that is
+wrong, of the wrong length or by another key is
+`Error::SignerSignatureInvalid`; no token is returned. The trait's future is
+a boxed `Send` future (`SignFuture`), so this crate needs no runtime; the
+synchronous `sign` refuses an issuer built with a signer and sends nothing,
+and works as before with a key.
+
 ## Migration walkthrough
 
 A deployment that issues `ES256` or `RS256` tokens today moves in four

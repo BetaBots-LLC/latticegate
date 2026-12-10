@@ -420,7 +420,12 @@ pub fn sign_with_rng<R: SecureRandom + ?Sized>(
 
 /// `BASE64URL(header) || '.' || BASE64URL(payload)` (RFC 7515, Section
 /// 5.1), in a string with room for the signature.
-fn signing_input(header: &Header, algorithm: Algorithm, kid: &str, payload: &[u8]) -> String {
+pub(crate) fn signing_input(
+    header: &Header,
+    algorithm: Algorithm,
+    kid: &str,
+    payload: &[u8],
+) -> String {
     let header_json = header.to_json(algorithm, kid);
     let mut token = String::with_capacity(
         crate::size::compact_len(

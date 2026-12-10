@@ -1,5 +1,6 @@
 //! `latticegate`: post-quantum keys, signatures, JSON Web Tokens, policy
-//! profiles and token size checks from the command line.
+//! profiles, token size checks and scans for classical cryptography from
+//! the command line.
 //!
 //! Run `latticegate --help` for the commands, and `latticegate <command>
 //! --help` for the full description of each. The crate's README has a
@@ -16,9 +17,9 @@
 //! | Code | Meaning |
 //! | --- | --- |
 //! | 0 | Success: the key was written, the signature or token is valid, the algorithm is allowed, the token fits. |
-//! | 1 | A negative answer: the signature or token is invalid, the policy denies the algorithm, or the token exceeds a limit. |
+//! | 1 | A negative answer: the signature or token is invalid, the policy denies the algorithm, the token exceeds a limit, or `scan` found a classical algorithm in use. |
 //! | 2 | The command line is wrong. |
-//! | 3 | An input could not be read or is malformed (missing file, corrupt key, invalid JSON, key of the wrong algorithm). |
+//! | 3 | An input could not be read or is malformed (missing file, corrupt key, invalid JSON, key of the wrong algorithm), or `scan` could not scan. |
 //! | 4 | Refused for safety: secret output to a terminal, or overwriting an existing file, without the flag that allows it. |
 //! | 5 | The operating system failed us: the random source, or writing an output file. |
 
@@ -32,6 +33,7 @@ mod fuzz;
 mod json;
 mod keys;
 mod output;
+mod scan;
 mod time;
 
 use std::process::ExitCode;

@@ -28,7 +28,9 @@ const AWS_LC_STATEMENT: &str = "ML-DSA and ML-KEM in this build run in AWS-LC, t
 another project's code, which this project has not reviewed. This project makes no audit or FIPS \
 140-3 validation claim for this build, whichever AWS-LC it links; what AWS states about AWS-LC is \
 quoted, with its source, in docs/compliance.md. What AWS-LC cannot do here is refused, not done by \
-this project's own code (the `refused` list).";
+this project's own code (the `refused` list). One check runs in this project's code as well: an \
+expanded ML-KEM private key must pass latticegate-mlkem's import checks before AWS-LC receives it, \
+so that both backends refuse the same keys.";
 
 /// The plain statement `info` always makes, for the backend the library
 /// reports at run time (not this tool's own Cargo features).
@@ -71,6 +73,9 @@ fn features() -> Vec<&'static str> {
     }
     if cfg!(feature = "aws-lc") {
         features.push("aws-lc");
+    }
+    if cfg!(feature = "scan-tls") {
+        features.push("scan-tls");
     }
     features
 }
@@ -164,7 +169,7 @@ pub(crate) fn run() -> Result<Report, CliError> {
     let _ = writeln!(human, "\n{}\n", statement());
     let _ = writeln!(
         human,
-        "features:   {}   (available: hybrid, classical, dit, slh-dsa, aws-lc)",
+        "features:   {}   (available: hybrid, classical, dit, slh-dsa, aws-lc, scan-tls)",
         if features.is_empty() {
             "none".to_owned()
         } else {

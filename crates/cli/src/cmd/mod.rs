@@ -7,9 +7,10 @@ pub(crate) mod jwt;
 mod kem;
 mod keygen;
 mod policy;
+pub(crate) mod scan;
 mod sign;
 
-use crate::cli::{Command, JwkCommand, JwtCommand, KemCommand, PolicyCommand};
+use crate::cli::{Command, JwkCommand, JwtCommand, KemCommand, PolicyCommand, ScanCommand};
 use crate::error::CliError;
 use crate::output::Report;
 
@@ -31,6 +32,8 @@ pub(crate) const fn name(command: &Command) -> &'static str {
         Command::Policy(PolicyCommand::Show(_)) => "policy show",
         Command::Policy(PolicyCommand::Check(_)) => "policy check",
         Command::Doctor(_) => "doctor",
+        Command::Scan(ScanCommand::Code(_)) => "scan code",
+        Command::Scan(ScanCommand::Tls(_)) => "scan tls",
     }
 }
 
@@ -52,6 +55,8 @@ pub(crate) fn run(command: Command, json: bool) -> Result<Report, CliError> {
         Command::Policy(PolicyCommand::Show(args)) => policy::show(&args),
         Command::Policy(PolicyCommand::Check(args)) => policy::check(&args),
         Command::Doctor(args) => doctor::run(&args),
+        Command::Scan(ScanCommand::Code(args)) => scan::code(&args, json),
+        Command::Scan(ScanCommand::Tls(args)) => scan::tls(&args, json),
     }
 }
 

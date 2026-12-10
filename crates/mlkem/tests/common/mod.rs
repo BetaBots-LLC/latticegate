@@ -3,6 +3,8 @@
 
 #![allow(dead_code, unreachable_pub)] // each test binary uses a subset
 
+pub mod relation;
+
 use std::path::PathBuf;
 
 use latticegate_mlkem::{Error, mlkem512, mlkem768, mlkem1024};
@@ -18,6 +20,8 @@ pub type DecapsulateFn = fn(&[u8], &[u8]) -> Result<[u8; 32], Error>;
 pub struct Ops {
     pub name: &'static str,
     pub k: usize,
+    /// `η1` (FIPS 203, Table 2).
+    pub eta1: i64,
     pub ek_len: usize,
     pub dk_len: usize,
     pub ct_len: usize,
@@ -27,6 +31,9 @@ pub struct Ops {
     pub import_ek: fn(&[u8]) -> Result<Vec<u8>, Error>,
     /// `DecapsulationKey::from_expanded_bytes`, returning `(ek, re-encoded dk)`.
     pub import_dk: fn(&[u8]) -> Result<KeyPair, Error>,
+    /// `DecapsulationKey::from_expanded_bytes_expecting(expected ek, dk)`,
+    /// returning `(ek, re-encoded dk)`.
+    pub import_dk_expecting: fn(&[u8], &[u8]) -> Result<KeyPair, Error>,
     /// `EncapsulationKey::from_bytes` then `encapsulate_deterministic`.
     pub encaps: fn(&[u8], &[u8; 32]) -> Result<Encapsulation, Error>,
     /// `DecapsulationKey::from_expanded_bytes` then `decapsulate_slice`.
@@ -36,10 +43,11 @@ pub struct Ops {
 }
 
 macro_rules! ops {
-    ($module:ident, $name:literal, $k:literal) => {
+    ($module:ident, $name:literal, $k:literal, $eta1:literal) => {
         Ops {
             name: $name,
             k: $k,
+            eta1: $eta1,
             ek_len: $module::ENCAPSULATION_KEY_LEN,
             dk_len: $module::DECAPSULATION_KEY_LEN,
             ct_len: $module::CIPHERTEXT_LEN,
@@ -57,6 +65,15 @@ macro_rules! ops {
             },
             import_dk: |dk| {
                 let dk = $module::DecapsulationKey::from_expanded_bytes(dk)?;
+                assert!(dk.to_seed().is_none(), "expanded keys carry no seed");
+                Ok((
+                    dk.encapsulation_key().to_bytes().to_vec(),
+                    dk.to_expanded_bytes().to_vec(),
+                ))
+            },
+            import_dk_expecting: |ek, dk| {
+                let expected = $module::EncapsulationKey::from_bytes(ek)?;
+                let dk = $module::DecapsulationKey::from_expanded_bytes_expecting(&expected, dk)?;
                 assert!(dk.to_seed().is_none(), "expanded keys carry no seed");
                 Ok((
                     dk.encapsulation_key().to_bytes().to_vec(),
@@ -81,9 +98,9 @@ macro_rules! ops {
 }
 
 pub const ALL: [Ops; 3] = [
-    ops!(mlkem512, "ML-KEM-512", 2),
-    ops!(mlkem768, "ML-KEM-768", 3),
-    ops!(mlkem1024, "ML-KEM-1024", 4),
+    ops!(mlkem512, "ML-KEM-512", 2, 3),
+    ops!(mlkem768, "ML-KEM-768", 3, 2),
+    ops!(mlkem1024, "ML-KEM-1024", 4, 2),
 ];
 
 /// The operations of the parameter set called `name` ("ML-KEM-768").
@@ -91,6 +108,31 @@ pub fn by_name(name: &str) -> &'static Ops {
     ALL.iter()
         .find(|ops| ops.name == name)
         .unwrap_or_else(|| panic!("unknown parameter set {name}"))
+}
+
+/// The raw 12-bit value of coefficient `index` of a `ByteEncode_12` area
+/// (not reduced modulo `q`).
+pub fn coefficient12(encoded: &[u8], index: usize) -> u16 {
+    let b = &encoded[3 * (index / 2)..3 * (index / 2) + 3];
+    if index % 2 == 0 {
+        u16::from(b[0]) | (u16::from(b[1] & 0x0f) << 8)
+    } else {
+        u16::from(b[1] >> 4) | (u16::from(b[2]) << 4)
+    }
+}
+
+/// Writes the 12-bit `value` (below 4096) into coefficient `index` of a
+/// `ByteEncode_12` area.
+pub fn set_coefficient12(encoded: &mut [u8], index: usize, value: u16) {
+    let [low, high] = (value & 0x0fff).to_le_bytes();
+    let b = &mut encoded[3 * (index / 2)..3 * (index / 2) + 3];
+    if index % 2 == 0 {
+        b[0] = low;
+        b[1] = (b[1] & 0xf0) | high;
+    } else {
+        b[1] = (b[1] & 0x0f) | (low << 4);
+        b[2] = (low >> 4) | (high << 4);
+    }
 }
 
 /// The `vectors/` directory at the workspace root.

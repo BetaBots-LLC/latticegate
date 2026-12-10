@@ -64,13 +64,16 @@ pub enum Error {
     InvalidEncapsulationKey,
     /// A private key failed validation: out-of-range coefficients, a failed
     /// FIPS 203 Section 7.3 hash check, an inconsistency between the parts
-    /// of an expanded key, or a failed pairwise-consistency test on import.
+    /// of an expanded key (for ML-KEM, a secret part that does not belong
+    /// to its public part, which the import's relation check finds from
+    /// the bytes alone), or a failed pairwise-consistency test on import.
     InvalidPrivateKey,
     /// A private key carried two representations that do not agree: the
     /// seed and the expanded key of a PKCS#8 `both` encoding (RFC 9881,
     /// Section 8.2; RFC 9935, Section 8), or a `publicKey` field that does
     /// not belong to the private key. The key was rejected, as the RFCs
-    /// require.
+    /// require. Also: an expanded ML-KEM key whose encapsulation key is not
+    /// the one passed to `DecapsulationKey::from_expanded_bytes_expecting`.
     InconsistentPrivateKey,
     /// The signature did not verify. Every verification failure maps here,
     /// including malformed signatures and signatures of the wrong length,
@@ -305,6 +308,7 @@ impl From<latticegate_mlkem::Error> for Error {
             latticegate_mlkem::Error::RandomSource => Self::RandomSource,
             latticegate_mlkem::Error::InvalidEncapsulationKey => Self::InvalidEncapsulationKey,
             latticegate_mlkem::Error::PairwiseConsistency => Self::PairwiseConsistency,
+            latticegate_mlkem::Error::EncapsulationKeyMismatch => Self::InconsistentPrivateKey,
             _ => Self::InvalidPrivateKey,
         }
     }

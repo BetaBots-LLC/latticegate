@@ -2,9 +2,14 @@
 
 The [latticegate command-line tool](https://latticegate.dev/docs/reference/cli),
 prebuilt, for JavaScript projects: post-quantum (ML-DSA, ML-KEM) keys,
-signatures and JSON Web Tokens, policy profiles, and `doctor`, which checks
-whether your tokens fit through cookies, proxies and load balancers. Nothing
-is compiled and no Rust toolchain is needed.
+signatures and JSON Web Tokens, policy profiles, `doctor`, which checks
+whether your tokens fit through cookies, proxies and load balancers, and
+`scan`, which finds the RSA and elliptic-curve signatures a codebase or a TLS
+endpoint still uses (`npx latticegate-cli scan code .`; exit status 0 means
+nothing classical was found in what was read, which is not proof that
+nothing is there, and in CI pass `--strict` and a suppression file from
+outside the checkout, as [the scan guide](https://latticegate.dev/docs/guides/scan#in-ci)
+shows). Nothing is compiled and no Rust toolchain is needed.
 
 > [!warning] Experimental and unaudited
 > latticegate's ML-DSA and ML-KEM code has not been independently audited

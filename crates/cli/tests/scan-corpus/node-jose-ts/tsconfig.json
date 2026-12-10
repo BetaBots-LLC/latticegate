@@ -1,0 +1,8 @@
+{
+  // Strict TypeScript.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "strict": true,
+  },
+}

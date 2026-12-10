@@ -75,13 +75,13 @@ try {
 | Kind | Meaning | Typical HTTP status for a request that carried the token |
 | --- | --- | --- |
 | `argument` | A value passed in has the wrong type, length or name. A bug in the calling code. | 500 (your bug), or 400 if the value came from the client |
-| `configuration` | Verifier or policy options are missing, unknown or contradictory. A bug in the calling code. | 500 |
+| `configuration` | Verifier or policy options are missing, unknown or contradictory, or a signer in a key-management service refused or answered what it should not. A bug in the calling code or its configuration. | 500 |
 | `key` | A key could not be imported. | 500 if it is your key; 400 if a client sent it |
 | `malformed` | The token is not well formed. Nothing was verified. | 401 |
 | `policy` | A well-formed token was rejected by your options: algorithm, issuer, key, type, time, audience, claims schema; or a valid token lacks a required scope; or a token exchange asks for an audience, a scope or a subject your exchange's policy does not allow; or a session ended before an operation on it. | 401; 403 for `ERR_INSUFFICIENT_SCOPE` only; at the token endpoint of `latticegate/exchange`, 400 with `invalid_request`, `invalid_target` or `invalid_scope`; for `ERR_SESSION_GONE`, 401 with the clearing cookie |
 | `signature` | The signature does not verify: possible forgery or tampering. | 401 |
 | `request` | An HTTP request does not carry exactly one well-formed bearer token, or is not a valid RFC 8693 token-exchange request. Nothing was verified. | 401 without an error code (no token, another scheme); 400 `invalid_request` (a malformed `Authorization` header, more than one); at the token endpoint of `latticegate/exchange`, 400 `invalid_request` or `unsupported_grant_type`, or 405 |
-| `unavailable` | The issuer's JWK Set could not be fetched or used. Nothing about the token was decided. | 503, with `Retry-After` |
+| `unavailable` | The issuer's JWK Set could not be fetched or used (nothing about the token was decided), or a signer in a key-management service did not sign (no token was issued). | 503, with `Retry-After` |
 | `client` | `latticegate/client` could not complete a call to an API: `getToken` or `refresh` failed, a request body could not be sent again, or a redirect was refused. Raised in the calling code, never by a server. | None: the calling code decides (sign in again, retry, report) |
 | `random` | The runtime's random source failed. Nothing was generated. | 500 |
 | `runtime` | The WebAssembly module could not be loaded. | 500 |
@@ -108,7 +108,9 @@ non-empty string), with a `scope` that is not scope names separated by
 single spaces (RFC 6749, Section 3.3), or with `iss`, `aud`, `exp`, `iat`,
 `nbf` or `jti` in the claims, which the issuer sets itself, even to the
 same value (use `expiresIn` for the lifetime; another issuer for another
-API); claims that are not a plain object (a class instance, an array;
+API), or with claims too large for a token (16,384 bytes) or, with a
+`signer`, for its `maxMessageLength` (4,096 bytes of signing input for AWS
+KMS; nothing is sent to the signer); claims that are not a plain object (a class instance, an array;
 `issuer.sign` and `tokenFor` sign one JSON copy of an object literal), or
 that carry `latticegate_test_token`, which only the test issuer sets; a
 `latticegate/testing` token with two failure options; a session `update`,
@@ -303,7 +305,11 @@ environment cannot be read: set `NODE_ENV=test` for the test run, or pass
 `dangerouslyAllowOutsideTests: true` only for an end-to-end test of a
 production build), or its `fetch` asked for a URL other than its `jwksUri`;
 a `claims` schema that throws (also from a getter of its result) or has not
-answered within 5 seconds.
+answered within 5 seconds. From `createAwsKmsSigner` (`latticegate-aws-kms`):
+a key that is not an ML-DSA signing key, an answer for another key than the
+key ARN or key ID in `kmsKeyId` names, or a public key without the
+`expectedThumbprint`: the client reaches another service, account or Region
+than intended (`AWS_ENDPOINT_URL_KMS`, the shared config's `endpoint_url`).
 
 Also raised by any `mldsa`, `mlkem`, `jwk` or `jwt` call, and `info()`, when
 `LATTICEGATE_CRYPTO` is not `auto`, `wasm` or `runtime`; by `init({ crypto })`
@@ -327,6 +333,57 @@ as a 500, never a 401.
 const { claims } = await jwt.verify(token, keys, { algorithms: ["ML-DSA-65"], issuer, audience: "orders-api" });
 if (claims.sub !== expectedUser) throw new Error("wrong subject");   // instead of { subject }
 ```
+
+### ERR_SIGNER_REFUSED
+
+Raised by: `issuer.sign` of an issuer created with a `signer`
+(`createIssuer`, [ADR 0019](decisions/0019-remote-signers.md)), and
+`createAwsKmsSigner` (`latticegate-aws-kms`).
+
+**What it means:** the key-management service refused to sign, or to give
+the key's public key, and trying again will not change that. No token was
+issued. The message names the service's error code (for AWS KMS,
+`DisabledException`, `KMSInvalidStateException`, `NotFoundException`,
+`AccessDeniedException`, ...) and what it means, never the key's ARN or the
+message that was to be signed.
+
+**Most likely cause:** the key was disabled or scheduled for deletion (a
+rotation finished too early, or by mistake); the key identifier or the
+client's Region names no key; the service's role may not use the key
+(`kms:Sign`, `kms:GetPublicKey`), or a key policy matches on
+`kms:RequestAlias` while the signer signs by key ARN; the service refused
+the credentials (`UnrecognizedClientException`, `InvalidSignatureException`).
+
+**What to change:** what the message names: enable the key or cancel its
+deletion, or switch the issuer to the next key
+([rotation](recipes/sign-with-aws-kms.md#rotation)); fix the key identifier
+or the Region; allow the role `kms:GetPublicKey` and `kms:Sign` on the key's
+ARN. Answer the request with 500, and alert: every token fails until the
+configuration is fixed.
+
+### ERR_SIGNER_SIGNATURE_INVALID
+
+Raised by: `issuer.sign` of an issuer created with a `signer`.
+
+**What it means:** what the signer returned is not a signature, by the
+public key it stated when the issuer was created, of the bytes it was
+given: a signature that does not verify, one of the wrong length, one by
+another key, an answer that names another key or another signing algorithm,
+or no bytes at all. The issuer verifies every signature before it returns a
+token, so no token was issued. This is not a forged token (nothing was
+received); it is the issuer refusing its own signer's answer.
+
+**Most likely cause:** the signer was made for one key and signs with
+another: a wrong key identifier or Region, a public key passed by hand that
+is not the key's, an alias pointed at another key behind a custom signer, an
+endpoint that is not the service. Rarely, a faulty or tampered-with signing
+path.
+
+**What to change:** check the key identifier, the Region and the endpoint
+the signer was made with, and restart the issuer after changing its key
+(publishing the new key first: [rotation](recipes/sign-with-aws-kms.md#rotation)).
+If they are right, stop issuing and find out what answered: a signing
+service that signs with a key you do not publish is an incident.
 
 ### ERR_COOKIE_TOO_LARGE
 
@@ -1042,7 +1099,8 @@ or send other grants to your identity provider's token endpoint.
 ## Kind `unavailable`
 
 The issuer's keys could not be obtained, so nothing about the token was
-decided. Answer 503 and retry; do not answer 401, which would tell the
+decided; or a signer in a key-management service did not sign, so no token
+was issued. Answer 503 and retry; do not answer 401, which would tell the
 client that its token is bad.
 
 ### ERR_JWKS_UNAVAILABLE
@@ -1091,6 +1149,34 @@ compromised and have it replaced.
 **What to change:** point the URL at the issuer's `jwks_uri`, and make sure
 the issuer publishes its ML-DSA keys there (see
 [Publish a JWK Set](recipes/publish-jwks.md)). Answer 503 until it does.
+
+### ERR_SIGNER_UNAVAILABLE
+
+Raised by: `issuer.sign` of an issuer created with a `signer`
+(`createIssuer`, [ADR 0019](decisions/0019-remote-signers.md)), and
+`createAwsKmsSigner` (`latticegate-aws-kms`).
+
+**What it means:** the signer did not sign: it threw, it did not answer
+within `signerTimeout` (5 seconds by default; its `signal` was aborted), the
+service answered that it cannot sign now (for AWS KMS,
+`ThrottlingException`, `KMSInternalException`, `KeyUnavailableException`,
+`DependencyTimeoutException`, or no answer at all), or the client found no
+credentials now (`CredentialsProviderError`: a metadata service or STS that
+did not answer). Or `maxSignaturesInFlight` signatures (128 by default)
+were already waiting, and the signer was not asked. No token was issued; a
+later attempt may succeed.
+
+**Most likely cause:** the service is throttling the account's requests
+(each token is one request), is unreachable from this service (network,
+DNS, a VPC endpoint, a proxy), or slow; the role's credentials could not be
+fetched; or a custom signer threw.
+
+**What to change:** answer 503 with `Retry-After`, and retry later. If it
+persists, check the service's health and request quota, the network path
+to it, and the client's retry and timeout settings; raise `signerTimeout`
+(at most 60 seconds) only if the service is slow but answers, and
+`maxSignaturesInFlight` (at most 10,000) only if this issuer must sign more
+at once than the service answers in time.
 
 ## Kind `client`
 
@@ -1323,6 +1409,8 @@ there is no direct equivalent.
 | [`ERR_UNKNOWN_PROFILE`](#err_unknown_profile) | argument | — | — (`latticegate_policy::ProfileError::UnknownBuiltin`) | 2 (`usage`) | no |
 | [`ERR_TOKEN_BUDGET`](#err_token_budget) | argument | — | — (`latticegate_policy::size::SizeError`) | — | no |
 | [`ERR_CONFIGURATION`](#err_configuration) | configuration | `Configuration` | — | 2 (`usage`) | no |
+| [`ERR_SIGNER_REFUSED`](#err_signer_refused) | configuration | `SignerRefused` | — | — (the CLI signs with local keys) | no |
+| [`ERR_SIGNER_SIGNATURE_INVALID`](#err_signer_signature_invalid) | configuration | `SignerSignatureInvalid` | — | — (the CLI signs with local keys) | no |
 | [`ERR_COOKIE_TOO_LARGE`](#err_cookie_too_large) | configuration | — | — | — | no |
 | [`ERR_PROFILE_INVALID`](#err_profile_invalid) | configuration | — | — (`latticegate_policy::ProfileError`) | — (the CLI reads built-in profiles only) | no |
 | [`ERR_INVALID_PUBLIC_KEY`](#err_invalid_public_key) | key | — | `InvalidEncapsulationKey` | 3 (`invalid-input`) | no |
@@ -1361,6 +1449,7 @@ there is no direct equivalent.
 | [`ERR_EXCHANGE_GRANT_TYPE`](#err_exchange_grant_type) | request | — | — (`latticegate_tower::exchange::ErrorCode::ExchangeGrantType`) | — | no |
 | [`ERR_JWKS_UNAVAILABLE`](#err_jwks_unavailable) | unavailable | — | — (`latticegate_tower::Rejection::KeysUnavailable`) | — (the CLI reads JWK Sets from files) | no |
 | [`ERR_JWKS_INVALID`](#err_jwks_invalid) | unavailable | — | — (`latticegate_tower::Rejection::KeysUnavailable`) | 3 (`no-usable-keys`) for a JWK Set file | no |
+| [`ERR_SIGNER_UNAVAILABLE`](#err_signer_unavailable) | unavailable | `SignerUnavailable` | — | — (the CLI signs with local keys) | no |
 | [`ERR_CLIENT_TOKEN_FAILED`](#err_client_token_failed) | client | — | — | — (npm package only) | no |
 | [`ERR_CLIENT_REFRESH_FAILED`](#err_client_refresh_failed) | client | — | — | — (npm package only) | no |
 | [`ERR_CLIENT_BODY_NOT_REPLAYABLE`](#err_client_body_not_replayable) | client | — | — | — (npm package only) | no |
@@ -1406,9 +1495,28 @@ whose `code()` is the code of this page (`ERR_BEARER_*`, `ERR_JWT_*`,
 `ERR_INSUFFICIENT_SCOPE`, `ERR_JWKS_*`); the gRPC forms also send it to the
 client, in the metadata entry `latticegate-error-code`.
 
+`latticegate scan` (the command-line tool only) has codes of its own, with
+no npm equivalent: `invalid-suppressions` (exit status 3: the suppression
+file is not valid, or in the scanned tree it is a symbolic link or a special
+file), `cbom-inside-scanned-tree` (4: `--cbom` names a file inside the
+scanned directory, as written or through a link; write it elsewhere or pass
+`--force`), `feature-not-enabled` (2: `scan tls` in a build without the
+`scan-tls` feature), and, when `scan tls` could not scan an endpoint (3),
+`resolve-failed` (also: no answer within `--timeout`), `connection-failed`
+(no address accepted a connection), `connection-closed`, `timeout`,
+`not-tls`, `tls-refused` (the endpoint sent an alert; the alert is in the
+message) and `tls-handshake-failed`. A `scan tls` whose handshake signature
+did not verify is not an error object: it is a full report with exit status
+3 and `signature.verified: false`. The
+[scan guide](scan.md) says what each means and what to do.
+
 `latticegate_jose::Error::kind()` returns the same kinds for the token
 errors (`Malformed`, `Key`, `Policy`, `Signature`, `Configuration`,
-`Random`). In Rust, match on the variant or on `kind()`, not on the
+`Random`), and `Unavailable` for `SignerUnavailable`. A Rust `Signer`
+reports why it did not sign with a `SignerError` (`Unavailable`, `Refused`,
+`InvalidResponse`), which the issuer returns as `SignerUnavailable`,
+`SignerRefused` and `SignerSignatureInvalid`; the issuer's own refusals of
+an answer are `SignerSignatureInvalid` too. In Rust, match on the variant or on `kind()`, not on the
 `Display` text. The CLI's exit statuses are described in the
 [CLI README](../crates/cli/README.md#exit-status).
 

@@ -8,8 +8,9 @@ All crates and all npm packages share one version (CHANGELOG.md). The
 places that state it: the workspace Cargo.toml, the intra-workspace
 dependency entries there, bindings/wasm/Cargo.toml, bindings/python/Cargo.toml
 (the version of the Python package, which its pyproject.toml takes from it,
-and of the crates it binds), the package.json files
-of packages/latticegate, packages/mcp, packages/create-latticegate and
+and of the crates it binds), signers/aws-kms/Cargo.toml (latticegate-aws-kms,
+outside the workspace, and the crates it depends on), the package.json files
+of packages/latticegate, packages/mcp, packages/aws-kms, packages/create-latticegate and
 packages/cli (with the versions of the platform packages that packages/cli
 lists as optional dependencies; scripts/assemble-npm-cli.py gives them the
 same version), packages/mcp/server.json and CITATION.cff. The examples name
@@ -56,9 +57,17 @@ def main() -> int:
     for name, version in re.findall(r'^(latticegate[\w-]*) = \{[^}]*path = [^}]*version = "([^"]+)"', python, re.M):
         found[f"bindings/python/Cargo.toml dependency {name}"] = version
 
+    aws_kms = read("signers/aws-kms/Cargo.toml")
+    found["signers/aws-kms/Cargo.toml (latticegate-aws-kms)"] = re.search(
+        r'^version = "([^"]+)"', aws_kms.split("[package]", 1)[1], re.M
+    ).group(1)
+    for name, version in re.findall(r'^(latticegate[\w-]*) = \{[^}]*path = [^}]*version = "([^"]+)"', aws_kms, re.M):
+        found[f"signers/aws-kms/Cargo.toml dependency {name}"] = version
+
     for path in (
         "packages/latticegate/package.json",
         "packages/mcp/package.json",
+        "packages/aws-kms/package.json",
         "packages/create-latticegate/package.json",
         "packages/cli/package.json",
     ):

@@ -1,0 +1,10 @@
+# Deployment configuration
+service:
+  name: orders
+  description: "accepts RS256 tokens from partners"
+auth:
+  algorithms:
+    - RS256
+    - ML-DSA-65
+  signing_alg: PS256
+  algorithm: 'ES256' # the new keys

@@ -1,0 +1,9 @@
+[package]
+name = "billing-service"
+version = "0.3.0"
+edition = "2021"
+description = "Billing; verifies RS256 tokens from the identity provider"
+
+[dependencies]
+jsonwebtoken = "9"
+serde = { version = "1", features = ["derive"] }

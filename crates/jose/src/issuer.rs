@@ -3,13 +3,18 @@
 
 use core::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use latticegate_rng::{SecureRandom, SystemRandom};
 use serde_json::{Map, Value};
 
 use crate::jws::{self, Header};
-use crate::jwt::{Clock, DEFAULT_LIFETIME_SECS, SystemClock};
-use crate::{Algorithm, Error, JwkSet, SigningKey, VerifyingKey, b64};
+use crate::jwt::{Clock, DEFAULT_LIFETIME_SECS, FixedClock, SystemClock};
+use crate::signer::{
+    DEFAULT_MAX_SIGNATURES_IN_FLIGHT, DEFAULT_SIGNER_TIMEOUT, MAX_SIGNATURES_IN_FLIGHT,
+    MAX_SIGNER_TIMEOUT, RemoteKey,
+};
+use crate::{Algorithm, Error, Issuer, JwkSet, Signer, SigningKey, Verifier, VerifyingKey, b64};
 
 /// The `typ` header of an OAuth 2.0 access token: `"at+jwt"` (RFC 9068,
 /// Section 2.1). Every token of an [`AccessTokenIssuer`] carries it, and the
@@ -219,6 +224,20 @@ fn config<T>(message: &str) -> Result<T, Error> {
     Err(Error::Configuration(message.to_owned()))
 }
 
+/// The name (sanitized) and the approximate JSON size of the largest claim,
+/// for the messages that refuse a token for its size.
+fn largest_claim(claims: &Value) -> (String, usize) {
+    let largest = claims.as_object().and_then(|claims| {
+        claims
+            .iter()
+            .map(|(name, value)| (name, name.len().saturating_add(value.to_string().len())))
+            .max_by_key(|(_, size)| *size)
+    });
+    largest.map_or((String::new(), 0), |(name, size)| {
+        (crate::error::sanitize(name), size)
+    })
+}
+
 /// Issues OAuth 2.0 access tokens (RFC 9068) signed with ML-DSA, and
 /// publishes the keys that verify them. The Rust counterpart of
 /// `createIssuer` in the `latticegate/issuer` npm module.
@@ -266,15 +285,74 @@ fn config<T>(message: &str) -> Result<T, Error> {
 ///    `.key(next).previous_key(current.verifying_key())`.
 /// 3. Once the old key's last token has expired (its lifetime plus the
 ///    verifiers' leeway): `.key(next)`, and delete the old private key.
+///
+/// # A key held in a key-management service
+///
+/// [`AccessTokenIssuerBuilder::signer`] takes a [`Signer`] in place of a
+/// [`SigningKey`] (decision record 0019; AWS KMS: the crate
+/// `latticegate-aws-kms`). Such an issuer signs with
+/// [`sign_async`](Self::sign_async) and [`sign_with_async`](Self::sign_with_async),
+/// sends the token's signing input (its header and claims) to the signer,
+/// and verifies the signature it gets back with the public key the signer
+/// stated when the issuer was built, through a [`Verifier`], before it
+/// returns the token. Rotation is the same three steps, with the next
+/// signer's [`public_key`](Signer::public_key) as the next key.
 pub struct AccessTokenIssuer {
     issuer: String,
     /// One or more, each once; a token carries one of them.
     audiences: Vec<String>,
-    key: SigningKey,
+    key: KeyHolder,
     next: Vec<VerifyingKey>,
     previous: Vec<VerifyingKey>,
     expires_in: i64,
     clock: Arc<dyn Clock>,
+}
+
+/// Where the issuer's private key is: in this process, or behind a signer.
+enum KeyHolder {
+    Local(SigningKey),
+    Remote(RemoteKey),
+}
+
+impl fmt::Debug for KeyHolder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Local(key) => fmt::Debug::fmt(key, f),
+            Self::Remote(remote) => fmt::Debug::fmt(remote, f),
+        }
+    }
+}
+
+impl KeyHolder {
+    fn algorithm(&self) -> Algorithm {
+        match self {
+            Self::Local(key) => key.algorithm(),
+            Self::Remote(remote) => remote.algorithm,
+        }
+    }
+
+    fn kid(&self) -> &str {
+        match self {
+            Self::Local(key) => key.kid(),
+            Self::Remote(remote) => remote.public.kid(),
+        }
+    }
+
+    fn verifying_key(&self) -> VerifyingKey {
+        match self {
+            Self::Local(key) => key.verifying_key(),
+            Self::Remote(remote) => remote.public.clone(),
+        }
+    }
+}
+
+/// A token ready to be signed: everything but the signature.
+struct Unsigned {
+    header: Header,
+    payload: Vec<u8>,
+    claims: Value,
+    audience: String,
+    issued_at: i64,
 }
 
 impl fmt::Debug for AccessTokenIssuer {
@@ -304,6 +382,9 @@ impl AccessTokenIssuer {
             issuers: Vec::new(),
             audiences: Vec::new(),
             keys: Vec::new(),
+            signers: Vec::new(),
+            signer_timeout: None,
+            max_signatures_in_flight: None,
             next: Vec::new(),
             previous: Vec::new(),
             expires_in: DEFAULT_LIFETIME_SECS,
@@ -326,7 +407,9 @@ impl AccessTokenIssuer {
     /// the largest claim), if the clock reads a time before 1970 or one
     /// whose expiry falls after 9999-12-31, or if the issuer has several
     /// audiences (each token must then name its own, with
-    /// [`sign_with`](Self::sign_with)); [`Error::Random`] if the random
+    /// [`sign_with`](Self::sign_with)), or if the issuer was built with a
+    /// [`Signer`], which answers asynchronously (use
+    /// [`sign_async`](Self::sign_async)); [`Error::Random`] if the random
     /// source fails. Nothing is signed in any of these cases.
     pub fn sign(&self, claims: &AccessClaims) -> Result<String, Error> {
         self.sign_inner(
@@ -409,6 +492,121 @@ impl AccessTokenIssuer {
         self.sign_inner(claims, &mut SystemRandom, false, false, options)
     }
 
+    /// As [`sign`](Self::sign), asynchronously: the way to sign with an
+    /// issuer built with a [`Signer`] (a key in a key-management service),
+    /// and the same as [`sign`](Self::sign) for one built with a
+    /// [`SigningKey`].
+    ///
+    /// With a signer, the token's signing input (its header and claims) is
+    /// sent to the signer, and the signature it returns is verified with
+    /// the public key it stated when the issuer was built, by a
+    /// [`Verifier`] that requires this issuer, the token's audience,
+    /// `at+jwt` and the signer's algorithm, before the token is returned.
+    ///
+    /// # Errors
+    ///
+    /// As [`sign`](Self::sign) for the claims, and with a signer:
+    /// [`Error::Configuration`] if the signing input is longer than the
+    /// signer signs whole ([`Signer::max_message_len`]; nothing is sent);
+    /// [`Error::SignerUnavailable`] if the signer failed, said it cannot
+    /// sign now, or did not answer within the issuer's
+    /// [`signer_timeout`](AccessTokenIssuerBuilder::signer_timeout);
+    /// [`Error::SignerRefused`] if its service refused (the key disabled,
+    /// pending deletion or missing, no permission);
+    /// [`Error::SignerSignatureInvalid`] if what it returned is not a
+    /// signature of those bytes by that public key (another key, another
+    /// length, an answer for another key or algorithm). No token is
+    /// returned in any of these cases.
+    pub async fn sign_async(&self, claims: &AccessClaims) -> Result<String, Error> {
+        self.sign_with_async(claims, &IssueOptions::new()).await
+    }
+
+    /// As [`sign_with`](Self::sign_with), asynchronously; see
+    /// [`sign_async`](Self::sign_async).
+    ///
+    /// # Errors
+    ///
+    /// As [`sign_with`](Self::sign_with) and [`sign_async`](Self::sign_async).
+    pub async fn sign_with_async(
+        &self,
+        claims: &AccessClaims,
+        options: &IssueOptions,
+    ) -> Result<String, Error> {
+        let remote = match &self.key {
+            KeyHolder::Local(_) => {
+                return self.sign_inner(claims, &mut SystemRandom, false, false, options);
+            }
+            KeyHolder::Remote(remote) => remote,
+        };
+        let unsigned = self.prepare(claims, &mut SystemRandom, false, options)?;
+        let mut token = jws::signing_input(
+            &unsigned.header,
+            remote.algorithm,
+            remote.public.kid(),
+            &unsigned.payload,
+        );
+        if let Some(max) = remote.max_message_len {
+            if token.len() > max {
+                return Err(self.too_large_for_signer(token.len(), max, &unsigned.claims));
+            }
+        }
+        let signature = remote.sign(token.as_bytes()).await?;
+        let expected = remote.algorithm.signature_len().unwrap_or(0);
+        if signature.len() != expected {
+            return Err(Error::SignerSignatureInvalid(format!(
+                "it returned {} bytes, and an {} signature is {expected}",
+                signature.len(),
+                remote.algorithm
+            )));
+        }
+        token.push('.');
+        token.push_str(&b64::encode(&signature));
+        self.check_own_token(&token, remote, &unsigned)?;
+        Ok(token)
+    }
+
+    /// Verifies a token signed by the signer with the public key it stated
+    /// when the issuer was built, by the verifier that checks every token:
+    /// this issuer, the token's audience, `at+jwt`, the signer's algorithm,
+    /// and its time of issue as the current time.
+    fn check_own_token(
+        &self,
+        token: &str,
+        remote: &RemoteKey,
+        unsigned: &Unsigned,
+    ) -> Result<(), Error> {
+        let verifier = Verifier::builder()
+            .allow(&[remote.algorithm])
+            .issuer(Issuer::new(self.issuer.clone()).key(remote.public.clone()))
+            .audience(unsigned.audience.clone())
+            .require_type(ACCESS_TOKEN_TYPE)
+            .clock(FixedClock(unsigned.issued_at))
+            .build()?;
+        match verifier.verify(token) {
+            Ok(_) => Ok(()),
+            Err(Error::InvalidSignature) => Err(Error::SignerSignatureInvalid(format!(
+                "its signature does not verify under the {} public key with kid \"{}\"",
+                remote.algorithm,
+                crate::error::sanitize(remote.public.kid())
+            ))),
+            Err(other) => Err(Error::Configuration(format!(
+                "the issuer's own token failed its verification ({other}); this is a bug in \
+                 latticegate-jose, please report it; no token was issued"
+            ))),
+        }
+    }
+
+    /// The refusal of a signing input longer than the signer signs whole.
+    fn too_large_for_signer(&self, len: usize, max: usize, claims: &Value) -> Error {
+        let (name, size) = largest_claim(claims);
+        Error::Configuration(format!(
+            "the token's signing input would be {len} bytes, more than the {max} bytes the signer \
+             signs whole (Signer::max_message_len), so nothing was sent to it; its largest claim \
+             is \"{name}\" (about {size} bytes of JSON): keep access tokens small, and put large \
+             data behind an identifier the API can look up"
+        ))
+    }
+
     /// Signs `claims`, drawing the `jti` from `rng`, and the signature's
     /// randomness from `rng` too when `rng_signs` (the `*_with_rng`
     /// functions), otherwise from the backend's own source (`jws::sign`).
@@ -420,16 +618,40 @@ impl AccessTokenIssuer {
         test_token: bool,
         options: &IssueOptions,
     ) -> Result<String, Error> {
+        let KeyHolder::Local(key) = &self.key else {
+            return config(
+                "this issuer signs with a remote signer (AccessTokenIssuerBuilder::signer), which \
+                 answers asynchronously: call sign_async(&claims).await or sign_with_async(&claims, \
+                 &options).await; nothing was signed",
+            );
+        };
+        let unsigned = self.prepare(claims, rng, test_token, options)?;
+        if rng_signs {
+            jws::sign_with_rng(key, &unsigned.header, &unsigned.payload, rng)
+        } else {
+            jws::sign(key, &unsigned.header, &unsigned.payload)
+        }
+    }
+
+    /// Checks `claims` and builds the token's header and payload, drawing
+    /// the `jti` from `rng`.
+    fn prepare<R: SecureRandom + ?Sized>(
+        &self,
+        claims: &AccessClaims,
+        rng: &mut R,
+        test_token: bool,
+        options: &IssueOptions,
+    ) -> Result<Unsigned, Error> {
         let mut claims = claims.checked()?;
         if test_token {
             claims.insert(TEST_TOKEN_CLAIM.into(), true.into());
         }
-        let audience = self.audience_for(options)?;
+        let audience = self.audience_for(options)?.to_owned();
         let (iat, exp) = self.times(options)?;
         let mut jti = [0u8; JTI_BYTES];
         rng.fill(&mut jti).map_err(|_| Error::Random)?;
         claims.insert("iss".into(), self.issuer.clone().into());
-        claims.insert("aud".into(), audience.to_owned().into());
+        claims.insert("aud".into(), audience.clone().into());
         claims.insert("iat".into(), iat.into());
         claims.insert("exp".into(), exp.into());
         claims.insert("jti".into(), b64::encode(&jti).into());
@@ -437,11 +659,13 @@ impl AccessTokenIssuer {
         let payload = crate::jwt::serialize_claims(&claims)?;
         let header = Header::new().with_type(ACCESS_TOKEN_TYPE);
         self.check_size(&header, &payload, &claims)?;
-        if rng_signs {
-            jws::sign_with_rng(&self.key, &header, &payload, rng)
-        } else {
-            jws::sign(&self.key, &header, &payload)
-        }
+        Ok(Unsigned {
+            header,
+            payload,
+            claims,
+            audience,
+            issued_at: iat,
+        })
     }
 
     /// The `aud` of one token: the audience `options` names, which must be
@@ -524,15 +748,7 @@ impl AccessTokenIssuer {
         if len.is_some_and(|len| len <= max) {
             return Ok(());
         }
-        let largest = claims.as_object().and_then(|claims| {
-            claims
-                .iter()
-                .map(|(name, value)| (name, name.len().saturating_add(value.to_string().len())))
-                .max_by_key(|(_, size)| *size)
-        });
-        let (name, size) = largest.map_or((String::new(), 0), |(name, size)| {
-            (crate::error::sanitize(name), size)
-        });
+        let (name, size) = largest_claim(claims);
         Err(Error::Configuration(format!(
             "the token would be {} bytes, more than the {max} bytes a verifier accepts by \
              default (jws::DEFAULT_MAX_TOKEN_LEN), so every default verifier would refuse it; \
@@ -600,6 +816,15 @@ impl AccessTokenIssuer {
     pub fn expires_in(&self) -> i64 {
         self.expires_in
     }
+
+    /// Whether the issuer signs through a [`Signer`]
+    /// ([`AccessTokenIssuerBuilder::signer`]); it then signs with
+    /// [`sign_async`](Self::sign_async) and
+    /// [`sign_with_async`](Self::sign_with_async) only.
+    #[must_use]
+    pub fn signs_remotely(&self) -> bool {
+        matches!(self.key, KeyHolder::Remote(_))
+    }
 }
 
 /// The audience, lifetime or time of issue of one token, for
@@ -656,6 +881,9 @@ pub struct AccessTokenIssuerBuilder {
     issuers: Vec<String>,
     audiences: Vec<String>,
     keys: Vec<SigningKey>,
+    signers: Vec<Arc<dyn Signer>>,
+    signer_timeout: Option<Duration>,
+    max_signatures_in_flight: Option<usize>,
     next: Vec<VerifyingKey>,
     previous: Vec<VerifyingKey>,
     expires_in: i64,
@@ -668,6 +896,9 @@ impl fmt::Debug for AccessTokenIssuerBuilder {
             .field("issuers", &self.issuers)
             .field("audiences", &self.audiences)
             .field("keys", &self.keys)
+            .field("signers", &self.signers.len())
+            .field("signer_timeout", &self.signer_timeout)
+            .field("max_signatures_in_flight", &self.max_signatures_in_flight)
             .field("next", &self.next)
             .field("previous", &self.previous)
             .field("expires_in", &self.expires_in)
@@ -702,6 +933,48 @@ impl AccessTokenIssuerBuilder {
     #[must_use]
     pub fn key(mut self, key: SigningKey) -> Self {
         self.keys.push(key);
+        self
+    }
+
+    /// Signs through `signer` instead of a [`key`](Self::key): a key held in
+    /// a key-management service or a hardware module, whose private key this
+    /// process never holds (decision record 0019; AWS KMS: the crate
+    /// `latticegate-aws-kms`). The issuer reads the signer's algorithm and
+    /// public key once, here, and [`build`](Self::build) checks that they
+    /// agree; tokens are then signed with
+    /// [`sign_async`](AccessTokenIssuer::sign_async), and every signature
+    /// is verified with that public key before a token is returned. Give
+    /// either a key or a signer, once.
+    #[must_use]
+    pub fn signer(mut self, signer: impl Signer + 'static) -> Self {
+        self.signers.push(Arc::new(signer));
+        self
+    }
+
+    /// How long the issuer waits for its [`signer`](Self::signer) to sign
+    /// one token before it gives up with [`Error::SignerUnavailable`] and
+    /// drops (cancels) the signer's future: more than zero and at most
+    /// [`MAX_SIGNER_TIMEOUT`](crate::MAX_SIGNER_TIMEOUT); default
+    /// [`DEFAULT_SIGNER_TIMEOUT`](crate::DEFAULT_SIGNER_TIMEOUT) (five
+    /// seconds). Only with a signer.
+    #[must_use]
+    pub fn signer_timeout(mut self, timeout: Duration) -> Self {
+        self.signer_timeout = Some(timeout);
+        self
+    }
+
+    /// How many signatures the issuer waits for from its
+    /// [`signer`](Self::signer) at once: one more fails at once with
+    /// [`Error::SignerUnavailable`], without asking the signer, so that a
+    /// flood of requests while the service is slow or throttling ties up
+    /// neither the service's quota nor the issuer's memory. From 1 to
+    /// [`MAX_SIGNATURES_IN_FLIGHT`](crate::MAX_SIGNATURES_IN_FLIGHT);
+    /// default [`DEFAULT_MAX_SIGNATURES_IN_FLIGHT`](crate::DEFAULT_MAX_SIGNATURES_IN_FLIGHT)
+    /// (128: at 50 ms a signature, more than 2,500 signatures a second).
+    /// Only with a signer.
+    #[must_use]
+    pub fn max_signatures_in_flight(mut self, max: usize) -> Self {
+        self.max_signatures_in_flight = Some(max);
         self
     }
 
@@ -745,7 +1018,13 @@ impl AccessTokenIssuerBuilder {
     ///
     /// [`Error::Configuration`], saying what to change, when the issuer
     /// name, the audience or the signing key is missing, empty or given
-    /// more than once; when the lifetime is outside 1 to
+    /// more than once; when both a key and a signer are given; when the
+    /// signer's algorithm is not ML-DSA or not its public key's, or it
+    /// states a message limit of zero; when the signer's time limit is zero,
+    /// over [`MAX_SIGNER_TIMEOUT`](crate::MAX_SIGNER_TIMEOUT) or given
+    /// without a signer, or its bound on signatures in flight is outside 1 to
+    /// [`MAX_SIGNATURES_IN_FLIGHT`](crate::MAX_SIGNATURES_IN_FLIGHT) or given
+    /// without a signer; when the lifetime is outside 1 to
     /// [`MAX_LIFETIME_SECS`] seconds; or when a key is published twice (the
     /// same key ID, or the same public key, among the signing key, the next
     /// keys and the previous keys).
@@ -791,6 +1070,12 @@ impl AccessTokenIssuerBuilder {
                 )));
             }
         }
+        if !self.keys.is_empty() && !self.signers.is_empty() {
+            return config(
+                "both .key(..) and .signer(..) were given: an issuer signs with one key, held \
+                 either in this process (.key) or in a key-management service (.signer); keep one",
+            );
+        }
         if self.keys.len() > 1 {
             return config(
                 ".key(..) was called more than once: an issuer signs with one key; publish the \
@@ -798,12 +1083,56 @@ impl AccessTokenIssuerBuilder {
                  with .previous_key(..)",
             );
         }
-        let Some(key) = self.keys.pop() else {
+        if self.signers.len() > 1 {
             return config(
-                "no signing key: add .key(SigningKey::from_jwk(&private_jwk)?) with the private \
-                 JWK from your secret store (make one with \
-                 SigningKey::generate(Algorithm::MlDsa65)?.to_jwk(), or `latticegate keygen`)",
+                ".signer(..) was called more than once: an issuer signs with one key; publish the \
+                 key you will switch to with .next_key(next_signer.public_key()) and the one you \
+                 signed with before with .previous_key(..)",
             );
+        }
+        if self.signer_timeout.is_some() && self.signers.is_empty() {
+            return config(
+                ".signer_timeout(..) bounds the time of a remote signer, and this issuer has none: \
+                 remove it, or add .signer(..)",
+            );
+        }
+        if self.max_signatures_in_flight.is_some() && self.signers.is_empty() {
+            return config(
+                ".max_signatures_in_flight(..) bounds the signatures a remote signer makes at once, \
+                 and this issuer has none: remove it, or add .signer(..)",
+            );
+        }
+        let max_in_flight = self
+            .max_signatures_in_flight
+            .unwrap_or(DEFAULT_MAX_SIGNATURES_IN_FLIGHT);
+        if !(1..=MAX_SIGNATURES_IN_FLIGHT).contains(&max_in_flight) {
+            return Err(Error::Configuration(format!(
+                "max_signatures_in_flight is {max_in_flight}; it must be from 1 to \
+                 {MAX_SIGNATURES_IN_FLIGHT} (default {DEFAULT_MAX_SIGNATURES_IN_FLIGHT})"
+            )));
+        }
+        let timeout = self.signer_timeout.unwrap_or(DEFAULT_SIGNER_TIMEOUT);
+        if timeout.is_zero() || timeout > MAX_SIGNER_TIMEOUT {
+            return Err(Error::Configuration(format!(
+                "signer_timeout is {} ms; it must be more than zero and at most {} s (default {} s)",
+                timeout.as_millis(),
+                MAX_SIGNER_TIMEOUT.as_secs(),
+                DEFAULT_SIGNER_TIMEOUT.as_secs()
+            )));
+        }
+        let key = match (self.keys.pop(), self.signers.pop()) {
+            (Some(key), _) => KeyHolder::Local(key),
+            (None, Some(signer)) => {
+                KeyHolder::Remote(RemoteKey::new(signer, timeout, max_in_flight)?)
+            }
+            (None, None) => {
+                return config(
+                    "no signing key: add .key(SigningKey::from_jwk(&private_jwk)?) with the private \
+                     JWK from your secret store (make one with \
+                     SigningKey::generate(Algorithm::MlDsa65)?.to_jwk(), or `latticegate keygen`), \
+                     or .signer(..) for a key held in a key-management service",
+                );
+            }
         };
         if !(1..=MAX_LIFETIME_SECS).contains(&self.expires_in) {
             return Err(Error::Configuration(format!(

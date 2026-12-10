@@ -141,12 +141,13 @@ fn shift_first_coefficient(expanded: &mut [u8], delta: u16) {
 
 macro_rules! key_pair_check {
     ($test:ident, $module:ident) => {
-        /// FIPS 203 Section 7.3 does not check that `ŝ` belongs to `t̂`, so
-        /// an expanded key whose `ŝ` was corrupted (but stays below `q`)
-        /// imports successfully, as the standard requires, and every
-        /// decapsulation with it then yields the implicit-rejection key. The
-        /// optional key-pair check of Section 7.1 (`check_key_pair`, item 4,
-        /// the pairwise-consistency test) detects it.
+        /// FIPS 203 Section 7.3 does not check that `ŝ` belongs to `t̂`; the
+        /// import does (the relation check). An expanded key whose `ŝ` was
+        /// corrupted but stays below `q` passes the standard's checks and
+        /// is refused, every time, with the error of a failed input check.
+        /// The optional key-pair check of Section 7.1 (`check_key_pair`,
+        /// item 4, the pairwise-consistency test) passes for the key read
+        /// back unchanged.
         #[test]
         fn $test() {
             use $module::DecapsulationKey;
@@ -158,21 +159,22 @@ macro_rules! key_pair_check {
             let stored = dk.to_expanded_bytes();
             let imported = DecapsulationKey::from_expanded_bytes(&*stored).expect("valid");
             assert_eq!(imported.check_key_pair(&mut rng), Ok(()));
-
-            // ŝ[0][0] += 1665 (mod q): far outside the decoding margin, and
-            // still reduced, so the import succeeds.
-            let mut corrupted = *stored;
-            shift_first_coefficient(&mut corrupted, 1665);
-            let damaged = DecapsulationKey::from_expanded_bytes(&corrupted)
-                .expect("Section 7.3 does not check consistency");
             let (c, k) = dk.encapsulation_key().encapsulate_deterministic(&[3; 32]);
-            let got = damaged.decapsulate(&c);
-            assert_ne!(got.as_bytes(), k.as_bytes());
-            assert_eq!(*got.as_bytes(), implicit_rejection_key(&corrupted, &c));
-            assert_eq!(
-                damaged.check_key_pair(&mut rng),
-                Err(Error::PairwiseConsistency)
-            );
+            assert_eq!(imported.decapsulate(&c).as_bytes(), k.as_bytes());
+
+            // ŝ[0][0] += 1665 (mod q), or += 1: still reduced, and H(ek) is
+            // unaffected, so the checks of Section 7.3 pass; the relation
+            // check does not (a change of one coefficient of ŝ moves at
+            // least 122 coefficients of s out of [−η1, η1]).
+            for delta in [1665, 1, 3328] {
+                let mut corrupted = *stored;
+                shift_first_coefficient(&mut corrupted, delta);
+                assert_eq!(
+                    DecapsulationKey::from_expanded_bytes(&corrupted).map(|_| ()),
+                    Err(Error::InvalidDecapsulationKey),
+                    "delta {delta}"
+                );
+            }
 
             // The check draws its message from the caller's source and
             // reports a failing source.
@@ -181,15 +183,9 @@ macro_rules! key_pair_check {
     };
 }
 
+key_pair_check!(a_corrupted_expanded_key_is_refused_on_import_512, mlkem512);
+key_pair_check!(a_corrupted_expanded_key_is_refused_on_import_768, mlkem768);
 key_pair_check!(
-    key_pair_check_detects_a_corrupted_expanded_key_512,
-    mlkem512
-);
-key_pair_check!(
-    key_pair_check_detects_a_corrupted_expanded_key_768,
-    mlkem768
-);
-key_pair_check!(
-    key_pair_check_detects_a_corrupted_expanded_key_1024,
+    a_corrupted_expanded_key_is_refused_on_import_1024,
     mlkem1024
 );

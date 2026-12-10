@@ -303,6 +303,47 @@ maturity label means.
 - The NIST ACVP and Wycheproof vectors also run through `latticegate`'s
   public API, under either backend, with the cases a backend cannot
   express counted as not runnable.
+- `latticegate scan code [PATH]`: classical token and signature algorithms
+  in a codebase, each with file, line, kind and confidence, judged against
+  a policy profile. It finds calls of jsonwebtoken, jose, PyJWT, golang-jwt
+  and Rust's jsonwebtoken, `alg` settings in configuration, JWKs, defaults
+  in expressions, and verify calls that pin no algorithm (`unpinned`). It
+  reads only: no file is opened through a link, nothing is executed, no
+  network is used. Everything it did not read is listed, and exit status 0
+  means "nothing classical found in what was read". Suppressions need a
+  reason and stay in the report; `--suppressions FILE`,
+  `--no-suppression-file` and `--strict` are for CI
+  ([ADR 0020](docs/decisions/0020-scan.md), [docs/scan.md](docs/scan.md),
+  [#36](https://github.com/BetaBots-LLC/latticegate/issues/36)).
+- `latticegate scan tls HOST[:PORT]` (feature `scan-tls`, in the released
+  binaries): the key-exchange group, the handshake signature and every
+  certificate an endpoint presents, and whether a post-quantum group was
+  offered, chosen or supported. It reports and does not trust; a handshake
+  whose signature does not verify is "could not scan". The TLS client is
+  rustls with a provider made in this repository from pure-Rust crates and
+  the first-party ML-KEM, so that the static binaries need no C compiler.
+- `--cbom FILE` on both: a CycloneDX 1.7 cryptographic bill of materials.
+- Remote signers: `createIssuer({ signer })` in `latticegate/issuer`, and
+  `AccessTokenIssuerBuilder::signer` with `sign_async` in `latticegate-jose`.
+  The issuer verifies every signature it gets back before it returns a
+  token; a wrong signature, a refusal, a panic or a missed deadline ends in
+  `ERR_SIGNER_SIGNATURE_INVALID`, `ERR_SIGNER_REFUSED` or
+  `ERR_SIGNER_UNAVAILABLE` and no token. One timer thread per process in
+  Rust, and at most 128 signatures in flight per issuer by default
+  ([ADR 0019](docs/decisions/0019-remote-signers.md),
+  [#37](https://github.com/BetaBots-LLC/latticegate/issues/37)).
+- `latticegate-aws-kms`, on npm (`createAwsKmsSigner`) and on crates.io
+  (`AwsKmsSigner`; Rust 1.94.1, the AWS SDK's minimum): sign tokens with an
+  ML-DSA key held in AWS KMS. The key's ARN is pinned at start-up, and the
+  expected public key can be pinned by thumbprint. Each token's header and
+  claims go to the service to be signed; a signing input over 4,096 bytes
+  is refused. Tested against a local stand-in for the service, not yet
+  against the service itself: see the package's README and the recipe
+  "Sign tokens with a key in AWS KMS".
+- `DecapsulationKey::from_expanded_bytes_expecting(expected, bytes)` in
+  `latticegate-mlkem` and `latticegate`: an import that first compares the
+  embedded encapsulation key with the one the caller expects
+  (`Error::EncapsulationKeyMismatch`).
 
 ### Changed
 
@@ -376,9 +417,6 @@ maturity label means.
 - `latticegate-jose` does every ML-DSA operation through `latticegate`, so
   that the backend of a build is decided in one crate; its API is
   unchanged.
-- The documentation of `DecapsulationKey::from_expanded_bytes` says that
-  its consistency check is one probabilistic trial
-  ([#70](https://github.com/BetaBots-LLC/latticegate/issues/70)).
 - `latticegate-jose`: a second `.audience(..)` on the builder of an
   `AccessTokenIssuer` adds an audience instead of being an error; with
   several audiences, `sign` refuses to guess and `sign_with` chooses one.
@@ -399,6 +437,23 @@ maturity label means.
 
 ### Security
 
+- `latticegate-mlkem` and `latticegate`: importing an expanded ML-KEM
+  decapsulation key now checks deterministically that its secret part
+  belongs to its public part (s and e = NTT⁻¹(t̂ − Â∘ŝ) within [−η₁, η₁]),
+  under both backends. The one encapsulate/decapsulate trial used before
+  let 6 to 12 of the 36 NIST ACVP `FIPS203-tr1` "m′ mismatch" keys through
+  in each run; all 36 are refused every time now. Keys made by
+  ML-KEM.KeyGen and keys made from seeds are not affected. What changes:
+  `from_expanded_bytes` refuses inconsistent keys (same error); with
+  `aws-lc`, keys with a coefficient of ŝ encoded at or above q are refused
+  as with the first-party backend; `from_expanded_bytes_with_rng` returns
+  `InvalidPrivateKey` for such keys. A limit to know: once the public part
+  of a stored expanded key has been altered, whether the import accepts
+  depends on the secret part, so keep expanded keys in storage with
+  integrity protection (an AEAD or a MAC, not encryption alone), use
+  `from_expanded_bytes_expecting`, or store seeds
+  ([ADR 0021](docs/decisions/0021-expanded-ml-kem-key-import-check.md),
+  [#70](https://github.com/BetaBots-LLC/latticegate/issues/70)).
 - An over-long token is refused before any key is looked up, in Rust, npm
   and Go as in Python: it gets 401 `ERR_JWT_TOO_LARGE` and cannot cause a
   JWK Set fetch. Before, the Rust layer with `RemoteJwks`, the npm
