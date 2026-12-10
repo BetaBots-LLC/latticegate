@@ -1015,6 +1015,11 @@ jobs:
       - name: manylinux_2_28 wheel
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          # The architecture is named, as in the release workflow: without it
+          # the musllinux step below builds on the runner itself, not in the
+          # musl container, and cannot write the target directory that this
+          # step's container made as root.
+          target: x86_64
           args: --release --locked --compatibility pypi --out dist
           manylinux: "2_28"
           working-directory: bindings/python
@@ -1023,6 +1028,7 @@ jobs:
       - name: musllinux_1_2 wheel
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
+          target: x86_64
           args: --release --locked --compatibility pypi --out dist
           manylinux: musllinux_1_2
           working-directory: bindings/python

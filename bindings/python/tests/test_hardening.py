@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+import latticegate
 from frameworks import need
 from latticegate import (
     AuthFailure,
@@ -195,23 +196,36 @@ def test_claims_models_are_strict_and_their_messages_bounded() -> None:
 # -- 17: private key text is not left in frame locals -------------------------------------
 
 
-def frames_hold(error: BaseException, secret: str) -> list[str]:
+# The package's own directory, as the interpreter names it. A test of "the
+# package's frames" by a path fragment such as "/latticegate/" also matches
+# this file wherever the repository is checked out under that name.
+PACKAGE_DIR = os.path.join(os.path.normcase(os.path.dirname(os.path.realpath(latticegate.__file__))), "")
+
+
+def in_package(filename: str) -> bool:
+    return os.path.normcase(os.path.realpath(filename)).startswith(PACKAGE_DIR)
+
+
+def frames_hold(error: BaseException, secret: str) -> tuple[list[str], int]:
     """Local variables of the package's frames, in the traceback and its
-    context, whose repr shows part of ``secret``."""
+    context, whose repr shows part of ``secret``; and how many of the
+    package's frames were looked at."""
     found = []
+    looked_at = 0
     seen: BaseException | None = error
     while seen is not None:
         tb = seen.__traceback__
         while tb is not None:
             frame = tb.tb_frame
-            if "/latticegate/" in frame.f_code.co_filename.replace("\\", "/"):
+            if in_package(frame.f_code.co_filename):
+                looked_at += 1
                 for name, value in frame.f_locals.items():
                     text = repr(value)
                     if any(secret[i : i + 12] in text for i in range(0, len(secret) - 11, 6)):
                         found.append(f"{frame.f_code.co_name}: {name}")
             tb = tb.tb_next
         seen = seen.__context__
-    return found
+    return found, looked_at
 
 
 def test_failed_calls_leave_no_private_key_text_in_frame_locals() -> None:
@@ -231,7 +245,14 @@ def test_failed_calls_leave_no_private_key_text_in_frame_locals() -> None:
     for call in calls:
         with pytest.raises(LatticegateError) as caught:
             call()
-        assert frames_hold(caught.value, secret) == []
+        found, looked_at = frames_hold(caught.value, secret)
+        assert found == []
+        # A filter that matched no frame would pass whatever the package kept.
+        assert looked_at > 0
+    # The filter does not take this file for the package, whatever the
+    # checkout is called, and it does see a local that holds the text.
+    assert not in_package(__file__)
+    assert in_package(latticegate.__file__)
 
 
 # -- 18: caller values never escape as unstable exceptions --------------------------------
