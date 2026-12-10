@@ -140,7 +140,7 @@ func BearerToken(values []string) (string, error) {
 			return "", multipleHeaders("the Authorization header carries more than one credential")
 		}
 		return "", latticegate.NewError(latticegate.CodeBearerMissing, "the Authorization header uses another "+
-			"scheme than Bearer; this API accepts only Authorization: Bearer <token>")
+			"scheme than Bearer; the client must send Authorization: Bearer <token>, the only scheme this API accepts")
 	}
 	tokenStart := schemeEnd
 	for tokenStart < len(value) && value[tokenStart] == ' ' {

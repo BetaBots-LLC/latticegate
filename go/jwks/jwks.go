@@ -89,7 +89,12 @@ type Options struct {
 	// a loopback address: anyone on the network path could then replace
 	// the issuer's keys. Only for a network you control completely.
 	DangerouslyAllowHTTP bool
-	// Transport makes the HTTP requests; http.DefaultTransport when nil.
+	// Transport makes the HTTP requests. When nil, a transport like
+	// http.DefaultTransport but without a proxy: HTTPS_PROXY, HTTP_PROXY
+	// and NO_PROXY are not read, so that the keys are fetched from where
+	// the URL says, as latticegate-tower's fetcher and the npm package's
+	// fetch do. To go through a proxy, pass a transport that uses one (for
+	// example an *http.Transport with Proxy: http.ProxyFromEnvironment).
 	// It must not follow redirects itself (an http.RoundTripper does not).
 	Transport http.RoundTripper
 	// Now is the clock; time.Now when nil.
@@ -178,7 +183,7 @@ func New(rawURL string, options *Options) (*RemoteSet, error) {
 	}
 	transport := opts.Transport
 	if transport == nil {
-		transport = http.DefaultTransport
+		transport = directTransport()
 	}
 	now := opts.Now
 	if now == nil {
@@ -306,6 +311,17 @@ func (s *RemoteSet) RetryAfter() time.Duration {
 		return time.Duration(ceilSeconds(s.cooldown)) * time.Second
 	}
 	return time.Duration(max(1, ceilSeconds(s.blockedUntil.Sub(s.now())))) * time.Second
+}
+
+// directTransport is http.DefaultTransport's configuration without its
+// proxy from the environment.
+func directTransport() http.RoundTripper {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport := base.Clone()
+		transport.Proxy = nil
+		return transport
+	}
+	return &http.Transport{Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second}
 }
 
 func (s *RemoteSet) fresh(t time.Time) bool {
@@ -558,7 +574,11 @@ func (s *RemoteSet) validate(body []byte) (*latticegate.JWKSet, error) {
 	}
 	if set.Len() == 0 {
 		var skipped []string
-		for _, entry := range set.Skipped() {
+		for i, entry := range set.Skipped() {
+			if i == 8 {
+				skipped = append(skipped, fmt.Sprintf("and %d more", len(set.Skipped())-8))
+				break
+			}
 			skipped = append(skipped, fmt.Sprintf("keys[%d] (%s)", entry.Index, entry.Reason))
 		}
 		have := "it is empty"

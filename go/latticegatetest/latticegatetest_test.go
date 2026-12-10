@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	latticegate "github.com/BetaBots-LLC/latticegate/go"
@@ -121,5 +122,24 @@ func TestTransportServesOnlyTheJWKSet(t *testing.T) {
 	}
 	if _, err := client.Get("https://issuer.test/other"); err == nil {
 		t.Error("another URL was served")
+	}
+}
+
+// A handler's unit test, without a token or a middleware in front of it.
+func TestWithAuth(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, ok := middleware.FromContext(r.Context())
+		if !ok {
+			http.Error(w, "no token", http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, token.Claims.Subject()+" "+strings.Join(token.Scopes, ","))
+	})
+	request := latticegatetest.WithAuth(t, httptest.NewRequest(http.MethodGet, "/orders", nil),
+		latticegate.Claims{"sub": "alice", "scope": "orders:read orders:write"})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != 200 || response.Body.String() != "alice orders:read,orders:write" {
+		t.Errorf("%d %s", response.Code, response.Body)
 	}
 }

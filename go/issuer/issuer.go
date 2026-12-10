@@ -42,12 +42,24 @@ const MaxLifetime = 24 * time.Hour
 // latestTime is 9999-12-31T23:59:59Z, the last time exp may name.
 const latestTime = 253_402_300_799
 
-// JWKSHeaders are the headers JWKSHandler sends with the JWK Set, the same
+// jwksHeaders are the headers JWKSHandler sends with the JWK Set, the same
 // as the npm package's jwksResponse() and latticegate-tower's ServeJwks.
-var JWKSHeaders = map[string]string{
+// Never written after start-up: JWKSHandler reads it on every request.
+var jwksHeaders = map[string]string{
 	"Content-Type":           "application/json; charset=utf-8",
 	"Cache-Control":          "public, max-age=300",
 	"X-Content-Type-Options": "nosniff",
+}
+
+// JWKSHeaders returns a copy of the headers JWKSHandler sends with the JWK
+// Set (Content-Type, Cache-Control: public, max-age=300,
+// X-Content-Type-Options: nosniff), for serving the set another way.
+func JWKSHeaders() map[string]string {
+	out := make(map[string]string, len(jwksHeaders))
+	for name, value := range jwksHeaders {
+		out[name] = value
+	}
+	return out
 }
 
 // Config configures an Issuer. Issuer, Audience and Key are required.
@@ -126,7 +138,7 @@ func argumentError(message string) error {
 // ERR_CONFIGURATION error that says what to change.
 func New(config Config) (*Issuer, error) {
 	if config.Issuer == "" {
-		return nil, configError("Issuer is required: the iss of every token, such as \"https://id.example.com\" " +
+		return nil, configError("Issuer is required: set it to the iss of every token, such as \"https://id.example.com\" " +
 			"(usually your origin; verifiers trust it by this exact value)")
 	}
 	if len(config.Audience) == 0 {
@@ -144,8 +156,8 @@ func New(config Config) (*Issuer, error) {
 			}
 		}
 	}
-	if config.Key == nil {
-		return nil, configError("Key is required: the private JWK from your secret store " +
+	if config.Key == nil || config.Key.PublicKey() == nil {
+		return nil, configError("Key is required (a nil or zero PrivateKey counts as missing): the private JWK from your secret store " +
 			"(latticegate.ParsePrivateJWK); make one with latticegate.GenerateKey(latticegate.MLDSA65) and " +
 			"MarshalPrivateJWK, or `latticegate keygen`")
 	}
@@ -159,8 +171,9 @@ func New(config Config) (*Issuer, error) {
 	published := []*latticegate.PublicKey{config.Key.PublicKey()}
 	for _, list := range [][]*latticegate.PublicKey{config.NextKeys, config.PreviousKeys} {
 		for _, candidate := range list {
-			if candidate == nil {
-				return nil, configError("NextKeys and PreviousKeys must not contain nil; remove the nil entry")
+			if candidate == nil || candidate.Bytes() == nil {
+				return nil, configError("NextKeys and PreviousKeys must not contain a nil or zero PublicKey; remove " +
+					"it, or pass the key from latticegate.ParsePublicJWK")
 			}
 			for _, known := range published {
 				if known.KeyID() == candidate.KeyID() || known.Equal(candidate) {
@@ -395,7 +408,7 @@ func (i *Issuer) JWKSHandler() http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		for name, value := range JWKSHeaders {
+		for name, value := range jwksHeaders {
 			w.Header().Set(name, value)
 		}
 		w.Header().Set("Content-Length", fmt.Sprint(len(i.jwks)))

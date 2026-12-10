@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"errors"
 	latticegate "github.com/BetaBots-LLC/latticegate/go"
+	"github.com/BetaBots-LLC/latticegate/go/internal/advice"
 )
 
 func newKey(t *testing.T) *latticegate.PrivateKey {
@@ -69,6 +71,7 @@ func TestRefusesClaimsItSets(t *testing.T) {
 	for _, name := range []string{"iss", "aud", "iat", "exp", "nbf", "jti", "sub", "scope", "client_id",
 		"latticegate_test_token"} {
 		_, err := iss.Sign(Claims{Subject: "a", Extra: map[string]any{name: "x"}}, nil)
+		checkAdvice(t, err)
 		if latticegate.CodeOf(err) != latticegate.CodeInvalidArgument || !strings.Contains(err.Error(), `"`+name+`"`) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -82,7 +85,9 @@ func TestRefusesClaimsItSets(t *testing.T) {
 		"a huge claim":   {Subject: "a", Extra: map[string]any{"blob": strings.Repeat("x", 20_000)}},
 		"a bad MarshalJ": {Subject: "a", Extra: map[string]any{"v": badJSON{}}},
 	} {
-		if _, err := iss.Sign(claims, nil); latticegate.CodeOf(err) != latticegate.CodeInvalidArgument {
+		_, err := iss.Sign(claims, nil)
+		checkAdvice(t, err)
+		if latticegate.CodeOf(err) != latticegate.CodeInvalidArgument {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -123,7 +128,9 @@ func TestConfigurationAndRotation(t *testing.T) {
 		"key published twice": {Issuer: "https://id.example.com", Audience: []string{"a"}, Key: key,
 			NextKeys: []*latticegate.PublicKey{key.PublicKey()}},
 	} {
-		if _, err := New(config); latticegate.CodeOf(err) != latticegate.CodeConfiguration {
+		_, err := New(config)
+		checkAdvice(t, err)
+		if latticegate.CodeOf(err) != latticegate.CodeConfiguration {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -159,5 +166,42 @@ func TestConfigurationAndRotation(t *testing.T) {
 	iss.JWKSHandler().ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/", nil))
 	if post.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST: %d", post.Code)
+	}
+}
+
+// checkAdvice holds every message to AGENTS.md rule 7: what went wrong,
+// then what to do next.
+func checkAdvice(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	var e *latticegate.Error
+	if !errors.As(err, &e) {
+		t.Errorf("not a *latticegate.Error: %v", err)
+		return
+	}
+	advice.Check(t, e.Message)
+}
+
+// Zero values fail at construction with an error, not with a panic later.
+func TestZeroKeysAreRefused(t *testing.T) {
+	for name, config := range map[string]Config{
+		"a zero PrivateKey": {Issuer: "https://id.example.com", Audience: []string{"a"}, Key: &latticegate.PrivateKey{}},
+		"a zero next key": {Issuer: "https://id.example.com", Audience: []string{"a"}, Key: newKey(t),
+			NextKeys: []*latticegate.PublicKey{{}}},
+		"a nil previous key": {Issuer: "https://id.example.com", Audience: []string{"a"}, Key: newKey(t),
+			PreviousKeys: []*latticegate.PublicKey{nil}},
+	} {
+		_, err := New(config)
+		checkAdvice(t, err)
+		if latticegate.CodeOf(err) != latticegate.CodeConfiguration {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	headers := JWKSHeaders()
+	headers["Cache-Control"] = "no-store"
+	if JWKSHeaders()["Cache-Control"] != "public, max-age=300" {
+		t.Error("JWKSHeaders hands out the map the handler reads")
 	}
 }

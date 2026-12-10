@@ -1,13 +1,17 @@
 package middleware
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"errors"
 	latticegate "github.com/BetaBots-LLC/latticegate/go"
+	"github.com/BetaBots-LLC/latticegate/go/internal/advice"
 )
 
 // The cases of crates/tower/src/bearer.rs (values_are_read_as_header_lines_are,
@@ -54,6 +58,7 @@ func TestBearerToken(t *testing.T) {
 		{[]string{"Bearer " + strings.Repeat("a", MaxAuthorizationLength)}, "", latticegate.CodeJWTTooLarge},
 	} {
 		token, err := BearerToken(c.values)
+		checkAdvice(t, err)
 		if token != c.token || latticegate.CodeOf(err) != c.code {
 			t.Errorf("%q: %q %v, want %q %s", c.values, token, err, c.token, c.code)
 		}
@@ -91,6 +96,7 @@ func TestConfigurationMistakesFailAtStartUp(t *testing.T) {
 		config := base
 		change(&config)
 		_, err := New(config)
+		checkAdvice(t, err)
 		if code := latticegate.CodeOf(err); code != latticegate.CodeConfiguration && code != latticegate.CodeUnknownProfile {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -177,4 +183,88 @@ func TestTheProfileIsEvaluatedPerDay(t *testing.T) {
 	if first != same || first != next || auth.day != "2026-12-05" {
 		t.Errorf("the verifier was rebuilt although the profile's algorithms did not change")
 	}
+}
+
+// checkAdvice holds every message to AGENTS.md rule 7: what went wrong,
+// then what to do next.
+func checkAdvice(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	var e *latticegate.Error
+	if !errors.As(err, &e) {
+		t.Errorf("not a *latticegate.Error: %v", err)
+		return
+	}
+	advice.Check(t, e.Message)
+}
+
+// An Auth that another handler builds is never taken for a verified token.
+func TestAPlantedLookAlikeIsNotReturned(t *testing.T) {
+	planted := &Auth{VerifiedToken: &latticegate.VerifiedToken{Claims: latticegate.Claims{"sub": "admin"}},
+		Scopes: []string{"admin"}}
+	request := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	request = request.WithContext(NewContext(request.Context(), planted))
+	if auth, ok := FromContext(request.Context()); ok || auth != nil {
+		t.Errorf("a planted Auth was returned: %+v", auth)
+	}
+	copied := *planted
+	request = request.WithContext(NewContext(request.Context(), &copied))
+	if _, ok := FromContext(request.Context()); ok {
+		t.Error("a copy of a planted Auth was returned")
+	}
+	if _, ok := FromContext(context.Background()); ok {
+		t.Error("an empty context returned a token")
+	}
+}
+
+// New copies the slices of its configuration: a caller who changes them
+// later changes nothing.
+func TestConfigurationIsCopied(t *testing.T) {
+	_, set := testKeys(t, latticegate.MLDSA65)
+	audience := []string{"orders-api"}
+	scopes := []string{"orders:read"}
+	auth, err := New(Config{Issuer: "https://id.example.com", Audience: audience, Keys: set, Scopes: scopes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audience[0], scopes[0] = "billing-api", "admin"
+	if auth.config.Audience[0] != "orders-api" || auth.scopes[0] != "orders:read" || auth.config.Scopes[0] != "orders:read" {
+		t.Errorf("the configuration follows the caller's slices: %v %v", auth.config.Audience, auth.scopes)
+	}
+}
+
+// Strings copied from a token into a message are cut and cleaned, and a
+// long list is cut short.
+func TestScopeMessagesAreSanitized(t *testing.T) {
+	key, set := testKeys(t, latticegate.MLDSA65)
+	var messages []string
+	auth, err := New(Config{Issuer: "https://id.example.com", Audience: []string{"orders-api"}, Keys: set,
+		Scopes: []string{"orders:read"}, OnError: func(err error, _ *http.Request) { messages = append(messages, err.Error()) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("x", 500) + "\u202e\x07"
+	scopes := []string{long}
+	for i := 0; i < 50; i++ {
+		scopes = append(scopes, fmt.Sprintf("s%d", i))
+	}
+	token, err := latticegate.Sign(key, map[string]any{"iss": "https://id.example.com", "aud": "orders-api",
+		"sub": "alice", "scope": strings.Join(scopes, " ")}, &latticegate.SignOptions{Type: "at+jwt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	_, err = auth.Authenticate(request)
+	if latticegate.CodeOf(err) != latticegate.CodeInsufficientScope || len(messages) != 1 {
+		t.Fatalf("%v %v", err, messages)
+	}
+	message := messages[0]
+	if strings.Contains(message, strings.Repeat("x", 65)) || strings.ContainsAny(message, "\u202e\x07") ||
+		strings.Contains(message, "s49") || !strings.Contains(message, "and 43 more") {
+		t.Errorf("the message is not cut and cleaned: %s", message)
+	}
+	checkAdvice(t, err)
 }

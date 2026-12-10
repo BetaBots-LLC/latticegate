@@ -22,26 +22,58 @@ var (
 	keys    sync.Map
 )
 
+// NewAuth makes a *middleware.Auth that middleware.FromContext accepts from
+// a *latticegate.VerifiedToken (typed any: this package cannot import the
+// module's root). The middleware package sets it in its init; package
+// latticegatetest uses it for unit tests of handlers.
+var NewAuth func(token any, scopes []string) any
+
+// pointer returns v when it holds a non-nil pointer, the only values the
+// registries key: identity is all a mark means, and hashing any other kind
+// of value can panic (a struct whose interface field holds a map).
+func pointer(v any) (any, bool) {
+	if v == nil {
+		return nil, false
+	}
+	value := reflect.ValueOf(v)
+	if value.Kind() != reflect.Pointer || value.IsNil() {
+		return nil, false
+	}
+	return v, true
+}
+
 // MarkIssuer lets issuer (a *issuer.Issuer) sign test tokens.
-func MarkIssuer(issuer any) { issuers.Store(issuer, true) }
+func MarkIssuer(issuer any) {
+	if key, ok := pointer(issuer); ok {
+		issuers.Store(key, true)
+	}
+}
 
 // IsIssuer reports whether issuer was marked.
 func IsIssuer(issuer any) bool {
-	_, ok := issuers.Load(issuer)
+	key, ok := pointer(issuer)
+	if !ok {
+		return false
+	}
+	_, ok = issuers.Load(key)
 	return ok
 }
 
-// MarkKeys lets verifiers that use source (a latticegate.KeySource) accept
-// test tokens.
-func MarkKeys(source any) { keys.Store(source, true) }
+// MarkKeys lets verifiers that use source (a pointer: *jwks.RemoteSet,
+// *latticegate.JWKSet) accept test tokens.
+func MarkKeys(source any) {
+	if key, ok := pointer(source); ok {
+		keys.Store(key, true)
+	}
+}
 
-// AcceptsTestTokens reports whether source was marked.
+// AcceptsTestTokens reports whether source was marked. A source that is
+// not a pointer never was.
 func AcceptsTestTokens(source any) bool {
-	// A key source of a type that cannot be a map key (a struct holding a
-	// map, say) cannot have been marked.
-	if source == nil || !reflect.TypeOf(source).Comparable() {
+	key, ok := pointer(source)
+	if !ok {
 		return false
 	}
-	_, ok := keys.Load(source)
+	_, ok = keys.Load(key)
 	return ok
 }

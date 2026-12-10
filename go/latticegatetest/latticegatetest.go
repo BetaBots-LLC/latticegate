@@ -62,13 +62,13 @@ type Issuer struct {
 	key       *latticegate.PrivateKey
 }
 
-// NewIssuer makes a test issuer with a fresh key.
+// NewIssuer makes a test issuer with a fresh key. It refuses to run
+// outside a test binary: testing.Testing() must report true, which it does
+// only in a binary that go test built. The refusal fails t and then panics,
+// so that a testing.TB whose Fatal returns cannot carry on.
 func NewIssuer(t testing.TB, config Config) *Issuer {
 	t.Helper()
-	if !testing.Testing() {
-		t.Fatal("latticegatetest runs only in a test binary: anything that trusts a test issuer accepts tokens that " +
-			"whoever runs this code can mint; use package issuer for a real issuer")
-	}
+	refuseOutsideTests(t)
 	name := config.Issuer
 	if name == "" {
 		name = DefaultIssuer
@@ -116,6 +116,16 @@ func NewIssuer(t testing.TB, config Config) *Issuer {
 		},
 		set: set,
 		key: key,
+	}
+}
+
+const outsideTests = "latticegatetest runs only in a test binary (built by go test): anything that trusts a test " +
+	"issuer accepts tokens that whoever runs this code can mint; use package issuer for a real issuer"
+
+func refuseOutsideTests(t testing.TB) {
+	if !testing.Testing() {
+		t.Fatal(outsideTests)
+		panic(outsideTests)
 	}
 }
 
@@ -286,7 +296,7 @@ func (tr transport) RoundTrip(request *http.Request) (*http.Response, error) {
 			"test with this issuer's MiddlewareConfig or VerifierConfig")
 	}
 	header := http.Header{}
-	for name, value := range issuer.JWKSHeaders {
+	for name, value := range issuer.JWKSHeaders() {
 		header.Set(name, value)
 	}
 	body := tr.i.set
@@ -326,6 +336,32 @@ func (i *Issuer) Keys(t testing.TB) *jwks.RemoteSet {
 func (i *Issuer) MiddlewareConfig(t testing.TB) middleware.Config {
 	t.Helper()
 	return middleware.Config{Issuer: i.issuer, Audience: i.Audience(), Keys: i.Keys(t)}
+}
+
+// WithAuth returns a copy of r whose context carries a verified token with
+// these claims, as the middleware's Handler would leave it: for unit tests
+// of a handler that reads middleware.FromContext, without a token or a
+// middleware in front of it. The token's scopes are those of claims'
+// scope string. Nothing outside a test binary can make one.
+func WithAuth(t testing.TB, r *http.Request, claims latticegate.Claims) *http.Request {
+	t.Helper()
+	refuseOutsideTests(t)
+	scopes := []string{}
+	if scope, ok := claims.String("scope"); ok {
+		for _, one := range strings.Split(scope, " ") {
+			if one != "" {
+				scopes = append(scopes, one)
+			}
+		}
+	}
+	token := &latticegate.VerifiedToken{Claims: claims, Algorithm: latticegate.MLDSA65, PostQuantum: true,
+		Issuer: claims.Issuer()}
+	auth, ok := testmark.NewAuth(token, scopes).(*middleware.Auth)
+	if !ok {
+		t.Fatal("latticegatetest: the middleware package did not register its constructor; this is a bug")
+		panic("latticegatetest: no constructor")
+	}
+	return r.WithContext(middleware.NewContext(r.Context(), auth))
 }
 
 // VerifierConfig returns the configuration of a latticegate.Verifier that

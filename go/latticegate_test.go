@@ -2,6 +2,7 @@ package latticegate
 
 import (
 	"context"
+	"crypto/mldsa"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BetaBots-LLC/latticegate/go/internal/advice"
 	"github.com/BetaBots-LLC/latticegate/go/internal/testmark"
 )
 
@@ -76,7 +78,7 @@ func TestRFC9964AppendixA(t *testing.T) {
 		}
 		// The RFC's examples are deterministic signatures with the empty
 		// context: crypto/mldsa reproduces them byte for byte.
-		signature, err := key.MLDSAKey().SignDeterministic(toSign, nil)
+		signature, err := key.key.SignDeterministic(toSign, nil)
 		if err != nil || hex.EncodeToString(signature) != v.RawSignature {
 			t.Errorf("%s: crypto/mldsa's deterministic signature is not the RFC's (%v)", name, err)
 		}
@@ -250,6 +252,7 @@ func TestEveryCheckInOrder(t *testing.T) {
 	}
 	for _, c := range cases {
 		_, err := verifier.Verify(context.Background(), c.token)
+		checkAdvice(t, err)
 		if CodeOf(err) != c.code {
 			t.Errorf("%s: got %v, want %s", c.name, err, c.code)
 		}
@@ -313,7 +316,9 @@ func TestConfigurationMistakesFailAtStartUp(t *testing.T) {
 		"fractional tolerance": {Algorithms: Algorithms(), Issuer: testIssuer, Audience: []string{testAudience}, Keys: set, ClockTolerance: 1500 * time.Millisecond},
 		"duplicate kid":        {Algorithms: Algorithms(), Issuer: testIssuer, Audience: []string{testAudience}, Keys: NewJWKSet(key.PublicKey(), mustKey(t, MLDSA65).PublicKey().WithKeyID(key.KeyID()))},
 	} {
-		if _, err := NewVerifier(config); CodeOf(err) != CodeConfiguration {
+		_, err := NewVerifier(config)
+		checkAdvice(t, err)
+		if CodeOf(err) != CodeConfiguration {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -335,7 +340,9 @@ func TestSignChecksClaimsAndOptions(t *testing.T) {
 		"exp a float":          {map[string]any{"exp": 1.5}, nil},
 		"unmarshallable value": {map[string]any{"f": func() {}}, nil},
 	} {
-		if _, err := Sign(key, c.claims, c.options); CodeOf(err) != CodeInvalidArgument {
+		_, err := Sign(key, c.claims, c.options)
+		checkAdvice(t, err)
+		if CodeOf(err) != CodeInvalidArgument {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -387,7 +394,9 @@ func TestJWKChecks(t *testing.T) {
 		"a private JWK":    jwk(`,"priv":"AAAA"`),
 		"name in capitals": []byte(fmt.Sprintf(`{"KTY":"AKP","alg":"ML-DSA-44","pub":%q}`, pub)),
 	} {
-		if _, err := ParsePublicJWK(text); CodeOf(err) != CodeJWKInvalid {
+		_, err := ParsePublicJWK(text)
+		checkAdvice(t, err)
+		if CodeOf(err) != CodeJWKInvalid {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -409,7 +418,9 @@ func TestJWKChecks(t *testing.T) {
 		"no priv":        fmt.Sprintf(`{"kty":"AKP","alg":"ML-DSA-44","pub":%q}`, pub),
 		"priv a number":  fmt.Sprintf(`{"kty":"AKP","alg":"ML-DSA-44","pub":%q,"priv":1}`, pub),
 	} {
-		if _, err := ParsePrivateJWK([]byte(text)); CodeOf(err) != CodeJWKInvalid {
+		_, err := ParsePrivateJWK([]byte(text))
+		checkAdvice(t, err)
+		if CodeOf(err) != CodeJWKInvalid {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -426,8 +437,8 @@ func TestPrivateKeysNeverPrintTheirSeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedHex := hex.EncodeToString(key.MLDSAKey().Bytes())
-	seed64 := EncodeBase64URL(key.MLDSAKey().Bytes())
+	seedHex := hex.EncodeToString(key.key.Bytes())
+	seed64 := EncodeBase64URL(key.key.Bytes())
 	var logged strings.Builder
 	slog.New(slog.NewJSONHandler(&logged, nil)).Info("key", "key", key)
 	_, jsonErr := json.Marshal(key)
@@ -474,6 +485,7 @@ func TestAlgorithmNames(t *testing.T) {
 		"ES256": CodeAlgorithmNotEnabled, "Dilithium3": CodeUnknownAlgorithm,
 	} {
 		_, err := ParseAlgorithm(name)
+		checkAdvice(t, err)
 		if CodeOf(err) != code {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -512,6 +524,154 @@ func TestErrorDocsAndIs(t *testing.T) {
 	}
 }
 
+// checkAdvice holds every message of the package to AGENTS.md rule 7: what
+// went wrong, then what to do next.
+func checkAdvice(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	var e *Error
+	if !errors.As(err, &e) {
+		t.Errorf("not an *Error: %v", err)
+		return
+	}
+	advice.Check(t, e.Message)
+}
+
 func isCode(err error, code Code) bool {
 	return errors.Is(err, &Error{Code: code})
+}
+
+// A required type is a media type; a token without typ never has it
+// (crates/jose/src/verifier.rs: header.typ().is_some_and(..)).
+func TestRequiredType(t *testing.T) {
+	key := mustKey(t, MLDSA65)
+	set := NewJWKSet(key.PublicKey())
+	for _, typ := range []string{"application/", "APPLICATION/", "at jwt", "at+jwt\x00", "/jwt", "at+jwt/", "a/b/c", "é"} {
+		_, err := NewVerifier(VerifierConfig{Algorithms: Algorithms(), Issuer: testIssuer,
+			Audience: []string{testAudience}, Keys: set, Type: typ})
+		checkAdvice(t, err)
+		if CodeOf(err) != CodeConfiguration {
+			t.Errorf("Type %q: %v", typ, err)
+		}
+	}
+	for _, typ := range []string{"at+jwt", "application/at+jwt", "JWT", "application/example+jwt", "text/plain"} {
+		if _, err := NewVerifier(VerifierConfig{Algorithms: Algorithms(), Issuer: testIssuer,
+			Audience: []string{testAudience}, Keys: set, Type: typ}); err != nil {
+			t.Errorf("Type %q: %v", typ, err)
+		}
+	}
+	verifier := verifierFor(t, set, VerifierConfig{Type: "at+jwt"})
+	for header, want := range map[string]Code{
+		fmt.Sprintf(`{"alg":"ML-DSA-65","kid":%q}`, key.KeyID()):                CodeJWTTypeMismatch,
+		fmt.Sprintf(`{"alg":"ML-DSA-65","kid":%q,"typ":""}`, key.KeyID()):       CodeJWTTypeMismatch,
+		fmt.Sprintf(`{"alg":"ML-DSA-65","kid":%q,"typ":"AT+JWT"}`, key.KeyID()): "",
+	} {
+		_, err := verifier.Verify(context.Background(), rawToken(t, key, header, claimsText("")))
+		if CodeOf(err) != want {
+			t.Errorf("%s: %v, want %s", header, err, want)
+		}
+	}
+}
+
+// An empty kid in a private JWK stays empty on both halves, as
+// latticegate-jose keeps it: its tokens select its own public key.
+func TestEmptyKidIsKeptOnBothHalves(t *testing.T) {
+	key := mustKey(t, MLDSA44)
+	text, _ := key.MarshalPrivateJWK()
+	var members map[string]any
+	_ = json.Unmarshal(text, &members)
+	members["kid"] = ""
+	withEmpty, _ := json.Marshal(members)
+	parsed, err := ParsePrivateJWK(withEmpty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.KeyID() != "" || parsed.PublicKey().KeyID() != "" {
+		t.Fatalf("kid %q, public kid %q", parsed.KeyID(), parsed.PublicKey().KeyID())
+	}
+	publicJWK, _ := parsed.PublicKey().MarshalJSON()
+	public, err := ParsePublicJWK(publicJWK)
+	if err != nil || public.KeyID() != "" {
+		t.Fatalf("the public JWK: %v %q", err, public.KeyID())
+	}
+	token, err := Sign(parsed, validClaims(), &SignOptions{Now: testNow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifierFor(t, NewJWKSet(public), VerifierConfig{}).Verify(context.Background(), token); err != nil {
+		t.Errorf("a token of a key with an empty kid: %v", err)
+	}
+}
+
+// Nil and zero values fail with an error at construction, never with a
+// panic at a request.
+func TestNilAndZeroValues(t *testing.T) {
+	var remote *nilSource
+	for name, keys := range map[string]KeySource{
+		"NewJWKSet(nil)":        NewJWKSet(nil),
+		"a zero PublicKey":      NewJWKSet(&PublicKey{}),
+		"a nil *JWKSet":         (*JWKSet)(nil),
+		"a typed nil pointer":   remote,
+		"a set with a nil, too": NewJWKSet(mustKey(t, MLDSA65).PublicKey(), nil),
+	} {
+		_, err := NewVerifier(VerifierConfig{Algorithms: Algorithms(), Issuer: testIssuer,
+			Audience: []string{testAudience}, Keys: keys})
+		checkAdvice(t, err)
+		if CodeOf(err) != CodeConfiguration {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := NewJWKSet(nil).MarshalJSON(); CodeOf(err) != CodeConfiguration {
+		t.Errorf("MarshalJSON of a set with nil: %v", err)
+	}
+	if _, err := PublicKeyFromMLDSA(&mldsa.PublicKey{}); CodeOf(err) != CodeInvalidArgument {
+		t.Errorf("a zero mldsa.PublicKey: %v", err)
+	}
+	if _, err := PrivateKeyFromMLDSA(&mldsa.PrivateKey{}); CodeOf(err) != CodeInvalidArgument {
+		t.Errorf("a zero mldsa.PrivateKey: %v", err)
+	}
+	if _, err := Sign(&PrivateKey{}, validClaims(), nil); CodeOf(err) != CodeInvalidArgument {
+		t.Errorf("Sign with a zero PrivateKey: %v", err)
+	}
+	if _, err := (&PrivateKey{}).MarshalPrivateJWK(); CodeOf(err) != CodeInvalidArgument {
+		t.Errorf("MarshalPrivateJWK of a zero PrivateKey: %v", err)
+	}
+	if _, err := (&PublicKey{}).MarshalJSON(); err == nil || (&PublicKey{}).Equal(&PublicKey{}) {
+		t.Errorf("a zero PublicKey marshals or equals: %v", err)
+	}
+	if (*PublicKey)(nil).String() == "" || (*PrivateKey)(nil).String() == "" {
+		t.Error("a nil key does not print")
+	}
+}
+
+type nilSource struct{}
+
+func (*nilSource) CurrentKeys(context.Context) (*JWKSet, error) { return nil, nil }
+
+// A key source of any shape: one whose dynamic value cannot be a map key
+// (a struct with an interface field holding a map) must not panic the
+// check for test tokens.
+type wrappedSource struct {
+	inner KeySource
+	extra any
+}
+
+func (w wrappedSource) CurrentKeys(ctx context.Context) (*JWKSet, error) {
+	return w.inner.CurrentKeys(ctx)
+}
+
+func TestTestTokenCheckWithAnyKeySource(t *testing.T) {
+	key := mustKey(t, MLDSA65)
+	source := wrappedSource{inner: NewJWKSet(key.PublicKey()), extra: map[string]int{"a": 1}}
+	token := rawToken(t, key, `{"alg":"ML-DSA-65"}`, claimsText(`"latticegate_test_token":true`))
+	_, err := verifierFor(t, source, VerifierConfig{}).Verify(context.Background(), token)
+	if CodeOf(err) != CodeJWTTestToken {
+		t.Errorf("%v", err)
+	}
+	testmark.MarkKeys(source) // not a pointer: never marked
+	if testmark.AcceptsTestTokens(source) {
+		t.Error("a value that is not a pointer was marked")
+	}
 }

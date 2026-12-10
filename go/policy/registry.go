@@ -129,8 +129,8 @@ func resolves(name string, entry *algorithm) bool {
 func unknownAlgorithm(name string) error {
 	message := "unknown algorithm \"" + latticegate.Sanitize(name) + "\""
 	if suggestion := suggest(name); suggestion != "" {
-		message += "; did you mean \"" + suggestion + "\"? Names are exact, as JOSE alg values are: letter case, " +
-			"hyphens and digits all count"
+		message += "; did you mean \"" + suggestion + "\"? Names are exact, as JOSE alg values are: write it as its " +
+			"standard does, letter case, hyphens and digits included"
 	} else {
 		message += "; use the name its standard defines, exactly as written, such as ML-DSA-65, ES256, " +
 			"X25519MLKEM768 or ML-KEM-768 (pre-standard names such as Dilithium or Kyber are not accepted)"

@@ -19,6 +19,8 @@ package main
 
 import (
 	"context"
+	"crypto/mldsa"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -131,10 +133,11 @@ func validClaims(alg latticegate.Algorithm, i int) map[string]any {
 }
 
 // raw signs any header and payload text with hedged ML-DSA and the empty
-// context (RFC 9964, Section 5), for the tokens Sign would never make.
-func raw(key *latticegate.PrivateKey, header, payload string) (string, error) {
+// context (RFC 9964, Section 5), for the tokens Sign would never make, with
+// crypto/mldsa's view of the same seed.
+func raw(signer *mldsa.PrivateKey, header, payload string) (string, error) {
 	input := b64([]byte(header)) + "." + b64([]byte(payload))
-	signature, err := key.MLDSAKey().Sign(nil, []byte(input), nil)
+	signature, err := signer.Sign(nil, []byte(input), nil)
 	if err != nil {
 		return "", err
 	}
@@ -148,7 +151,17 @@ func emit(path string, n int) error {
 	for ai, alg := range algorithms {
 		other := algorithms[(ai+1)%len(algorithms)]
 		for i := 0; i < n; i++ {
-			key, err := latticegate.GenerateKey(alg)
+			seed := make([]byte, latticegate.SeedSize)
+			if _, err := rand.Read(seed); err != nil {
+				return err
+			}
+			key, err := latticegate.NewPrivateKeyFromSeed(alg, seed)
+			if err != nil {
+				return err
+			}
+			params := map[latticegate.Algorithm]mldsa.Parameters{latticegate.MLDSA44: mldsa.MLDSA44(),
+				latticegate.MLDSA65: mldsa.MLDSA65(), latticegate.MLDSA87: mldsa.MLDSA87()}[alg]
+			signer, err := mldsa.NewPrivateKey(params, seed)
 			if err != nil {
 				return err
 			}
@@ -202,7 +215,7 @@ func emit(path string, n int) error {
 			add("longer than 16384 bytes", valid+strings.Repeat("A", 16384), "ERR_JWT_TOO_LARGE")
 
 			signed := func(mutation, headerJSON, payload, expect string) error {
-				token, err := raw(key, headerJSON, payload)
+				token, err := raw(signer, headerJSON, payload)
 				if err != nil {
 					return err
 				}

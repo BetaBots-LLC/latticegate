@@ -99,6 +99,10 @@ for _, header := range []string{"Bearer " + token, ""} {
 // 401 Bearer {"error":"unauthorized","message":"Authentication required."}
 ```
 
+`middleware.FromContext` returns only a token the middleware verified: an
+`*Auth` that another handler builds and puts in the context is never taken
+for one.
+
 A request reaches your handler only with exactly one
 `Authorization: Bearer <token>` header whose token was signed with ML-DSA
 by a key of the configured issuer, for this API (`aud`), typed as an access
@@ -258,7 +262,10 @@ A private key is its 32-byte seed
 (`kty` `AKP`, RFC 9964) carries the seed in `priv`. A key's ID is its
 RFC 9964 thumbprint unless the JWK names another. A `PrivateKey` never
 prints its seed: `fmt`, `log/slog` and `encoding/json` show only its
-algorithm and key ID.
+algorithm and key ID. The module never hands out its `crypto/mldsa` private
+key (printed with `fmt`, a `*mldsa.PrivateKey` shows its seed);
+`PrivateKeyFromMLDSA` takes one in, and `PublicKey.MLDSAKey` hands out the
+public key for `crypto/x509` or `crypto/tls`.
 
 <!-- tested by go/example_test.go: ExampleGenerateKey -->
 ```go
@@ -357,8 +364,11 @@ default:
 same origin, one fetch at a time, a cache of five minutes refreshed early,
 one refetch for an unknown `kid` per cool-down of 30 seconds, at most
 128 KiB and 32 keys, a set with private key material refused whole, and a
-cached set never used past its lifetime. `middleware.Config.JWKSURI` makes
-one for you; make it yourself to set its options.
+cached set never used past its lifetime. It reads no proxy from the
+environment (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`): the keys come from
+where the URL says. To go through a proxy, pass a transport that uses one
+(`jwks.Options.Transport`). `middleware.Config.JWKSURI` makes one for you;
+make it yourself to set its options.
 
 <!-- tested by go/jwks/example_test.go: Example -->
 ```go
@@ -434,6 +444,11 @@ func TestOrdersRoute(t *testing.T) {
 	}
 }
 ```
+
+For a unit test of a handler alone, without a token or a middleware in
+front of it, `latticegatetest.WithAuth(t, request, claims)` puts a verified
+token with those claims in the request's context. Like the test issuer, it
+runs only in a test binary.
 
 ## Policy profiles
 

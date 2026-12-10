@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -122,6 +123,9 @@ func Sign(key *PrivateKey, claims any, options *SignOptions) (string, error) {
 	if key == nil {
 		return "", newError(CodeInvalidArgument, "the signing key is nil; pass the key from ParsePrivateJWK or GenerateKey")
 	}
+	if !key.usable() {
+		return "", errZeroPrivateKey
+	}
 	var opts SignOptions
 	if options != nil {
 		opts = *options
@@ -137,8 +141,8 @@ func Sign(key *PrivateKey, claims any, options *SignOptions) (string, error) {
 		errors.As(err, &e)
 		switch e.Kind {
 		case strictjson.NotObject:
-			return "", newError(CodeInvalidArgument, "the claims must be a JSON object (RFC 7519, Section 4), for "+
-				"example map[string]any{\"iss\": ..., \"sub\": ..., \"aud\": ...}, not a string, number or array")
+			return "", newError(CodeInvalidArgument, "the claims must be a JSON object (RFC 7519, Section 4); pass a "+
+				"map[string]any{\"iss\": ..., \"sub\": ..., \"aud\": ...} or a struct, not a string, number or array")
 		case strictjson.Duplicate:
 			return "", newError(CodeInvalidArgument, "the claims contain the same name twice (a MarshalJSON that "+
 				"writes a member twice?); every verifier refuses such a token")
@@ -156,7 +160,8 @@ func Sign(key *PrivateKey, claims any, options *SignOptions) (string, error) {
 	}
 	if _, hasExp := members["exp"]; hasExp {
 		if opts.ExpiresIn != 0 {
-			return "", newError(CodeInvalidArgument, "the claims set exp and SignOptions.ExpiresIn is given; use one of them")
+			return "", newError(CodeInvalidArgument, "the claims set exp and SignOptions.ExpiresIn is given; use one of "+
+				"them: leave ExpiresIn zero, or take exp out of the claims")
 		}
 	} else {
 		lifetime := opts.ExpiresIn
@@ -196,7 +201,7 @@ func checkClaimTypes(claims map[string]any) error {
 	for _, name := range []string{"iss", "sub", "jti"} {
 		if value, present := claims[name]; present {
 			if _, ok := value.(string); !ok {
-				return newError(CodeInvalidArgument, "the "+name+" claim must be a string")
+				return newError(CodeInvalidArgument, "the "+name+" claim must be a string; pass it as a Go string")
 			}
 		}
 	}
@@ -214,7 +219,8 @@ func checkClaimTypes(claims map[string]any) error {
 			}
 		}
 		if !valid {
-			return newError(CodeInvalidArgument, "the aud claim must be a string or a non-empty array of strings")
+			return newError(CodeInvalidArgument, "the aud claim must be a string or a non-empty array of strings; pass "+
+				"a string, or a []string with at least one audience")
 		}
 	}
 	for _, name := range []string{"exp", "nbf", "iat"} {
@@ -351,8 +357,8 @@ func NewVerifier(config VerifierConfig) (*Verifier, error) {
 		}
 	}
 	if config.Issuer == "" {
-		return nil, configError("Issuer is required: the iss value your issuer puts in its tokens, for example " +
-			"\"https://id.example.com\"")
+		return nil, configError("Issuer is required: set it to the iss value your issuer puts in its tokens, for " +
+			"example \"https://id.example.com\"")
 	}
 	if len(config.Audience) == 0 && !config.AnyAudience {
 		return nil, configError("Audience is required: the aud value that names this service, so that tokens " +
@@ -378,6 +384,11 @@ func NewVerifier(config VerifierConfig) (*Verifier, error) {
 		return nil, configError("ClockTolerance is " + leeway.String() + "; it covers clock skew only and must be " +
 			"whole seconds from 1s to 10m (or NoClockTolerance); the default, 60s, is right for most services")
 	}
+	if config.Type != "" && !validType(config.Type) {
+		return nil, configError("Type \"" + Sanitize(config.Type) + "\" is not a media type: give the typ value tokens " +
+			"must carry, such as \"at+jwt\" (an access token, RFC 9068) or \"application/at+jwt\", or leave Type " +
+			"empty for no check")
+	}
 	maxLength := config.MaxTokenLength
 	if maxLength == 0 {
 		maxLength = DefaultMaxTokenLength
@@ -386,14 +397,12 @@ func NewVerifier(config VerifierConfig) (*Verifier, error) {
 		return nil, configError("MaxTokenLength must be a positive number of bytes; leave it zero for the default " +
 			"(16 KiB)")
 	}
-	if config.Keys == nil {
+	if isNil(config.Keys) {
 		return nil, configError("Keys is required: the issuer's public keys (a *latticegate.JWKSet) or its JWK Set " +
-			"URL (jwks.New); the keys come from your configuration, never from the token")
+			"URL (jwks.New); the keys come from your configuration, never from the token. A typed nil pointer counts " +
+			"as missing")
 	}
 	if set, ok := config.Keys.(*JWKSet); ok {
-		if set == nil {
-			return nil, configError("Keys is a nil *JWKSet; pass the issuer's public keys")
-		}
 		if _, err := usableKeys(set, algorithms); err != nil {
 			return nil, err
 		}
@@ -415,6 +424,50 @@ func NewVerifier(config VerifierConfig) (*Verifier, error) {
 	}, nil
 }
 
+// isNil reports whether v is nil or holds a nil pointer, map, slice,
+// channel or function: a typed nil KeySource would panic on the first
+// request instead of failing at start-up.
+func isNil(v any) bool {
+	if v == nil {
+		return true
+	}
+	value := reflect.ValueOf(v)
+	switch value.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func, reflect.Interface,
+		reflect.UnsafePointer:
+		return value.IsNil()
+	}
+	return false
+}
+
+// validType: a media type (RFC 6838, Section 4.2: restricted-name
+// characters), with or without the "application/" prefix typ allows to
+// leave out (RFC 7515, Section 4.1.9); what is left after the prefix must
+// not be empty.
+func validType(typ string) bool {
+	rest := typ
+	const prefix = "application/"
+	if len(rest) >= len(prefix) && equalFoldASCII(rest[:len(prefix)], prefix) {
+		rest = rest[len(prefix):]
+	}
+	if rest == "" {
+		return false
+	}
+	slashes := 0
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case strings.IndexByte("!#$&-^_.+", c) >= 0:
+		case c == '/' && i > 0 && i < len(rest)-1:
+			slashes++
+		default:
+			return false
+		}
+	}
+	return slashes <= 1
+}
+
 func containsAlgorithm(list []Algorithm, alg Algorithm) bool {
 	for _, one := range list {
 		if one == alg {
@@ -429,6 +482,9 @@ func containsAlgorithm(list []Algorithm, alg Algorithm) bool {
 // the npm package's verifier does (bindings/wasm/src/tokens.rs,
 // verifier_for).
 func usableKeys(set *JWKSet, algorithms []Algorithm) ([]*PublicKey, error) {
+	if err := set.check(); err != nil {
+		return nil, err
+	}
 	var usable []*PublicKey
 	for _, key := range set.keys {
 		if containsAlgorithm(algorithms, key.alg) {
@@ -535,7 +591,10 @@ func (v *Verifier) verifyWith(token string, set *JWKSet) (*VerifiedToken, error)
 	if !containsAlgorithm(v.algorithms, alg) {
 		return nil, algorithmNotAllowed(string(alg))
 	}
-	if v.typ != "" && !sameMediaType(parsed.header.Type, v.typ) {
+	// The presence of the typ member decides, not an empty string: a token
+	// without typ never matches a required type.
+	_, hasType := parsed.header.Members["typ"]
+	if v.typ != "" && (!hasType || !sameMediaType(parsed.header.Type, v.typ)) {
 		return nil, newError(CodeJWTTypeMismatch, "token type (typ header) is not the one this service requires, so "+
 			"it is another kind of token (an ID token, for example); the issuer must issue the kind this service "+
 			"requires (an access token is typed \"at+jwt\", as package issuer issues it). Change the required type "+

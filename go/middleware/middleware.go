@@ -32,6 +32,7 @@ import (
 	"time"
 
 	latticegate "github.com/BetaBots-LLC/latticegate/go"
+	"github.com/BetaBots-LLC/latticegate/go/internal/testmark"
 	"github.com/BetaBots-LLC/latticegate/go/jwks"
 	"github.com/BetaBots-LLC/latticegate/go/policy"
 )
@@ -90,11 +91,23 @@ type Config struct {
 }
 
 // Auth is what a request that passed carries in its context: the verified
-// token and the scopes it grants.
+// token and the scopes it grants. Only this package makes one that
+// FromContext returns (latticegatetest.WithAuth makes one for unit tests
+// of handlers): an Auth another handler builds and puts in the context is
+// never taken for a verified token.
 type Auth struct {
 	*latticegate.VerifiedToken
 	// Scopes are the scopes of the token's scope claim.
 	Scopes []string
+	// verified is set by Authenticate alone.
+	verified bool
+}
+
+func init() {
+	testmark.NewAuth = func(token any, scopes []string) any {
+		verified, _ := token.(*latticegate.VerifiedToken)
+		return &Auth{VerifiedToken: verified, Scopes: append([]string(nil), scopes...), verified: verified != nil}
+	}
 }
 
 // Failure is the answer to a refused request: Authenticator.Failure.
@@ -125,15 +138,22 @@ type Authenticator struct {
 
 type contextKey struct{}
 
-// FromContext returns the verified token of a request that Handler let
-// through, and false for any other.
+// FromContext returns the verified token of a request that Handler (or an
+// adapter's call of Authenticate and NewContext) let through, and false for
+// any other, including one whose context holds an Auth that this package
+// did not make.
 func FromContext(ctx context.Context) (*Auth, bool) {
 	auth, ok := ctx.Value(contextKey{}).(*Auth)
-	return auth, ok && auth != nil
+	if !ok || auth == nil || !auth.verified || auth.VerifiedToken == nil {
+		return nil, false
+	}
+	return auth, true
 }
 
-// NewContext returns a copy of ctx that carries auth. Handler calls it; use
-// it in an adapter that runs Authenticate itself.
+// NewContext returns a copy of ctx that carries auth, the result of
+// Authenticate. Handler calls it; use it in an adapter that runs
+// Authenticate itself. FromContext returns only an Auth that Authenticate
+// made.
 func NewContext(ctx context.Context, auth *Auth) context.Context {
 	return context.WithValue(ctx, contextKey{}, auth)
 }
@@ -147,10 +167,10 @@ func configError(message string) error {
 // at start-up.
 func New(config Config) (*Authenticator, error) {
 	if config.Issuer == "" {
-		return nil, configError("Issuer is required: the iss of your tokens, such as \"https://id.example.com\"")
+		return nil, configError("Issuer is required: set it to the iss of your tokens, such as \"https://id.example.com\"")
 	}
 	if config.JWKSURI != "" && config.Keys != nil {
-		return nil, configError("give Keys or JWKSURI, not both")
+		return nil, configError("Keys and JWKSURI are both set; give one of them")
 	}
 	keys := config.Keys
 	if config.JWKSURI != "" {
@@ -163,11 +183,11 @@ func New(config Config) (*Authenticator, error) {
 		keys = remote
 	}
 	if keys == nil {
-		return nil, configError("JWKSURI (the issuer's JWK Set URL) or Keys (its public keys) is required; the keys " +
-			"come from your configuration, never from the token")
+		return nil, configError("JWKSURI (the issuer's JWK Set URL) or Keys (its public keys) is required; set one: " +
+			"the keys come from your configuration, never from the token")
 	}
 	if len(config.Algorithms) > 0 && config.Profile != "" {
-		return nil, configError("give Algorithms or Profile, not both")
+		return nil, configError("Algorithms and Profile are both set; give one of them")
 	}
 	profile := config.Profile
 	if len(config.Algorithms) == 0 && profile == "" {
@@ -175,10 +195,14 @@ func New(config Config) (*Authenticator, error) {
 	}
 	for _, scope := range config.Scopes {
 		if !scopeToken.MatchString(scope) {
-			return nil, configError("Scopes must be scope names without spaces, quotes or backslashes (RFC 6749, " +
-				"Section 3.3), such as []string{\"orders:read\"}; got \"" + latticegate.Sanitize(scope) + "\"")
+			return nil, configError("Scopes holds \"" + latticegate.Sanitize(scope) + "\", which is not a scope name; " +
+				"use names without spaces, quotes or backslashes (RFC 6749, Section 3.3), such as []string{\"orders:read\"}")
 		}
 	}
+	// Copies: a caller who changes its slices later changes nothing here.
+	config.Audience = append([]string(nil), config.Audience...)
+	config.Algorithms = append([]latticegate.Algorithm(nil), config.Algorithms...)
+	config.Scopes = append([]string(nil), config.Scopes...)
 	typ := config.Type
 	if typ == "" {
 		typ = DefaultType
@@ -312,14 +336,31 @@ func (a *Authenticator) authenticate(r *http.Request) (*Auth, error) {
 		}
 	}
 	if len(missing) > 0 {
-		grants := "no scope"
-		if len(granted) > 0 {
-			grants = fmt.Sprintf("%q", granted)
-		}
-		return nil, latticegate.NewError(latticegate.CodeInsufficientScope, fmt.Sprintf("the token does not grant %q "+
-			"(it grants %s); the issuer must put the scope in the token's scope claim", missing, grants))
+		return nil, latticegate.NewError(latticegate.CodeInsufficientScope, "the token does not grant "+
+			quoted(missing)+" (it grants "+quoted(granted)+"); the issuer must put the scope in the token's scope claim")
 	}
-	return &Auth{VerifiedToken: verified, Scopes: granted}, nil
+	return &Auth{VerifiedToken: verified, Scopes: granted, verified: true}, nil
+}
+
+// maxQuoted is how many strings an error message quotes from a list.
+const maxQuoted = 8
+
+// quoted lists strings for an error message, each through
+// latticegate.Sanitize (64 characters, no control or non-ASCII character),
+// at most maxQuoted of them.
+func quoted(list []string) string {
+	if len(list) == 0 {
+		return "no scope"
+	}
+	parts := make([]string, 0, min(len(list), maxQuoted)+1)
+	for i, one := range list {
+		if i == maxQuoted {
+			parts = append(parts, fmt.Sprintf("and %d more", len(list)-maxQuoted))
+			break
+		}
+		parts = append(parts, `"`+latticegate.Sanitize(one)+`"`)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // grantedScopes reads the scope claim: scope tokens separated by spaces. A

@@ -15,8 +15,10 @@ package adaptercases
 import (
 	"bufio"
 	"bytes"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -31,6 +33,7 @@ import (
 	"time"
 
 	latticegate "github.com/BetaBots-LLC/latticegate/go"
+	"github.com/BetaBots-LLC/latticegate/go/internal/advice"
 	"github.com/BetaBots-LLC/latticegate/go/internal/testmark"
 	"github.com/BetaBots-LLC/latticegate/go/jwks"
 	"github.com/BetaBots-LLC/latticegate/go/middleware"
@@ -38,6 +41,11 @@ import (
 
 // Format is the format this package reads.
 const Format = "latticegate-adapter-cases/v1"
+
+// KitCases is the number of cases of the adapter kit (adapterCases in
+// packages/latticegate/src/testing.ts): a file with fewer is truncated, and
+// every runner checks that it ran exactly this many.
+const KitCases = 48
 
 // File is vectors/adapter-cases/cases.json.
 type File struct {
@@ -110,6 +118,10 @@ func Load(t testing.TB, path string) *File {
 	if file.Format != Format {
 		t.Fatalf("adaptercases: %s has format %q; this runner reads %q", path, file.Format, Format)
 	}
+	if len(file.Cases) != KitCases {
+		t.Fatalf("adaptercases: %s has %d cases; the kit has %d. Export it again with node "+
+			"packages/latticegate/scripts/export-adapter-cases.mjs", path, len(file.Cases), KitCases)
+	}
 	return &file
 }
 
@@ -119,12 +131,14 @@ func Load(t testing.TB, path string) *File {
 type Fixture struct {
 	file    *File
 	keys    map[string]*latticegate.PrivateKey
+	signers map[string]*mldsa.PrivateKey
 	jwks    []byte
 	remote  *jwks.RemoteSet
 	mu      sync.Mutex
 	now     time.Time
 	down    bool
 	errors  []latticegate.Code
+	advice  []string
 	planted *middleware.Auth
 	seen    *middleware.Auth
 	ran     bool
@@ -133,13 +147,22 @@ type Fixture struct {
 // NewFixture makes the keys and the remote key set.
 func NewFixture(t testing.TB, file *File) *Fixture {
 	t.Helper()
-	f := &Fixture{file: file, keys: map[string]*latticegate.PrivateKey{}, now: time.Now()}
+	f := &Fixture{file: file, keys: map[string]*latticegate.PrivateKey{}, signers: map[string]*mldsa.PrivateKey{},
+		now: time.Now()}
 	for name, spec := range file.Keys {
-		key, err := latticegate.GenerateKey(spec.Algorithm)
+		// One seed, two views of the key: the module's, and crypto/mldsa's
+		// for signing token parts the module would never sign.
+		seed := make([]byte, latticegate.SeedSize)
+		_, _ = rand.Read(seed)
+		key, err := latticegate.NewPrivateKeyFromSeed(spec.Algorithm, seed)
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.keys[name] = key
+		signer, err := mldsa.NewPrivateKey(mldsaParameters(spec.Algorithm), seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.keys[name], f.signers[name] = key, signer
 	}
 	var published []*latticegate.PublicKey
 	for name, spec := range file.Keys {
@@ -202,6 +225,12 @@ func (f *Fixture) Config() middleware.Config {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.errors = append(f.errors, latticegate.CodeOf(err))
+			var e *latticegate.Error
+			if errors.As(err, &e) {
+				f.advice = append(f.advice, e.Message)
+			} else {
+				f.advice = append(f.advice, err.Error())
+			}
 		},
 	}
 }
@@ -301,7 +330,7 @@ func (f *Fixture) Tokens(t testing.TB) map[string]string {
 			signed[id] = input + "." + *spec.Signature
 			return signed[id]
 		}
-		signature, err := key.MLDSAKey().Sign(nil, []byte(input), nil)
+		signature, err := f.signers[spec.Key].Sign(nil, []byte(input), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -424,10 +453,15 @@ func Run(t *testing.T, file *File, build func(config middleware.Config, route ht
 	defer server.Close()
 	addr := strings.TrimPrefix(server.URL, "http://")
 	tokens := fixture.Tokens(t)
+	ran := 0
 	for _, c := range file.Cases {
 		t.Run(c.Name, func(t *testing.T) {
+			ran++
 			fixture.runCase(t, addr, c, tokens)
 		})
+	}
+	if ran != KitCases {
+		t.Fatalf("ran %d cases; the kit has %d", ran, KitCases)
 	}
 }
 
@@ -439,7 +473,7 @@ func (f *Fixture) runCase(t *testing.T, addr string, c Case, tokens map[string]s
 		headers = append(headers, [2]string{name, value})
 	}
 	f.mu.Lock()
-	f.errors, f.ran, f.seen, f.planted = nil, false, nil, nil
+	f.errors, f.advice, f.ran, f.seen, f.planted = nil, nil, false, nil, nil
 	if c.Request.Plant != nil {
 		f.planted = plantedAuth(c.Request.Plant)
 	}
@@ -455,8 +489,11 @@ func (f *Fixture) runCase(t *testing.T, addr string, c Case, tokens map[string]s
 		f.down = false
 		f.now = f.now.Add(time.Duration(f.file.Fixture.Outage.AfterSeconds) * time.Second)
 	}
-	codes, ran, seen := f.errors, f.ran, f.seen
+	codes, messages, ran, seen := f.errors, f.advice, f.ran, f.seen
 	f.mu.Unlock()
+	for _, message := range messages {
+		advice.Check(t, message)
+	}
 	if err != nil {
 		t.Fatalf("sending the request failed: %v", err)
 	}
@@ -523,6 +560,17 @@ func (f *Fixture) runCase(t *testing.T, addr string, c Case, tokens map[string]s
 		case c.Code != nil && ran:
 			t.Errorf("the route ran after a refusal, with %v", seen)
 		}
+	}
+}
+
+func mldsaParameters(alg latticegate.Algorithm) mldsa.Parameters {
+	switch alg {
+	case latticegate.MLDSA44:
+		return mldsa.MLDSA44()
+	case latticegate.MLDSA87:
+		return mldsa.MLDSA87()
+	default:
+		return mldsa.MLDSA65()
 	}
 }
 

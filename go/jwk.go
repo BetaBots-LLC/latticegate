@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"github.com/BetaBots-LLC/latticegate/go/internal/strictjson"
@@ -46,8 +47,13 @@ func mldsaAvailable() error {
 	return availableErr
 }
 
+// keyAdvice is what to do about a JWK that does not import, as
+// latticegate-jose's InvalidKey says it.
+const keyAdvice = "; pass an AKP JWK as PrivateKey.MarshalPrivateJWK (private) or PublicKey.MarshalJSON (public) " +
+	"writes it, or as RFC 9964 defines it"
+
 func keyError(message string) *Error {
-	return newError(CodeJWKInvalid, message)
+	return newError(CodeJWKInvalid, message+keyAdvice)
 }
 
 // ---------------------------------------------------------------- public keys
@@ -89,10 +95,30 @@ func NewPublicKey(alg Algorithm, encoding []byte) (*PublicKey, error) {
 // PublicKeyFromMLDSA wraps a crypto/mldsa public key. Its key ID is its
 // RFC 9964 thumbprint.
 func PublicKeyFromMLDSA(key *mldsa.PublicKey) (*PublicKey, error) {
-	if key == nil {
-		return nil, newError(CodeInvalidArgument, "the crypto/mldsa public key is nil")
+	params, encoding, ok := mldsaPublic(key)
+	if !ok {
+		return nil, newError(CodeInvalidArgument, "the crypto/mldsa public key is nil or a zero value; pass one "+
+			"from mldsa.NewPublicKey or PrivateKey.PublicKey")
 	}
-	return NewPublicKey(algorithmOf(key.Parameters()), key.Bytes())
+	return NewPublicKey(algorithmOf(params), encoding)
+}
+
+// mldsaPublic reads a crypto/mldsa public key, which panics when it is a
+// zero value (&mldsa.PublicKey{}).
+func mldsaPublic(key *mldsa.PublicKey) (params mldsa.Parameters, encoding []byte, ok bool) {
+	if key == nil {
+		return params, nil, false
+	}
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	params = key.Parameters()
+	if params != mldsa.MLDSA44() && params != mldsa.MLDSA65() && params != mldsa.MLDSA87() {
+		return params, nil, false
+	}
+	return params, key.Bytes(), true
 }
 
 func algorithmOf(params mldsa.Parameters) Algorithm {
@@ -123,8 +149,8 @@ func ParsePublicJWK(data []byte) (*PublicKey, error) {
 
 func publicFromMembers(members map[string]any) (*PublicKey, error) {
 	if _, ok := members["priv"]; ok {
-		return nil, keyError("this JWK contains a private key (priv); publish and import only the public JWK " +
-			"(PrivateKey.PublicKey().MarshalJSON()), or use ParsePrivateJWK")
+		return nil, newError(CodeJWKInvalid, "this JWK contains a private key (priv); publish and import only the "+
+			"public JWK (PrivateKey.PublicKey().MarshalJSON()), or use ParsePrivateJWK")
 	}
 	parsed, err := parseAKP(members, "verify")
 	if err != nil {
@@ -139,6 +165,10 @@ func publicFromMembers(members map[string]any) (*PublicKey, error) {
 	}
 	return key, nil
 }
+
+// usable reports whether k was made by this package, not a nil pointer or
+// a zero value.
+func (k *PublicKey) usable() bool { return k != nil && k.key != nil && k.alg.valid() }
 
 // Algorithm returns the key's algorithm.
 func (k *PublicKey) Algorithm() Algorithm { return k.alg }
@@ -157,8 +187,13 @@ func (k *PublicKey) WithKeyID(kid string) *PublicKey {
 	return &copied
 }
 
-// Bytes returns the key's encoding.
-func (k *PublicKey) Bytes() []byte { return k.key.Bytes() }
+// Bytes returns the key's encoding (nil for a zero PublicKey).
+func (k *PublicKey) Bytes() []byte {
+	if !k.usable() {
+		return nil
+	}
+	return k.key.Bytes()
+}
 
 // MLDSAKey returns the key as a crypto/mldsa public key, for use with the
 // standard library (crypto/x509, crypto/tls).
@@ -167,13 +202,16 @@ func (k *PublicKey) MLDSAKey() *mldsa.PublicKey { return k.key }
 // Equal reports whether both keys have the same algorithm and encoding.
 // Key IDs are not compared.
 func (k *PublicKey) Equal(other *PublicKey) bool {
-	return other != nil && k.alg == other.alg && bytes.Equal(k.key.Bytes(), other.key.Bytes())
+	return k.usable() && other.usable() && k.alg == other.alg && bytes.Equal(k.key.Bytes(), other.key.Bytes())
 }
 
 // Thumbprint returns the RFC 7638 thumbprint of the key as RFC 9964,
 // Section 6 defines it for AKP keys: the base64url SHA-256 of
 // {"alg":...,"kty":"AKP","pub":...}, members in that order.
 func (k *PublicKey) Thumbprint() string {
+	if !k.usable() {
+		return ""
+	}
 	canonical := `{"alg":"` + string(k.alg) + `","kty":"AKP","pub":"` + encodeB64(k.key.Bytes()) + `"}`
 	sum := sha256.Sum256([]byte(canonical))
 	return encodeB64(sum[:])
@@ -181,8 +219,14 @@ func (k *PublicKey) Thumbprint() string {
 
 // MarshalJSON returns the public JWK: {"alg","kid","kty":"AKP","pub"}.
 func (k *PublicKey) MarshalJSON() ([]byte, error) {
+	if !k.usable() {
+		return nil, errZeroPublicKey
+	}
 	return marshalJSON(k.jwkMembers())
 }
+
+var errZeroPublicKey = newError(CodeInvalidArgument, "the PublicKey is nil or a zero value; make public keys with "+
+	"ParsePublicJWK, NewPublicKey or PrivateKey.PublicKey")
 
 func (k *PublicKey) jwkMembers() map[string]string {
 	return map[string]string{"alg": string(k.alg), "kid": k.kid, "kty": "AKP", "pub": encodeB64(k.key.Bytes())}
@@ -190,11 +234,14 @@ func (k *PublicKey) jwkMembers() map[string]string {
 
 // String describes the key without its encoding.
 func (k *PublicKey) String() string {
+	if k == nil {
+		return "latticegate.PublicKey(nil)"
+	}
 	return "latticegate.PublicKey{" + string(k.alg) + ", kid " + k.kid + "}"
 }
 
 func (k *PublicKey) verify(message, signature []byte) bool {
-	return mldsa.Verify(k.key, message, signature, nil) == nil
+	return k.usable() && mldsa.Verify(k.key, message, signature, nil) == nil
 }
 
 // ---------------------------------------------------------------- private keys
@@ -256,12 +303,22 @@ func NewPrivateKeyFromSeed(alg Algorithm, seed []byte) (*PrivateKey, error) {
 }
 
 // PrivateKeyFromMLDSA wraps a crypto/mldsa private key. Its key ID is the
-// thumbprint of its public key.
+// thumbprint of its public key. The module never hands the crypto/mldsa key
+// back out: printed with fmt, a *mldsa.PrivateKey shows its seed.
 func PrivateKeyFromMLDSA(key *mldsa.PrivateKey) (*PrivateKey, error) {
-	if key == nil {
-		return nil, newError(CodeInvalidArgument, "the crypto/mldsa private key is nil")
+	var public *mldsa.PublicKey
+	if key != nil {
+		func() {
+			defer func() { _ = recover() }()
+			public = key.PublicKey()
+		}()
 	}
-	return newPrivateKey(algorithmOf(key.PublicKey().Parameters()), key)
+	params, _, ok := mldsaPublic(public)
+	if !ok {
+		return nil, newError(CodeInvalidArgument, "the crypto/mldsa private key is nil or a zero value; pass one "+
+			"from mldsa.GenerateKey or mldsa.NewPrivateKey")
+	}
+	return newPrivateKey(algorithmOf(params), key)
 }
 
 func newPrivateKey(alg Algorithm, key *mldsa.PrivateKey) (*PrivateKey, error) {
@@ -293,7 +350,7 @@ func ParsePrivateJWK(data []byte) (*PrivateKey, error) {
 		return nil, err
 	}
 	if !hasPriv {
-		return nil, keyError("this is a public JWK (no priv member); use ParsePublicJWK")
+		return nil, newError(CodeJWKInvalid, "this is a public JWK (no priv member); use ParsePublicJWK")
 	}
 	text := privText.(string)
 	seed, ok := decodeB64(text)
@@ -310,8 +367,13 @@ func ParsePrivateJWK(data []byte) (*PrivateKey, error) {
 		return nil, keyError("pub does not match the public key derived from priv (RFC 9964, Section 7.4)")
 	}
 	if parsed.hasKid {
+		// The same kid on both halves, even an empty one, as
+		// latticegate-jose's SigningKey::from_jwk keeps it: the kid the
+		// key's tokens carry always selects its own public key.
 		key.kid = parsed.kid
-		key.public = key.public.WithKeyID(parsed.kid)
+		public := *key.public
+		public.kid = parsed.kid
+		key.public = &public
 	}
 	return key, nil
 }
@@ -332,18 +394,24 @@ func (k *PrivateKey) WithKeyID(kid string) *PrivateKey {
 	return &copied
 }
 
-// PublicKey returns the public key, with the same key ID.
-func (k *PrivateKey) PublicKey() *PublicKey { return k.public }
+// PublicKey returns the public key, with the same key ID (nil for a zero
+// PrivateKey).
+func (k *PrivateKey) PublicKey() *PublicKey {
+	if k == nil {
+		return nil
+	}
+	return k.public
+}
 
-// MLDSAKey returns the key as a crypto/mldsa private key (a crypto.Signer),
-// for use with the standard library. Its Bytes method returns the seed:
-// treat it as the secret it is.
-func (k *PrivateKey) MLDSAKey() *mldsa.PrivateKey { return k.key }
+func (k *PrivateKey) usable() bool { return k != nil && k.key != nil && k.public.usable() }
 
 // MarshalPrivateJWK returns the private JWK, {"alg","kid","kty":"AKP",
 // "priv","pub"}, priv being the seed. It is a secret: store it in a secret
 // store, never in a log, a repository or a client.
 func (k *PrivateKey) MarshalPrivateJWK() ([]byte, error) {
+	if !k.usable() {
+		return nil, errZeroPrivateKey
+	}
 	seed := k.key.Bytes()
 	defer clear(seed)
 	kid, err := marshalJSON(k.kid)
@@ -371,8 +439,14 @@ func (k *PrivateKey) MarshalJSON() ([]byte, error) {
 		"MarshalPrivateJWK, or marshal PublicKey() for the public JWK")
 }
 
+var errZeroPrivateKey = newError(CodeInvalidArgument, "the PrivateKey is nil or a zero value; make private keys "+
+	"with ParsePrivateJWK, GenerateKey or NewPrivateKeyFromSeed")
+
 // String describes the key without its seed.
 func (k *PrivateKey) String() string {
+	if k == nil {
+		return "latticegate.PrivateKey(nil)"
+	}
 	return "latticegate.PrivateKey{" + string(k.alg) + ", kid " + k.kid + ", seed redacted}"
 }
 
@@ -389,6 +463,9 @@ func (k *PrivateKey) LogValue() slog.Value {
 // sign signs message with hedged ML-DSA and the empty context (RFC 9964,
 // Section 5; FIPS 204, Algorithm 2).
 func (k *PrivateKey) sign(message []byte) ([]byte, error) {
+	if !k.usable() {
+		return nil, errZeroPrivateKey
+	}
 	signature, err := k.key.Sign(nil, message, nil)
 	if err != nil {
 		return nil, &Error{Code: CodeRandomSource, Kind: KindRandom, Err: err, Message: "nothing was signed (" +
@@ -532,11 +609,34 @@ type SkippedKey struct {
 type JWKSet struct {
 	keys    []*PublicKey
 	skipped []SkippedKey
+	// invalid says why a set made with NewJWKSet cannot be used (a nil or
+	// zero key); NewVerifier, MarshalJSON and CurrentKeys report it.
+	invalid string
 }
 
-// NewJWKSet returns a set of these keys, in this order.
+// NewJWKSet returns a set of these keys, in this order. A nil or zero
+// PublicKey makes the set unusable: NewVerifier, MarshalJSON and
+// CurrentKeys then return ERR_CONFIGURATION instead of using it.
 func NewJWKSet(keys ...*PublicKey) *JWKSet {
-	return &JWKSet{keys: append([]*PublicKey(nil), keys...)}
+	set := &JWKSet{keys: append([]*PublicKey(nil), keys...)}
+	for i, key := range keys {
+		if !key.usable() {
+			set.invalid = fmt.Sprintf("NewJWKSet's key %d is nil or a zero PublicKey; pass keys from ParsePublicJWK, "+
+				"NewPublicKey or PrivateKey.PublicKey", i)
+			break
+		}
+	}
+	return set
+}
+
+func (s *JWKSet) check() error {
+	if s == nil {
+		return configError("the JWK Set is nil; pass the issuer's public keys (NewJWKSet, ParseJWKSet)")
+	}
+	if s.invalid != "" {
+		return configError(s.invalid)
+	}
+	return nil
 }
 
 // ParseJWKSet reads a JWK Set document, {"keys":[...]}, as latticegate-jose's
@@ -599,7 +699,7 @@ func setEntry(members map[string]any) (*PublicKey, string) {
 	if err != nil {
 		var e *Error
 		if errors.As(err, &e) {
-			return nil, e.Message
+			return nil, strings.TrimSuffix(e.Message, keyAdvice)
 		}
 		return nil, "invalid AKP key"
 	}
@@ -607,17 +707,35 @@ func setEntry(members map[string]any) (*PublicKey, string) {
 }
 
 // Keys returns the imported keys, in document order.
-func (s *JWKSet) Keys() []*PublicKey { return append([]*PublicKey(nil), s.keys...) }
+func (s *JWKSet) Keys() []*PublicKey {
+	if s == nil {
+		return nil
+	}
+	return append([]*PublicKey(nil), s.keys...)
+}
 
 // Skipped returns the entries that were not imported.
-func (s *JWKSet) Skipped() []SkippedKey { return append([]SkippedKey(nil), s.skipped...) }
+func (s *JWKSet) Skipped() []SkippedKey {
+	if s == nil {
+		return nil
+	}
+	return append([]SkippedKey(nil), s.skipped...)
+}
 
 // Len returns the number of imported keys.
-func (s *JWKSet) Len() int { return len(s.keys) }
+func (s *JWKSet) Len() int {
+	if s == nil {
+		return 0
+	}
+	return len(s.keys)
+}
 
 // MarshalJSON returns the JWK Set document, {"keys":[public JWKs]}, for a
 // jwks_uri.
 func (s *JWKSet) MarshalJSON() ([]byte, error) {
+	if err := s.check(); err != nil {
+		return nil, err
+	}
 	keys := make([]map[string]string, 0, len(s.keys))
 	for _, key := range s.keys {
 		keys = append(keys, key.jwkMembers())
@@ -626,7 +744,12 @@ func (s *JWKSet) MarshalJSON() ([]byte, error) {
 }
 
 // CurrentKeys returns the set itself: a JWKSet is a KeySource of fixed keys.
-func (s *JWKSet) CurrentKeys(context.Context) (*JWKSet, error) { return s, nil }
+func (s *JWKSet) CurrentKeys(context.Context) (*JWKSet, error) {
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
 
 // marshalJSON writes JSON without encoding/json's HTML escaping of <, > and &.
 func marshalJSON(value any) ([]byte, error) {

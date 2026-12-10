@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"errors"
 	latticegate "github.com/BetaBots-LLC/latticegate/go"
+	"github.com/BetaBots-LLC/latticegate/go/internal/advice"
 )
 
 // The day the generated table of docs/profiles.md is computed for.
@@ -132,6 +134,7 @@ func TestDatedDecisionsWithReasonsAndSources(t *testing.T) {
 
 func TestRefusesUnknownNamesWithStableCodes(t *testing.T) {
 	_, err := Check("pq-web", "es256", Verify, tableDate)
+	checkAdvice(t, err)
 	if latticegate.CodeOf(err) != latticegate.CodeUnknownAlgorithm || !strings.Contains(err.Error(), `"ES256"`) {
 		t.Errorf("es256: %v", err)
 	}
@@ -139,7 +142,9 @@ func TestRefusesUnknownNamesWithStableCodes(t *testing.T) {
 	if !strings.Contains(err.Error(), `"ML-DSA-65"`) {
 		t.Errorf("mldsa65: %v", err)
 	}
-	if _, err := Check("pq_web", "ES256", Verify, tableDate); latticegate.CodeOf(err) != latticegate.CodeUnknownProfile {
+	_, err = Check("pq_web", "ES256", Verify, tableDate)
+	checkAdvice(t, err)
+	if latticegate.CodeOf(err) != latticegate.CodeUnknownProfile {
 		t.Errorf("pq_web: %v", err)
 	}
 	if _, err := Check("pq-web", "ES256", Use("encrypt"), tableDate); latticegate.CodeOf(err) != latticegate.CodeInvalidArgument {
@@ -174,4 +179,19 @@ func TestDescribesProfiles(t *testing.T) {
 			t.Errorf("%s: %v %v", name, s, err)
 		}
 	}
+}
+
+// checkAdvice holds every message to AGENTS.md rule 7: what went wrong,
+// then what to do next.
+func checkAdvice(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	var e *latticegate.Error
+	if !errors.As(err, &e) {
+		t.Errorf("not a *latticegate.Error: %v", err)
+		return
+	}
+	advice.Check(t, e.Message)
 }

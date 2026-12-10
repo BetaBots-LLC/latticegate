@@ -56,7 +56,7 @@ func ParseAlgorithm(name string) (Algorithm, error) {
 		return "", newError(CodeUnknownAlgorithm, "\""+Sanitize(name)+"\" is never accepted: unsigned and HMAC tokens "+
 			"are not post-quantum signatures; use ML-DSA-65")
 	}
-	message := "unknown JWS algorithm \"" + Sanitize(name) + "\"; expected ML-DSA-44, ML-DSA-65 or ML-DSA-87"
+	message := "unknown JWS algorithm \"" + Sanitize(name) + "\"; use ML-DSA-44, ML-DSA-65 or ML-DSA-87, exactly as written"
 	if suggestion := suggestAlgorithm(name); suggestion != "" {
 		message += " (did you mean \"" + string(suggestion) + "\"? names are exact)"
 	}

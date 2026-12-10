@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"errors"
 	latticegate "github.com/BetaBots-LLC/latticegate/go"
+	"github.com/BetaBots-LLC/latticegate/go/internal/advice"
 )
 
 type clock struct {
@@ -100,6 +102,7 @@ func TestURLRules(t *testing.T) {
 		"id.example.com/jwks":                          false,
 	} {
 		_, err := New(raw, nil)
+		checkAdvice(t, err)
 		if (err == nil) != ok {
 			t.Errorf("%s: %v", raw, err)
 		}
@@ -117,7 +120,9 @@ func TestURLRules(t *testing.T) {
 		"timeout over cool-down":   {Timeout: time.Minute},
 		"max age under cool-down":  {MaxAge: 10 * time.Second},
 	} {
-		if _, err := New("https://id.example.com/jwks", &options); latticegate.CodeOf(err) != latticegate.CodeConfiguration {
+		_, err := New("https://id.example.com/jwks", &options)
+		checkAdvice(t, err)
+		if latticegate.CodeOf(err) != latticegate.CodeConfiguration {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -245,6 +250,7 @@ func TestRefusesSetsItCannotUse(t *testing.T) {
 		server := newIssuerServer(t, body)
 		remote, _ := New(server.URL+"/jwks.json", nil)
 		_, err := remote.CurrentKeys(context.Background())
+		checkAdvice(t, err)
 		if latticegate.CodeOf(err) != latticegate.CodeJWKSInvalid {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -308,5 +314,40 @@ func TestOnErrorReportsAFailedRefreshWhileTheSetIsInUse(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Error("the failed refresh was not reported")
+	}
+}
+
+// checkAdvice holds every message to AGENTS.md rule 7: what went wrong,
+// then what to do next.
+func checkAdvice(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	var e *latticegate.Error
+	if !errors.As(err, &e) {
+		t.Errorf("not a *latticegate.Error: %v", err)
+		return
+	}
+	advice.Check(t, e.Message)
+}
+
+// By default the keys are fetched from where the URL says: no proxy from
+// HTTPS_PROXY, HTTP_PROXY or NO_PROXY.
+func TestNoProxyFromTheEnvironment(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+	t.Setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+	remote, err := New("https://id.example.com/.well-known/jwks.json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport, ok := remote.client.Transport.(*http.Transport)
+	if !ok || transport.Proxy != nil {
+		t.Fatalf("the default transport reads a proxy: %#v", remote.client.Transport)
+	}
+	own := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	chosen, _ := New("https://id.example.com/.well-known/jwks.json", &Options{Transport: own})
+	if chosen.client.Transport != own {
+		t.Error("Options.Transport is not used")
 	}
 }

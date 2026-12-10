@@ -21,6 +21,7 @@ func TestAdapters(t *testing.T) {
 		"echo": EchoRouter,
 	} {
 		t.Run(name, func(t *testing.T) {
+			// Run fails unless all adaptercases.KitCases (48) cases ran.
 			adaptercases.Run(t, file, func(config middleware.Config, route http.Handler) http.Handler {
 				auth, err := middleware.New(config)
 				if err != nil {
