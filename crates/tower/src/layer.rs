@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 use tower_layer::Layer;
 use tower_service::Service;
 
-use crate::bearer::{self, Credential};
+use crate::bearer::{self, Credential, SCHEME_ROOM};
 use crate::error::{invalid, sanitize};
 use crate::observe::{self, VerificationProbe};
 use crate::rejection::is_scope_token;
@@ -119,7 +119,7 @@ impl<C: DeserializeOwned> AuthLayer<C> {
     ///
     /// The [`Rejection`] the layer would answer with.
     pub async fn authenticate(&self, headers: &HeaderMap) -> Result<VerifiedToken<C>, Rejection> {
-        self.authenticate_credential(bearer::from_headers(headers))
+        self.authenticate_credential(bearer::from_headers(headers, self.shared.credentials_limit))
             .await
     }
 
@@ -129,11 +129,10 @@ impl<C: DeserializeOwned> AuthLayer<C> {
     /// requires of a singleton field). The checks are the layer's, in the
     /// same order, with the same [`Rejection`]s, the same
     /// [`on_reject`](AuthLayerBuilder::on_reject) hook and the same
-    /// telemetry; answer a rejection with its [`status`](Rejection::status),
-    /// [`www_authenticate`](Rejection::www_authenticate) and the other
-    /// headers of [`Rejection::response`], which is what the actix-web
-    /// adapter `latticegate-actix` does. The token is never read from
-    /// anywhere else (query string, body, cookie).
+    /// telemetry; answer a rejection with [`Rejection::response`] (its
+    /// status, headers and JSON body), which is what the actix-web adapter
+    /// `latticegate-actix` and the Python package do. The token is never
+    /// read from anywhere else (query string, body, cookie).
     ///
     /// ```
     /// # use latticegate_tower::jose::{Algorithm, SigningKey};
@@ -165,7 +164,7 @@ impl<C: DeserializeOwned> AuthLayer<C> {
         I: IntoIterator<Item = &'a [u8]>,
         C: Send + 'a,
     {
-        self.authenticate_credential(bearer::extract(values))
+        self.authenticate_credential(bearer::extract(values, self.shared.credentials_limit))
     }
 
     /// The checks, from the credential the request carries.
@@ -197,54 +196,25 @@ impl<S, C> Layer<S> for AuthLayer<C> {
     type Service = AuthService<S, C>;
 
     fn layer(&self, inner: S) -> Self::Service {
-        AuthService::new(inner, Arc::clone(&self.shared), Answer::Http)
-    }
-}
-
-/// How a refused request is answered, and where the credential is read:
-/// as HTTP ([`Rejection::response`]), or (feature `tonic`) as a gRPC status.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Answer {
-    Http,
-    #[cfg(feature = "tonic")]
-    Grpc,
-}
-
-impl Answer {
-    fn credential(self, headers: &HeaderMap) -> Credential<'_> {
-        match self {
-            Self::Http => bearer::from_headers(headers),
-            #[cfg(feature = "tonic")]
-            Self::Grpc => crate::grpc::credential(headers),
-        }
-    }
-
-    fn respond<B: Default>(self, rejection: &Rejection) -> Response<B> {
-        match self {
-            Self::Http => rejection.response(),
-            #[cfg(feature = "tonic")]
-            Self::Grpc => crate::grpc::status(rejection).into_http(),
+        AuthService {
+            inner,
+            shared: Arc::clone(&self.shared),
+            claims: PhantomData,
         }
     }
 }
 
 /// The service [`AuthLayer`] wraps around yours. See [`AuthLayer`].
+///
+/// Its refusals are [`Rejection::response`]: a status, headers and a JSON
+/// body, so the response body type of your service must be one that can be
+/// made from a `&'static str` (axum's `Body`, `http_body_util::Full<Bytes>`,
+/// `String`, `Bytes`, `Vec<u8>` …). In front of a tonic server, use
+/// [`AuthLayer::grpc`] (feature `tonic`), which answers with gRPC statuses.
 pub struct AuthService<S, C = Claims> {
     inner: S,
     shared: Arc<Shared>,
-    answer: Answer,
     claims: PhantomData<fn() -> C>,
-}
-
-impl<S, C> AuthService<S, C> {
-    pub(crate) fn new(inner: S, shared: Arc<Shared>, answer: Answer) -> Self {
-        Self {
-            inner,
-            shared,
-            answer,
-            claims: PhantomData,
-        }
-    }
 }
 
 impl<S: Clone, C> Clone for AuthService<S, C> {
@@ -252,7 +222,6 @@ impl<S: Clone, C> Clone for AuthService<S, C> {
         Self {
             inner: self.inner.clone(),
             shared: Arc::clone(&self.shared),
-            answer: self.answer,
             claims: PhantomData,
         }
     }
@@ -273,7 +242,7 @@ where
     S::Future: Send + 'static,
     S::Error: 'static,
     ReqBody: Send + 'static,
-    ResBody: Default + 'static,
+    ResBody: From<&'static str> + 'static,
     C: DeserializeOwned + Clone + Send + Sync + 'static,
 {
     type Response = Response<ResBody>;
@@ -284,48 +253,74 @@ where
         self.inner.poll_ready(cx)
     }
 
-    fn call(&mut self, mut request: Request<ReqBody>) -> Self::Future {
-        let probe = VerificationProbe::start();
-        let credential = self.answer.credential(request.headers());
-        match self.shared.start::<C>(credential) {
-            Step::Done(Ok(token)) => {
-                probe.accepted(token.algorithm);
-                request.extensions_mut().insert(token);
-                ResponseFuture::inner(self.inner.call(request))
-            }
-            Step::Done(Err(rejection)) => {
-                // The inner service is not called and stays ready for the
-                // next request.
-                self.shared.report(&rejection);
-                probe.refused(&rejection, credential.token());
-                ResponseFuture::rejected(self.answer.respond(&rejection))
-            }
-            Step::Wait(Pending { token, unknown_key }) => {
-                // Do not hold the capacity `poll_ready` reserved (a
-                // `ConcurrencyLimit` permit, a `Buffer` slot …) while this
-                // request waits for keys: an unauthenticated request must
-                // not block valid ones. The ready instance stays here for
-                // the next request; a clone is made ready, and called, only
-                // once the token has verified.
-                let mut inner = self.inner.clone();
-                let shared = Arc::clone(&self.shared);
-                let answer = self.answer;
-                ResponseFuture::waiting(Box::pin(async move {
-                    match shared.finish::<C>(&token, unknown_key).await {
-                        Ok(verified) => {
-                            probe.accepted(verified.algorithm);
-                            request.extensions_mut().insert(verified);
-                            core::future::poll_fn(|cx| inner.poll_ready(cx)).await?;
-                            inner.call(request).await
-                        }
-                        Err(rejection) => {
-                            shared.report(&rejection);
-                            probe.refused(&rejection, Some(&token));
-                            Ok(answer.respond(&rejection))
-                        }
+    fn call(&mut self, request: Request<ReqBody>) -> Self::Future {
+        guard::<S, C, ReqBody, ResBody>(
+            &self.shared,
+            &mut self.inner,
+            request,
+            bearer::from_headers,
+            Rejection::response,
+        )
+    }
+}
+
+/// The checks of a request in front of `inner`, for [`AuthService`] and
+/// (feature `tonic`) the gRPC service: the credential is read with `read`,
+/// and a refusal is answered with `respond`.
+pub(crate) fn guard<S, C, ReqBody, ResBody>(
+    shared: &Arc<Shared>,
+    inner: &mut S,
+    mut request: Request<ReqBody>,
+    read: fn(&HeaderMap, usize) -> Credential<'_>,
+    respond: fn(&Rejection) -> Response<ResBody>,
+) -> ResponseFuture<S::Future, ResBody, S::Error>
+where
+    S: Service<Request<ReqBody>, Response = Response<ResBody>> + Clone + Send + 'static,
+    S::Future: Send + 'static,
+    S::Error: 'static,
+    ReqBody: Send + 'static,
+    ResBody: 'static,
+    C: DeserializeOwned + Clone + Send + Sync + 'static,
+{
+    let probe = VerificationProbe::start();
+    let credential = read(request.headers(), shared.credentials_limit);
+    match shared.start::<C>(credential) {
+        Step::Done(Ok(token)) => {
+            probe.accepted(token.algorithm);
+            request.extensions_mut().insert(token);
+            ResponseFuture::inner(inner.call(request))
+        }
+        Step::Done(Err(rejection)) => {
+            // The inner service is not called and stays ready for the
+            // next request.
+            shared.report(&rejection);
+            probe.refused(&rejection, credential.token());
+            ResponseFuture::rejected(respond(&rejection))
+        }
+        Step::Wait(Pending { token, unknown_key }) => {
+            // Do not hold the capacity `poll_ready` reserved (a
+            // `ConcurrencyLimit` permit, a `Buffer` slot …) while this
+            // request waits for keys: an unauthenticated request must
+            // not block valid ones. The ready instance stays here for
+            // the next request; a clone is made ready, and called, only
+            // once the token has verified.
+            let mut inner = inner.clone();
+            let shared = Arc::clone(shared);
+            ResponseFuture::waiting(Box::pin(async move {
+                match shared.finish::<C>(&token, unknown_key).await {
+                    Ok(verified) => {
+                        probe.accepted(verified.algorithm);
+                        request.extensions_mut().insert(verified);
+                        core::future::poll_fn(|cx| inner.poll_ready(cx)).await?;
+                        inner.call(request).await
                     }
-                }))
-            }
+                    Err(rejection) => {
+                        shared.report(&rejection);
+                        probe.refused(&rejection, Some(&token));
+                        Ok(respond(&rejection))
+                    }
+                }
+            }))
         }
     }
 }
@@ -407,6 +402,10 @@ impl<F, B, E> fmt::Debug for ResponseFuture<F, B, E> {
 
 pub(crate) struct Shared {
     keys: Keys,
+    /// The longest `Authorization` value read: the verifier's token limit
+    /// and [`SCHEME_ROOM`] (RFC 9110, Section 5.4). A longer one is refused
+    /// as a token over the limit, before it is parsed.
+    pub(crate) credentials_limit: usize,
     /// Scopes every token must have (RFC 6749, Section 3.3 syntax).
     scopes: Arc<[String]>,
     on_reject: Option<RejectHook>,
@@ -558,6 +557,12 @@ impl Shared {
             Credential::OtherScheme => return Step::Done(Err(Rejection::OtherScheme)),
             Credential::Malformed(why) => {
                 return Step::Done(Err(Rejection::MalformedCredentials(why)));
+            }
+            Credential::TooLarge { len, max } => {
+                return Step::Done(Err(Rejection::InvalidToken(JoseError::TokenTooLarge {
+                    len,
+                    max,
+                })));
             }
         };
         let remote = match &self.keys {
@@ -964,8 +969,10 @@ impl<C> AuthLayerBuilder<C> {
                  .key(..)/.key_set(..), or .verifier(..) (once)",
             );
         }
+        let mut token_limit = latticegate_jose::jws::DEFAULT_MAX_TOKEN_LEN;
         let keys = match self.verifiers.pop() {
             Some(verifier) => {
+                token_limit = verifier.max_token_len();
                 let mut fixed = Vec::new();
                 if !self.issuers.is_empty() {
                     fixed.push("issuer");
@@ -1045,6 +1052,7 @@ impl<C> AuthLayerBuilder<C> {
         Ok(AuthLayer {
             shared: Arc::new(Shared {
                 keys,
+                credentials_limit: token_limit.saturating_add(SCHEME_ROOM),
                 scopes: self.scopes.into(),
                 on_reject: self.on_reject,
                 accept_test_tokens: self.accept_test_tokens,

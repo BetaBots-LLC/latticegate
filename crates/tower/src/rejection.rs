@@ -1,11 +1,13 @@
 //! Why a request was refused, and the HTTP answer for each reason
-//! (RFC 6750, Section 3; RFC 9110, Sections 11.6.1 and 10.2.3).
+//! (RFC 6750, Section 3; RFC 9110, Sections 11.6.1 and 10.2.3): the one
+//! place the answers are made, for the Tower layer, `latticegate-actix` and
+//! the Python package.
 
 use core::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use http::header::{CACHE_CONTROL, RETRY_AFTER, WWW_AUTHENTICATE};
+use http::header::{CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
 use http::{HeaderValue, Response, StatusCode};
 
 use crate::KeySetError;
@@ -18,6 +20,14 @@ pub enum MalformedCredentials {
     /// More than one `Authorization` header (RFC 9110, Section 5.3: it is a
     /// singleton field).
     MultipleAuthorizationHeaders,
+    /// One `Authorization` header with more than one credential: a comma,
+    /// then `Bearer` again (`Basic x, Bearer y`, `Bearer a,Bearer b`).
+    /// RFC 9110, Section 11.6.2: the field holds one `credentials`; Section
+    /// 5.3: two header lines may reach the server joined by a comma, so
+    /// this is how two headers arrive through a proxy or a WSGI server.
+    /// Answered as [`MultipleAuthorizationHeaders`](Self::MultipleAuthorizationHeaders)
+    /// is.
+    MultipleCredentials,
     /// The header holds bytes other than visible ASCII, space and tab
     /// (including any non-ASCII or non-UTF-8 byte).
     NotVisibleAscii,
@@ -41,6 +51,11 @@ impl fmt::Display for MalformedCredentials {
             Self::MultipleAuthorizationHeaders => {
                 "the request has more than one Authorization header; the client must send exactly \
                  one"
+            }
+            Self::MultipleCredentials => {
+                "the Authorization header carries more than one credential (a comma, then Bearer \
+                 again), as two headers joined into one do; the client must send exactly one \
+                 Authorization: Bearer <token> header"
             }
             Self::NotVisibleAscii => {
                 "the Authorization header contains bytes that are not visible ASCII; the client \
@@ -69,17 +84,19 @@ impl fmt::Display for MalformedCredentials {
 /// Why [`AuthLayer`](crate::AuthLayer) refused a request.
 ///
 /// The layer answers with [`response`](Self::response): a status code,
-/// `WWW-Authenticate` and, for 503, `Retry-After`, with an empty body. The
-/// body never says why; this value does, for your logs and metrics, through
+/// `WWW-Authenticate` and, for 503, `Retry-After`, `Cache-Control:
+/// no-store`, and the JSON [`body`](Self::body) every latticegate
+/// middleware sends (the npm package's, Go's and Python's). The body never
+/// says why; this value does, for your logs and metrics, through
 /// [`AuthLayerBuilder::on_reject`](crate::AuthLayerBuilder::on_reject).
 ///
-/// | Variant | Status | `WWW-Authenticate` |
-/// | --- | --- | --- |
-/// | [`MissingCredentials`](Self::MissingCredentials), [`OtherScheme`](Self::OtherScheme) | 401 | `Bearer` |
-/// | [`MalformedCredentials`](Self::MalformedCredentials) | 400 | `Bearer error="invalid_request"` |
-/// | [`InvalidToken`](Self::InvalidToken), [`TestToken`](Self::TestToken) | 401 | `Bearer error="invalid_token"` |
-/// | [`InsufficientScope`](Self::InsufficientScope) | 403 | `Bearer error="insufficient_scope", scope="…"` |
-/// | [`KeysUnavailable`](Self::KeysUnavailable) | 503 | none; `Retry-After: <seconds>` |
+/// | Variant | Status | `WWW-Authenticate` | Body |
+/// | --- | --- | --- | --- |
+/// | [`MissingCredentials`](Self::MissingCredentials), [`OtherScheme`](Self::OtherScheme) | 401 | `Bearer` | `{"error":"unauthorized","message":"Authentication required."}` |
+/// | [`MalformedCredentials`](Self::MalformedCredentials) | 400 | `Bearer error="invalid_request"` | `{"error":"invalid_request","message":"Bad request."}` |
+/// | [`InvalidToken`](Self::InvalidToken), [`TestToken`](Self::TestToken) | 401 | `Bearer error="invalid_token"` | `{"error":"invalid_token","message":"The access token is not valid."}` |
+/// | [`InsufficientScope`](Self::InsufficientScope) | 403 | `Bearer error="insufficient_scope", scope="…"` | `{"error":"insufficient_scope","message":"The access token does not allow this request."}` |
+/// | [`KeysUnavailable`](Self::KeysUnavailable) | 503 | none; `Retry-After: <seconds>` | `{"error":"temporarily_unavailable","message":"Try again later."}` |
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Rejection {
@@ -94,7 +111,11 @@ pub enum Rejection {
     /// The token was refused by [`latticegate_jose::Verifier`]: malformed,
     /// bad signature, unknown key, wrong issuer, audience or type, expired,
     /// an algorithm that is not allowed (including every classical one and
-    /// `none`), or claims that do not match the claims type.
+    /// `none`), or claims that do not match the claims type. Also an
+    /// `Authorization` value longer than the longest token the verifier
+    /// reads plus 64 bytes for the scheme (16,448 bytes by default):
+    /// [`TokenTooLarge`](latticegate_jose::Error::TokenTooLarge) with that
+    /// value's length, refused before it is parsed (RFC 9110, Section 5.4).
     InvalidToken(latticegate_jose::Error),
     /// The token verified, but carries [`TEST_TOKEN_CLAIM`](crate::TEST_TOKEN_CLAIM):
     /// it was made by a `TestIssuer` (feature `testing`), and this layer
@@ -113,8 +134,10 @@ pub enum Rejection {
     },
     /// The issuer's keys are not available (the JWK Set could not be
     /// fetched or used, or the cached copy expired and could not be
-    /// refreshed), so no token can be verified (503). Only this crate
-    /// constructs it.
+    /// refreshed), so no token can be verified (503). Made by this crate's
+    /// [`RemoteJwks`](crate::RemoteJwks), or with
+    /// [`keys_unavailable`](Rejection::keys_unavailable) for a key-set cache
+    /// of your own.
     #[non_exhaustive]
     KeysUnavailable {
         /// Why the keys are not available.
@@ -124,7 +147,56 @@ pub enum Rejection {
     },
 }
 
+/// The JSON bodies of the answers, one per kind (RFC 6750, Section 3.1, for
+/// the error names): the bodies of the npm package's `auth.failure`, of the
+/// Go middleware and of the Python package, byte for byte.
+const UNAUTHORIZED_BODY: &str = r#"{"error":"unauthorized","message":"Authentication required."}"#;
+const INVALID_REQUEST_BODY: &str = r#"{"error":"invalid_request","message":"Bad request."}"#;
+const INVALID_TOKEN_BODY: &str =
+    r#"{"error":"invalid_token","message":"The access token is not valid."}"#;
+const INSUFFICIENT_SCOPE_BODY: &str =
+    r#"{"error":"insufficient_scope","message":"The access token does not allow this request."}"#;
+const UNAVAILABLE_BODY: &str =
+    r#"{"error":"temporarily_unavailable","message":"Try again later."}"#;
+const SERVER_ERROR_BODY: &str = r#"{"error":"server_error","message":"Internal error."}"#;
+
+/// The `Content-Type` of every body: JSON, written as the npm package and
+/// the Go middleware write it (the `charset` parameter changes nothing for
+/// a JSON reader, RFC 8259, Section 11).
+const JSON: &str = "application/json; charset=utf-8";
+
+/// An answer of `status` with `Cache-Control: no-store` (an answer about
+/// this request's credentials is never cached) and a JSON body.
+fn json_response<B: From<&'static str>>(status: StatusCode, body: &'static str) -> Response<B> {
+    let mut response = Response::new(B::from(body));
+    *response.status_mut() = status;
+    let headers = response.headers_mut();
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(JSON));
+    response
+}
+
+/// The answer to a request that cannot be checked because the service is
+/// set up wrong (an `Auth` extractor in a route without the layer in front
+/// of it, a claims type that does not match the layer's): 500, with
+/// `Cache-Control: no-store` and the JSON body every latticegate middleware
+/// sends then, `{"error":"server_error","message":"Internal error."}`. It
+/// says nothing about the setup: log that, it is a server bug.
+#[must_use]
+pub fn server_error_response<B: From<&'static str>>() -> Response<B> {
+    json_response(StatusCode::INTERNAL_SERVER_ERROR, SERVER_ERROR_BODY)
+}
+
 impl Rejection {
+    /// A [`KeysUnavailable`](Self::KeysUnavailable) refusal, for a key-set
+    /// cache of your own (the Python package's is one): answered as this
+    /// crate answers when its [`RemoteJwks`](crate::RemoteJwks) cannot
+    /// provide the keys, with `Retry-After` from `retry_after`.
+    #[must_use]
+    pub fn keys_unavailable(error: KeySetError, retry_after: Duration) -> Self {
+        Self::KeysUnavailable { error, retry_after }
+    }
+
     /// The HTTP status code of the answer.
     #[must_use]
     pub fn status(&self) -> StatusCode {
@@ -171,17 +243,33 @@ impl Rejection {
         })
     }
 
+    /// The JSON body of the answer, a fixed text per kind of refusal that
+    /// says nothing about why (see the table above): the body of the npm
+    /// package's, Go's and Python's middleware for the same request.
+    #[must_use]
+    pub fn body(&self) -> &'static str {
+        match self {
+            Self::MissingCredentials | Self::OtherScheme => UNAUTHORIZED_BODY,
+            Self::MalformedCredentials(_) => INVALID_REQUEST_BODY,
+            Self::InvalidToken(_) | Self::TestToken => INVALID_TOKEN_BODY,
+            Self::InsufficientScope { .. } => INSUFFICIENT_SCOPE_BODY,
+            Self::KeysUnavailable { .. } => UNAVAILABLE_BODY,
+        }
+    }
+
     /// The answer the layer sends: [`status`](Self::status),
     /// [`www_authenticate`](Self::www_authenticate), `Retry-After` for
-    /// 503, `Cache-Control: no-store`, and an empty (default) body. Use it to answer the same way
-    /// outside a Tower stack, for example in an `ext_authz` server.
+    /// 503, `Cache-Control: no-store`, `Content-Type: application/json;
+    /// charset=utf-8` and
+    /// the JSON [`body`](Self::body), in any body type that can be made
+    /// from a `&'static str` (`String`, `Bytes`, `Vec<u8>`,
+    /// `http_body_util::Full<Bytes>`, axum's `Body` …). Use it to answer the
+    /// same way outside a Tower stack, for example in an `ext_authz`
+    /// server.
     #[must_use]
-    pub fn response<B: Default>(&self) -> Response<B> {
-        let mut response = Response::new(B::default());
-        *response.status_mut() = self.status();
+    pub fn response<B: From<&'static str>>(&self) -> Response<B> {
+        let mut response = json_response(self.status(), self.body());
         let headers = response.headers_mut();
-        // An answer about this request's credentials is never cached.
-        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
         if let Some(challenge) = self.www_authenticate() {
             headers.insert(WWW_AUTHENTICATE, challenge);
         }
@@ -207,9 +295,10 @@ impl Rejection {
     pub fn code(&self) -> &'static str {
         match self {
             Self::MissingCredentials | Self::OtherScheme => "ERR_BEARER_MISSING",
-            Self::MalformedCredentials(MalformedCredentials::MultipleAuthorizationHeaders) => {
-                "ERR_BEARER_MULTIPLE"
-            }
+            Self::MalformedCredentials(
+                MalformedCredentials::MultipleAuthorizationHeaders
+                | MalformedCredentials::MultipleCredentials,
+            ) => "ERR_BEARER_MULTIPLE",
             Self::MalformedCredentials(_) => "ERR_BEARER_MALFORMED",
             Self::InvalidToken(error) => jose_code(error),
             Self::TestToken => "ERR_JWT_TEST_TOKEN",

@@ -297,8 +297,9 @@ async fn failed_fetches_are_rate_limited_and_their_details_stay_in_the_log() {
         assert_status(response, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(header(response, "retry-after"), Some("30"));
         assert!(header(response, "www-authenticate").is_none());
-        assert!(
-            response.body().is_empty(),
+        assert_eq!(
+            response.body(),
+            r#"{"error":"temporarily_unavailable","message":"Try again later."}"#,
             "nothing about the failure leaks"
         );
     }
@@ -517,7 +518,10 @@ async fn refused_document(fetcher: FakeFetcher) -> KeySetError {
     let calls = Calls::default();
     let response = send(&layer, &calls, bearer(&valid_token())).await;
     assert_status(&response, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(response.body().is_empty());
+    assert_eq!(
+        response.body(),
+        r#"{"error":"temporarily_unavailable","message":"Try again later."}"#
+    );
     assert_eq!(calls.count(), 0);
     key_set_error(rejections.last())
 }

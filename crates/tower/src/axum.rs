@@ -5,7 +5,6 @@ use core::ops::Deref;
 
 use axum_core::extract::FromRequestParts;
 use axum_core::response::{IntoResponse, Response};
-use http::StatusCode;
 use http::request::Parts;
 use latticegate_jose::Claims;
 
@@ -61,10 +60,13 @@ where
 /// in front of the handler: the route is not protected, and the request is
 /// not served.
 ///
-/// The client gets a bare 500 with an empty body: how the server is set up
-/// is none of its business. The explanation (which claims type, and what
-/// to add) is this value's `Display`, and the value itself is in the
-/// response extensions, so a logging layer can report it:
+/// The client gets [`server_error_response`](crate::server_error_response):
+/// 500 with `Cache-Control: no-store` and the JSON body
+/// `{"error":"server_error","message":"Internal error."}`, as from every
+/// latticegate middleware: how the server is set up is none of its
+/// business. The explanation (which claims type, and what to add) is this
+/// value's `Display`, and the value itself is in the response extensions,
+/// so a logging layer can report it:
 /// `response.extensions().get::<MissingAuthLayer>()`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MissingAuthLayer {
@@ -87,7 +89,7 @@ impl std::error::Error for MissingAuthLayer {}
 
 impl IntoResponse for MissingAuthLayer {
     fn into_response(self) -> Response {
-        let mut response = StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        let mut response: Response = crate::server_error_response();
         response.extensions_mut().insert(self);
         response
     }

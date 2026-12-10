@@ -14,7 +14,8 @@ answers and the same error codes as the axum layer
 middleware ([Protect an API](protect-an-api.md)): 400 for a malformed
 `Authorization` header, 401 for a missing or invalid token, 403 for a
 missing scope, 503 when the keys cannot be fetched, always with
-`Cache-Control: no-store` and an empty body; the reason goes to `on_reject`.
+`Cache-Control: no-store` and the JSON body every latticegate middleware sends (`{"error": …,
+"message": …}`, a fixed text per kind of refusal that never says why); the reason goes to `on_reject`.
 
 **Not in 0.1.1:** `latticegate-actix` is new in 0.2.0.
 
@@ -154,6 +155,6 @@ and a layer that trusts them, which becomes middleware with
 | 401 for every token from your issuer | `InvalidToken(TypeMismatch)`, `ERR_JWT_TYPE_MISMATCH` | Issue access tokens: `typ: "at+jwt"` (`AccessTokenIssuer`, `createIssuer`). |
 | 503 with `Retry-After` | `KeysUnavailable`, `ERR_JWKS_UNAVAILABLE` | The service cannot fetch the JWK Set: check the URL (https) and the network path. |
 | 403 | `InsufficientScope`, `ERR_INSUFFICIENT_SCOPE` | The token's `scope` claim lacks a required scope. |
-| 500 with an empty body | none: `MissingAuthMiddleware` in the response extensions | A route uses `Auth` with neither the middleware in front of it nor `.app_data(auth)`, or with another claims type than the middleware's. |
+| 500 with `{"error":"server_error"}` | none: `MissingAuthMiddleware` in the response extensions | A route uses `Auth` with neither the middleware in front of it nor `.app_data(auth)`, or with another claims type than the middleware's. |
 | `cargo` refuses to build the crate | — | It needs Rust 1.89 or later. |
 | `build()` fails at start-up | `ConfigError` | The message names the contradiction (no audience, a classical algorithm, an http URL to a remote host). |

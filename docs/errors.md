@@ -437,8 +437,11 @@ Nothing was verified when one of these is raised. The token is rejected.
 
 ### ERR_JWT_TOO_LARGE
 
-Raised by: `jwt.verify`, and the middleware for an `Authorization` value
-over 16,448 characters (answered 401 `invalid_token`).
+Raised by: `jwt.verify`, and the middleware of every language (the
+adapters, `latticegate-tower` and actix-web, Go, Python) for an
+`Authorization` value over 16,448 characters, refused before it is read
+(answered 401 `invalid_token`; in Rust, a verifier built with a larger
+`max_token_len` raises the limit with it).
 
 **What it means:** the token is longer than `maxTokenLength` (16,384 bytes
 by default), or the middleware received an `Authorization` header longer
@@ -974,12 +977,17 @@ as `latticegate-tower` does: the request is malformed, not the token.
 
 ### ERR_BEARER_MULTIPLE
 
-Raised by: `latticegate/auth` and the framework adapters.
+Raised by: `latticegate/auth` and the framework adapters, and the
+middleware of the other languages (`latticegate-tower`'s
+`MalformedCredentials::MultipleAuthorizationHeaders` and
+`MultipleCredentials`, Go, Python).
 
 **What it means:** the request carries more than one credential: two
 `Authorization` header fields (`Authorization` is a singleton field,
-RFC 9110, Section 5.3), or one field in which a second `Bearer` credential
-follows a comma, which is how a Fetch `Headers` object joins two fields.
+RFC 9110, Section 5.3), or one field in which a comma is followed by the
+word `Bearer` (`Basic x, Bearer y`, `Bearer a,Bearer b`), which is how a
+proxy, a WSGI server or a Fetch `Headers` object joins two fields
+(RFC 9110, Section 11.6.2: the field holds one credential).
 
 **Most likely cause:** a proxy or client library that adds its own
 `Authorization` header next to the application's.
@@ -1348,7 +1356,7 @@ there is no direct equivalent.
 | [`ERR_SIGNATURE_INVALID`](#err_signature_invalid) | signature | — | `InvalidSignature` | 1 (`invalid-signature`) | **yes** |
 | [`ERR_BEARER_MISSING`](#err_bearer_missing) | request | — | — (`latticegate_tower::Rejection::MissingCredentials`, `OtherScheme`) | — | no |
 | [`ERR_BEARER_MALFORMED`](#err_bearer_malformed) | request | — | — (`latticegate_tower::Rejection::MalformedCredentials`) | — | no |
-| [`ERR_BEARER_MULTIPLE`](#err_bearer_multiple) | request | — | — (`latticegate_tower::MalformedCredentials::MultipleAuthorizationHeaders`) | — | no |
+| [`ERR_BEARER_MULTIPLE`](#err_bearer_multiple) | request | — | — (`latticegate_tower::MalformedCredentials::MultipleAuthorizationHeaders`, `MultipleCredentials`) | — | no |
 | [`ERR_EXCHANGE_REQUEST`](#err_exchange_request) | request | — | — (`latticegate_tower::exchange::ErrorCode::ExchangeRequest`) | — | no |
 | [`ERR_EXCHANGE_GRANT_TYPE`](#err_exchange_grant_type) | request | — | — (`latticegate_tower::exchange::ErrorCode::ExchangeGrantType`) | — | no |
 | [`ERR_JWKS_UNAVAILABLE`](#err_jwks_unavailable) | unavailable | — | — (`latticegate_tower::Rejection::KeysUnavailable`) | — (the CLI reads JWK Sets from files) | no |

@@ -171,7 +171,7 @@ export const FUZZ_SEED = Number(process.env.FUZZ_SEED ?? Math.floor(Math.random(
 // ------------------------------------------------------------ the adapter kit
 
 /** How many cases the adapter kit has: every adapter run here must be checked with all of them. */
-export const KIT_CASES = 48;
+export const KIT_CASES = 57;
 
 /** The names of the kit's two cases about the body: a POST without a token, with a body the framework cannot parse. */
 export const BODY_CASES = {

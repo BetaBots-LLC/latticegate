@@ -1,19 +1,21 @@
 //! The request check of every framework adapter: the `Authorization` field
-//! lines in, the verified token or the answer to send out. The checks, their
-//! order, the error codes and the answers (status, `WWW-Authenticate`) are
-//! `latticegate-tower`'s, through `AuthLayer::authenticate_values`, the
-//! framework-neutral form of its layer. This file adds only what the adapter
-//! kit's cases require beyond it (decision record 0017):
+//! lines in, the verified token or the answer to send out. The reading of
+//! the header, the checks and their order, the error codes and every answer
+//! (status, headers, JSON body) are `latticegate-tower`'s, through
+//! `AuthLayer::authenticate_values` and `Rejection::response`, the
+//! framework-neutral form of its layer: two credentials in one value
+//! (`Basic x, Bearer y`, or what a WSGI server makes of two `Authorization`
+//! lines) and a value too long to hold a token are refused there, as in
+//! TypeScript and Go. This file only passes the lines through and returns
+//! what the core answers, and asks the core for the answers of what only
+//! the Python package has (decision record 0017):
 //!
-//! - the JSON body of each answer, the one the npm and Go middleware send;
-//! - two credentials joined by a comma in one value (`Basic x, Bearer y`,
-//!   or what a WSGI server makes of two `Authorization` lines) are
-//!   `ERR_BEARER_MULTIPLE`, as in TypeScript and Go, where the Rust layer
-//!   reads another scheme (docs/parity.md);
-//! - a value longer than 16,448 characters is `ERR_JWT_TOO_LARGE` before it
-//!   is parsed, as in TypeScript and Go;
-//! - the answer when the issuer's keys are unavailable (503), since the JWK
-//!   Set cache is the Python package's.
+//! - its JWK Set cache cannot provide the keys: `Rejection::keys_unavailable`
+//!   (503);
+//! - a `claims=` model refuses the claims: the core's invalid-token answer
+//!   (401), with the code `ERR_JWT_CLAIMS_REJECTED`;
+//! - anything else (a bug, or a configuration found broken at request
+//!   time): `server_error_response` (500).
 //!
 //! The keys are static, or the JWK Set the Python cache passes in with its
 //! generation: one layer is built per generation and kept until the next.
@@ -22,9 +24,13 @@ use std::future::Future;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use latticegate_jose::{Algorithm, JwkSet, MAX_LEEWAY_SECS, VerifyingKey};
-use latticegate_tower::{AuthLayer, MalformedCredentials, Rejection, TestIssuer, VerifiedToken};
+use latticegate_tower::{
+    AuthLayer, DEFAULT_COOLDOWN, FetchError, KeySetError, Rejection, TestIssuer, VerifiedToken,
+    server_error_response,
+};
 use pyo3::prelude::*;
 use serde_json::{Map, Value};
 
@@ -33,10 +39,6 @@ use crate::keys::{jose_algorithm, trusted_keys};
 
 type Claims = Map<String, Value>;
 type Layer = AuthLayer<Claims>;
-
-/// The longest `Authorization` value read at all: the longest token a
-/// verifier accepts (16,384 bytes) and room for the scheme.
-const MAX_AUTHORIZATION_LEN: usize = 16_384 + 64;
 
 /// A refused request: what to answer, and why (for the error hook only).
 #[pyclass(frozen, module = "latticegate._core", get_all)]
@@ -71,51 +73,46 @@ pub(crate) struct Accepted {
     pub(crate) scope: Option<String>,
 }
 
-fn answer(
-    status: u16,
-    challenge: Option<String>,
-    retry_after: Option<u64>,
-) -> (Vec<(String, String)>, String) {
-    let (error, message) = match (status, challenge.as_deref()) {
-        (400, _) => ("invalid_request", "Bad request."),
-        (401, Some("Bearer")) => ("unauthorized", "Authentication required."),
-        (401, _) => ("invalid_token", "The access token is not valid."),
-        (403, _) => (
-            "insufficient_scope",
-            "The access token does not allow this request.",
-        ),
-        (503, _) => ("temporarily_unavailable", "Try again later."),
-        _ => ("server_error", "Internal error."),
-    };
-    let mut headers = vec![("cache-control".to_owned(), "no-store".to_owned())];
-    if let Some(challenge) = challenge {
-        headers.push(("www-authenticate".to_owned(), challenge));
+/// One of the core's answers, with the code and the reason for the hook.
+fn from_response(
+    response: http::Response<String>,
+    code: &str,
+    kind: &str,
+    message: String,
+) -> Refusal {
+    let (parts, body) = response.into_parts();
+    Refusal {
+        status: parts.status.as_u16(),
+        headers: parts
+            .headers
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.as_str().to_owned(),
+                    // The core writes visible ASCII only.
+                    value.to_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect(),
+        body,
+        code: code.to_owned(),
+        kind: kind.to_owned(),
+        message,
     }
-    if let Some(seconds) = retry_after {
-        headers.push(("retry-after".to_owned(), seconds.max(1).to_string()));
-    }
-    headers.push((
-        "content-type".to_owned(),
-        "application/json; charset=utf-8".to_owned(),
-    ));
-    let body = serde_json::json!({ "error": error, "message": message }).to_string();
-    (headers, body)
 }
 
 /// The answer, code and reason of one of the core's refusals.
 fn refusal(rejection: &Rejection) -> Refusal {
-    let status = rejection.status().as_u16();
-    let challenge = rejection
-        .www_authenticate()
-        .and_then(|value| value.to_str().ok().map(str::to_owned));
-    let (headers, body) = answer(status, challenge, None);
     let (kind, message) = match rejection {
         Rejection::InvalidToken(latticegate_jose::Error::TokenTooLarge { len, max }) => (
             "malformed",
             // The authenticator has no option for the limit: the issuer is the one to change.
+            // `len` and `max` are the token's, or (refused before it is read) the whole
+            // Authorization value's, against the token limit and 64 bytes for the scheme.
             format!(
-                "the token is {len} bytes, more than the {max} bytes a verifier accepts; the issuer must \
-                 issue smaller tokens (fewer or shorter claims)"
+                "the token, or the Authorization value that carries it, is {len} bytes, more than the \
+                 {max} bytes accepted; the client must send the token exactly as issued, and the \
+                 issuer must issue smaller tokens (fewer or shorter claims)"
             ),
         ),
         Rejection::InvalidToken(error) => {
@@ -128,96 +125,24 @@ fn refusal(rejection: &Rejection) -> Refusal {
         Rejection::KeysUnavailable { .. } => ("unavailable", rejection.to_string()),
         _ => ("request", rejection.to_string()),
     };
-    Refusal {
-        status,
-        headers,
-        body,
-        code: rejection.code().to_owned(),
-        kind: kind.to_owned(),
-        message,
-    }
+    from_response(rejection.response(), rejection.code(), kind, message)
 }
 
-/// RFC 9110, Section 5.6.2 whitespace, as the npm and Go middleware read it.
-fn is_wsp(byte: u8) -> bool {
-    byte == b' ' || byte == b'\t'
-}
-
-/// Whether a second `Bearer` credential follows a comma in `value`: what a
-/// client or a proxy makes of two `Authorization` lines when it joins them.
-fn has_second_bearer(value: &[u8]) -> bool {
-    let mut comma = 0;
-    while comma < value.len() {
-        if value[comma] != b',' {
-            comma += 1;
-            continue;
-        }
-        let mut k = comma + 1;
-        while k < value.len() && is_wsp(value[k]) {
-            k += 1;
-        }
-        if value.len() >= k + 6
-            && value[k..k + 6].eq_ignore_ascii_case(b"bearer")
-            && (k + 6 == value.len() || is_wsp(value[k + 6]))
-        {
-            return true;
-        }
-        comma = k.max(comma + 1);
-    }
-    false
-}
-
-/// Whether a tab comes first after `Bearer` and its spaces: the core's
-/// `WhitespaceInToken` for that stays `ERR_BEARER_MALFORMED`, as the npm
-/// package checks it before a second credential.
-fn tab_before_token(value: &[u8]) -> bool {
-    let start = value
-        .iter()
-        .position(|b| !is_wsp(*b))
-        .unwrap_or(value.len());
-    let rest = &value[start..];
-    let scheme_end = rest.iter().position(|b| is_wsp(*b)).unwrap_or(rest.len());
-    rest[scheme_end..]
-        .iter()
-        .find(|b| **b != b' ')
-        .is_some_and(|b| *b == b'\t')
-}
-
-/// The core's verdict, corrected for a second credential in one value.
-fn classify(values: &[Vec<u8>], rejection: Rejection) -> Rejection {
-    let [value] = values else { return rejection };
-    let second = match &rejection {
-        Rejection::OtherScheme => has_second_bearer(value),
-        Rejection::MalformedCredentials(
-            MalformedCredentials::WhitespaceInToken | MalformedCredentials::InvalidCharacter,
-        ) => !tab_before_token(value) && has_second_bearer(value),
-        _ => false,
-    };
-    if second {
-        Rejection::MalformedCredentials(MalformedCredentials::MultipleAuthorizationHeaders)
+/// The answer when the issuer's keys cannot be had (503 with
+/// `Retry-After`), as the core answers it, with the cache's code and reason.
+fn keys_unavailable(code: &str, message: String, retry_after: Duration) -> Refusal {
+    let error = if code == "ERR_JWKS_INVALID" {
+        KeySetError::InvalidDocument(message.clone())
     } else {
-        rejection
-    }
-}
-
-/// `ERR_JWT_TOO_LARGE` for a value no token fits in, before it is parsed.
-fn too_long(values: &[Vec<u8>]) -> Option<Refusal> {
-    let [value] = values else { return None };
-    if value.len() <= MAX_AUTHORIZATION_LEN {
-        return None;
-    }
-    let mut refused = refusal(&Rejection::InvalidToken(
-        latticegate_jose::Error::TokenTooLarge {
-            len: value.len(),
-            max: latticegate_jose::jws::DEFAULT_MAX_TOKEN_LEN,
-        },
-    ));
-    refused.message = format!(
-        "the Authorization header is {} characters, more than a token of at most 16384 bytes \
-         needs; the client must send the compact token as issued",
-        value.len()
-    );
-    Some(refused)
+        KeySetError::Fetch(FetchError::new(message.clone()))
+    };
+    let rejection = Rejection::keys_unavailable(error, retry_after);
+    from_response(
+        rejection.response(),
+        rejection.code(),
+        "unavailable",
+        message,
+    )
 }
 
 /// Polls the core's check once. With static keys (the only kind given to a
@@ -439,17 +364,17 @@ impl AuthCore {
     /// (none, another scheme, a malformed header), or `None`: then the keys
     /// are needed.
     fn precheck(&self, py: Python<'_>, values: Vec<Vec<u8>>) -> Option<Refusal> {
-        if let Some(refused) = too_long(&values) {
-            return Some(refused);
-        }
         let probe = &self.probe;
         let result = py.detach(|| check(probe, &values));
         match result {
             Err(
                 rejection @ (Rejection::MissingCredentials
                 | Rejection::OtherScheme
-                | Rejection::MalformedCredentials(_)),
-            ) => Some(refusal(&classify(&values, rejection))),
+                | Rejection::MalformedCredentials(_)
+                | Rejection::InvalidToken(latticegate_jose::Error::TokenTooLarge {
+                    ..
+                })),
+            ) => Some(refusal(&rejection)),
             _ => None,
         }
     }
@@ -465,9 +390,6 @@ impl AuthCore {
         generation: Option<u64>,
         keys_json: Option<String>,
     ) -> PyResult<Py<PyAny>> {
-        if let Some(refused) = too_long(&values) {
-            return outcome(py, Err(refused));
-        }
         let layer = match (&self.fixed, generation, keys_json) {
             (Some(layer), _, _) => Arc::new(Ok(layer.clone())),
             (None, Some(generation), Some(text)) => self.layer_for(py, generation, &text),
@@ -487,80 +409,52 @@ impl AuthCore {
                 // A fetched set this verifier cannot use (no key of an
                 // allowed algorithm, two keys with one kid): as the Rust
                 // layer, the keys are unavailable.
-                let (headers, body) = answer(503, None, Some(30));
+                let message = format!(
+                    "the issuer's JWK Set cannot be used ({}); the issuer must fix the set. \
+                     Change algorithms only if this service's configuration is the mistake",
+                    error.message
+                );
                 return outcome(
                     py,
-                    Err(Refusal {
-                        status: 503,
-                        headers,
-                        body,
-                        code: "ERR_JWKS_INVALID".to_owned(),
-                        kind: "unavailable".to_owned(),
-                        message: format!(
-                            "the issuer's JWK Set cannot be used ({}); the issuer must fix the \
-                             set. Change algorithms only if this service's configuration is the \
-                             mistake",
-                            error.message
-                        ),
-                    }),
+                    Err(keys_unavailable(
+                        "ERR_JWKS_INVALID",
+                        message,
+                        DEFAULT_COOLDOWN,
+                    )),
                 );
             }
         };
         let result = py.detach(|| check(&layer, &values));
-        outcome(
-            py,
-            result.map_err(|rejection| refusal(&classify(&values, rejection))),
-        )
+        outcome(py, result.map_err(|rejection| refusal(&rejection)))
     }
 
     /// The answer when the issuer's keys cannot be had: 503 with
     /// `Retry-After`, and the cache's error as the reason.
     #[staticmethod]
     fn unavailable(code: &str, message: String, retry_after: u64) -> Refusal {
-        let (headers, body) = answer(503, None, Some(retry_after));
-        Refusal {
-            status: 503,
-            headers,
-            body,
-            code: if code == "ERR_JWKS_INVALID" {
-                "ERR_JWKS_INVALID".to_owned()
-            } else {
-                "ERR_JWKS_UNAVAILABLE".to_owned()
-            },
-            kind: "unavailable".to_owned(),
-            message,
-        }
+        keys_unavailable(code, message, Duration::from_secs(retry_after))
     }
 
     /// The answer to a valid token whose claims the claims model refused:
     /// 401 `invalid_token`, `ERR_JWT_CLAIMS_REJECTED`.
     #[staticmethod]
     fn claims_rejected(message: String) -> Refusal {
-        let challenge = Some(r#"Bearer error="invalid_token""#.to_owned());
-        let (headers, body) = answer(401, challenge, None);
-        Refusal {
-            status: 401,
-            headers,
-            body,
-            code: "ERR_JWT_CLAIMS_REJECTED".to_owned(),
-            kind: "policy".to_owned(),
+        let invalid = Rejection::InvalidToken(latticegate_jose::Error::InvalidClaim(
+            "the claims model refused the claims",
+        ));
+        from_response(
+            invalid.response(),
+            "ERR_JWT_CLAIMS_REJECTED",
+            "policy",
             message,
-        }
+        )
     }
 
     /// The answer to anything else (a bug, or a broken configuration found
     /// at request time): 500, with the error's code.
     #[staticmethod]
     fn internal(code: String, kind: String, message: String) -> Refusal {
-        let (headers, body) = answer(500, None, None);
-        Refusal {
-            status: 500,
-            headers,
-            body,
-            code,
-            kind,
-            message,
-        }
+        from_response(server_error_response(), &code, &kind, message)
     }
 
     fn __repr__(&self) -> String {

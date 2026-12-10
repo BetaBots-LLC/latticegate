@@ -10,7 +10,7 @@ import (
 	"github.com/BetaBots-LLC/latticegate/go/middleware"
 )
 
-// The adapter kit's 48 request cases, against each adapter served by a
+// The adapter kit's 57 request cases, against each adapter served by a
 // real net/http server on a loopback socket.
 func TestAdapters(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -21,7 +21,7 @@ func TestAdapters(t *testing.T) {
 		"echo": EchoRouter,
 	} {
 		t.Run(name, func(t *testing.T) {
-			// Run fails unless all adaptercases.KitCases (48) cases ran.
+			// Run fails unless all adaptercases.KitCases (57) cases ran.
 			adaptercases.Run(t, file, func(config middleware.Config, route http.Handler) http.Handler {
 				auth, err := middleware.New(config)
 				if err != nil {

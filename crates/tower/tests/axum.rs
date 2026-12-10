@@ -57,13 +57,22 @@ async fn the_example_api_serves_valid_tokens_only() {
         "orders of user-123, verified with ML-DSA-65\n"
     );
 
-    for (token, status) in [
-        (None, StatusCode::UNAUTHORIZED),
+    for (token, status, json) in [
+        (
+            None,
+            StatusCode::UNAUTHORIZED,
+            r#"{"error":"unauthorized","message":"Authentication required."}"#,
+        ),
         (
             Some(sign_typed(&issuer_key(), "JWT", &common::claims())),
             StatusCode::UNAUTHORIZED,
+            r#"{"error":"invalid_token","message":"The access token is not valid."}"#,
         ), // an ID-token-like JWT, not an access token
-        (Some("not a token".to_owned()), StatusCode::BAD_REQUEST),
+        (
+            Some("not a token".to_owned()),
+            StatusCode::BAD_REQUEST,
+            r#"{"error":"invalid_request","message":"Bad request."}"#,
+        ),
     ] {
         let response = app
             .clone()
@@ -72,7 +81,12 @@ async fn the_example_api_serves_valid_tokens_only() {
             .expect("infallible");
         assert_eq!(response.status(), status);
         assert!(response.headers().contains_key("www-authenticate"));
-        assert!(body(response).await.is_empty());
+        assert_eq!(
+            response.headers()["content-type"],
+            "application/json; charset=utf-8"
+        );
+        // The kit's body, which never says why.
+        assert_eq!(body(response).await, json);
     }
 }
 
@@ -92,8 +106,12 @@ async fn the_extractor_without_the_layer_is_a_500_that_says_what_to_add() {
         .extensions()
         .get::<MissingAuthLayer>()
         .expect("the error, for a logging layer");
-    let text = body(response).await;
-    assert!(text.is_empty(), "{text}");
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    // The body of every latticegate middleware, which says nothing of it.
+    assert_eq!(
+        body(response).await,
+        r#"{"error":"server_error","message":"Internal error."}"#
+    );
     let explanation = error.to_string();
     assert!(explanation.contains("no AuthLayer"), "{explanation}");
     assert!(explanation.contains(".layer("), "{explanation}");
@@ -143,7 +161,10 @@ async fn typed_claims_reach_the_handler() {
         .get::<MissingAuthLayer>()
         .expect("the error");
     assert!(error.to_string().contains(std::any::type_name::<Claims>()));
-    assert!(body(response).await.is_empty());
+    assert_eq!(
+        body(response).await,
+        r#"{"error":"server_error","message":"Internal error."}"#
+    );
 }
 
 #[tokio::test]

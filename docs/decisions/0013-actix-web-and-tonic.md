@@ -44,15 +44,17 @@ a public, documented API of that crate, which all three adapters use:
   codes), until now private to the `telemetry` feature.
 - `Rejection::response()`, `status()` and `www_authenticate()` (already
   public) remain the one HTTP mapping: the actix-web adapter copies the
-  status and headers of `response()` into its own response type.
+  status, headers and (since issue 68) JSON body of `response()` into its
+  own response type.
 - With `tonic`: `Rejection::grpc_status()`, the one gRPC mapping.
 - `MalformedCredentials::BinaryAuthorization` (the enum is
   `#[non_exhaustive]`): a gRPC request with `authorization-bin` metadata.
 
-The cases every adapter must answer alike are in one place,
-`crates/tower/tests/adapter_cases/`, run by the axum test, the tonic test
-and the actix-web test (which includes the file), each through its real
-framework on a loopback socket.
+The cases every adapter must answer alike are in one place: since issue 68
+the adapter kit's own, `vectors/adapter-cases/cases.json`, which
+`crates/tower/tests/adapter_cases/` reads for the axum test, the tonic test
+and the actix-web test (which includes it), each through its real
+framework on a loopback socket, as the Go and Python tests read it.
 
 ### 2. actix-web: a crate of its own, `latticegate-actix`
 

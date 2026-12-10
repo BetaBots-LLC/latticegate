@@ -728,6 +728,7 @@ export async function adapterCases(fixture: AdapterFixture): Promise<readonly Ad
     state.privateKey,
   );
   const withoutScope = await sign({ sub: KIT_SUBJECT, scope: "orders:write" });
+  const expired = await sign({ sub: KIT_SUBJECT, scope: "orders:read" }, new Date((now - 3600) * 1000));
   const plant = Object.freeze({ claims: Object.freeze({ sub: "mallory" }), scopes: Object.freeze(["admin"]) });
 
   type Fields = readonly (readonly [string, string])[];
@@ -814,9 +815,19 @@ export async function adapterCases(fixture: AdapterFixture): Promise<readonly Ad
       400,
       "ERR_BEARER_MULTIPLE",
     ),
+    // RFC 9110, Section 5.3: what a proxy or a WSGI server makes of two Authorization fields.
+    refused(
+      "two Bearer credentials in one header, as two headers joined by a comma",
+      [["authorization", `Bearer ${valid},Bearer ${valid}`]],
+      400,
+      "ERR_BEARER_MULTIPLE",
+    ),
     malformed("Bearer without a token", "Bearer"),
     malformed("Bearer followed by spaces only", "Bearer    "),
     malformed("whitespace inside the token", `Bearer ${valid.slice(0, 100)} ${valid.slice(100)}`),
+    malformed("a second word after a valid token", `Bearer ${valid} extra`, {
+      hint: "the token is the one word after Bearer: refuse a header with more, never take its first word",
+    }),
     malformed("a comma inside the token", `Bearer ${valid.slice(0, 100)},${valid.slice(100)}`),
     malformed("a tab between Bearer and the token", `Bearer\t${valid}`),
     malformed("bytes that are not visible ASCII", `Bearer ${valid.slice(0, 50)}é${valid.slice(50)}`),
@@ -825,14 +836,11 @@ export async function adapterCases(fixture: AdapterFixture): Promise<readonly Ad
     // The token.
     invalid("not a JWT", "abc", "ERR_JWT_MALFORMED"),
     invalid("a tampered signature", tamperSignature(valid), "ERR_JWT_SIGNATURE_INVALID"),
+    invalid("the claims changed after signing", tamper(valid), "ERR_JWT_SIGNATURE_INVALID"),
     invalid("the wrong audience", wrongAudience, "ERR_JWT_AUDIENCE_MISMATCH"),
     invalid("the wrong issuer", wrongIssuer, "ERR_JWT_UNKNOWN_ISSUER"),
     invalid("our issuer's name, a key it never published", await unknownKey("ML-DSA-65"), "ERR_JWT_KEY_NOT_FOUND"),
-    invalid(
-      "an expired token",
-      await sign({ sub: KIT_SUBJECT, scope: "orders:read" }, new Date((now - 3600) * 1000)),
-      "ERR_JWT_EXPIRED",
-    ),
+    invalid("an expired token", expired, "ERR_JWT_EXPIRED"),
     ...["RS256", "ES256", "none", "HS256"].map((alg) =>
       invalid(`classical alg ${alg}`, classical(alg), "ERR_JWT_ALGORITHM_NOT_ALLOWED"),
     ),
@@ -855,6 +863,12 @@ export async function adapterCases(fixture: AdapterFixture): Promise<readonly Ad
       body: undefined,
       hint: "a HEAD request with a valid token must reach the route, as a GET does",
     }),
+    ...(["OPTIONS", "POST", "PUT", "PATCH", "DELETE"] as const).map((method) =>
+      ok(`${method} with a valid token reaches the route`, bearer(valid), {
+        method,
+        hint: `a ${method} request with a valid token must reach the route, as a GET does: mount the route under test for every method`,
+      }),
+    ),
     ...(["HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"] as const).map((method) =>
       refused(`${method} without a token`, [], 401, "ERR_BEARER_MISSING", {
         method,
@@ -891,6 +905,16 @@ export async function adapterCases(fixture: AdapterFixture): Promise<readonly Ad
       plant,
       hint: HINT_PLANTED,
     }),
+    refused(
+      "a value planted before the adapter, then an expired token: it is removed",
+      bearer(expired),
+      401,
+      "ERR_JWT_EXPIRED",
+      {
+        plant,
+        hint: HINT_PLANTED,
+      },
+    ),
     scope("a value planted before the adapter, then a token without the scope: it is removed", withoutScope, {
       plant,
       hint: HINT_PLANTED,

@@ -20,6 +20,12 @@ def route(request: HttpRequest) -> HttpResponse:
     return JsonResponse(answer)
 
 
+def form(request: HttpRequest) -> HttpResponse:
+    """A view outside the protected paths, as a site's own form handler: it
+    relies on the session, so Django's CSRF check guards it."""
+    return HttpResponse("accepted")
+
+
 class PlantMiddleware:
     """Puts the case's planted value in request.latticegate_auth before the adapter runs."""
 

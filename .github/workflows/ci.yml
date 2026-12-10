@@ -852,7 +852,7 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
           cache: false
-      - name: Tests with the race detector (the README's examples, the 48 adapter cases on net/http, the policy table)
+      - name: Tests with the race detector (the README's examples, the 57 adapter cases on net/http, the policy table)
         working-directory: go
         shell: bash
         run: go test -race ./...
@@ -999,7 +999,7 @@ jobs:
           uvx maturin@1.16.0 build --release --locked --out dist -i "$(uv python find "${{ matrix.python }}")"
           uv pip install --require-hashes -r requirements-dev.txt
           uv pip install --no-deps dist/*.whl
-      - name: The tests against the installed wheel (the 48 adapter cases on each framework, the README, the JWK Set cache)
+      - name: The tests against the installed wheel (the 57 adapter cases on each framework, the README, the JWK Set cache)
         env:
           LATTICEGATE_EXPECT_INSTALLED: "1"
           # A framework test that would be skipped fails instead.

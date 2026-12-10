@@ -11,7 +11,7 @@ The decorator protects one view::
 The middleware protects every request under the path prefixes you list,
 before URL resolution and before any other middleware's view hook::
 
-    MIDDLEWARE = ["latticegate.django.AuthMiddleware", ...]   # first, or before CsrfViewMiddleware
+    MIDDLEWARE = ["latticegate.django.AuthMiddleware", ...]   # first, so a refused request meets no other
     LATTICEGATE = {"AUTHENTICATOR": "orders.auth.authenticator", "PATHS": ["/api/"]}
 
 ``AUTHENTICATOR`` is the dotted path of an :class:`~latticegate.Authenticator`
@@ -25,11 +25,25 @@ Django REST framework, which sets it during its own authentication; in a DRF
 view, ``request.latticegate_auth`` reaches the same attribute of the
 underlying request). A value already there is replaced, or never reaches the
 view. ``on_error`` receives a :class:`~latticegate.auth.RequestInfo` (the
-``HttpRequest`` only as its ``request`` attribute). Django reads a request body only when a view asks for it, so a refused
-request's body is never read; the decorator marks its view
-``csrf_exempt``: the token, which a browser never sends by itself, is what
-protects it, and the CSRF check would read the form body of a request that
-is about to be refused. WSGI servers (and Django's ASGI handler) join
+``HttpRequest`` only as its ``request`` attribute). Django reads a request
+body only when a view asks for it, so a refused request's body is never
+read.
+
+CSRF: a request whose bearer token was verified here is not subject to
+Django's CSRF check. A bearer token is not an ambient credential: a browser
+never sends one by itself, so a cross-site page cannot make a request carry
+it (the reason Django REST framework applies CSRF to session authentication
+only). The decorator marks its view ``csrf_exempt``, the mechanism Django
+documents; the CSRF check would also read the form body of a request about
+to be refused. The middleware marks only the request it verified, as
+``CsrfViewMiddleware`` marks a request it has accepted
+(``request.csrf_processing_done``: Django documents no per-request switch,
+and its other one, ``_dont_enforce_csrf_checks``, is for its test client).
+Any position in ``MIDDLEWARE`` works for that, since Django runs the request
+part of every middleware before ``CsrfViewMiddleware.process_view``. A
+request without a bearer token, or under a path the middleware does not
+protect, keeps Django's CSRF protection (it may rely on a session cookie); a
+refused one is answered before the CSRF check. WSGI servers (and Django's ASGI handler) join
 repeated header lines with a comma; the core reads a second ``Bearer`` after
 a comma as a second credential and refuses it (``ERR_BEARER_MULTIPLE``).
 Sync and async views and middleware stacks are supported.
@@ -84,6 +98,16 @@ def _refuse(request: HttpRequest, failure: AuthFailure) -> HttpResponse:
     if hasattr(request, ATTRIBUTE):
         delattr(request, ATTRIBUTE)
     return _response(failure)
+
+
+def _verified(request: HttpRequest, outcome: Any) -> None:
+    """Keeps the verified token, and exempts the request from Django's CSRF
+    check: its credential is a bearer token, which a browser never sends by
+    itself. Only for a request whose token was verified: the attribute is
+    the one ``CsrfViewMiddleware`` sets on a request it has accepted, which
+    its ``process_view`` (and a ``csrf_protect`` view) then skip."""
+    setattr(request, ATTRIBUTE, outcome)
+    request.csrf_processing_done = True
 
 
 def require_auth(auth: Authenticator[Any]) -> Callable[[V], V]:
@@ -153,7 +177,9 @@ def _configured() -> tuple[Authenticator[Any], tuple[str, ...]]:
 
 class AuthMiddleware:
     """Refuses every request under ``settings.LATTICEGATE["PATHS"]`` that does
-    not carry a valid token, before Django resolves its URL. Sync and async."""
+    not carry a valid token, before Django resolves its URL; a request whose
+    token it verified is exempt from Django's CSRF check (see the module).
+    Sync and async."""
 
     sync_capable = True
     async_capable = True
@@ -175,7 +201,7 @@ class AuthMiddleware:
             outcome = self.auth.check(_values(request), _info(request))
             if isinstance(outcome, AuthFailure):
                 return _refuse(request, outcome)
-            setattr(request, ATTRIBUTE, outcome)
+            _verified(request, outcome)
         return self.get_response(request)
 
     async def _acall(self, request: HttpRequest) -> Any:
@@ -183,5 +209,5 @@ class AuthMiddleware:
             outcome = await self.auth.check_async(_values(request), _info(request))
             if isinstance(outcome, AuthFailure):
                 return _refuse(request, outcome)
-            setattr(request, ATTRIBUTE, outcome)
+            _verified(request, outcome)
         return await self.get_response(request)

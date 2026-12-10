@@ -1,7 +1,7 @@
 ---
 title: Rust and TypeScript, the same behaviour
 status: living document
-date: 2026-12-06
+date: 2026-12-09
 ---
 
 # Rust and TypeScript: the same behaviour
@@ -35,7 +35,7 @@ the other two:
 | Access-token issuer, JWK Set, rotation | `createIssuer` | `AccessTokenIssuer` | `issuer.New` |
 | Cached remote JWK Set | `createRemoteJwkSet` | `RemoteJwks` | `jwks.New` |
 | HTTP middleware | `requireAuth`, `createAuthenticator` | `AuthLayer`, `latticegate-actix` | `middleware.New`: `net/http`, and chi, gin and echo in a few lines |
-| The adapter kit's 48 request cases | `checkAdapter` | — (its own cases) | run against `net/http`, chi, gin and echo from `vectors/adapter-cases/cases.json` |
+| The adapter kit's 57 request cases | `checkAdapter` | from `vectors/adapter-cases/cases.json`, through axum, actix-web and tonic | run against `net/http`, chi, gin and echo from `vectors/adapter-cases/cases.json` |
 | Test helper | `latticegate/testing` | the `testing` feature | `latticegatetest` |
 | Policy profiles' decisions | `policy.check` | `latticegate-policy` | `policy.Check`, from the same TOML (as generated JSON) |
 | Token exchange, classical verification, sessions, telemetry, SLH-DSA, ML-KEM, custom TOML profiles, token budgets | yes (no classical verification, no SLH-DSA) | yes | not in Go |
@@ -54,7 +54,6 @@ Deliberate differences:
 
 | Behaviour | TypeScript | Rust | Go | Why |
 | --- | --- | --- | --- | --- |
-| Two credentials in one `Authorization` value (`Basic x, Bearer y`) | `ERR_BEARER_MULTIPLE`, 400 | another scheme: `ERR_BEARER_MISSING`, 401 | as TypeScript | the Go middleware passes the adapter kit's cases, which are the npm package's |
 | Durations and times | seconds as numbers, `Date` | `Duration`, seconds as `i64` | `time.Duration` (whole seconds), `time.Time` | each language's types |
 | Lifetime and tolerance options | `expiresIn` and `clockTolerance` in seconds | the same | `time.Duration`; `NoClockTolerance` for none, since zero means the default | Go's zero values |
 | The claims of a verified token | an object | your `Deserialize` type | `Claims`, a map from the strict reader, and the verified `Payload` bytes | Go's `encoding/json` matches struct fields without regard to case; decode `Payload` with `encoding/json/v2` for a struct |
@@ -83,8 +82,8 @@ in the column of each language:
 | The checks, their order and their error codes | the Rust core in WebAssembly | `Verifier` | `Verifier` | the Rust core (`Verifier`) |
 | Access-token issuer, JWK Set, rotation | `createIssuer` | `AccessTokenIssuer` | `issuer.New` | `create_issuer` (`AccessTokenIssuer`) |
 | Cached remote JWK Set | `createRemoteJwkSet` | `RemoteJwks` | `jwks.New` | `create_remote_jwk_set` (Python, `urllib.request`; the document checked by the Rust core) |
-| HTTP middleware | `requireAuth`, `createAuthenticator` | `AuthLayer`, `latticegate-actix` | `middleware.New` | `create_authenticator`; FastAPI `require_auth`, ASGI `AuthMiddleware` (FastAPI, Starlette), Django `require_auth` and `AuthMiddleware`, Flask `require_auth` and `protect` |
-| The adapter kit's 48 request cases | `checkAdapter` | — (its own cases) | from `cases.json` | from `cases.json`, on FastAPI (dependency and middleware), Starlette, Django (middleware and decorator) and Flask (decorator and blueprint), each on a real server |
+| HTTP middleware | `requireAuth`, `createAuthenticator` | `AuthLayer`, `latticegate-actix` | `middleware.New` | `create_authenticator`; FastAPI `require_auth`, ASGI `AuthMiddleware` (FastAPI, Starlette), WSGI `AuthMiddleware` (Flask, any WSGI application), Django `require_auth` and `AuthMiddleware`, Flask `require_auth` and `protect` |
+| The adapter kit's 57 request cases | `checkAdapter` | from `cases.json`, through axum, actix-web and tonic | from `cases.json` | from `cases.json`, on FastAPI (dependency and middleware), Starlette, Django (middleware and decorator, `CsrfViewMiddleware` on) and Flask (the WSGI middleware, decorator and blueprint), each on a real server |
 | Typed claims | a Standard Schema | your `Deserialize` type | `Claims`, `Payload` | a Pydantic model class (`claims=`) |
 | Test helper | `latticegate/testing` | the `testing` feature | `latticegatetest` | `latticegate.testing` |
 | Policy profiles | `policy.check` | `latticegate-policy` | `policy.Check` | not in Python: pass `algorithms=` |
@@ -97,9 +96,7 @@ Deliberate differences of Python:
 
 | Behaviour | Python | Why |
 | --- | --- | --- |
-| Two credentials in one `Authorization` value (`Basic x, Bearer y`) | `ERR_BEARER_MULTIPLE`, 400, as TypeScript and Go | the adapter kit's cases; WSGI servers join two `Authorization` lines with a comma, so this is also how two headers reach a WSGI application |
-| Response bodies | the JSON body of TypeScript and Go | Python frameworks expect a body; the kit's cases check it |
-| An `Authorization` value over 16,448 characters | `ERR_JWT_TOO_LARGE` before parsing, as TypeScript and Go | the kit's rule |
+| Django's CSRF check (`CsrfViewMiddleware`) | not applied to a request whose bearer token was verified (the decorator's view is `csrf_exempt`; the middleware marks the request it verified); applied to every other request, which may rely on a session cookie | a bearer token is not an ambient credential: a browser never sends one by itself (Django REST framework applies CSRF to session authentication only, for the same reason). Of the other frameworks here only SvelteKit has a CSRF check of its own, which answers before any hook (a documented gap of `latticegate/sveltekit`) |
 | A claims model and the required scopes | the scopes are checked first (403), then the model (401) | TypeScript checks its schema before the scopes; Python keeps the Rust layer's order, which checks scopes inside the core |
 | An invalid key in a token's verification (`ERR_JWK_INVALID`) | 401, as Rust | the Rust layer's answer |
 | A clock that goes back | as Rust: the cache uses a monotonic clock | Python has one in every runtime |
@@ -155,8 +152,75 @@ and axum, `AuthMiddleware` and `Auth` of `latticegate-actix` for actix-web,
 and the gRPC forms of the `tonic` feature (`auth.grpc()` and
 `auth.interceptor()`). They share the reading of the header
 (`AuthLayer::authenticate_values`), the checks, the error codes
-(`Rejection::code`) and the telemetry, and the same request cases run
-against all three (`crates/tower/tests/adapter_cases/`).
+(`Rejection::code`), the answers (`Rejection::response`) and the
+telemetry, and the adapter kit's request cases, read from
+`vectors/adapter-cases/cases.json`, run against all three: every one of the
+57 through axum and through actix-web (its middleware, and its extractor
+alone), and through tonic (its layer, and its interceptor but the outage)
+the 38 a gRPC client can send. The other 19 are about HTTP itself: 14 use
+another method than `GET` (a gRPC call is a `POST` of a message), one a
+query string, and four bytes that gRPC's ASCII metadata cannot carry (two
+outside visible ASCII, a tab, trailing spaces; HTTP/2 forbids the last,
+RFC 9113, Section 8.2.1). Binary `authorization-bin` metadata, which only
+gRPC has, is tested on its own.
+
+### The `Authorization` header: the rules every middleware follows
+
+The npm package (`bearerToken`), the Go middleware (`BearerToken`) and the
+Rust core (`crates/tower/src/bearer.rs`, which the Python package uses)
+check the header in this order, with the same codes; the adapter kit's
+cases hold each answer, and the `bearer` fuzz target (Rust) and
+`FuzzBearerToken` (Go) check the parsers against an independent reading of
+these rules:
+
+1. No `Authorization` field is `ERR_BEARER_MISSING` (401, `Bearer`), and
+   two field lines are `ERR_BEARER_MULTIPLE` (400, `invalid_request`):
+   RFC 9110, Section 11.6.2, "Authorization = credentials" (one value, not
+   a list), and Section 5.3, "a sender MUST NOT generate multiple field
+   lines with the same name … unless that field's definition allows
+   multiple field line values to be recombined as a comma-separated list".
+2. A value longer than the verifier's token limit and 64 bytes for the
+   scheme (16,448 bytes; Rust: `max_token_len` and 64) is
+   `ERR_JWT_TOO_LARGE` (401, `invalid_token`) before anything else is read:
+   RFC 9110, Section 5.4, "A server that receives a request header field
+   line, field value, or set of fields larger than it wishes to process
+   MUST respond with an appropriate 4xx (Client Error) status code", here
+   the answer a token over the limit gets.
+3. A byte other than visible ASCII, space and tab is `ERR_BEARER_MALFORMED`
+   (400): RFC 9110, Section 5.5, `field-vchar = VCHAR / obs-text`, and no
+   `b64token` holds obs-text.
+4. A comma followed, after spaces and tabs, by the word `Bearer` (any case)
+   and then whitespace, a comma or the end is a second credential,
+   `ERR_BEARER_MULTIPLE` (400), whatever the first: RFC 9110, Section
+   11.6.2 allows one `credentials`, Section 5.3 lets a recipient "combine
+   multiple field lines … separated by a comma" (so `Basic x, Bearer y`
+   and `Bearer a,Bearer b` are what two lines become through a proxy or a
+   WSGI server), and RFC 6750, Section 3.1 gives `invalid_request` to a
+   request that "uses more than one method for including an access token,
+   or is otherwise malformed". `Bearer=` is not one: an auth-param of
+   another scheme. The rule does not parse other schemes' quoted strings,
+   so a comma and `Bearer` inside one is refused too (400, not 401): it
+   fails closed.
+5. Another scheme is `ERR_BEARER_MISSING` (401, `Bearer` without an error
+   code): RFC 6750, Section 3.1, "If the request lacks any authentication
+   information (e.g., the client … attempted using an unsupported
+   authentication method), the resource server SHOULD NOT include an error
+   code".
+6. Anything but `Bearer`, one or more spaces and one `b64token` is
+   `ERR_BEARER_MALFORMED` (400): RFC 6750, Section 2.1, `credentials =
+   "Bearer" 1*SP b64token` and `b64token = 1*( ALPHA / DIGIT / "-" / "." /
+   "_" / "~" / "+" / "/" ) *"="`; the scheme is case-insensitive (RFC 9110,
+   Section 11.1).
+
+Every refusal carries `Cache-Control: no-store`, `Content-Type:
+application/json; charset=utf-8` and the same JSON body, `{"error": …, "message": …}`,
+with a fixed text per kind of refusal that never says why (RFC 6750,
+Section 3.1, for the error names): `unauthorized` (401, no credential),
+`invalid_request` (400), `invalid_token` (401), `insufficient_scope` (403),
+`temporarily_unavailable` (503) and `server_error` (500, a server set up
+wrong). gRPC answers both kinds of `ERR_BEARER_MULTIPLE` as it answers
+every refused credential, `UNAUTHENTICATED` with the code in
+`latticegate-error-code`.
 
 The same: the bearer-token rules of RFC 6750 (one `Authorization: Bearer`
 header, `b64token`, no token in the URL); the answer to every kind of
@@ -175,15 +239,14 @@ Deliberate differences:
 
 | Behaviour | TypeScript | Rust: Tower and axum | Rust: actix-web | Rust: tonic | Why |
 | --- | --- | --- | --- | --- | --- |
-| Response bodies | a short JSON body that names no reason | empty | empty | none: a gRPC status (trailers only) with a fixed message per kind of refusal that names no value from the request | JavaScript frameworks expect a body; gRPC has statuses instead; none says why |
+| Response bodies | the JSON body of the rules above | the same | the same | none: a gRPC status (trailers only) with a fixed message per kind of refusal that names no value from the request | a gRPC refusal is a status and metadata, and a trailers-only response has no body to carry one |
 | How a refusal is answered | 400, 401, 403, 503 with `WWW-Authenticate` or `Retry-After` | the same | the same (the core's answer, copied into actix-web's response) | `UNAUTHENTICATED` for 400 and 401, `PERMISSION_DENIED` for 403, `UNAVAILABLE` (with `retry-after` metadata) for 503 | gRPC's status codes for the same cases; there is no challenge header in gRPC |
 | The error code sent to the client | none | none | none | the metadata entry `latticegate-error-code` | RFC 6750 fixes what an HTTP client is told; a gRPC client has no challenge to tell the cases apart |
 | Where the token is read | the `Authorization` header | the same | the same | the ASCII `authorization` metadata; `authorization-bin` is refused as a second header is | gRPC carries headers as metadata, and binary metadata is a second channel |
 | A key set fetched over the network | `jwksUri` | `RemoteJwks` | `RemoteJwks` | `RemoteJwks` with `auth.grpc()`; the interceptor takes keys held in memory only | a tonic interceptor is synchronous and cannot wait for a fetch |
 | Refusing before the body is read | the adapters that hook in before parsing (Fastify `onRequest`, Elysia `onRequest`, NestJS `auth.middleware`) | the layer runs before the service | the middleware; the `Auth` extractor alone runs among the handler's extractors | the layer and the interceptor run before the message is decoded | each framework's order of hooks |
-| A broken configuration at request time | 500 with `{"error":"server_error"}` | an empty 500 (`MissingAuthLayer`) | an empty 500 (`MissingAuthMiddleware`) | `interceptor()` refuses a remote key set at start-up | as above |
+| A broken configuration at request time | 500 with `{"error":"server_error"}` | the same (`MissingAuthLayer`, in the response extensions) | the same (`MissingAuthMiddleware`) | `interceptor()` refuses a remote key set at start-up | a tonic interceptor cannot wait for a fetch, so the mistake is refused before the first request |
 | Typed, validated claims | a `claims` Standard Schema (zod, valibot, arktype) | your own `Deserialize` claims type | the same | the same | each language's way of describing data |
-| An `Authorization` value over 16,448 characters | refused before parsing (`ERR_JWT_TOO_LARGE`, 401) | the server's own header limits apply | the same | the same | Node.js accepts headers of up to 16 KiB by default; Rust servers set their own limits |
 | A link to the error reference | `error.docs` | none | none | none | the reference documents the npm codes |
 | Minimum runtime | Node.js 20 | Rust 1.85 | Rust 1.89 | Rust 1.85 | every actix-web release for an older compiler has open security advisories |
 
@@ -322,7 +385,7 @@ Deliberate differences:
 | A failure | the call rejects with a `LatticegateError` | the method panics, as test helpers do | each language's convention for test code |
 | Other cases | `classical` (a header naming RS256), `algorithm` (ML-DSA-44 or -87) | `token_without_scope` | each side covers what its users asked for; both are cheap to add to the other |
 | The keys | `fetch`, the JWK Set at `<issuer>/.well-known/jwks.json` | `jwk_set()` | the TypeScript verifier fetches keys through a remote set even in tests |
-| The adapter kit: the requests every adapter must answer correctly | `createAdapterFixture`, `adapterCases` and `checkAdapter`, for an adapter of any framework | the cases of `crates/tower/tests/adapter_cases/`, which the axum, actix-web and tonic adapters run; not published | the Rust adapters live in this repository; a public kit can follow when someone writes one outside it |
+| The adapter kit: the requests every adapter must answer correctly | `createAdapterFixture`, `adapterCases` and `checkAdapter`, for an adapter of any framework | the same cases, read from `vectors/adapter-cases/cases.json` by the axum, actix-web and tonic adapters' tests; no runner is published | the Rust adapters live in this repository; a public runner can follow when someone writes one outside it |
 
 ## Calling an API: `latticegate/client`
 

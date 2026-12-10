@@ -27,7 +27,9 @@ func casesSeeds(f *testing.F) (headers, claims [][]byte) {
 		f.Fatal(err)
 	}
 	for _, token := range file.Tokens {
-		if token.Claims == nil {
+		// A derived token (from another, changed after signing) has no
+		// header of its own.
+		if token.Claims == nil || token.Header == nil {
 			continue
 		}
 		header, _ := json.Marshal(token.Header)

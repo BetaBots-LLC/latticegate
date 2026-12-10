@@ -98,7 +98,7 @@ where
 /// A request the [`Auth`] extractor refused, used without
 /// [`AuthMiddleware`] in front of the route: answered exactly as the
 /// middleware answers (the status, `WWW-Authenticate` or `Retry-After`,
-/// `Cache-Control: no-store`, an empty body). The `Display` is the
+/// `Cache-Control: no-store`, the JSON body). The `Display` is the
 /// rejection's, for your logs; the client never sees it.
 #[derive(Debug)]
 pub struct Refusal(pub Rejection);
@@ -129,8 +129,11 @@ impl ResponseError for Refusal {
 /// in front of the handler and none registered as app data: the route is
 /// not protected, and the request is not served.
 ///
-/// The client gets a bare 500 with an empty body: how the server is set up
-/// is none of its business. The explanation (which claims type, and what to
+/// The client gets 500 with `Cache-Control: no-store` and the JSON body
+/// `{"error":"server_error","message":"Internal error."}`, as from every
+/// latticegate middleware
+/// ([`server_error_response`](latticegate_tower::server_error_response)):
+/// how the server is set up is none of its business. The explanation (which claims type, and what to
 /// add) is this value's `Display`; the value is in the response extensions,
 /// so a logging middleware can report it:
 /// `response.response().extensions().get::<MissingAuthMiddleware>()`.
@@ -160,7 +163,7 @@ impl ResponseError for MissingAuthMiddleware {
     }
 
     fn error_response(&self) -> HttpResponse {
-        let mut response = HttpResponse::InternalServerError().finish();
+        let mut response = crate::middleware::server_error();
         response.extensions_mut().insert(*self);
         response
     }

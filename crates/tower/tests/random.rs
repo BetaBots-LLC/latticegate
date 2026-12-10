@@ -128,7 +128,8 @@ async fn random_headers_and_mutated_tokens_never_panic_and_never_pass() {
             .insert(http::header::AUTHORIZATION, value.clone());
         let response = send(&layer, &calls, request).await;
         assert_ne!(response.status(), StatusCode::OK, "{value:?}");
-        assert!(response.body().is_empty());
+        // The refusal's fixed body, never anything of the value.
+        assert_eq!(response.body(), rejections.last().body(), "{value:?}");
         tried += 1;
     }
 

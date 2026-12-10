@@ -28,10 +28,14 @@ let app: Awaited<ReturnType<typeof sveltekitApp>>;
 /**
  * The cases SvelteKit answers before any hook runs, a gap the module documents: in production its
  * CSRF check (internal_respond in @sveltejs/kit/src/runtime/server/respond.js) refuses (403) a
- * POST, PUT, PATCH or DELETE without a Content-Type whose Origin is not the app's.
+ * POST, PUT, PATCH or DELETE without a Content-Type whose Origin is not the app's, with a valid
+ * token or without one.
  */
 const CSRF: Readonly<Record<string, number>> = Object.fromEntries(
-  ["POST", "PUT", "PATCH", "DELETE"].map((method) => [`${method} without a token`, 403]),
+  ["POST", "PUT", "PATCH", "DELETE"].flatMap((method) => [
+    [`${method} without a token`, 403],
+    [`${method} with a valid token reaches the route`, 403],
+  ]),
 );
 
 beforeAll(async () => {

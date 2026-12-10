@@ -671,6 +671,25 @@ fn bearer(corpus: &mut Corpus) {
         with_prefix(&[2, 8], b"Bearer aBearer b"),
     );
     add(corpus, "bearer", "tab", with_prefix(&[1], b"Bearer\tabc"));
+    // Two credentials in one value, as two lines joined by a comma.
+    if let Some(token) = access_tokens().first() {
+        add(
+            corpus,
+            "bearer",
+            "basic-then-bearer",
+            with_prefix(&[1], format!("Basic dXNlcjpwYXNz, Bearer {token}").as_bytes()),
+        );
+        add(
+            corpus,
+            "bearer",
+            "joined",
+            with_prefix(&[1], format!("Bearer {token},Bearer {token}").as_bytes()),
+        );
+    }
+    // Longer than the layer reads (16,384 bytes and 64 for the scheme).
+    let mut long = b"Bearer ".to_vec();
+    long.resize(16_384 + 64 + 1, b'A');
+    add(corpus, "bearer", "too-large", with_prefix(&[1], &long));
     add(
         corpus,
         "bearer",

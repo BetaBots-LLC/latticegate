@@ -14,7 +14,8 @@ documentation says: the guard form of NestJS and the `derive` form of
 Elysia on a route that reads its body (the body is parsed first; their
 early forms, NestJS's `auth.middleware` and Elysia's `auth.onRequest`,
 refuse before it and pass every case), SvelteKit (its CSRF check answers a
-`POST`, `PUT`, `PATCH` or `DELETE` without a `Content-Type` with 403), and
+`POST`, `PUT`, `PATCH` or `DELETE` without a `Content-Type` with 403, with a
+token or without one), and
 Astro on Node.js (Node.js keeps only the first of two `Authorization`
 fields).
 
@@ -191,19 +192,21 @@ for (const item of await adapterCases(fixture)) {
 
 ## What the kit checks
 
-48 requests to `/api/orders`, each with the answer it must get:
+57 requests to `/api/orders`, each with the answer it must get (the same
+requests, exported as data in `vectors/adapter-cases/cases.json`, run
+against the Rust, Go and Python middleware too):
 
 | Requests | Answer |
 | --- | --- |
 | A valid token, with the scheme as `Bearer`, `bearer`, `BEARER`, `BeArEr`, or followed by several spaces | 200, the route's `{ "user": "alice" }`; `onError` not called |
 | No `Authorization` header; another scheme (`Basic`); no space after `Bearer`; a token in the query string only | 401, `WWW-Authenticate: Bearer` |
-| Two `Authorization` fields; two credentials in one field | 400, `Bearer error="invalid_request"` |
-| `Bearer` without a token or followed by spaces only; whitespace, a comma, `=` or a byte that is not visible ASCII in the token; a tab after `Bearer`; a byte that is not visible ASCII in the scheme | 400, `Bearer error="invalid_request"` |
-| Not a JWT; a tampered signature; another audience or issuer; a key the issuer never published; expired; `RS256`, `ES256`, `none` or `HS256`; ML-DSA-87, outside the default allow-list; `typ: JWT` instead of `at+jwt` | 401, `Bearer error="invalid_token"` |
+| Two `Authorization` fields; two credentials in one field (`Basic …, Bearer …`), or two `Bearer` credentials joined by a comma, as a proxy or a WSGI server joins two fields | 400, `Bearer error="invalid_request"` |
+| `Bearer` without a token or followed by spaces only; whitespace, a comma, `=` or a byte that is not visible ASCII in the token; a second word after a valid token; a tab after `Bearer`; a byte that is not visible ASCII in the scheme | 400, `Bearer error="invalid_request"` |
+| Not a JWT; a tampered signature; claims changed after signing; another audience or issuer; a key the issuer never published; expired; `RS256`, `ES256`, `none` or `HS256`; ML-DSA-87, outside the default allow-list; `typ: JWT` instead of `at+jwt` | 401, `Bearer error="invalid_token"` |
 | No `orders:read` scope: another scope, one that only starts like it, none at all | 403, `Bearer error="insufficient_scope", scope="orders:read"` |
-| `HEAD` with a valid token; `HEAD`, `OPTIONS`, `POST`, `PUT`, `PATCH` and `DELETE` without one | 200 (the route ran); 401, `Bearer` |
+| `HEAD`, `OPTIONS`, `POST`, `PUT`, `PATCH` and `DELETE` with a valid token; the same without one | 200 (the route ran); 401, `Bearer` |
 | `POST` without a token, with a body of a type the server cannot parse (`application/x-unknown`), or with JSON that does not parse | 401, `Bearer`: refused before the framework parses the body, never its 415 or 400 |
-| A value planted before the adapter, then a valid token, no token, a malformed header, a token without the scope | as above, and afterwards the verified token, or nothing |
+| A value planted before the adapter, then a valid token, no token, a malformed header, an expired token, a token without the scope | as above, and afterwards the verified token, or nothing |
 | The issuer's JWK Set cannot be fetched (the kit takes it offline) | 503, `Retry-After: 30`, no `WWW-Authenticate` |
 
 Every refusal must also carry `Cache-Control: no-store` and exactly the

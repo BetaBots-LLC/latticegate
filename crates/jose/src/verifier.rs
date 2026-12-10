@@ -408,6 +408,15 @@ impl Verifier {
         &self.allowed
     }
 
+    /// The longest token this verifier reads, in bytes
+    /// ([`VerifierBuilder::max_token_len`], by default
+    /// [`jws::DEFAULT_MAX_TOKEN_LEN`]); a longer one is refused with
+    /// [`Error::TokenTooLarge`] before anything is decoded.
+    #[must_use]
+    pub fn max_token_len(&self) -> usize {
+        self.max_token_len
+    }
+
     /// **Hazardous: for the WebAssembly bindings, not for applications;
     /// use [`verify`](Self::verify).** Every check of
     /// [`verify_as`](Self::verify_as), in its order, except that the ML-DSA

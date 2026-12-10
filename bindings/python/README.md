@@ -108,9 +108,24 @@ resolution and before any other middleware's view hook:
 
 ```python no-run
 # settings.py
-MIDDLEWARE = ["latticegate.django.AuthMiddleware", ...]  # before CsrfViewMiddleware
+MIDDLEWARE = ["latticegate.django.AuthMiddleware", ...]  # first: a refused request meets no other
 LATTICEGATE = {"AUTHENTICATOR": "orders.auth.auth", "PATHS": ["/api/"]}
 ```
+
+CSRF: a request whose bearer token was verified is not subject to Django's
+CSRF check, so an API client can `POST`, `PUT`, `PATCH` and `DELETE` with
+its token alone, `CsrfViewMiddleware` on. A bearer token is not an ambient
+credential: a browser never sends one by itself, so a page on another site
+cannot make a request carry it (Django REST framework applies CSRF to
+session authentication only, for the same reason). The decorator marks its
+view `csrf_exempt`, as Django documents; the middleware marks only the
+request whose token it verified (`request.csrf_processing_done`, the mark
+`CsrfViewMiddleware` itself sets on a request it accepted: Django documents
+no per-request switch), from any position in `MIDDLEWARE`, since Django runs
+every middleware's request part before the CSRF check. A request without a
+bearer token, or under a path you did not list, keeps Django's CSRF check:
+it may rely on a session cookie. A refused one is answered (400, 401, 403,
+503) before the CSRF check.
 
 **Flask**: the WSGI middleware refuses before Flask sees the request (no
 `before_request` hook, extension or view runs, and no body is read); the
@@ -142,7 +157,7 @@ token (an `AuthResult`) or the answer to send (an `AuthFailure`: `status`,
 The answer never says why: the reason, with its stable code, goes to
 `on_error=` (your logs). The table is the Rust core's, and every
 latticegate middleware (Python, TypeScript, Go, Rust) answers the same
-requests alike: the 48 request cases of the adapter kit run against each
+requests alike: the 57 request cases of the adapter kit run against each
 framework here.
 
 | Status | `WWW-Authenticate` | Body `error` | When |

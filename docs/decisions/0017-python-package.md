@@ -99,14 +99,17 @@ What exists today (looked up on 2026-12-09):
    `tokio` (features `time` and `rt`) is linked because `latticegate-tower`
    depends on it unconditionally, but no runtime is ever started: the
    binding never builds a `RemoteJwks`, and polls the layer's check once
-   (with static keys it never waits). The binding adds, in Rust, only what
-   the adapter kit's 48 cases require beyond that core, as the TypeScript
-   and Go middleware do: the JSON body of each answer; a second `Bearer`
-   credential after a comma in one value (`Basic x, Bearer y`, and what a
-   WSGI server makes of two `Authorization` lines) is `ERR_BEARER_MULTIPLE`
-   where the Rust layer reads another scheme (docs/parity.md); a value over
-   16,448 characters is `ERR_JWT_TOO_LARGE` before it is parsed; and the
-   503 answer when the Python cache has no keys. A verifier built from the
+   (with static keys it never waits). The binding adds no rule of its own:
+   it passes the `Authorization` lines through and returns what the core
+   answers, the JSON body included (`Rejection::response`), and the core
+   reads a second `Bearer` credential after a comma (`Basic x, Bearer y`,
+   and what a WSGI server makes of two `Authorization` lines) as
+   `ERR_BEARER_MULTIPLE` and a value over 16,448 characters as
+   `ERR_JWT_TOO_LARGE`, as the TypeScript and Go middleware do (issue 68).
+   For what only Python has, it asks the core for the answer: the 503 when
+   the Python cache has no keys (`Rejection::keys_unavailable`), the 401
+   when a claims model refuses the claims, and the 500 of anything else
+   (`server_error_response`). A verifier built from the
    test helpers' keys accepts test tokens through `TestIssuer::layer_builder`
    (feature `testing`, which adds no dependency): the only way the Rust
    layer offers.
@@ -206,7 +209,13 @@ What exists today (looked up on 2026-12-09):
    all of them). ASGI servers keep repeated header
    lines apart; WSGI servers (and Django's ASGI handler) join them with a
    comma: both "two `Authorization` headers" and "two credentials in one
-   line" reach the core and are refused.
+   line" reach the core and are refused. A request whose bearer token was
+   verified is exempt from Django's CSRF check (the decorator's view is
+   `csrf_exempt`; the middleware marks the request it verified with
+   `csrf_processing_done`, the mark `CsrfViewMiddleware` sets on a request
+   it accepted, since Django documents no per-request switch): a bearer
+   token is not an ambient credential. Every other request keeps the check
+   (issue 68).
 8. **Test helpers**: `latticegate.testing.create_test_issuer` signs real
    tokens with a key that exists only in the test process, marked with
    `latticegate_test_token`, with the faults of the npm package (expired,
@@ -249,9 +258,10 @@ What exists today (looked up on 2026-12-09):
 ## Consequences
 
 - A token, a JWK Set and a request get the same answers in Python as in
-  Rust, TypeScript and Go: the adapter kit's 48 cases run against FastAPI
-  (dependency and middleware), Starlette, Django (middleware and decorator)
-  and Flask (decorator and blueprint) on real servers, and the token
+  Rust, TypeScript and Go: the adapter kit's 57 cases run against FastAPI
+  (dependency and middleware), Starlette, Django (middleware and decorator,
+  with `CsrfViewMiddleware`) and Flask (the WSGI middleware, decorator and
+  blueprint) on real servers, and the token
   interop (`scripts/interop.sh`, step 4) adds Python as a fourth producer
   and verifier.
 - A change to `latticegate-jose` or `latticegate-tower` reaches Python with

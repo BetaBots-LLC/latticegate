@@ -126,7 +126,9 @@ function isB64Token(text: string): boolean {
 }
 
 /**
- * Whether a second `Bearer` credential follows a comma in `value`: what a
+ * Whether a second `Bearer` credential follows a comma in `value`: the word
+ * `Bearer`, after spaces and tabs, then whitespace, a comma or the end
+ * (not `Bearer=`, an auth-param of another scheme's credential). What a
  * Fetch `Headers` makes of two Authorization fields. One pass; the
  * whitespace after each comma is skipped once.
  */
@@ -136,7 +138,7 @@ function hasSecondBearer(value: string): boolean {
     while (k < value.length && isWsp(value.charCodeAt(k))) k++;
     if (
       value.slice(k, k + 6).toLowerCase() === "bearer" &&
-      (k + 6 === value.length || isWsp(value.charCodeAt(k + 6)))
+      (k + 6 === value.length || isWsp(value.charCodeAt(k + 6)) || value.charCodeAt(k + 6) === 0x2c)
     ) {
       return true;
     }
@@ -163,18 +165,22 @@ function multiple(why: string): LatticegateError {
 
 /**
  * The bearer token of a request (RFC 6750, Section 2.1; RFC 9110,
- * Sections 5.5 and 11.6.2): from the Authorization header only, never from
- * the URL or the body. The same rules, and the same classification, as the
- * Rust layer `latticegate-tower`:
+ * Sections 5.3, 5.4, 5.5 and 11.6.2): from the Authorization header only,
+ * never from the URL or the body. The same rules, checked in the same
+ * order, as the Rust core `latticegate-tower` (which the Python package
+ * uses) and the Go middleware:
  *
- * - no header: `ERR_BEARER_MISSING`; another scheme: `ERR_BEARER_MISSING`;
- * - more than one header field, or two credentials joined by a comma:
- *   `ERR_BEARER_MULTIPLE`;
- * - bytes other than visible ASCII, space and tab; `Bearer` without a token;
- *   whitespace inside the token or a tab before it; a character outside
- *   `b64token`: `ERR_BEARER_MALFORMED`;
- * - a value longer than {@link MAX_AUTHORIZATION_LENGTH}: `ERR_JWT_TOO_LARGE`,
- *   before any other work, as `jwt.verify` answers a token over its limit.
+ * 1. no header field: `ERR_BEARER_MISSING`; more than one:
+ *    `ERR_BEARER_MULTIPLE`;
+ * 2. a value longer than {@link MAX_AUTHORIZATION_LENGTH}: `ERR_JWT_TOO_LARGE`,
+ *    before any other work, as `jwt.verify` answers a token over its limit;
+ * 3. bytes other than visible ASCII, space and tab: `ERR_BEARER_MALFORMED`;
+ * 4. a comma followed, after spaces and tabs, by the word `Bearer` and then
+ *    whitespace, a comma or the end (two credentials, as two header fields
+ *    joined by a comma make): `ERR_BEARER_MULTIPLE`;
+ * 5. another scheme: `ERR_BEARER_MISSING`;
+ * 6. a tab before the token, `Bearer` without a token, whitespace inside the
+ *    token, a character outside `b64token`: `ERR_BEARER_MALFORMED`.
  *
  * The scheme is matched case-insensitively and followed by one or more
  * spaces.
@@ -207,11 +213,11 @@ export function bearerToken(input: RequestLike): string {
   while (start < end && isWsp(raw.charCodeAt(start))) start++;
   while (end > start && isWsp(raw.charCodeAt(end - 1))) end--;
   const value = raw.slice(start, end);
+  if (hasSecondBearer(value)) throw multiple("the Authorization header carries more than one credential");
   let schemeEnd = 0;
   while (schemeEnd < value.length && !isWsp(value.charCodeAt(schemeEnd))) schemeEnd++;
   const scheme = value.slice(0, schemeEnd);
   if (scheme.toLowerCase() !== "bearer") {
-    if (hasSecondBearer(value)) throw multiple("the Authorization header carries more than one credential");
     let printable = scheme.length > 0;
     for (let i = 0; i < scheme.length && printable; i++) printable = isTokenChar(scheme.charCodeAt(i));
     throw new LatticegateError(
@@ -227,7 +233,6 @@ export function bearerToken(input: RequestLike): string {
   }
   const token = value.slice(tokenStart);
   if (token === "") throw malformed("the Authorization header says Bearer but carries no token");
-  if (hasSecondBearer(value)) throw multiple("the Authorization header carries more than one Bearer token");
   for (let i = 0; i < token.length; i++) {
     if (isWsp(token.charCodeAt(i))) throw malformed("the bearer token contains whitespace");
   }

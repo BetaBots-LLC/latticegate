@@ -3,17 +3,65 @@ package middleware
 import (
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
 	latticegate "github.com/BetaBots-LLC/latticegate/go"
 )
 
-// FuzzBearerToken: the Authorization header parser never panics, refuses
-// with a request code (or ERR_JWT_TOO_LARGE), and a token it returns is a
-// b64token found in the header after the scheme. Seeds: every Authorization
-// value of the adapter kit's cases, with a token standing in for each
-// token part.
+// b64token: RFC 6750, Section 2.1.
+var b64token = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)
+
+// expectedBearer is an independent reading of the grammar BearerToken
+// implements, in the order of the checks every middleware of latticegate
+// follows (latticegate-tower's bearer.rs): RFC 9110, Sections 5.3 and
+// 11.6.2 (one field line, one credential), 5.4 (a limit), 5.5 (visible
+// ASCII, SP and HTAB) and 11.1 (the scheme, any case); RFC 6750, Section
+// 2.1 ("Bearer" 1*SP b64token). It returns the code, or the token.
+func expectedBearer(values []string) (latticegate.Code, string) {
+	switch {
+	case len(values) == 0:
+		return latticegate.CodeBearerMissing, ""
+	case len(values) > 1:
+		return latticegate.CodeBearerMultiple, ""
+	}
+	value := values[0]
+	if len(value) > MaxAuthorizationLength {
+		return latticegate.CodeJWTTooLarge, ""
+	}
+	for _, c := range []byte(value) {
+		if c != ' ' && c != '\t' && (c < 0x21 || c > 0x7e) {
+			return latticegate.CodeBearerMalformed, ""
+		}
+	}
+	// One credential: no piece after a comma is the word Bearer, alone or
+	// followed by whitespace (two field lines joined by a comma).
+	for _, piece := range strings.Split(value, ",")[1:] {
+		word := strings.TrimLeft(piece, " \t")
+		if len(word) >= 6 && strings.EqualFold(word[:6], "bearer") &&
+			(len(word) == 6 || word[6] == ' ' || word[6] == '\t') {
+			return latticegate.CodeBearerMultiple, ""
+		}
+	}
+	value = strings.Trim(value, " \t")
+	scheme, rest, _ := strings.Cut(strings.ReplaceAll(value, "\t", " "), " ")
+	if !strings.EqualFold(scheme, "bearer") {
+		return latticegate.CodeBearerMissing, ""
+	}
+	// The separator: one or more spaces, never a tab.
+	rest = value[len(scheme):]
+	token := strings.TrimLeft(rest, " ")
+	if len(token) == len(rest) || !b64token.MatchString(token) {
+		return latticegate.CodeBearerMalformed, ""
+	}
+	return "", token
+}
+
+// FuzzBearerToken: the Authorization header parser never panics, and the
+// oracle: expectedBearer, an independent reading of the grammar, predicts
+// its code, or the token it returns. Seeds: every Authorization value of
+// the adapter kit's cases, with a token standing in for each token part.
 func FuzzBearerToken(f *testing.F) {
 	text, err := os.ReadFile("../../vectors/adapter-cases/cases.json")
 	if err != nil {
@@ -61,26 +109,18 @@ func FuzzBearerToken(f *testing.F) {
 	}
 	f.Add("Bearer a", "Bearer b")
 	f.Add("Basic x, Bearer y", "")
+	f.Add("Bearer a,Bearer b", "")
+	f.Add("Basic x, Bearer, Basic y", "")
+	f.Add("Bearer "+strings.Repeat("A", MaxAuthorizationLength), "")
 	f.Fuzz(func(t *testing.T, first, second string) {
 		values := []string{first}
 		if second != "" {
 			values = append(values, second)
 		}
 		got, err := BearerToken(values)
-		if err != nil {
-			switch latticegate.CodeOf(err) {
-			case latticegate.CodeBearerMissing, latticegate.CodeBearerMultiple, latticegate.CodeBearerMalformed,
-				latticegate.CodeJWTTooLarge:
-			default:
-				t.Fatalf("%q: %v", values, err)
-			}
-			return
-		}
-		if len(values) != 1 || !isB64Token(got) || !strings.HasSuffix(strings.TrimRight(first, " \t"), got) {
-			t.Fatalf("%q gave the token %q", values, got)
-		}
-		if !strings.EqualFold(strings.TrimLeft(first, " \t")[:6], "bearer") {
-			t.Fatalf("%q: a token from another scheme", first)
+		code, token := expectedBearer(values)
+		if latticegate.CodeOf(err) != code || got != token {
+			t.Fatalf("%q: BearerToken gave %q %v; the grammar says %q %s", values, got, err, token, code)
 		}
 	})
 }

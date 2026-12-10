@@ -125,8 +125,8 @@ await accepted("x.y.z", { keys: [] }).catch((error: LatticegateError) => console
 
 ## Rust
 
-`latticegate-tower` answers the same table by itself (with an empty body)
-and gives you the reason in `on_reject`; `Rejection::status()` and
+`latticegate-tower` answers the same table by itself, with the same JSON
+bodies, and gives you the reason in `on_reject`; `Rejection::status()` and
 `Rejection::response()` are there if you answer yourself. Code that uses
 `latticegate-jose` directly splits by `Error::kind()`:
 

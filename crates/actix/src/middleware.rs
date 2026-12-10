@@ -40,9 +40,11 @@ type LocalBoxFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 /// | A valid token without a required scope | 403 | `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"` |
 /// | The issuer's keys cannot be fetched or used | 503 | `Retry-After: <seconds>` |
 ///
-/// Every refusal has `Cache-Control: no-store` and an empty body; the
-/// reason goes to [`on_reject`](AuthMiddlewareBuilder::on_reject). These
-/// are exactly the answers of `AuthLayer`, made by
+/// Every refusal has `Cache-Control: no-store` and the JSON body of every
+/// latticegate middleware (`{"error": …, "message": …}`, which never says
+/// why; `Content-Type: application/json; charset=utf-8`); the reason goes to
+/// [`on_reject`](AuthMiddlewareBuilder::on_reject). These are exactly the
+/// answers of `AuthLayer`, made by
 /// [`Rejection::response`](latticegate_tower::Rejection::response).
 ///
 /// Build one with [`AuthMiddleware::builder`] (the options of
@@ -116,17 +118,48 @@ where
         .await
 }
 
-/// The answer to a refusal: `Rejection::response`'s status and headers,
-/// with an empty body, as actix-web's response type.
+/// The answer to a refusal: [`Rejection::response`] (its status, headers
+/// and JSON body), as actix-web's response type.
 pub(crate) fn answer(rejection: &Rejection) -> HttpResponse {
-    let model = rejection.response::<()>();
-    let status =
-        StatusCode::from_u16(model.status().as_u16()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let (parts, body) = rejection.response::<String>().into_parts();
+    build(
+        parts.status.as_u16(),
+        parts
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_bytes())),
+        body,
+    )
+}
+
+/// The core's answer to a request that cannot be checked because the
+/// server is set up wrong
+/// ([`server_error_response`](latticegate_tower::server_error_response)),
+/// as actix-web's response type.
+pub(crate) fn server_error() -> HttpResponse {
+    let (parts, body) = latticegate_tower::server_error_response::<String>().into_parts();
+    build(
+        parts.status.as_u16(),
+        parts
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_bytes())),
+        body,
+    )
+}
+
+/// One of the core's answers, as actix-web's response type.
+fn build<'a>(
+    status: u16,
+    headers: impl Iterator<Item = (&'a str, &'a [u8])>,
+    body: String,
+) -> HttpResponse {
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut response = HttpResponse::build(status);
-    for (name, value) in model.headers() {
-        response.insert_header((name.as_str(), value.as_bytes()));
+    for (name, value) in headers {
+        response.insert_header((name, value));
     }
-    response.finish()
+    response.body(body)
 }
 
 impl<S, B, C> Transform<S, ServiceRequest> for AuthMiddleware<C>

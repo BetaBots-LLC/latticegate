@@ -13,9 +13,10 @@ homepage.workspace = true
 categories = ["authentication", "web-programming::http-server", "cryptography"]
 keywords = ["jwt", "actix-web", "post-quantum", "ml-dsa", "authentication"]
 readme = "README.md"
-# The tests include the adapter cases of latticegate-tower
-# (crates/tower/tests/adapter_cases/), which are not in this package; they
-# run in the repository, not from the published crate.
+# The tests include latticegate-tower's runner of the adapter kit's cases
+# (crates/tower/tests/adapter_cases/, reading vectors/adapter-cases/), which
+# are not in this package; they run in the repository, not from the
+# published crate.
 include = ["src/**/*.rs", "Cargo.toml", "README.md", "LICENSE-APACHE", "LICENSE-MIT"]
 
 [features]

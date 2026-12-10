@@ -278,7 +278,7 @@ const MUTANTS = [
   [
     "M1: a second Bearer after a comma",
     "http.js",
-    '    if (hasSecondBearer(value))\n        throw multiple("the Authorization header carries more than one Bearer token");\n',
+    '    if (hasSecondBearer(value))\n        throw multiple("the Authorization header carries more than one credential");\n',
     "",
     "test/auth.test.ts",
   ],
