@@ -3,9 +3,16 @@ name: ci
 # What runs when
 #
 #   Every pull request   docs, the sign-off check, and the groups whose files
-#                        changed (scripts/ci-areas.py decides):
+#                        the pull request changes, from its base to its head,
+#                        on every push (scripts/ci-areas.py decides; the
+#                        `changes` job's summary says which groups run and
+#                        why). The label `ci:full` runs everything.
 #                          rust / ...        the Rust workspace
-#                          assurance / ...   constant-time, interop, vectors: the primitives;
+#                          assurance / ...   interop, vectors, SLH-DSA surface: the primitives;
+#                                            constant-time (Valgrind) and the long vectors:
+#                                            the primitives too, but a change to this file
+#                                            turns them on only if it touches their jobs
+#                                            (or the lines every job shares);
 #                                            fuzzing: the targets whose code changed
 #                          js / ...          npm packages (the command-line launcher on
 #                                            Linux, macOS and Windows), example, recipes,
@@ -27,8 +34,9 @@ name: ci
 #   Push to main,        everything, including the slow known-answer runs
 #   weekly, by hand      and a longer run of every fuzz target.
 #
-# The last job, `ci`, passes only if every job passed or was skipped on
-# purpose. It is the one check that branch protection requires.
+# The last job, `ci`, passes only if every job of the selected groups passed
+# and no job failed or was cancelled. It is the one check that branch
+# protection requires.
 #
 # Caches: build caches are written from main only and read by pull requests,
 # so a pull request cannot plant a cache for another. The release workflow
@@ -71,13 +79,22 @@ env:
   CARGO_FUZZ_VERSION: "0.13.2"
 
 jobs:
+  # Decides which groups run (scripts/ci-areas.py): on a pull request, the
+  # groups of its whole diff; the label ci:full, read through the API when
+  # the job starts (hence `pull-requests: read`, so that adding the label and
+  # re-running is enough), runs everything. The summary of this job lists
+  # each group, whether it runs, and why.
   changes:
     name: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       rust: ${{ steps.areas.outputs.rust }}
       primitives: ${{ steps.areas.outputs.primitives }}
+      ct: ${{ steps.areas.outputs.ct }}
       long: ${{ steps.areas.outputs.long }}
       js: ${{ steps.areas.outputs.js }}
       site: ${{ steps.areas.outputs.site }}
@@ -92,14 +109,12 @@ jobs:
           fetch-depth: 2
       - id: areas
         name: Which groups of jobs does this change need?
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            # The checkout is the merge of the pull request into its base;
-            # its first parent is the base.
-            git diff --name-only HEAD^1 HEAD | python3 scripts/ci-areas.py | tee -a "$GITHUB_OUTPUT"
-          else
-            python3 scripts/ci-areas.py --all | tee -a "$GITHUB_OUTPUT"
-          fi
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        # The checkout of a pull request is the merge of its head into its
+        # base, whose first parent is the base. Writes $GITHUB_OUTPUT (fixed
+        # words) and the summary.
+        run: python3 scripts/ci-areas.py --github
 
   # ---------------------------------------------------------------- always
 
@@ -122,6 +137,16 @@ jobs:
         run: python3 scripts/check-release-version.py
       - name: No tracked file holds a token shaped like a real identity provider's (secret scanners would block it)
         run: python3 scripts/check-no-token-fixtures.py
+      - name: The selection of job groups (scripts/ci-areas.py) passes its tests, and agrees with this workflow
+        run: python3 scripts/test_ci_areas.py
+      # This workflow read with a YAML parser (the `yaml` package the website
+      # already depends on): each matrix guard names a value of its matrix,
+      # each value has steps, the gate waits for every job, every output a
+      # job reads is one the selection writes, and the mutants' shards
+      # together run each mutant once.
+      - uses: ./.github/actions/setup-js
+      - name: The workflow's matrices, guards and gate agree
+        run: node scripts/check-ci-workflow.mjs
 
   sign-off:
     name: contributors / sign-off
@@ -170,14 +195,28 @@ jobs:
   # Windows: the checkout keeps LF line endings (.gitattributes), and the
   # steps run in bash, as in the release workflow. What differs on Windows
   # for users of the command-line tool is in crates/cli/README.md.
+  #
+  # Two jobs per operating system, side by side: `all features` (the
+  # AWS-LC backend, decision record 0016) and `first-party backend` (every
+  # other feature, and the builds without optional features). One after
+  # the other they took 24 minutes on Windows (13 and 7 for the two cargo
+  # test runs); now the longer, all features, sets the pace (about 14). The
+  # steps are the ones the single job had, in the same order within each job.
   rust-test:
-    name: rust / test (${{ matrix.os }})
+    name: rust / test (${{ matrix.os }}, ${{ matrix.title }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, windows-2025]
+        # Short ids for the guards below, and the title the job's name shows.
+        suite: [all-features, first-party]
+        include:
+          - suite: all-features
+            title: all features
+          - suite: first-party
+            title: first-party backend
     runs-on: ${{ matrix.os }}
     # Windows compiles and links more slowly.
     timeout-minutes: ${{ matrix.os == 'windows-2025' && 60 || 30 }}
@@ -195,11 +234,15 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: echo "AWS_LC_SYS_PREBUILT_NASM=1" >>"$GITHUB_ENV"
+      # One cache per suite, so that the two jobs of an operating system do
+      # not overwrite each other's (they build different features). `test`
+      # is the key the single job used, so the larger suite starts warm.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: test
+          shared-key: ${{ matrix.suite == 'all-features' && 'test' || 'test-first-party' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - shell: bash
+      - if: matrix.suite == 'all-features'
+        shell: bash
         # --no-fail-fast: one run reports every failing test binary, not
         # only the first. A run on a new platform costs a round trip.
         #
@@ -212,13 +255,15 @@ jobs:
       # The paths a build without the optional features takes: an SLH-DSA
       # name or key file must name the `slh-dsa` feature (decision 0012).
       - name: latticegate and the command line without optional features
+        if: matrix.suite == 'first-party'
         run: cargo test -p latticegate -p latticegate-cli --locked --no-fail-fast
-      # --all-features above selects the AWS-LC backend (decision record
-      # 0016): the first-party backend runs the same suites here, with every
-      # other feature. With `scan-tls` here and not in the step before it,
-      # the command-line tool's `scan tls` is tested built in and left out
+      # --all-features (the other suite) selects the AWS-LC backend (decision
+      # record 0016): the first-party backend runs the same suites here, with
+      # every other feature. With `scan-tls` here and not in the step before
+      # it, the command-line tool's `scan tls` is tested built in and left out
       # (decision record 0020).
       - name: The first-party backend, with every feature but aws-lc
+        if: matrix.suite == 'first-party'
         shell: bash
         run: >-
           cargo test --locked --no-fail-fast
@@ -230,6 +275,7 @@ jobs:
       # its tree; and its `scan tls` tests against the loopback servers of
       # tools/tls-test-servers, a package outside the workspace.
       - name: The command-line tool with its release features, on its own
+        if: matrix.suite == 'first-party'
         shell: bash
         run: |
           if cargo tree -e normal -p latticegate-cli --features hybrid,classical,slh-dsa,scan-tls --locked --target all --prefix none | grep -E '^aws-lc-(rs|sys) '; then
@@ -240,18 +286,20 @@ jobs:
       # An application that enables latticegate/aws-lc itself and uses jose
       # and tower with default features signs and verifies on AWS-LC.
       - name: One backend per build, whichever crate enables aws-lc
+        if: matrix.suite == 'first-party'
         run: cargo test --locked --manifest-path tools/backend-unification/Cargo.toml
       # Measurements, printed for every platform: the smallest thread stack
-      # on which each ML-DSA operation completes, under the test profile and
-      # in an unoptimised build. They run even when a test above failed, so
-      # that the figures are there to explain a stack overflow.
+      # on which each ML-DSA operation completes, under the test profile
+      # (with the all-features build it shares) and in an unoptimised build
+      # (a build of its own, in the shorter suite). They run even when a test
+      # above failed, so that the figures are there to explain a stack overflow.
       - name: Smallest thread stack per ML-DSA operation (test profile)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite == 'all-features' }}
         shell: bash
         timeout-minutes: 15
         run: cargo test -p latticegate-mldsa --all-features --locked --test stack_usage -- --ignored --nocapture smallest_stack_per_operation
       - name: Smallest thread stack per ML-DSA operation (unoptimised build)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite == 'first-party' }}
         shell: bash
         timeout-minutes: 20
         # The README's first example must fit the 1 MiB main thread of a
@@ -337,47 +385,94 @@ jobs:
       - name: Vendored test vectors are byte-identical to upstream at the pinned commits
         run: scripts/fetch-vectors.sh
 
+  # Group `ct`: the paths of the primitives. A change to the CI definition
+  # turns it on unless it provably leaves this job alone: only the blocks of
+  # other jobs changed (not `changes`, not `ci`), no local action and none of
+  # the scripts in LONG_JOB_FILES of scripts/ci-areas.py, which lists what
+  # this job runs.
+  #
+  # Ten jobs: per architecture, one for ML-KEM, ML-DSA and the division
+  # scan, and one per optimisation level of SLH-DSA. SLH-DSA signs slowly,
+  # and Valgrind multiplies that: its four levels in sequence took 21 minutes
+  # on x86-64 and 24.5 on AArch64 (opt-level z alone 7.6 and 9), now each
+  # level is a job of its own. Every job first runs the harness's controls
+  # (a deliberate leak must be reported), and each SLH-DSA level its own
+  # positive control, as before. The image is built in each job (about 15
+  # seconds of the controls step: not worth a cache).
   constant-time:
-    name: assurance / constant-time (${{ matrix.os }})
+    name: assurance / constant-time (${{ matrix.os }}, ${{ matrix.title }})
     needs: changes
-    if: needs.changes.outputs.primitives == 'true'
+    if: needs.changes.outputs.ct == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
+        part: [mlkem-mldsa, slhdsa-o3, slhdsa-o1, slhdsa-os, slhdsa-oz]
+        include:
+          - part: mlkem-mldsa
+            title: ML-KEM and ML-DSA
+          - part: slhdsa-o3
+            title: SLH-DSA -O3
+            level: "3"
+          - part: slhdsa-o1
+            title: SLH-DSA -O1
+            level: "1"
+          - part: slhdsa-os
+            title: SLH-DSA -Os
+            level: s
+          - part: slhdsa-oz
+            title: SLH-DSA -Oz
+            level: z
     runs-on: ${{ matrix.os }}
-    # SLH-DSA signs slowly, and Valgrind multiplies that: its four
-    # optimisation levels took 20 minutes on a loaded development machine
-    # (key derivation and import of all three "s" sets included).
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The division scan runs on the runner; the Valgrind checks run in the
       # container built from tools/ct-valgrind/Dockerfile, which pins the
       # same compiler version. No build cache here: these binaries are the
       # evidence, so they are built from source every time.
-      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - if: matrix.part == 'mlkem-mldsa'
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       - name: Valgrind controls (a deliberate leak must be reported)
         run: scripts/ct-valgrind.sh controls
       - name: ML-KEM under Valgrind with secrets marked undefined
+        if: matrix.part == 'mlkem-mldsa'
         run: scripts/ct-valgrind.sh mlkem
       - name: ML-DSA under Valgrind with secrets marked undefined
+        if: matrix.part == 'mlkem-mldsa'
         run: scripts/ct-valgrind.sh mldsa
-      - name: SLH-DSA under Valgrind with secrets marked undefined
-        run: scripts/ct-valgrind.sh slhdsa
+      - name: SLH-DSA under Valgrind with secrets marked undefined, at one optimisation level
+        if: startsWith(matrix.part, 'slhdsa-')
+        env:
+          SLHDSA_VALGRIND_LEVELS: ${{ matrix.level }}
+        run: |
+          # Empty would mean every level: one per job here.
+          test -n "$SLHDSA_VALGRIND_LEVELS"
+          scripts/ct-valgrind.sh slhdsa
       - name: No division instructions in the primitives
+        if: matrix.part == 'mlkem-mldsa'
         run: scripts/check-no-division.sh
 
   # Checks of latticegate-slhdsa that `cargo test` cannot make: its tests
   # always build with `hazmat` (a self dev-dependency), reading dead stack
-  # needs `unsafe`, and the assembly scan builds for five targets. About
-  # 20 runner-minutes (the opt-level 0 residue check alone took 4.6 minutes
-  # on a development machine); it runs beside the constant-time job, which
-  # takes longer.
+  # needs `unsafe`, and the assembly scan builds for five targets. Two jobs
+  # of the steps the single one had (11 minutes in sequence): the hazmat
+  # checks and the dead-stack check (about 5.5 minutes, 4.9 of them the
+  # opt-level 0 run), and the frames, the stack sizes and the assembly scan
+  # (about 5).
   slhdsa:
-    name: assurance / SLH-DSA surface, stack and assembly
+    name: assurance / SLH-DSA surface, stack and assembly (${{ matrix.title }})
     needs: changes
     if: needs.changes.outputs.primitives == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [dead-stack, frames-asm]
+        include:
+          - part: dead-stack
+            title: hazmat and dead stack
+          - part: frames-asm
+            title: frames, stack and assembly
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -387,6 +482,7 @@ jobs:
             --target aarch64-apple-darwin,thumbv7em-none-eabihf,riscv32imac-unknown-none-elf,riscv64gc-unknown-linux-gnu
           rustup default "$RUST_VERSION"
       - name: The hazmat entry points are absent from the default build (and the check fails when they are present)
+        if: matrix.part == 'dead-stack'
         working-directory: crates/slhdsa/tools/no-hazmat
         run: |
           cargo test --doc --locked
@@ -400,6 +496,7 @@ jobs:
       # The same check for latticegate-mldsa: its derandomised entry points
       # and its pre-hash functions without the strength check (ADR 0018).
       - name: ML-DSA's hazmat entry points are absent from the default build (and the check fails when they are present)
+        if: matrix.part == 'dead-stack'
         working-directory: crates/mldsa/tools/no-hazmat
         run: |
           cargo test --doc --locked
@@ -410,11 +507,13 @@ jobs:
           fi
           grep -q "0 passed; 6 failed" hazmat.log
       - name: No secret in dead stack after any operation (opt-level 3, and 0 without "s"-set signing)
+        if: matrix.part == 'dead-stack'
         working-directory: crates/slhdsa/tools/stack-residue
         run: |
           cargo run --release --locked
           SLHDSA_RESIDUE_SKIP_SMALL_SIGNING=1 cargo run --locked
       - name: The frames below the scrub's guard stay well inside the 32 KiB it overwrites (test profile and release)
+        if: matrix.part == 'frames-asm'
         working-directory: crates/slhdsa/tools/stack-residue
         env:
           RUSTFLAGS: --cfg latticegate_slhdsa_measure_frames
@@ -423,8 +522,10 @@ jobs:
           CARGO_PROFILE_RELEASE_OPT_LEVEL=2 CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo run --release --locked
           CARGO_TARGET_DIR=target/frames-release cargo run --release --locked
       - name: Smallest thread stack per SLH-DSA operation (test profile)
+        if: matrix.part == 'frames-asm'
         run: cargo test -p latticegate-slhdsa --all-features --locked --test stack_usage -- --ignored --nocapture smallest_stack_per_operation
       - name: No division and no sign-bit branch in the compiled library (five targets, four optimisation levels)
+        if: matrix.part == 'frames-asm'
         run: python3 crates/slhdsa/scripts/asm-scan.py
 
   # The SLH-DSA checks again, with one SLH-DSA-SHAKE-128s signature added
@@ -480,22 +581,66 @@ jobs:
   # also start the three 60-million-iteration ML-DSA runs (several core-hours
   # each, more than a hosted runner allows); those are a manual check before
   # a release: scripts/deep-vectors.sh.
+  #
+  # Group `long`: like `ct`, a change to the CI definition turns it on
+  # unless it provably leaves this job alone (scripts/ci-areas.py).
+  #
+  # Five jobs, one per run that takes minutes (23 minutes in sequence, 14.5
+  # of them the ML-KEM digests). Each ML-KEM parameter set's million cases
+  # are one test, named exactly; the counts and digests are the test's. The
+  # SHAKE128 stream of each is sequential, so ML-KEM-1024 (12 to 14.5
+  # minutes) sets the pace.
   long-vectors:
-    name: assurance / long vectors
+    name: assurance / long vectors (${{ matrix.title }})
     needs: changes
     if: needs.changes.outputs.long == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [sha3, mlkem-512, mlkem-768, mlkem-1024, slhdsa-s]
+        include:
+          - part: sha3
+            title: SHA-3
+          - part: mlkem-512
+            title: ML-KEM-512
+            set: "512"
+          - part: mlkem-768
+            title: ML-KEM-768
+            set: "768"
+          - part: mlkem-1024
+            title: ML-KEM-1024
+            set: "1024"
+          - part: slhdsa-s
+            title: SLH-DSA s-set signing
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       - name: SHA-3 and SHAKE large-data vectors (several gibibytes)
+        if: matrix.part == 'sha3'
         run: cargo test -p latticegate-keccak --release --locked --test acvp -- --ignored
-      - name: ML-KEM accumulated digests, one million cases per parameter set
-        run: cargo test -p latticegate-mlkem --release --locked --test accumulated -- --ignored
+      # The single job ran every ignored test of tests/accumulated.rs: the
+      # three jobs below run one each, so a fourth must get a job of its own.
+      - name: The million-case runs of tests/accumulated.rs are these three
+        if: startsWith(matrix.part, 'mlkem-')
+        run: |
+          cargo test -p latticegate-mlkem --release --locked --test accumulated -- --ignored --list --format terse | sort >ignored.txt
+          printf 'accumulated_%s_1_000_000: test\n' 1024 512 768 | diff - ignored.txt
+      - name: ML-KEM accumulated digests, one million cases, ML-KEM-${{ matrix.set }}
+        if: startsWith(matrix.part, 'mlkem-')
+        env:
+          TEST: accumulated_${{ matrix.set }}_1_000_000
+        run: |
+          set -o pipefail
+          cargo test -p latticegate-mlkem --release --locked --test accumulated -- --ignored --exact "$TEST" | tee accumulated.log
+          # --exact with a name that matches nothing passes: one test must have run.
+          grep -q '^test result: ok\. 1 passed;' accumulated.log
       - name: ML-KEM stack use stays within its budget
+        if: matrix.part == 'mlkem-512'
         run: cargo test -p latticegate-mlkem --release --locked --test stack_usage -- --ignored stack_use_is_within_budget
       - name: SLH-DSA signature generation of the "s" sets (312 ACVP cases, about a second each)
+        if: matrix.part == 'slhdsa-s'
         run: cargo test -p latticegate-slhdsa --release --locked --test acvp -- --ignored signature_generation_small_signature_sets
 
   # Fuzzing (docs/fuzzing.md): cargo-fuzz and libFuzzer, with AddressSanitizer
@@ -690,9 +835,18 @@ jobs:
         working-directory: packages/cli
         run: node --test test/launcher.test.mjs
 
+  # The mutants of scripts/mutate-kit.mjs (267, 9.5 minutes in one job) in
+  # four shards: shard i of n takes the mutants whose position in the list
+  # is i modulo n, so that each runs exactly once, whatever the number of
+  # shards (it comes from the matrix: strategy.job-total), and a shard that
+  # runs none fails. About 2.5 minutes each.
   js-planted-bugs:
-    name: js / planted bugs are caught
+    name: js / planted bugs are caught (${{ matrix.shard }} of ${{ strategy.job-total }})
     needs: js-build
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -700,7 +854,15 @@ jobs:
       - uses: ./.github/actions/setup-js
         with:
           download-build: "true"
-      - run: pnpm --filter latticegate test:mutants
+      - name: Every planted bug of this shard is caught
+        working-directory: packages/latticegate
+        env:
+          SHARD: ${{ matrix.shard }}
+          INDEX: ${{ strategy.job-index }}
+          TOTAL: ${{ strategy.job-total }}
+        run: |
+          test "$SHARD" -eq "$((INDEX + 1))"
+          node scripts/mutate-kit.mjs --shard "$SHARD/$TOTAL"
 
   js-example:
     name: js / example
@@ -1182,15 +1344,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Every job passed, or was skipped on purpose
+      # The checks are in scripts/ci-areas.py (--gate), beside the map of
+      # jobs to groups they need: no job failed or was cancelled, `changes`
+      # succeeded, every job of a selected group succeeded (skipped is fine
+      # only for a group that was not selected), every job here belongs to
+      # a group or is one of the others, and this job waits for all of them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Every job of the selected groups passed, and none failed or was cancelled
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: |
-          python3 - <<'EOF'
-          import json, os, sys
-          results = {job: info["result"] for job, info in json.loads(os.environ["NEEDS"]).items()}
-          for job, result in sorted(results.items()):
-              print(f"{result:10} {job}")
-          bad = {job: result for job, result in results.items() if result not in ("success", "skipped")}
-          sys.exit(f"not green: {bad}" if bad else 0)
-          EOF
+        run: python3 scripts/ci-areas.py --gate

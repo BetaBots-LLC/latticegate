@@ -25,7 +25,8 @@ SLHDSA_VALGRIND_SMALL_SIGNING=1 SLHDSA_VALGRIND_LEVELS=3 crates/slhdsa/tools/ct-
 ```
 
 The script builds at opt-level 3 (the release profile) and at 1, s and z
-(`SLHDSA_VALGRIND_LEVELS` narrows that); every level is gating. Each
+(`SLHDSA_VALGRIND_LEVELS` narrows that, with either command above; CI runs
+one level per job); every level is gating. Each
 parameter set is a monomorphisation of its own, so the "f" runs do not
 cover the "s" sets' signing code. By default the "s" sets get key
 derivation and import only; `SLHDSA_VALGRIND_SMALL_SIGNING=1` adds

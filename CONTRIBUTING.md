@@ -69,16 +69,54 @@ of `latticegate-jose` and the CLI needs 1.87. Node.js 20 or later and pnpm 10.
    [Conventional Commits](https://www.conventionalcommits.org) subject:
    `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`.
 3. Fill in the pull-request template: what changed, how you checked it.
-4. CI runs the job groups your change touches (documentation only: under a
-   minute; JavaScript: a few minutes; a primitive: everything, including the
-   constant-time checks on two architectures). The single required check is
-   `ci`.
+4. CI runs the job groups your pull request touches (documentation only:
+   under a minute; JavaScript: a few minutes; a primitive: everything,
+   including the constant-time checks on two architectures): see
+   [What CI runs](#what-ci-runs). The single required check is `ci`.
 5. A maintainer reviews. Expect questions about evidence rather than style:
    formatting and lints are automatic.
 
 User-visible changes add a line to [CHANGELOG.md](CHANGELOG.md) under
 "Unreleased". What counts as a breaking change is in
 [docs/versioning.md](docs/versioning.md).
+
+### What CI runs
+
+`scripts/ci-areas.py` maps the files a pull request changes, from its base
+to its head, to groups of jobs: `rust`, `primitives`, `ct` (the
+constant-time checks under Valgrind), `long` (the slow known-answer runs),
+`js`, `site`, `go`, `py`, and the fuzz targets whose code changed. Every
+push runs the groups of the whole pull request again; nothing is carried
+over from an earlier run. `docs` and the sign-off check always run.
+
+| When | What runs |
+| --- | --- |
+| A pull request is opened or pushed to | The groups of its whole diff |
+| The pull request has the label `ci:full` | Everything. The label is read when the run starts, so after adding it, re-run the jobs (or push) |
+| A push to `main`, the weekly run, a run started by hand | Everything |
+
+A change to `.github/workflows/ci.yml`, `.github/actions/` or
+`scripts/ci-areas.py` runs every group. The two long groups, `ct` and
+`long`, are left out only when the change provably leaves their jobs alone:
+`ci.yml` changed only inside the blocks of other jobs (not the settings at
+the top, not the selection job `changes`, not the gate `ci`, no job added,
+removed or renamed), nothing under `.github/actions/` changed, and none of
+the scripts those jobs run (`LONG_JOB_FILES` in `scripts/ci-areas.py`). A
+change to the primitives runs them in any case.
+
+To see what a run checks, open the `changes` job's summary (the run's page,
+under "Summary"): one row per group, whether it runs, and why, for example
+"its files changed", "the CI definition changed", or "left out: ci.yml
+changed in the blocks of other jobs". A group that does not run shows as
+skipped in the list of checks; `ci` passes only if every job of every group
+that runs passes, and none failed or was cancelled.
+
+What is still slow: a fix pushed to a large pull request runs every group
+the pull request touches, however small the fix, and the Rust tests on
+Windows set the pace (about a quarter of an hour). Splitting the long jobs
+made a full run shorter; it does not make a small push cheaper. A merge
+queue would: pull requests could run less and the merge would be checked
+once. That is a repository setting, for the maintainers to decide.
 
 ### Sign-off (Developer Certificate of Origin)
 

@@ -3,8 +3,15 @@
 // built package at a time (in dist/, which the tests import), runs the test
 // file that should notice, and restores the line. Every mutant must make a
 // test fail; a mutant that survives is reported and the script exits 1.
-// Run `pnpm build` first. Usage: node scripts/mutate-kit.mjs [text]: with a
-// text, only the mutants whose description contains it.
+// Run `pnpm build` first. Usage:
+//
+//   node scripts/mutate-kit.mjs [--shard i/n] [--list] [text]
+//
+// With a text, only the mutants whose description contains it. With
+// --shard i/n, only the i-th of n shards of those: the mutants at positions
+// i, i + n, i + 2n, ... (counting from 1), so that the n shards together run
+// each mutant exactly once (CI runs one shard per job). --list prints the
+// mutants it would run, without running them. Selecting no mutant is an error.
 //
 // Not listed, because no behaviour can tell it apart (an equivalent mutant):
 // dropping `return` before `reply.send()` in the Fastify hook. Fastify stops
@@ -1894,13 +1901,43 @@ const MUTANTS = [
   ],
 ];
 
+const usage = "usage: node scripts/mutate-kit.mjs [--shard i/n] [--list] [text]";
+let only;
+let shard;
+let list = false;
+const args = process.argv.slice(2);
+for (let i = 0; i < args.length; i += 1) {
+  if (args[i] === "--list") list = true;
+  else if (args[i] === "--shard" && args[i + 1] !== undefined && !args[i + 1].startsWith("--")) shard = args[++i];
+  else if (only === undefined && !args[i].startsWith("--")) only = args[i];
+  else {
+    console.error(usage);
+    process.exit(2);
+  }
+}
+let selected = MUTANTS.filter(([what]) => only === undefined || what.includes(only));
+if (shard !== undefined) {
+  const [, index, count] = (/^(\d+)\/(\d+)$/.exec(shard) ?? []).map(Number);
+  if (!(index >= 1 && index <= count)) {
+    console.error(`--shard ${shard}: give i/n with 1 <= i <= n\n${usage}`);
+    process.exit(2);
+  }
+  selected = selected.filter((_, position) => position % count === index - 1);
+}
+if (selected.length === 0) {
+  console.error(`no mutant selected (of ${MUTANTS.length}): check the text and the shard`);
+  process.exit(1);
+}
+if (list) {
+  for (const [what] of selected) console.log(what);
+  process.exit(0);
+}
+
 const vitest = join(packageDir, "node_modules/.bin/vitest");
 const rows = [];
 let survivors = 0;
 let hung = 0;
-const only = process.argv[2];
-for (const [what, file, find, replace, test] of MUTANTS) {
-  if (only !== undefined && !what.includes(only)) continue;
+for (const [what, file, find, replace, test] of selected) {
   // A mutant is one replacement, or a list of them when one line alone is not enough, in one file or one file each.
   const finds = Array.isArray(find) ? find : [find];
   const replaces = Array.isArray(replace) ? replace : [replace];
@@ -1948,4 +1985,5 @@ if (survivors > 0 || hung > 0) {
   console.log(`\n${survivors} mutant(s) survived, ${hung} hung`);
   process.exit(1);
 }
-console.log(`\nall ${rows.length} mutants killed`);
+const of = shard === undefined ? "" : ` (shard ${shard} of the ${MUTANTS.length})`;
+console.log(`\nall ${rows.length} mutants killed${of}`);
