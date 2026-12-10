@@ -15,5 +15,7 @@ curl -sSf https://sh.rustup.rs | sh -s -- -y --quiet --profile minimal --default
 python -m pip install --quiet --disable-pip-version-check --root-user-action ignore --upgrade pip
 set -- "$sdists"/latticegate-*.tar.gz
 [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "wheel-from-sdist.sh: expected one latticegate-*.tar.gz in $sdists" >&2; exit 1; }
-python -m pip wheel --quiet --root-user-action ignore --no-deps --no-binary latticegate --wheel-dir "$out" "$1"
+# `pip wheel` has no --root-user-action (only `pip install` has): it installs
+# nothing, so there is no warning to silence.
+python -m pip wheel --quiet --no-deps --no-binary latticegate --wheel-dir "$out" "$1"
 ls -l "$out"
