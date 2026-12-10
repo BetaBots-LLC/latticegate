@@ -21,10 +21,15 @@ pub enum ErrorKind {
     /// token may have been forged or tampered with.
     Signature,
     /// The verifier or signer was configured inconsistently. Raised when it
-    /// is built, never while verifying.
+    /// is built, or when a remote signer's answer contradicts what it stated
+    /// (decision record 0019), never while verifying.
     Configuration,
     /// The operating system's random source failed.
     Random,
+    /// A service the issuer depends on did not answer: a remote signer
+    /// failed or ran out of time (decision record 0019). Nothing was
+    /// issued; a later attempt may succeed.
+    Unavailable,
 }
 
 /// Errors returned by this crate.
@@ -122,6 +127,22 @@ pub enum Error {
     /// The operating system's random source failed while generating a key
     /// or signing.
     Random,
+    /// A remote [`Signer`](crate::Signer) did not answer, not in time, or
+    /// answered that it cannot sign now (decision record 0019). No token
+    /// was issued; a later attempt may succeed. The text says what
+    /// happened, never what was to be signed.
+    SignerUnavailable(String),
+    /// The service behind a remote [`Signer`](crate::Signer) refused to
+    /// sign with its key, and trying again will not change that (a key
+    /// disabled, pending deletion or missing; no permission). No token was
+    /// issued.
+    SignerRefused(String),
+    /// A remote [`Signer`](crate::Signer) returned something that is not a
+    /// signature, under the public key it stated when the issuer was built,
+    /// of the bytes it was given: a wrong, truncated or over-long signature,
+    /// one by another key, or an answer for another key or algorithm. No
+    /// token was issued.
+    SignerSignatureInvalid(String),
 }
 
 impl Error {
@@ -146,8 +167,11 @@ impl Error {
             | Self::NotYetValid { .. }
             | Self::IssuedInFuture { .. } => ErrorKind::Policy,
             Self::InvalidSignature => ErrorKind::Signature,
-            Self::Configuration(_) => ErrorKind::Configuration,
+            Self::Configuration(_) | Self::SignerRefused(_) | Self::SignerSignatureInvalid(_) => {
+                ErrorKind::Configuration
+            }
             Self::Random => ErrorKind::Random,
+            Self::SignerUnavailable(_) => ErrorKind::Unavailable,
         }
     }
 }
@@ -265,6 +289,28 @@ impl fmt::Display for Error {
             Self::Random => f.write_str(
                 "the operating system's random source failed, so nothing was generated or signed; \
                  retry, and check the system's random source (getrandom) if it keeps failing",
+            ),
+            Self::SignerUnavailable(what) => write!(
+                f,
+                "the signer did not sign ({what}), so no token was issued; try again later (answer \
+                 503 with Retry-After). If it persists, check the signing service's health, the \
+                 network path to it and its throttling limits, and the signer's time limit"
+            ),
+            Self::SignerRefused(what) => write!(
+                f,
+                "the signing service refused to sign ({what}), so no token was issued, and trying \
+                 again will not help: check that the key exists, is enabled and is not pending \
+                 deletion, that this service may sign with it, and that it is an ML-DSA signing key; \
+                 if it was disabled on purpose, switch the issuer to its successor"
+            ),
+            Self::SignerSignatureInvalid(what) => write!(
+                f,
+                "the signer's answer is not a signature by the public key it stated when the issuer \
+                 was built ({what}), so no token was issued: check the key identifier and region the \
+                 signer was made with, and that the key or alias was not changed while this issuer \
+                 runs (restart it after a change, publishing the new key first); if both are right, \
+                 treat the signing path as faulty or tampered with and stop issuing until it is \
+                 understood"
             ),
         }
     }

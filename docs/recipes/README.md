@@ -44,6 +44,7 @@ production secrets yet ([compliance.md](../compliance.md)). Install it with
 | [Keep the token on the server](server-side-session.md) | Give browsers an opaque session cookie (`createSessionManager`) and keep the token server-side. |
 | [Publish a JWK Set](publish-jwks.md) | Serve the issuer's public keys and let verifiers fetch and cache them (`jwksUri`, `createRemoteJwkSet`). |
 | [Rotate a signing key](rotate-signing-key.md) | Replace a signing key without refusing a valid token (`nextKeys`, `previousKeys`). |
+| [Sign tokens with a key in AWS KMS](sign-with-aws-kms.md) | Keep the signing key in AWS KMS (from 0.2.0): `createIssuer({ signer })` with `createAwsKmsSigner` from `latticegate-aws-kms`, or `AccessTokenIssuerBuilder::signer` with the crate `latticegate-aws-kms`; every signature is verified before a token is returned. |
 | [Handle errors](handle-errors.md) | What the client is told (400, 401, 403, 503, never why) and what you log. |
 | [Sign and verify one token](single-token.md) | `jwt.sign` and `jwt.verify` directly, for scripts, tests and tokens outside HTTP. |
 | [Verify during a migration](migration-verify.md) | Accept existing classical tokens (ES256, RS256) and new ML-DSA tokens side by side, then switch classical off. |

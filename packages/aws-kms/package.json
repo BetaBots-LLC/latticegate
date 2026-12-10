@@ -1,0 +1,63 @@
+{
+  "name": "latticegate-aws-kms",
+  "version": "0.1.1",
+  "description": "A latticegate signer for AWS KMS: issue post-quantum (ML-DSA, RFC 9964) access tokens with a key held in AWS KMS. Experimental and unaudited.",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BetaBots-LLC/latticegate.git",
+    "directory": "packages/aws-kms"
+  },
+  "homepage": "https://latticegate.dev/docs/guides/aws-kms",
+  "bugs": "https://github.com/BetaBots-LLC/latticegate/issues",
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "post-quantum",
+    "ml-dsa",
+    "jwt",
+    "rfc9964",
+    "aws-kms",
+    "kms",
+    "latticegate"
+  ],
+  "sideEffects": false,
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist/*.js",
+    "dist/*.d.ts",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/finish-build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p test/tsconfig.json",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "test": "tsc -p tsconfig.json && node scripts/finish-build.mjs && vitest run"
+  },
+  "peerDependencies": {
+    "@aws-sdk/client-kms": "^3.1180.0",
+    "latticegate": "workspace:^"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-kms": "3.1180.0",
+    "@biomejs/biome": "2.6.8",
+    "@types/node": "26.6.6",
+    "latticegate": "workspace:*",
+    "typescript": "7.0.2",
+    "vitest": "5.1.1"
+  }
+}

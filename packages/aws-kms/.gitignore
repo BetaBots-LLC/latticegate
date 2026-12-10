@@ -1,0 +1,5 @@
+# Copied in by the build (scripts/finish-build.mjs) from the repository root,
+# as packages/latticegate and packages/mcp do.
+LICENSE-MIT
+LICENSE-APACHE
+*.tgz

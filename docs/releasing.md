@@ -21,9 +21,11 @@ number.
 | --- | --- | --- |
 | Rust crates (13) | [crates.io](https://crates.io) | `latticegate`, `latticegate-jose`, `latticegate-tower`, `latticegate-policy`, `latticegate-cli`, `latticegate-mlkem`, `latticegate-mldsa`, `latticegate-slhdsa` (not in 0.1.1), `latticegate-keccak`, `latticegate-ct`, `latticegate-ct-grind`, `latticegate-dit`, `latticegate-rng` |
 | Rust crate for actix-web (new in 0.2.0; [first release by hand](#the-first-release-of-latticegate-actix)) | [crates.io](https://crates.io) | `latticegate-actix` |
+| Rust crate for signing in AWS KMS, outside the Cargo workspace (new in 0.2.0; [first release by hand](#the-first-release-of-latticegate-aws-kms)) | [crates.io](https://crates.io) | `latticegate-aws-kms` |
 | API documentation for the crates | [docs.rs](https://docs.rs) | built automatically after each crates.io release |
 | JavaScript package | [npm](https://www.npmjs.com) | `latticegate` |
 | MCP server | npm, then the [MCP Registry](https://registry.modelcontextprotocol.io) | `latticegate-mcp` / `io.github.BetaBots-LLC/latticegate` |
+| The signer for AWS KMS (not in 0.1.1; [first release by hand](#the-first-release-of-latticegate-aws-kms)) | npm | `latticegate-aws-kms` |
 | The starter that `npm create latticegate` runs (not in 0.1.1) | npm | `create-latticegate` |
 | Command-line binaries (Linux x86-64 and arm64, static musl; macOS arm64 and x86-64; Windows x86-64) | GitHub Releases | `latticegate-<version>-<target>.tar.gz` / `.zip`, with `SHA256SUMS` and build attestations |
 | The same binaries for JavaScript projects (not in 0.1.1) | npm | `latticegate-cli` (the launcher, command `latticegate`) and `latticegate-cli-linux-x64`, `-linux-arm64`, `-darwin-arm64`, `-darwin-x64`, `-win32-x64` (one binary each) |
@@ -66,7 +68,7 @@ maintainer's machine:
 git switch main && git pull            # the commit to release, with CI green
 python3 scripts/check-release-version.py v0.1.0
 
-scripts/publish-crates.sh --dry-run    # packages and builds all 14 crates, uploads nothing
+scripts/publish-crates.sh --dry-run    # packages and builds the workspace's 14 crates, packages latticegate-aws-kms, uploads nothing
 scripts/publish-npm.sh --dry-run       # builds, packs and lists the tarballs, uploads nothing
 
 scripts/publish-crates.sh --execute    # about ten minutes: each crate waits for the previous one
@@ -170,16 +172,70 @@ and asks crates.io for nothing. Add `latticegate-actix`'s trusted publisher
 published by the same commands. `latticegate-actix` needs Rust 1.89 (ADR
 0013); the release workflow's compiler is newer.
 
+### The first release of latticegate-aws-kms
+
+`latticegate-aws-kms` ([ADR 0019](decisions/0019-remote-signers.md)) is
+first published **with 0.2.0**, as a crate and as an npm package: the core
+of 0.1.x has no `Signer`, so both publish scripts refuse it at a lower
+version (`FIRST_WITH_SIGNER` in `scripts/publish-crates.sh` and
+`scripts/publish-npm.sh`; their dry runs still build and pack it, and say
+so). `scripts/check-release-version.py` covers its versions: the crate's,
+the `latticegate-*` versions it depends on (`signers/aws-kms/Cargo.toml`),
+and the npm package's; its peer dependency on `latticegate` is written
+`workspace:^`, which `pnpm pack` turns into `^<version>`. Neither registry
+lets the workflow publish a package that has never been on it.
+
+- **The crate** is outside the Cargo workspace (`signers/aws-kms`, its own
+  lockfile), so `cargo publish --workspace` does not see it:
+  `scripts/publish-crates.sh --execute` publishes it last, after
+  `latticegate` and `latticegate-jose`, with `cargo publish --locked
+  --manifest-path signers/aws-kms/Cargo.toml`. Its lockfile names the
+  `latticegate-*` crates as path packages; packaging turns them into the
+  crates.io versions published moments before (cargo waits until each is in
+  the index), and keeps the lockfile's other versions. What that build will
+  see is rehearsed by the dry run: after `cargo publish --workspace
+  --dry-run`, it unpacks the workspace's packaged crates, patches them in
+  for crates.io (`[patch.crates-io]`), and builds the crate as `cargo
+  package` makes it, starting from its lockfile. So a crate that would not
+  build against the release fails before anything is uploaded, not after
+  fourteen crates are on crates.io. (`scripts/publish-crates.sh
+  --check-outside DIR` runs that step alone, against `.crate` files from
+  `cargo package --workspace`.) Before the release, after setting the
+  version: `cargo update --workspace --manifest-path signers/aws-kms/Cargo.toml`,
+  which moves only the path packages. Publish 0.2.0 by hand with the other
+  crates, as for [latticegate-actix](#the-first-release-of-latticegate-actix):
+  `scripts/publish-crates.sh --execute` from the commit to release, before
+  the tag (the crate needs Rust 1.94.1 or later).
+- **The npm package** is published after `latticegate`, by hand from the
+  tagged commit once the workflow has published `latticegate` 0.2.0, as for
+  [create-latticegate](#the-first-release-of-create-latticegate):
+  `scripts/publish-npm.sh --dry-run`, then `--execute`.
+
+Then add both to trusted publishing (below).
+
+**The crate's lockfile waits as the npm side does.** pnpm refuses packages
+younger than its minimum release age; `signers/aws-kms/Cargo.lock` holds the
+same line by hand: no crates.io package younger than 14 days. `aws-sdk-kms`
+is pinned at 1.134.0 (2026-11-25) above the floor of 1.76.0 (2025-06-12, the
+first release with ML-DSA). `python3 scripts/check-lock-age.py
+signers/aws-kms/Cargo.lock` lists any younger package and the `cargo update
+-p NAME --precise VERSION` that replaces it; run it after every update of
+that lockfile, Dependabot's included. Its `ALLOWED` list names the
+exceptions and why: `serde_json` 1.0.157 (the workspace's floor, a security
+fix), `serde`, `serde_core` and `serde_derive` 1.0.230 (1.0.229 is yanked,
+and that floor needs it or later), `pin-project-lite` 0.2.19 (every earlier
+0.2.x from 0.2.7 is yanked).
+
 ### Trusted publishing (no stored tokens)
 
 After the first release, tell each registry to accept releases from this
 repository's `release.yml` workflow. Nothing secret is stored in GitHub: the
 registries check the workflow's signed identity.
 
-- **crates.io**, for each of the 14 crates: the crate's page → Settings →
+- **crates.io**, for each of the 15 crates (`latticegate-aws-kms` included): the crate's page → Settings →
   Trusted Publishing → Add. Repository owner `BetaBots-LLC`, repository
   `latticegate`, workflow `release.yml`, environment `release`.
-- **npm**, for `latticegate`, `latticegate-mcp`, `create-latticegate`, `latticegate-cli`,
+- **npm**, for `latticegate`, `latticegate-mcp`, `latticegate-aws-kms`, `create-latticegate`, `latticegate-cli`,
   `latticegate-cli-linux-x64`, `latticegate-cli-linux-arm64`,
   `latticegate-cli-darwin-arm64`, `latticegate-cli-darwin-x64` and
   `latticegate-cli-win32-x64`: the package's page → Settings → Trusted
@@ -209,11 +265,14 @@ and the steps that submit the fuzz targets to OSS-Fuzz, are in
 
 1. On a branch: set the new version in `Cargo.toml` (`[workspace.package]`
    and the `latticegate-*` entries under `[workspace.dependencies]`),
-   `bindings/wasm/Cargo.toml`, `packages/latticegate/package.json`,
+   `bindings/wasm/Cargo.toml`, `signers/aws-kms/Cargo.toml` (its version
+   and those of the `latticegate-*` crates it depends on),
+   `packages/latticegate/package.json`, `packages/aws-kms/package.json`,
    `packages/mcp/package.json`, `packages/mcp/server.json`,
    `packages/create-latticegate/package.json`,
    `packages/cli/package.json` (its `version` and the five versions under
-   `optionalDependencies`) and `CITATION.cff`; run `cargo update --workspace` and `pnpm install`; move the
+   `optionalDependencies`) and `CITATION.cff`; run `cargo update --workspace`,
+   `cargo update --workspace --manifest-path signers/aws-kms/Cargo.toml` and `pnpm install`; move the
    "Unreleased" entries of `CHANGELOG.md` into a section `## [x.y.z] - date`.
    `python3 scripts/check-release-version.py vx.y.z` checks all of it.
    Then take out what marked the release's contents as unreleased: the
@@ -394,7 +453,7 @@ The registry is in preview; its rules may change.
   selecting it; existing lockfiles keep working. Publish a fixed patch
   version.
 - **npm:** `npm deprecate latticegate@x.y.z "reason; use x.y.z+1"`, and
-  likewise for `latticegate-mcp`, `create-latticegate`, `latticegate-cli` and the five
+  likewise for `latticegate-mcp`, `latticegate-aws-kms`, `create-latticegate`, `latticegate-cli` and the five
   `latticegate-cli-<platform>` packages. Do not unpublish: it breaks
   everyone who installed it.
 - **Homebrew:** put the previous release's `latticegate.rb` back in the tap.

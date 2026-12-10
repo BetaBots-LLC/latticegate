@@ -248,7 +248,14 @@ It is the one place the project trusts a classical signature.
   well as confidentiality (an AEAD or a MAC, not encryption alone): an
   expanded ML-KEM key that can be altered unnoticed can be recovered
   through the answers of its import (design goal 4,
-  [ADR 0021](decisions/0021-expanded-ml-kem-key-import-check.md)).
+  [ADR 0021](decisions/0021-expanded-ml-kem-key-import-check.md)). An issuer
+  can instead sign through a key held by a key-management service
+  ([ADR 0019](decisions/0019-remote-signers.md)): the seed is then never in
+  the process, each token's header and claims leave it for the service to
+  sign, and the issuer verifies every signature it gets back with the public
+  key it read at start-up before it returns a token. The service's own
+  protection of the key, its side channels and its availability are the
+  provider's, not this project's.
 - **Protocol-level protections.** Replay, downgrade and key-binding attacks
   are addressed by the protocols built on the primitives, and in this project
   by the toolkit layer (explicit algorithm allow-lists, key identifiers bound

@@ -163,3 +163,46 @@ export function signSplit(
     () => runWithSecretText(key, (keyBytes) => jwtSign(keyBytes, claimsJson, now, expiresIn, type)),
   );
 }
+
+// ------------------------------------------------------------- remote signers
+
+/** What a remote signer signs (decision record 0019): the parameter set and the JWS signing input. */
+export interface SignerInput {
+  readonly algorithm: string;
+  readonly message: Uint8Array;
+}
+
+/**
+ * The signing input `jwt.sign` would sign for these claims, with the key
+ * `publicJwk` held by a remote signer (decision record 0019): the core
+ * builds it as for a private JWK whose seed is held elsewhere (the same
+ * function the runtime path uses, with `priv` empty), so that the header,
+ * the claims and every refusal are `jwt.sign`'s.
+ */
+export async function prepareForSigner(
+  publicJwk: object,
+  claimsJson: string,
+  now: bigint,
+  expiresIn: bigint | undefined,
+  type: string | undefined,
+): Promise<SignerInput> {
+  const held = JSON.stringify({ ...publicJwk, priv: "" });
+  const prepared = (await runWithSecretText(held, (bytes) =>
+    jwtSignPrepare(bytes, claimsJson, now, expiresIn, type),
+  )) as PreparedSignature;
+  if (prepared.refusal !== undefined) throw fromWasm(prepared.refusal);
+  if (!(prepared.message instanceof Uint8Array) || typeof prepared.algorithm !== "string") {
+    throw internal("latticegate's core returned nothing to sign");
+  }
+  return { algorithm: prepared.algorithm, message: prepared.message };
+}
+
+/** The compact JWS for a signing input and a signature of the right length (the core checks it). */
+export function finishSigned(algorithm: string, message: Uint8Array, signature: Uint8Array): Promise<string> {
+  return run(() => jwsFinish(algorithm, message, signature));
+}
+
+/** The length in bytes of a signature of `algorithm`, or `undefined` for a name that is not ML-DSA. */
+export function signatureLengthOf(algorithm: string): number | undefined {
+  return signatureLength(algorithm);
+}

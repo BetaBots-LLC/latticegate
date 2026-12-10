@@ -189,6 +189,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Command line without a Rust toolchain (not in 0.1.1; from the next release): `npx latticegate-cli doctor`, or `npm install --save-dev latticegate-cli` and then `npx latticegate …` (the npm package `latticegate` is the library and does not contain the tool); `cargo binstall latticegate-cli`; Homebrew with the formula `latticegate.rb` attached to each GitHub release. Linux binaries are static (musl): any distribution, Alpine included.
 - Go (not in 0.1.1; from the next release): `go get github.com/BetaBots-LLC/latticegate/go@latest` (Go 1.27 or later; no dependencies). Packages: `latticegate` (keys, `Sign`, `Verifier`), `middleware`, `issuer`, `jwks`, `policy`, `latticegatetest`.
 - Python (not in 0.1.1; from the next release): `pip install latticegate`, with `latticegate[fastapi]`, `[django]`, `[flask]` or `[pydantic]` for the optional integrations (CPython 3.11 to 3.15). Modules: `latticegate` (`jwt`, `jwk`, `create_issuer`, `create_remote_jwk_set`, `create_authenticator`, `LatticegateError`), `latticegate.fastapi`, `latticegate.asgi`, `latticegate.wsgi`, `latticegate.django`, `latticegate.flask`, `latticegate.testing`.
+- AWS KMS signer (not in 0.1.1; from the next release): `npm install latticegate-aws-kms @aws-sdk/client-kms`; in Rust `cargo add latticegate-aws-kms aws-sdk-kms aws-config` (Rust 1.94.1 or later, the minimum of `aws-sdk-kms`).
 - MCP server for assistants: `npx -y latticegate-mcp`.
 
 ## Choosing what to use
@@ -204,6 +205,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Protect an actix-web service (from 0.2.0): `latticegate-actix`: `AuthMiddleware::builder()` with the same options, then `.wrap(auth.clone())` on a scope and the `Auth` extractor in handlers; it refuses before the body is read. A tonic gRPC server (from 0.2.0): feature `tonic` of `latticegate-tower`, `Server::builder().layer(auth.grpc())`; refusals are `UNAUTHENTICATED`, `PERMISSION_DENIED` or `UNAVAILABLE` with the code in the `latticegate-error-code` metadata. The interceptor `auth.interceptor()?` is for keys held in memory only: it cannot wait for a `RemoteJwks`.
 - Protect a Go service (from 0.2.0): `middleware.New(middleware.Config{Issuer, Audience, JWKSURI, Scopes})` from `github.com/BetaBots-LLC/latticegate/go/middleware`, then `auth.Handler(next)` (chi: `r.Use(auth.Handler)`; echo: `e.Use(echo.WrapMiddleware(auth.Handler))`) and `middleware.FromContext(r.Context())` in the handler; issue tokens with `issuer.New` and `Sign`; test with `latticegatetest.NewIssuer(t, ...)` and its `MiddlewareConfig(t)`. Match errors with `latticegate.CodeOf(err)`.
 - Protect a Python service (from 0.2.0): `auth = create_authenticator(issuer=..., audience=..., jwks_uri=..., scopes=[...])` at start-up; FastAPI `protected = require_auth(auth)` in the route's `dependencies=[Depends(protected)]` (and `token=Depends(protected)` to read it) with `FastAPI(exception_handlers=latticegate.fastapi.exception_handlers)`, or `app.add_middleware(AuthMiddleware, auth=auth)` to refuse before any body is read (then `request.auth`); Django `@require_auth(auth)` or `latticegate.django.AuthMiddleware` (then `request.latticegate_auth`; `request.auth` is Django REST framework's; a request whose bearer token was verified and that carries no session cookie, nor another cookie listed in `LATTICEGATE["AMBIENT_COOKIES"]`, skips Django's CSRF check, every other keeps it); Flask `app.wsgi_app = latticegate.flask.AuthMiddleware(app.wsgi_app, auth=auth, paths=["/api/"])` (then `current_auth()`). Test with `create_test_issuer(audience=...)`, `issuer.authenticator(scopes=[...])` and `issuer.token_for(claims)`. Branch on `error.code` of `LatticegateError`.
+- Keep the issuer's signing key in AWS KMS (from 0.2.0; not in 0.1.1): `createIssuer({ issuer, audience, signer: await createAwsKmsSigner({ client: new KMSClient({}), kmsKeyId }) })` with `createAwsKmsSigner` from the npm package `latticegate-aws-kms`, or in Rust `AccessTokenIssuer::builder()…signer(AwsKmsSigner::new(client, kms_key_id).await?)` (crate `latticegate-aws-kms`) and then `issuer.sign_async(&claims).await` (the synchronous `sign` refuses an issuer with a signer). The issuer verifies every signature KMS returns before it returns a token. In production pin the key: `expectedThumbprint` (`.expected_thumbprint(..)` in Rust), the key's thumbprint taken once from a trusted environment. Each token's header and claims go to KMS; a signing input over 4096 bytes is refused (`ERR_INVALID_ARGUMENT`). Errors: `ERR_SIGNER_UNAVAILABLE` (answer 503), `ERR_SIGNER_REFUSED` and `ERR_SIGNER_SIGNATURE_INVALID` (fix the key or the configuration). The recipe "Sign tokens with a key in AWS KMS".
 - Issue tokens in Rust: `AccessTokenIssuer::builder().issuer(..).audience(..).key(SigningKey::from_jwk(&jwk)?).build()?`, then `issuer.sign(&AccessClaims::new(user_id))` (add `.client_id(..)` when the token is for an OAuth client); it sets `iss`, `aud`, `iat`, `exp` and `jti` itself and refuses claims that name them. Serve `issuer.jwk_set()` with `ServeJwks::new(&set)?` (`latticegate-tower`, feature `axum`). Do not hand-build access tokens with `sign_jwt_with_header`: it checks nothing. Test protected routes with `TestIssuer` (`latticegate-tower`, feature `testing`, dev-dependencies only); real layers refuse its tokens.
 - Test routes protected by `requireAuth` (TypeScript): `createTestIssuer` from `latticegate/testing`, with the middleware built from `issuer.authenticatorOptions()`.
 - Write `requireAuth` for a framework the package does not ship, or test one written elsewhere: a few lines over `createAuthenticator`, held to the requests every adapter of the package passes with the adapter kit, `createAdapterFixture()` and `checkAdapter({ fixture, send })` from `latticegate/testing` (in tests only); assert `report.ok`. The recipe "Write an adapter" shows it.
@@ -228,6 +230,8 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Rust actix-web middleware: latticegate-actix (AuthMiddleware, the Auth extractor): `crates/actix/README.md`
 - Go module: net/http middleware, issuer, remote JWK Set, Verifier, test helper (from 0.2.0): `go/README.md`
 - Python package: FastAPI, Starlette, Django and Flask middleware, issuer, remote JWK Set, jwt, test helper (from 0.2.0): `bindings/python/README.md`
+- AWS KMS signer for createIssuer: latticegate-aws-kms on npm (from 0.2.0): `packages/aws-kms/README.md`
+- AWS KMS signer for AccessTokenIssuer: the crate latticegate-aws-kms (from 0.2.0): `signers/aws-kms/README.md`
 - Rust core: latticegate (algorithms chosen at run time, PKCS#8/SPKI, hybrids): `crates/latticegate/README.md`
 - Command-line tool: latticegate: `crates/cli/README.md`
 - Scan for classical cryptography: latticegate scan code and scan tls (from 0.2.0): `docs/scan.md`
@@ -259,6 +263,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Recipe: Keep the token on the server: `docs/recipes/server-side-session.md`
 - Recipe: Publish a JWK Set: `docs/recipes/publish-jwks.md`
 - Recipe: Rotate a signing key: `docs/recipes/rotate-signing-key.md`
+- Recipe: Sign tokens with a key in AWS KMS: `docs/recipes/sign-with-aws-kms.md`
 - Recipe: Handle errors: `docs/recipes/handle-errors.md`
 - Recipe: Sign and verify one token: `docs/recipes/single-token.md`
 - Recipe: Verify during a migration: `docs/recipes/migration-verify.md`
@@ -1542,6 +1547,24 @@ the command that makes one) and returns:
 
 `previousKeys` and `nextKeys` take public JWKs; an entry with private
 material, or a key published twice, is refused at start-up.
+
+**A key in a key-management service** (from 0.2.0; not in 0.1.1): pass a
+`signer` instead of `key`, for example `await createAwsKmsSigner({ client,
+kmsKeyId })` from the package
+[`latticegate-aws-kms`](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/aws-kms)
+([recipe](https://latticegate.dev/docs/recipes/sign-with-aws-kms),
+[ADR 0019](https://latticegate.dev/docs/project/decisions/0019-remote-signers)).
+The issuer reads the signer's `algorithm`, `publicKey` and
+`maxMessageLength` once and checks that they agree; for every token it
+sends the signing input (the token's header and claims) to `sign(message,
+{ signal })`, waits at most `signerTimeout` seconds (default 5, at most
+60) and for at most `maxSignaturesInFlight` signatures at once (default
+128; one more is refused at once), and verifies the signature with that public key through `jwt.verify`
+before it returns the token. A signer that throws or times out is
+`ERR_SIGNER_UNAVAILABLE`, a service that refuses `ERR_SIGNER_REFUSED`, and
+a signature that is wrong, of the wrong length or by another key
+`ERR_SIGNER_SIGNATURE_INVALID`; no token is returned. The `Signer` type is
+exported by `latticegate/issuer` for signers of other services.
 
 **One issuer serves one audience.** Every token an issuer signs has the
 `aud` of its `audience` option, and `sign` refuses an `aud` in the claims
@@ -2907,6 +2930,31 @@ does not invent one).
 give it and checks nothing: no `exp` or a century-long one, no `jti`, any
 size. It is not a way around the issuer's rules; use it only for tokens the
 issuer cannot express, and check their claims yourself.
+
+### A key in a key-management service
+
+> [!note] Not in 0.1.1
+> Remote signers are published with the next release.
+
+`AccessTokenIssuerBuilder::signer` takes a [`Signer`](https://docs.rs/latticegate-jose/latest/latticegate_jose/trait.Signer.html)
+in place of a `SigningKey`: a key held by a key-management service, which
+signs the bytes it is given ([ADR 0019](https://latticegate.dev/docs/project/decisions/0019-remote-signers);
+AWS KMS: the crate [`latticegate-aws-kms`](https://github.com/BetaBots-LLC/latticegate/tree/main/signers/aws-kms)).
+The issuer reads the signer's algorithm and public key once, when it is
+built, and checks that they agree. It signs with `sign_async` or
+`sign_with_async`: the token's signing input (its header and claims) goes
+to the signer, and the signature that comes back is verified with that
+public key, by a `Verifier` that requires this issuer, the token's audience
+and `at+jwt`, before the token is returned. A signer that fails or does not
+answer within `signer_timeout` (default 5 s), or finds
+`max_signatures_in_flight` (default 128) signatures already waiting, is
+`Error::SignerUnavailable`,
+a service that refuses is `Error::SignerRefused`, and a signature that is
+wrong, of the wrong length or by another key is
+`Error::SignerSignatureInvalid`; no token is returned. The trait's future is
+a boxed `Send` future (`SignFuture`), so this crate needs no runtime; the
+synchronous `sign` refuses an issuer built with a signer and sends nothing,
+and works as before with a key.
 
 ## Migration walkthrough
 
@@ -5265,6 +5313,302 @@ Apache-2.0 OR MIT, at your option.
 
 <!-- END bindings/python/README.md -->
 
+<!-- BEGIN packages/aws-kms/README.md -->
+<!-- AWS KMS signer for createIssuer: latticegate-aws-kms on npm (from 0.2.0); source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/aws-kms/README.md -->
+
+# latticegate-aws-kms
+
+A [latticegate](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/latticegate)
+signer for AWS KMS: issue post-quantum access tokens (ML-DSA, RFC 9964) with
+a key held in AWS KMS. `createIssuer` from `latticegate/issuer` takes
+it as `signer` instead of a private key, and verifies every signature KMS
+returns before it issues a token
+([ADR 0019](https://latticegate.dev/docs/project/decisions/0019-remote-signers)).
+
+> [!note] Not in 0.1.1
+> This package is published with the next release.
+
+> [!warning] Status: experimental, unaudited, not yet exercised against AWS KMS
+> latticegate is unaudited. This package makes no claim about AWS KMS
+> beyond what AWS documents
+> ([compliance.md](https://latticegate.dev/docs/concepts/compliance)).
+> It has not yet been exercised against the real service: its tests run the
+> real AWS SDK client against a local stand-in that signs with
+> latticegate's own ML-DSA. A mismatch with what KMS signs would end in
+> `ERR_SIGNER_SIGNATURE_INVALID` for every token, not in an accepted token.
+> An opt-in test and a recorder of real signatures are described under
+> [Tests](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/packages/aws-kms/README.md#tests).
+
+## Install
+
+```sh
+npm install latticegate latticegate-aws-kms @aws-sdk/client-kms
+```
+
+`latticegate` and `@aws-sdk/client-kms` are peer dependencies: you make
+and configure the KMS client, as for any AWS SDK client. Node.js 20 or
+later.
+
+## Use
+
+```ts no-run
+import { KMSClient } from "@aws-sdk/client-kms";
+import { createIssuer } from "latticegate/issuer";
+import { createAwsKmsSigner } from "latticegate-aws-kms";
+
+// At start-up: reads the key's public key once and checks it.
+const signer = await createAwsKmsSigner({
+  client: new KMSClient({}), // region, credentials, retries and timeouts: yours
+  kmsKeyId: "alias/token-issuer", // a key ID, key ARN, alias name or alias ARN
+  expectedThumbprint: process.env.ISSUER_KEY_THUMBPRINT, // the key you expect: recommended in production
+});
+const issuer = await createIssuer({ issuer: "https://id.example.com", audience: "orders-api", signer });
+
+// After sign-in: one KMS Sign call per token.
+const token = await issuer.sign({ sub: "user-123", scope: "orders:read" });
+```
+
+The complete, tested example, with errors and rotation, is the recipe
+[Sign tokens with a key in AWS KMS](https://latticegate.dev/docs/recipes/sign-with-aws-kms).
+
+`createAwsKmsSigner({ client, kmsKeyId, kid?, expectedThumbprint?, timeout? })`:
+
+- calls `GetPublicKey` once (within `timeout` seconds, default 5) and checks
+  that the key is an asymmetric signing key (`KeyUsage` `SIGN_VERIFY`) with
+  key spec `ML_DSA_44`, `ML_DSA_65` or `ML_DSA_87`, signing algorithm
+  `ML_DSA_SHAKE_256`, and a public key that is a SubjectPublicKeyInfo of
+  that parameter set (RFC 9881); otherwise it rejects with
+  `ERR_CONFIGURATION`;
+- checks that the key is the one you meant: when `kmsKeyId` is a key ARN or
+  a key ID, the ARN KMS answers must be that key's; with
+  `expectedThumbprint` (the RFC 9964 thumbprint of the public key, from
+  `await jwk.thumbprint(signer.publicKey)` in a trusted environment, once),
+  the public key must have it. Without a pin, whatever key the client
+  reaches at start-up (another endpoint from `AWS_ENDPOINT_URL_KMS` or the
+  shared config, another account) becomes the key the issuer publishes:
+  pin it in production;
+- resolves to a `Signer` with `algorithm`, `publicKey` (a public JWK; `kid`
+  only if you pass one, so tokens carry the key's RFC 9964 thumbprint by
+  default), `maxMessageLength` (4096, KMS's limit for a `RAW` message) and
+  `keyArn` (the key's ARN, for your logs; never in tokens or the JWK Set);
+- signs with `Sign`, `MessageType: "RAW"`, `SigningAlgorithm:
+  "ML_DSA_SHAKE_256"` and the **key ARN** it read at start-up, not the
+  alias, so pointing an alias at another key does not change the key a
+  running issuer signs with; and checks that every answer names that key
+  and that algorithm.
+
+The role needs `kms:GetPublicKey` and `kms:Sign` on the key's ARN. A key
+policy that matches on `kms:RequestAlias` does not match these `Sign`
+requests: grant by key ARN.
+
+## What leaves the process
+
+Each token's signing input, its header and claims, goes to KMS. Keep
+secrets out of claims, as you would anyway: tokens are readable by whoever
+holds them. A token whose signing input is over 4096 bytes is refused by
+the issuer before anything is sent (`ERR_INVALID_ARGUMENT`, naming its
+largest claim).
+
+## Errors
+
+| Code | When | What to do |
+| --- | --- | --- |
+| `ERR_SIGNER_UNAVAILABLE` | KMS throttled, timed out (`signerTimeout` of `createIssuer`, default 5 s), was unreachable or failed inside; the client found no credentials now; more than `maxSignaturesInFlight` (default 128) signatures were waiting | Answer 503 with `Retry-After`; check KMS's health, your request quota and the client's credentials |
+| `ERR_SIGNER_REFUSED` | The key is disabled, pending deletion or missing, or the role may not use it (`DisabledException`, `KMSInvalidStateException`, `NotFoundException`, `AccessDeniedException`, ...) | Fix the key or the policy; retrying will not help |
+| `ERR_SIGNER_SIGNATURE_INVALID` | KMS answered for another key or algorithm, or the issuer's check of the signature failed | Check the key identifier, the Region and the endpoint |
+| `ERR_CONFIGURATION` | At start-up: options, a key that is not an ML-DSA signing key, an answer for another key than a key ARN or key ID names, a public key without the expected thumbprint | Create the key with `--key-spec ML_DSA_65 --key-usage SIGN_VERIFY`; check `kmsKeyId`, the endpoint and the Region |
+
+Messages name the KMS error code and what to do; they never contain the
+key's ARN, the account or the message that was to be signed. Every code is
+in the [error reference](https://latticegate.dev/docs/reference/errors).
+
+## Tests
+
+`pnpm --filter latticegate-aws-kms test` runs the real AWS SDK client
+against a local stand-in for KMS
+([`tools/kms-stand-in`](https://github.com/BetaBots-LLC/latticegate/tree/main/tools/kms-stand-in)):
+a loopback server that speaks the KMS protocol, signs with latticegate's own
+ML-DSA and can be told to misbehave (a wrong signature, a signature by
+another key, one byte short or long, another algorithm, another key's ARN,
+a key that changes, refusals, throttling, a slow answer). It needs the built
+`latticegate` package (`pnpm --filter latticegate build`). Nothing reaches
+AWS. The stand-in signs with the same ML-DSA as the verifiers, so these
+tests cannot show a difference from what KMS really signs; two things can:
+
+- an opt-in test against a real key, skipped unless
+  `LATTICEGATE_AWS_KMS_TEST_KEY` names one (credentials and Region from the
+  SDK's default chain; never in CI);
+- `node scripts/record-aws-kms-vector.mjs`, with the same variable, records
+  one real signature (public data only) in `vectors/aws-kms/`, which turns on
+  an offline test in both languages that verifies it with the ordinary
+  verifier. Until a file is recorded, that test is reported as skipped.
+
+## Licence
+
+MIT or Apache-2.0, at your option.
+
+<!-- END packages/aws-kms/README.md -->
+
+<!-- BEGIN signers/aws-kms/README.md -->
+<!-- AWS KMS signer for AccessTokenIssuer: the crate latticegate-aws-kms (from 0.2.0); source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/signers/aws-kms/README.md -->
+
+# latticegate-aws-kms
+
+A [`latticegate-jose`](https://crates.io/crates/latticegate-jose) signer for
+AWS KMS: issue post-quantum access tokens (ML-DSA, RFC 9964) with a key held
+in AWS KMS. `AccessTokenIssuerBuilder::signer` takes it instead of a
+`SigningKey`, and the issuer verifies every signature KMS returns before it
+issues a token
+([ADR 0019](https://latticegate.dev/docs/project/decisions/0019-remote-signers)).
+
+> [!note] Not in 0.1.1
+> This crate is published with the next release.
+
+> [!warning] Status: experimental, unaudited, not yet exercised against AWS KMS
+> latticegate is unaudited. This crate makes no claim about AWS KMS beyond
+> what AWS documents
+> ([compliance.md](https://latticegate.dev/docs/concepts/compliance)).
+> It has not yet been exercised against the real service: its tests run the
+> real AWS SDK client against a local stand-in that signs with
+> latticegate's own ML-DSA. A mismatch with what KMS signs would end in
+> `Error::SignerSignatureInvalid` for every token, not in an accepted token.
+> An opt-in test and a recorder of real signatures are described under
+> [Repository layout](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/signers/aws-kms/README.md#repository-layout).
+
+## Install
+
+```sh
+cargo add latticegate-jose latticegate-aws-kms aws-sdk-kms aws-config tokio
+```
+
+Rust 1.94.1 or later, the minimum of the `aws-sdk-kms` this crate is
+tested with (the core crates of latticegate need 1.85). It accepts
+`aws-sdk-kms` 1.76.0 or later, the first release with ML-DSA, and depends on
+it without its default features: the client, its HTTP stack, credentials,
+Region, retries and timeouts are yours, as for any AWS SDK client. Before
+`aws-sdk-kms` 1.136 its default features include `rustls`, the legacy HTTPS
+client on rustls 0.21 (RUSTSEC-2026-0098 and -0099); the tests here use
+`default-features = false, features = ["default-https-client", "rt-tokio"]`,
+which keeps the current client only. **Run it
+in a Tokio runtime**: the SDK's default client panics when polled outside
+one (the issuer turns a panicking signer into `Error::SignerUnavailable`).
+
+## Use
+
+```rust no_run
+use latticegate_aws_kms::AwsKmsSigner;
+use latticegate_jose::{AccessClaims, AccessTokenIssuer};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+
+    // At start-up: reads the key's public key once and checks it is the key you expect.
+    let signer = AwsKmsSigner::builder(aws_sdk_kms::Client::new(&config), "alias/token-issuer")
+        .expected_thumbprint(std::env::var("ISSUER_KEY_THUMBPRINT")?) // recommended in production
+        .build()
+        .await?;
+    let issuer = AccessTokenIssuer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .signer(signer)
+        .build()?;
+
+    // After sign-in: one KMS Sign call per token.
+    let token = issuer.sign_async(&AccessClaims::new("user-123").scope("orders:read")).await?;
+    Ok(())
+}
+```
+
+The complete, tested example, with errors and rotation, is the recipe
+[Sign tokens with a key in AWS KMS](https://latticegate.dev/docs/recipes/sign-with-aws-kms).
+
+`AwsKmsSigner::new(client, kms_key_id)` (or `AwsKmsSigner::builder(client,
+kms_key_id).kid(..).expected_thumbprint(..).timeout(..).build()`):
+
+- calls `GetPublicKey` once and checks that the key is an asymmetric
+  signing key (`KeyUsage` `SIGN_VERIFY`) with key spec `ML_DSA_44`,
+  `ML_DSA_65` or `ML_DSA_87`, signing algorithm `ML_DSA_SHAKE_256`, and a
+  public key that is a SubjectPublicKeyInfo of that parameter set (RFC 9881,
+  read with `latticegate`'s strict DER parser); otherwise
+  `Error::Configuration`;
+- checks that the key is the one you meant: when the identifier is a key ARN
+  or a key ID, the ARN KMS answers must be that key's; with
+  `expected_thumbprint` (the RFC 9964 thumbprint of the public key, from
+  `signer.public_key().thumbprint()` in a trusted environment, once), the
+  public key must have it. Without a pin, whatever key the client reaches at
+  start-up (another endpoint from `AWS_ENDPOINT_URL_KMS` or the shared
+  config, another account) becomes the key the issuer publishes: pin it in
+  production;
+- states the key's public key with its RFC 9964 thumbprint as `kid` (or
+  yours), and `max_message_len` 4096, KMS's limit for a `RAW` message;
+  `key_arn()` is the key's ARN, for your logs, never in tokens or the JWK
+  Set;
+- signs with `Sign`, `MessageType::Raw`,
+  `SigningAlgorithmSpec::MlDsaShake256` and the **key ARN** it read at
+  start-up, not the alias, so pointing an alias at another key does not
+  change the key a running issuer signs with; and checks that every answer
+  names that key and that algorithm.
+
+The role needs `kms:GetPublicKey` and `kms:Sign` on the key's ARN. A key
+policy that matches on `kms:RequestAlias` does not match these `Sign`
+requests: grant by key ARN.
+
+## What leaves the process
+
+Each token's signing input, its header and claims, goes to KMS. A token
+whose signing input is over 4096 bytes is refused by the issuer before
+anything is sent (`Error::Configuration`, naming its largest claim).
+
+## Errors
+
+| `latticegate_jose::Error` | When | What to do |
+| --- | --- | --- |
+| `SignerUnavailable` | KMS throttled, timed out (the issuer's `signer_timeout`, default 5 s), was unreachable or failed inside; the client found no credentials now; more than `max_signatures_in_flight` (default 128) signatures were waiting | Answer 503 with `Retry-After`; check KMS's health, your request quota and the client's credentials |
+| `SignerRefused` | The key is disabled, pending deletion or missing, or the role may not use it | Fix the key or the policy; retrying will not help |
+| `SignerSignatureInvalid` | KMS answered for another key or algorithm, or the issuer's check of the signature failed | Check the key identifier, the Region and the endpoint |
+| `Configuration` | At start-up: a key that is not an ML-DSA signing key, an answer for another key than a key ARN or key ID names, a public key without the expected thumbprint | Create the key with `--key-spec ML_DSA_65 --key-usage SIGN_VERIFY`; check the identifier, the endpoint and the Region |
+
+Messages name the KMS error code and what to do; they never contain the
+key's ARN, the account or the message that was to be signed.
+
+## Repository layout
+
+This crate is outside latticegate's Cargo workspace, with its own
+`Cargo.lock` and `deny.toml`, so that the AWS SDK enters neither the
+workspace's lockfile and dependency checks nor its minimum Rust version.
+Its tests run the real AWS SDK client against a local stand-in for KMS
+([`tools/kms-stand-in`](https://github.com/BetaBots-LLC/latticegate/tree/main/tools/kms-stand-in)),
+which needs Node.js and the built npm packages:
+
+```sh
+pnpm install && pnpm --filter latticegate build && pnpm --filter latticegate-aws-kms build
+cargo test --workspace --locked --manifest-path signers/aws-kms/Cargo.toml
+```
+
+The stand-in signs with the same ML-DSA as the verifiers, so these tests
+cannot show a difference from what KMS really signs; two things can, and
+neither runs in CI:
+
+- `tests/real_kms.rs`, ignored unless run with `--ignored` and
+  `LATTICEGATE_AWS_KMS_TEST_KEY` naming a key (credentials and Region from
+  the default chain);
+- `node scripts/record-aws-kms-vector.mjs`, with the same variable, records
+  one real signature (public data only) in `vectors/aws-kms/`, which turns
+  on the offline test of the workspace member `recorded/` (and its
+  TypeScript twin), verifying it with the ordinary verifier. Until a file is
+  recorded, that test is reported as ignored.
+
+The crate's lockfile follows the npm side's waiting period: no dependency
+younger than 14 days, except where a version floor of the workspace or a
+yank requires one ([releasing.md](https://latticegate.dev/docs/project/releasing)).
+
+## Licence
+
+MIT or Apache-2.0, at your option.
+
+<!-- END signers/aws-kms/README.md -->
+
 <!-- BEGIN crates/latticegate/README.md -->
 <!-- Rust core: latticegate (algorithms chosen at run time, PKCS#8/SPKI, hybrids); source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/latticegate/README.md -->
 
@@ -7349,13 +7693,13 @@ try {
 | Kind | Meaning | Typical HTTP status for a request that carried the token |
 | --- | --- | --- |
 | `argument` | A value passed in has the wrong type, length or name. A bug in the calling code. | 500 (your bug), or 400 if the value came from the client |
-| `configuration` | Verifier or policy options are missing, unknown or contradictory. A bug in the calling code. | 500 |
+| `configuration` | Verifier or policy options are missing, unknown or contradictory, or a signer in a key-management service refused or answered what it should not. A bug in the calling code or its configuration. | 500 |
 | `key` | A key could not be imported. | 500 if it is your key; 400 if a client sent it |
 | `malformed` | The token is not well formed. Nothing was verified. | 401 |
 | `policy` | A well-formed token was rejected by your options: algorithm, issuer, key, type, time, audience, claims schema; or a valid token lacks a required scope; or a token exchange asks for an audience, a scope or a subject your exchange's policy does not allow; or a session ended before an operation on it. | 401; 403 for `ERR_INSUFFICIENT_SCOPE` only; at the token endpoint of `latticegate/exchange`, 400 with `invalid_request`, `invalid_target` or `invalid_scope`; for `ERR_SESSION_GONE`, 401 with the clearing cookie |
 | `signature` | The signature does not verify: possible forgery or tampering. | 401 |
 | `request` | An HTTP request does not carry exactly one well-formed bearer token, or is not a valid RFC 8693 token-exchange request. Nothing was verified. | 401 without an error code (no token, another scheme); 400 `invalid_request` (a malformed `Authorization` header, more than one); at the token endpoint of `latticegate/exchange`, 400 `invalid_request` or `unsupported_grant_type`, or 405 |
-| `unavailable` | The issuer's JWK Set could not be fetched or used. Nothing about the token was decided. | 503, with `Retry-After` |
+| `unavailable` | The issuer's JWK Set could not be fetched or used (nothing about the token was decided), or a signer in a key-management service did not sign (no token was issued). | 503, with `Retry-After` |
 | `client` | `latticegate/client` could not complete a call to an API: `getToken` or `refresh` failed, a request body could not be sent again, or a redirect was refused. Raised in the calling code, never by a server. | None: the calling code decides (sign in again, retry, report) |
 | `random` | The runtime's random source failed. Nothing was generated. | 500 |
 | `runtime` | The WebAssembly module could not be loaded. | 500 |
@@ -7382,7 +7726,9 @@ non-empty string), with a `scope` that is not scope names separated by
 single spaces (RFC 6749, Section 3.3), or with `iss`, `aud`, `exp`, `iat`,
 `nbf` or `jti` in the claims, which the issuer sets itself, even to the
 same value (use `expiresIn` for the lifetime; another issuer for another
-API); claims that are not a plain object (a class instance, an array;
+API), or with claims too large for a token (16,384 bytes) or, with a
+`signer`, for its `maxMessageLength` (4,096 bytes of signing input for AWS
+KMS; nothing is sent to the signer); claims that are not a plain object (a class instance, an array;
 `issuer.sign` and `tokenFor` sign one JSON copy of an object literal), or
 that carry `latticegate_test_token`, which only the test issuer sets; a
 `latticegate/testing` token with two failure options; a session `update`,
@@ -7577,7 +7923,11 @@ environment cannot be read: set `NODE_ENV=test` for the test run, or pass
 `dangerouslyAllowOutsideTests: true` only for an end-to-end test of a
 production build), or its `fetch` asked for a URL other than its `jwksUri`;
 a `claims` schema that throws (also from a getter of its result) or has not
-answered within 5 seconds.
+answered within 5 seconds. From `createAwsKmsSigner` (`latticegate-aws-kms`):
+a key that is not an ML-DSA signing key, an answer for another key than the
+key ARN or key ID in `kmsKeyId` names, or a public key without the
+`expectedThumbprint`: the client reaches another service, account or Region
+than intended (`AWS_ENDPOINT_URL_KMS`, the shared config's `endpoint_url`).
 
 Also raised by any `mldsa`, `mlkem`, `jwk` or `jwt` call, and `info()`, when
 `LATTICEGATE_CRYPTO` is not `auto`, `wasm` or `runtime`; by `init({ crypto })`
@@ -7601,6 +7951,57 @@ as a 500, never a 401.
 const { claims } = await jwt.verify(token, keys, { algorithms: ["ML-DSA-65"], issuer, audience: "orders-api" });
 if (claims.sub !== expectedUser) throw new Error("wrong subject");   // instead of { subject }
 ```
+
+### ERR_SIGNER_REFUSED
+
+Raised by: `issuer.sign` of an issuer created with a `signer`
+(`createIssuer`, [ADR 0019](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0019-remote-signers.md)), and
+`createAwsKmsSigner` (`latticegate-aws-kms`).
+
+**What it means:** the key-management service refused to sign, or to give
+the key's public key, and trying again will not change that. No token was
+issued. The message names the service's error code (for AWS KMS,
+`DisabledException`, `KMSInvalidStateException`, `NotFoundException`,
+`AccessDeniedException`, ...) and what it means, never the key's ARN or the
+message that was to be signed.
+
+**Most likely cause:** the key was disabled or scheduled for deletion (a
+rotation finished too early, or by mistake); the key identifier or the
+client's Region names no key; the service's role may not use the key
+(`kms:Sign`, `kms:GetPublicKey`), or a key policy matches on
+`kms:RequestAlias` while the signer signs by key ARN; the service refused
+the credentials (`UnrecognizedClientException`, `InvalidSignatureException`).
+
+**What to change:** what the message names: enable the key or cancel its
+deletion, or switch the issuer to the next key
+([rotation](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/sign-with-aws-kms.md#rotation)); fix the key identifier
+or the Region; allow the role `kms:GetPublicKey` and `kms:Sign` on the key's
+ARN. Answer the request with 500, and alert: every token fails until the
+configuration is fixed.
+
+### ERR_SIGNER_SIGNATURE_INVALID
+
+Raised by: `issuer.sign` of an issuer created with a `signer`.
+
+**What it means:** what the signer returned is not a signature, by the
+public key it stated when the issuer was created, of the bytes it was
+given: a signature that does not verify, one of the wrong length, one by
+another key, an answer that names another key or another signing algorithm,
+or no bytes at all. The issuer verifies every signature before it returns a
+token, so no token was issued. This is not a forged token (nothing was
+received); it is the issuer refusing its own signer's answer.
+
+**Most likely cause:** the signer was made for one key and signs with
+another: a wrong key identifier or Region, a public key passed by hand that
+is not the key's, an alias pointed at another key behind a custom signer, an
+endpoint that is not the service. Rarely, a faulty or tampered-with signing
+path.
+
+**What to change:** check the key identifier, the Region and the endpoint
+the signer was made with, and restart the issuer after changing its key
+(publishing the new key first: [rotation](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/sign-with-aws-kms.md#rotation)).
+If they are right, stop issuing and find out what answered: a signing
+service that signs with a key you do not publish is an incident.
 
 ### ERR_COOKIE_TOO_LARGE
 
@@ -8316,7 +8717,8 @@ or send other grants to your identity provider's token endpoint.
 ## Kind `unavailable`
 
 The issuer's keys could not be obtained, so nothing about the token was
-decided. Answer 503 and retry; do not answer 401, which would tell the
+decided; or a signer in a key-management service did not sign, so no token
+was issued. Answer 503 and retry; do not answer 401, which would tell the
 client that its token is bad.
 
 ### ERR_JWKS_UNAVAILABLE
@@ -8365,6 +8767,34 @@ compromised and have it replaced.
 **What to change:** point the URL at the issuer's `jwks_uri`, and make sure
 the issuer publishes its ML-DSA keys there (see
 [Publish a JWK Set](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/publish-jwks.md)). Answer 503 until it does.
+
+### ERR_SIGNER_UNAVAILABLE
+
+Raised by: `issuer.sign` of an issuer created with a `signer`
+(`createIssuer`, [ADR 0019](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0019-remote-signers.md)), and
+`createAwsKmsSigner` (`latticegate-aws-kms`).
+
+**What it means:** the signer did not sign: it threw, it did not answer
+within `signerTimeout` (5 seconds by default; its `signal` was aborted), the
+service answered that it cannot sign now (for AWS KMS,
+`ThrottlingException`, `KMSInternalException`, `KeyUnavailableException`,
+`DependencyTimeoutException`, or no answer at all), or the client found no
+credentials now (`CredentialsProviderError`: a metadata service or STS that
+did not answer). Or `maxSignaturesInFlight` signatures (128 by default)
+were already waiting, and the signer was not asked. No token was issued; a
+later attempt may succeed.
+
+**Most likely cause:** the service is throttling the account's requests
+(each token is one request), is unreachable from this service (network,
+DNS, a VPC endpoint, a proxy), or slow; the role's credentials could not be
+fetched; or a custom signer threw.
+
+**What to change:** answer 503 with `Retry-After`, and retry later. If it
+persists, check the service's health and request quota, the network path
+to it, and the client's retry and timeout settings; raise `signerTimeout`
+(at most 60 seconds) only if the service is slow but answers, and
+`maxSignaturesInFlight` (at most 10,000) only if this issuer must sign more
+at once than the service answers in time.
 
 ## Kind `client`
 
@@ -8597,6 +9027,8 @@ there is no direct equivalent.
 | [`ERR_UNKNOWN_PROFILE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_unknown_profile) | argument | — | — (`latticegate_policy::ProfileError::UnknownBuiltin`) | 2 (`usage`) | no |
 | [`ERR_TOKEN_BUDGET`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_token_budget) | argument | — | — (`latticegate_policy::size::SizeError`) | — | no |
 | [`ERR_CONFIGURATION`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_configuration) | configuration | `Configuration` | — | 2 (`usage`) | no |
+| [`ERR_SIGNER_REFUSED`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_signer_refused) | configuration | `SignerRefused` | — | — (the CLI signs with local keys) | no |
+| [`ERR_SIGNER_SIGNATURE_INVALID`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_signer_signature_invalid) | configuration | `SignerSignatureInvalid` | — | — (the CLI signs with local keys) | no |
 | [`ERR_COOKIE_TOO_LARGE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_cookie_too_large) | configuration | — | — | — | no |
 | [`ERR_PROFILE_INVALID`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_profile_invalid) | configuration | — | — (`latticegate_policy::ProfileError`) | — (the CLI reads built-in profiles only) | no |
 | [`ERR_INVALID_PUBLIC_KEY`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_invalid_public_key) | key | — | `InvalidEncapsulationKey` | 3 (`invalid-input`) | no |
@@ -8635,6 +9067,7 @@ there is no direct equivalent.
 | [`ERR_EXCHANGE_GRANT_TYPE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_exchange_grant_type) | request | — | — (`latticegate_tower::exchange::ErrorCode::ExchangeGrantType`) | — | no |
 | [`ERR_JWKS_UNAVAILABLE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwks_unavailable) | unavailable | — | — (`latticegate_tower::Rejection::KeysUnavailable`) | — (the CLI reads JWK Sets from files) | no |
 | [`ERR_JWKS_INVALID`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_jwks_invalid) | unavailable | — | — (`latticegate_tower::Rejection::KeysUnavailable`) | 3 (`no-usable-keys`) for a JWK Set file | no |
+| [`ERR_SIGNER_UNAVAILABLE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_signer_unavailable) | unavailable | `SignerUnavailable` | — | — (the CLI signs with local keys) | no |
 | [`ERR_CLIENT_TOKEN_FAILED`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_client_token_failed) | client | — | — | — (npm package only) | no |
 | [`ERR_CLIENT_REFRESH_FAILED`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_client_refresh_failed) | client | — | — | — (npm package only) | no |
 | [`ERR_CLIENT_BODY_NOT_REPLAYABLE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_client_body_not_replayable) | client | — | — | — (npm package only) | no |
@@ -8697,7 +9130,11 @@ did not verify is not an error object: it is a full report with exit status
 
 `latticegate_jose::Error::kind()` returns the same kinds for the token
 errors (`Malformed`, `Key`, `Policy`, `Signature`, `Configuration`,
-`Random`). In Rust, match on the variant or on `kind()`, not on the
+`Random`), and `Unavailable` for `SignerUnavailable`. A Rust `Signer`
+reports why it did not sign with a `SignerError` (`Unavailable`, `Refused`,
+`InvalidResponse`), which the issuer returns as `SignerUnavailable`,
+`SignerRefused` and `SignerSignatureInvalid`; the issuer's own refusals of
+an answer are `SignerSignatureInvalid` too. In Rust, match on the variant or on `kind()`, not on the
 `Display` text. The CLI's exit statuses are described in the
 [CLI README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/cli/README.md#exit-status).
 
@@ -8901,6 +9338,7 @@ production secrets yet ([compliance.md](https://raw.githubusercontent.com/BetaBo
 | [Keep the token on the server](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/server-side-session.md) | Give browsers an opaque session cookie (`createSessionManager`) and keep the token server-side. |
 | [Publish a JWK Set](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/publish-jwks.md) | Serve the issuer's public keys and let verifiers fetch and cache them (`jwksUri`, `createRemoteJwkSet`). |
 | [Rotate a signing key](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/rotate-signing-key.md) | Replace a signing key without refusing a valid token (`nextKeys`, `previousKeys`). |
+| [Sign tokens with a key in AWS KMS](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/sign-with-aws-kms.md) | Keep the signing key in AWS KMS (from 0.2.0): `createIssuer({ signer })` with `createAwsKmsSigner` from `latticegate-aws-kms`, or `AccessTokenIssuerBuilder::signer` with the crate `latticegate-aws-kms`; every signature is verified before a token is returned. |
 | [Handle errors](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/handle-errors.md) | What the client is told (400, 401, 403, 503, never why) and what you log. |
 | [Sign and verify one token](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/single-token.md) | `jwt.sign` and `jwt.verify` directly, for scripts, tests and tokens outside HTTP. |
 | [Verify during a migration](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/migration-verify.md) | Accept existing classical tokens (ES256, RS256) and new ML-DSA tokens side by side, then switch classical off. |
@@ -13042,6 +13480,217 @@ $ latticegate jwk thumbprint issuer.pub.jwk
 
 <!-- END docs/recipes/rotate-signing-key.md -->
 
+<!-- BEGIN docs/recipes/sign-with-aws-kms.md -->
+<!-- Recipe: Sign tokens with a key in AWS KMS; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/sign-with-aws-kms.md -->
+
+# Sign tokens with a key in AWS KMS
+
+> [!note] Not in 0.1.1
+> The `signer` option, `latticegate-aws-kms` (npm) and `latticegate-aws-kms`
+> (crates.io) are published with the next release.
+
+**Use it when** your signing key must stay in a key-management service: a
+policy, an auditor or your own threat model says the private key may not be
+in the issuer's memory, its environment or its secret store. AWS KMS signs
+with ML-DSA ([its documentation](https://docs.aws.amazon.com/kms/latest/developerguide/mldsa.html)),
+so the issuer can hand it each token to sign. Everything else stays as it
+is: verifiers see ordinary ML-DSA tokens and the same JWK Set.
+
+What changes, and why ([ADR 0019](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0019-remote-signers.md)):
+
+- **What leaves the process**: each token's signing input, its header and
+  its claims, goes to KMS to be signed (`MessageType: RAW`). Keep secrets
+  out of claims, as you would anyway: tokens are readable by whoever holds
+  them.
+- **Every signature is checked.** The issuer verifies each signature KMS
+  returns with the public key it read when it started, through the same
+  verifier that checks tokens, before it returns a token. A wrong key or
+  region fails on the first token, never with a token that does not verify.
+- **A size limit**: KMS signs messages of up to 4096 bytes. A token whose
+  signing input is longer is refused before anything is sent
+  (`ERR_INVALID_ARGUMENT` naming its largest claim). Typical access tokens
+  use a few hundred bytes of it.
+- **Latency**: one call to KMS per token. Each call is priced and counts
+  against the account's KMS request quota. At most 128 signatures wait at
+  once (`maxSignaturesInFlight`, `max_signatures_in_flight`); one more is
+  refused at once with `ERR_SIGNER_UNAVAILABLE`.
+- **Not yet exercised against the real service.** The signers are tested
+  with the real AWS SDK clients against a local stand-in that signs with
+  latticegate's own ML-DSA, so the tests cannot show a difference from what
+  KMS really signs for a `RAW` message. Such a difference would end in
+  `ERR_SIGNER_SIGNATURE_INVALID` for every token, not in an accepted token.
+  Before relying on it, run the opt-in test or record a vector with your key
+  (the packages' READMEs say how).
+
+## The key
+
+Create an asymmetric signing key with an ML-DSA key spec, and let the
+issuer's role read its public key and sign with it:
+
+```sh
+aws kms create-key --key-spec ML_DSA_65 --key-usage SIGN_VERIFY --description "token issuer"
+aws kms create-alias --alias-name alias/token-issuer --target-key-id <KeyId from the output>
+```
+
+```json
+{
+  "Effect": "Allow",
+  "Action": ["kms:GetPublicKey", "kms:Sign"],
+  "Resource": "arn:aws:kms:<region>:<account>:key/<key-id>"
+}
+```
+
+The signer resolves an alias once, at start-up, and signs with the key ARN
+it found. Grant by key ARN: a key policy that matches on
+`kms:RequestAlias` does not match its `Sign` requests.
+
+**Pin the key in production.** Whatever key the client reaches at start-up
+becomes the key the issuer publishes, and the client follows
+`AWS_ENDPOINT_URL_KMS`, the shared config's `endpoint_url` and the Region of
+its environment. Take the key's thumbprint once, from a trusted environment
+(`await jwk.thumbprint(signer.publicKey)`, or
+`signer.public_key().thumbprint()` in Rust), keep it in your configuration,
+and pass it as `expectedThumbprint` (`expected_thumbprint`): a signer that
+finds another key is not made. A key ARN or key ID as the identifier is
+checked against the ARN KMS answers as well; an alias cannot be.
+
+## TypeScript
+
+`npm install latticegate latticegate-aws-kms @aws-sdk/client-kms`. The
+client is yours: region, credentials, retries and timeouts come from the
+environment as for any AWS SDK client.
+
+```ts
+import { KMSClient } from "@aws-sdk/client-kms";
+import { jwt, LatticegateError } from "latticegate";
+import { createIssuer } from "latticegate/issuer";
+import { createAwsKmsSigner } from "latticegate-aws-kms";
+
+const kmsKeyId = process.env.ISSUER_KMS_KEY_ID; // "alias/token-issuer", or the key's ARN
+if (kmsKeyId === undefined) throw new Error("set ISSUER_KMS_KEY_ID");
+
+// At start-up: reads the public key once and checks it is an ML-DSA signing key, and the one you expect.
+const expectedThumbprint = process.env.ISSUER_KEY_THUMBPRINT; // recommended in production (see above)
+const signer = await createAwsKmsSigner({
+  client: new KMSClient({}),
+  kmsKeyId,
+  ...(expectedThumbprint === undefined ? {} : { expectedThumbprint }),
+});
+const issuer = await createIssuer({ issuer: "https://id.example.com", audience: "orders-api", signer });
+console.log("signing with", signer.keyArn, "as kid", issuer.keyId); // the ARN for your logs; never in tokens
+
+// After sign-in: one KMS call per token.
+async function tokenFor(userId: string): Promise<Response> {
+  try {
+    const token = await issuer.sign({ sub: userId, scope: "orders:read" });
+    return Response.json({ access_token: token, token_type: "Bearer" });
+  } catch (error) {
+    if (error instanceof LatticegateError && error.code === "ERR_SIGNER_UNAVAILABLE") {
+      return new Response(null, { status: 503, headers: { "retry-after": "5" } }); // KMS did not answer: try later
+    }
+    throw error; // ERR_SIGNER_REFUSED, ERR_SIGNER_SIGNATURE_INVALID: a configuration to fix, not a request to retry
+  }
+}
+
+const answer = await tokenFor("user-123");
+const { access_token } = (await answer.json()) as { access_token: string };
+// Verifiers see an ordinary ML-DSA token and the usual JWK Set (serve issuer.jwksResponse()).
+const { claims } = await jwt.verify(access_token, await issuer.jwks(), {
+  algorithms: ["ML-DSA-65"],
+  issuer: "https://id.example.com",
+  audience: "orders-api",
+  typ: "at+jwt",
+});
+console.log(claims.sub); // user-123
+```
+
+## Rust
+
+`cargo add latticegate-jose latticegate-aws-kms aws-sdk-kms aws-config tokio`.
+The issuer signs with `sign_async`; with a signer, the synchronous `sign`
+refuses and says so.
+
+```rust
+use latticegate_aws_kms::AwsKmsSigner;
+use latticegate_jose::{AccessClaims, AccessTokenIssuer, Issuer, Verifier, profile};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Region, credentials, retries and timeouts: the AWS SDK's, from the environment.
+    let config = aws_config::load_defaults(aws_config::BehaviorVersion::latest()).await;
+    let kms_key_id = std::env::var("ISSUER_KMS_KEY_ID")?; // "alias/token-issuer", or the key's ARN
+
+    // At start-up: reads the public key once and checks it is an ML-DSA signing key,
+    // and the one you expect (recommended in production, see above).
+    let mut builder = AwsKmsSigner::builder(aws_sdk_kms::Client::new(&config), kms_key_id);
+    if let Ok(thumbprint) = std::env::var("ISSUER_KEY_THUMBPRINT") {
+        builder = builder.expected_thumbprint(thumbprint);
+    }
+    let signer = builder.build().await?;
+    println!("signing with {}", signer.key_arn()); // for your logs; never in tokens
+    let issuer = AccessTokenIssuer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .signer(signer)
+        .build()?;
+
+    // After sign-in: one KMS call per token. Error::SignerUnavailable: KMS did not
+    // answer (answer 503 with Retry-After); SignerRefused, SignerSignatureInvalid:
+    // a configuration to fix, not a request to retry.
+    let claims = AccessClaims::new("user-123").scope("orders:read");
+    let token = issuer.sign_async(&claims).await?;
+
+    // Verifiers see an ordinary ML-DSA token and the usual JWK Set.
+    let verifier = Verifier::builder()
+        .allow(profile::PQ_WEB)
+        .issuer(Issuer::new("https://id.example.com").key_set(issuer.jwk_set()))
+        .audience("orders-api")
+        .require_type("at+jwt")
+        .build()?;
+    let verified = verifier.verify(&token)?;
+    println!("{}", verified.claims.sub.unwrap_or_default());
+    Ok(())
+}
+```
+
+## Rotation
+
+Asymmetric KMS keys have no automatic or on-demand rotation
+([AWS: rotate keys](https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html)):
+a rotation is a new KMS key, introduced with the three steps of
+[Rotate a signing key](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/rotate-signing-key.md):
+
+1. Create the next key and make a second signer for it. Publish its public
+   key next to the current one: `nextKeys: [nextSigner.publicKey]`
+   (`.next_key(next_signer.public_key())`). Nothing signs with it yet.
+2. Ten minutes later, sign with the next signer and keep the old public key
+   published: `signer: nextSigner, previousKeys: [currentSigner.publicKey]`.
+   Point the alias at the new key now, if you use one: a running issuer
+   keeps signing with the key it resolved at start-up.
+3. Once the old key's last token has expired (its lifetime plus the
+   verifiers' clock tolerance), stop publishing it. Then disable the old KMS
+   key and schedule its deletion; never before its last token expired.
+
+The issuer cannot see a key's state. If the key is disabled or scheduled
+for deletion, every token fails with `ERR_SIGNER_REFUSED` (Rust
+`Error::SignerRefused`), no other key is tried, and tokens already issued
+keep verifying, since the JWK Set still serves the public key.
+
+## What can go wrong
+
+| Symptom | Code | What to do |
+| --- | --- | --- |
+| KMS throttles, times out (`signerTimeout`, 5 s by default) or is down; too many signatures waiting | [`ERR_SIGNER_UNAVAILABLE`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_signer_unavailable) | Answer 503 with `Retry-After`; check KMS's health, your request quota and the client's credentials |
+| The key is disabled, pending deletion, missing, or the role may not use it | [`ERR_SIGNER_REFUSED`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_signer_refused) | Fix the key or the policy; retrying will not help |
+| A signature that does not verify under the key read at start-up | [`ERR_SIGNER_SIGNATURE_INVALID`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_signer_signature_invalid) | Check the key identifier, the region and the endpoint; if they are right, stop issuing and investigate |
+| The key is not an ML-DSA signing key, or not the one pinned | [`ERR_CONFIGURATION`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_configuration), at start-up | Create the key with `--key-spec ML_DSA_65 --key-usage SIGN_VERIFY`; check the identifier, the endpoint and the Region |
+| A signing input over 4096 bytes | [`ERR_INVALID_ARGUMENT`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/errors.md#err_invalid_argument) | Keep claims small; put large data behind an identifier |
+
+latticegate makes no claim about AWS KMS beyond what AWS documents
+([compliance.md](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/compliance.md#remote-signers-aws-kms)).
+
+<!-- END docs/recipes/sign-with-aws-kms.md -->
+
 <!-- BEGIN docs/recipes/handle-errors.md -->
 <!-- Recipe: Handle errors; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/handle-errors.md -->
 
@@ -15784,6 +16433,31 @@ Cloudflare Workers, aws-lc-rs in Deno). The wording that holds for it:
 
 Not: "FIPS validated", "constant-time" or "audited" about the runtime path,
 and nothing that suggests this project vouches for the runtime's code.
+
+## Remote signers (AWS KMS)
+
+An issuer can sign through a key held by a key-management service
+([ADR 0019](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0019-remote-signers.md); `latticegate-aws-kms` for AWS
+KMS). The signature is then made by the service, with its implementation,
+not by latticegate's. The wording that holds for it:
+
+- "Signs through AWS KMS; latticegate verifies every signature KMS returns
+  with the key's public key before it issues a token." The check is about
+  the answers the issuer gets, not about how they were made.
+- What AWS states, attributed and linked, for example: "AWS KMS creates and
+  protects all ML-DSA keys and signature operations in FIPS 140-3 Security
+  Level 3 validated hardware security modules", and "The private key that
+  generates signatures never leaves AWS KMS unencrypted"
+  ([ML-DSA keys in AWS KMS](https://docs.aws.amazon.com/kms/latest/developerguide/mldsa.html),
+  [key spec reference](https://docs.aws.amazon.com/kms/latest/developerguide/symm-asymm-choose-key-spec.html#key-spec-mldsa)).
+  Quote them as AWS's, with the date read.
+- What leaves the process: each token's header and claims, to the service.
+
+Not: "FIPS validated", "HSM-backed and compliant", "the key never leaves"
+beyond AWS's own words, or anything that makes AWS's statements this
+project's. latticegate has not reviewed AWS KMS's implementation, its side
+channels or what it records, and a build of latticegate that signs through
+KMS is no more validated than one that does not.
 
 ## What the standards require, and where it is handled
 

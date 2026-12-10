@@ -16,6 +16,8 @@ name: ci
 #                          go / ...          the Go module: lint, tests on Linux, macOS and
 #                                            Windows with Go 1.27.0 and the current release,
 #                                            fuzzing, and tokens across Go, Rust and TypeScript
+#                          signers / ...     the AWS KMS signers (Rust, outside the workspace,
+#                                            and npm) against the local stand-in for KMS
 #                          py / ...          the Python package: lint and types, tests of the
 #                                            built wheel on Linux, macOS and Windows with the
 #                                            lowest and highest supported CPython (the adapter
@@ -59,6 +61,9 @@ env:
   # latticegate-actix: every actix-web release for an older compiler has open
   # security advisories (ADR 0013).
   MSRV_ACTIX: "1.89.0"
+  # latticegate-aws-kms (signers/aws-kms, outside the workspace): the MSRV of
+  # aws-sdk-kms, decision record 0019.
+  MSRV_AWS_KMS: "1.94.1"
   # The fuzz targets (fuzz/) need a nightly compiler (for the sanitizer);
   # this one is pinned by date, cargo-fuzz by version. Change them
   # deliberately, and run fuzz/planted-panics.sh when you do.
@@ -78,6 +83,7 @@ jobs:
       site: ${{ steps.areas.outputs.site }}
       go: ${{ steps.areas.outputs.go }}
       py: ${{ steps.areas.outputs.py }}
+      signers: ${{ steps.areas.outputs.signers }}
       fuzz: ${{ steps.areas.outputs.fuzz }}
       fuzz_targets: ${{ steps.areas.outputs.fuzz_targets }}
     steps:
@@ -746,7 +752,9 @@ jobs:
           download-build: "true"
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       - name: Every recipe's TypeScript and Rust code runs
-        run: node scripts/check-recipes.mjs --rust
+        run: |
+          pnpm --filter latticegate-aws-kms build
+          node scripts/check-recipes.mjs --rust
       - name: MCP server
         run: |
           pnpm --filter latticegate-mcp test
@@ -949,6 +957,58 @@ jobs:
           LATTICEGATE_INTEROP_BACKEND: aws-lc
         run: scripts/interop.sh
 
+  # --------------------------------------------------------------- signers
+
+  # The AWS KMS signers (decision record 0019): the crate outside the Cargo
+  # workspace (its own lockfile, deny.toml and MSRV) and the npm package,
+  # each with the real AWS SDK client against the local stand-in for KMS,
+  # and tokens of each verified by the other language.
+  signers:
+    name: signers / aws-kms
+    needs: [changes, js-build]
+    if: needs.changes.outputs.signers == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-js
+        with:
+          download-build: "true"
+      - run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          rustup toolchain install "$MSRV_AWS_KMS" --profile minimal
+          rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: signers/aws-kms -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: The npm package latticegate-aws-kms
+        run: |
+          pnpm --filter latticegate-aws-kms build
+          pnpm --filter latticegate-aws-kms typecheck
+          pnpm --filter latticegate-aws-kms lint
+          pnpm --filter latticegate-aws-kms test
+      - name: The crate latticegate-aws-kms, and tokens across the two languages
+        working-directory: signers/aws-kms
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo test --workspace --locked
+          RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
+          # The published crate holds its sources and README only (no tests/,
+          # which run a script of the repository, no recorded/).
+          files="$(cargo package --list --locked --allow-dirty)"
+          if printf '%s\n' "$files" | grep -v -E '^(\.cargo_vcs_info\.json|Cargo\.(toml|toml\.orig|lock)|README\.md|src/.*)$'; then
+            echo "::error::unexpected files in the latticegate-aws-kms package (above); keep them out with include in its Cargo.toml"
+            exit 1
+          fi
+      - name: The crate builds with its MSRV
+        working-directory: signers/aws-kms
+        run: cargo "+$MSRV_AWS_KMS" check --lib --locked
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: signers/aws-kms/Cargo.toml
+
   # ------------------------------------------------------------------ python
 
   py-lint:
@@ -1118,6 +1178,7 @@ jobs:
       - py-lint
       - py-test
       - py-build
+      - signers
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

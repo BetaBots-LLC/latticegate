@@ -16,6 +16,7 @@ updates:
       - /interop
       - /bindings/wasm
       - /bindings/python # PyO3 and the crates the Python package binds (its own lockfile)
+      - /signers/aws-kms # latticegate-aws-kms and the AWS SDK for Rust (its own lockfile, ADR 0019)
       - /tools/ct-valgrind/harness
       - /crates/mldsa/tools/ct-valgrind
       - /fuzz # the fuzz targets' own lockfile (libfuzzer-sys, outside the workspace)

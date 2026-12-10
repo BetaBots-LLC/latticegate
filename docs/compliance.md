@@ -106,6 +106,31 @@ Cloudflare Workers, aws-lc-rs in Deno). The wording that holds for it:
 Not: "FIPS validated", "constant-time" or "audited" about the runtime path,
 and nothing that suggests this project vouches for the runtime's code.
 
+## Remote signers (AWS KMS)
+
+An issuer can sign through a key held by a key-management service
+([ADR 0019](decisions/0019-remote-signers.md); `latticegate-aws-kms` for AWS
+KMS). The signature is then made by the service, with its implementation,
+not by latticegate's. The wording that holds for it:
+
+- "Signs through AWS KMS; latticegate verifies every signature KMS returns
+  with the key's public key before it issues a token." The check is about
+  the answers the issuer gets, not about how they were made.
+- What AWS states, attributed and linked, for example: "AWS KMS creates and
+  protects all ML-DSA keys and signature operations in FIPS 140-3 Security
+  Level 3 validated hardware security modules", and "The private key that
+  generates signatures never leaves AWS KMS unencrypted"
+  ([ML-DSA keys in AWS KMS](https://docs.aws.amazon.com/kms/latest/developerguide/mldsa.html),
+  [key spec reference](https://docs.aws.amazon.com/kms/latest/developerguide/symm-asymm-choose-key-spec.html#key-spec-mldsa)).
+  Quote them as AWS's, with the date read.
+- What leaves the process: each token's header and claims, to the service.
+
+Not: "FIPS validated", "HSM-backed and compliant", "the key never leaves"
+beyond AWS's own words, or anything that makes AWS's statements this
+project's. latticegate has not reviewed AWS KMS's implementation, its side
+channels or what it records, and a build of latticegate that signs through
+KMS is no more validated than one that does not.
+
 ## What the standards require, and where it is handled
 
 The primitives implement the requirements that fall to an implementation and

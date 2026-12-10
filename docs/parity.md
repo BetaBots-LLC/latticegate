@@ -33,6 +33,7 @@ the other two:
 | The checks, their order and their error codes | `jwt.verify` (the Rust core in WebAssembly) | `Verifier` | `Verifier`: the same order and `ERR_*` codes |
 | Strict JSON for headers, claims and keys | the Rust core's | `serde_json` with duplicates refused | `internal/strictjson`, the same rules (ADR 0015) |
 | Access-token issuer, JWK Set, rotation | `createIssuer` | `AccessTokenIssuer` | `issuer.New` |
+| A signing key in a key-management service (a signer; AWS KMS) | `createIssuer({ signer })`, `latticegate-aws-kms` | `AccessTokenIssuerBuilder::signer`, crate `latticegate-aws-kms` | not in Go |
 | Cached remote JWK Set | `createRemoteJwkSet` | `RemoteJwks` | `jwks.New` |
 | HTTP middleware | `requireAuth`, `createAuthenticator` | `AuthLayer`, `latticegate-actix` | `middleware.New`: `net/http`, and chi, gin and echo in a few lines |
 | The adapter kit's 57 request cases | `checkAdapter` | from `vectors/adapter-cases/cases.json`, through axum, actix-web and tonic | run against `net/http`, chi, gin and echo from `vectors/adapter-cases/cases.json` |
@@ -81,6 +82,7 @@ in the column of each language:
 | ML-DSA tokens and AKP JWKs, thumbprints, JWK Sets | `jwt`, `jwk` | `latticegate-jose` | `latticegate` | `jwt.sign`, `jwt.verify`, `jwk.generate`, `load_private`, `to_public`, `thumbprint`, `key_set` |
 | The checks, their order and their error codes | the Rust core in WebAssembly | `Verifier` | `Verifier` | the Rust core (`Verifier`) |
 | Access-token issuer, JWK Set, rotation | `createIssuer` | `AccessTokenIssuer` | `issuer.New` | `create_issuer` (`AccessTokenIssuer`) |
+| A signing key in a key-management service (a signer; AWS KMS) | `createIssuer({ signer })` | `AccessTokenIssuerBuilder::signer` | not in Go | not in Python |
 | Cached remote JWK Set | `createRemoteJwkSet` | `RemoteJwks` | `jwks.New` | `create_remote_jwk_set` (Python, `urllib.request`; the document checked by the Rust core) |
 | HTTP middleware | `requireAuth`, `createAuthenticator` | `AuthLayer`, `latticegate-actix` | `middleware.New` | `create_authenticator`; FastAPI `require_auth`, ASGI `AuthMiddleware` (FastAPI, Starlette), WSGI `AuthMiddleware` (Flask, any WSGI application), Django `require_auth` and `AuthMiddleware`, Flask `require_auth` and `protect` |
 | The adapter kit's 57 request cases | `checkAdapter` | from `cases.json`, through axum, actix-web and tonic | from `cases.json` | from `cases.json`, on FastAPI (dependency and middleware), Starlette, Django (middleware and decorator, `CsrfViewMiddleware` on) and Flask (the WSGI middleware, decorator and blueprint), each on a real server |
@@ -143,6 +145,79 @@ Deliberate differences:
 | Audience | one string, or one list that every token carries | one or several, each token carrying exactly one, chosen with `IssueOptions::audience` (`sign` without one refuses when there are several) | the list exists for an API that must accept one token under several names; the Rust form lets one issuer (one owner of the key) serve several APIs, as the token exchange needs |
 | The claims argument | one JSON copy of a plain object, so a `toJSON` or a getter cannot slip a value past a check | `AccessClaims`, a typed value | the same rule in each language's terms |
 | `latticegate_test_token` in the claims | refused: only `latticegate/testing` sets it | refused by `AccessTokenIssuer::sign`: only `sign_test_token`, which `TestIssuer` uses, sets it | the same rule |
+
+## Signing with a key elsewhere: `signer` and `Signer`
+
+> [!note] Not in 0.1.1
+> Remote signers ([ADR 0019](decisions/0019-remote-signers.md)) and the
+> packages `latticegate-aws-kms` (npm and crates.io) are published with the
+> next release.
+
+An issuer can sign through a signer instead of a local key: a key held by a
+key-management service. TypeScript: `createIssuer({ issuer, audience,
+signer })` with a `Signer` (`algorithm`, `publicKey`, `maxMessageLength`,
+`sign(message, { signal })`); for AWS KMS, `createAwsKmsSigner({ client,
+kmsKeyId })` from `latticegate-aws-kms`. Rust:
+`AccessTokenIssuerBuilder::signer` with a `Signer` (`algorithm`,
+`public_key`, `max_message_len`, `sign`), then `sign_async`; for AWS KMS,
+`AwsKmsSigner::new(client, kms_key_id)` from the crate
+`latticegate-aws-kms`. Recipe: [Sign tokens with a key in AWS KMS](recipes/sign-with-aws-kms.md).
+
+The same:
+
+- What the signer receives: the token's JWS signing input, whole (its
+  header and claims), to sign with pure ML-DSA and the empty context; no
+  external μ, no pre-hash form.
+- What the issuer checks when it is created: an ML-DSA algorithm that is
+  the public key's, a message limit above zero, a key or a signer (not
+  both), the signer's time limit only with a signer, the signer's public key
+  published once. Nothing is signed to create an issuer.
+- What it checks for every token: the token's length against the verifiers'
+  16,384 bytes, then the signing input against the signer's limit, both
+  before anything is sent (`ERR_INVALID_ARGUMENT` / `Error::Configuration`,
+  naming the largest claim); then the signature's length, then the whole
+  token with the ordinary verifier (`jwt.verify` / `Verifier`) and the public
+  key read at creation.
+- The errors: `ERR_SIGNER_UNAVAILABLE` / `SignerUnavailable` (thrown, timed
+  out, throttled, unreachable), `ERR_SIGNER_REFUSED` / `SignerRefused`
+  (disabled, pending deletion, missing, denied),
+  `ERR_SIGNER_SIGNATURE_INVALID` / `SignerSignatureInvalid` (a signature that
+  is wrong, of the wrong length or by another key, an answer for another key
+  or algorithm), with messages that say the same; the AWS signers report the
+  service's error code and never the key's ARN or the message.
+- The deadline: 5 seconds by default, at most 60; the signer's call is
+  cancelled when it passes. At most 128 signatures wait at once by default
+  (`maxSignaturesInFlight`, `max_signatures_in_flight`, from 1 to 10,000);
+  one more is refused at once with `ERR_SIGNER_UNAVAILABLE` /
+  `SignerUnavailable`.
+- The AWS signers' table of service errors (ADR 0019, section 7): the same
+  refusals are `ERR_SIGNER_REFUSED` / `SignerRefused`, everything else,
+  credentials that cannot be fetched included, is `ERR_SIGNER_UNAVAILABLE` /
+  `SignerUnavailable`. Both check a key ARN or key ID against the key that
+  answers, and an optional pin of the public key's thumbprint
+  (`expectedThumbprint`, `expected_thumbprint`), at start-up.
+- The `kid`: the public key's `kid`, or its thumbprint; the AWS signers
+  take a `kid` option, sign with the key ARN read at start-up, and expose it
+  (`keyArn`, `key_arn()`) for logs only.
+- The tests: the same cases with a fake signer in each language, and both
+  AWS signers against the same local stand-in for KMS (`tools/kms-stand-in`),
+  whose tokens verify in the other language.
+
+Deliberate differences:
+
+| Behaviour | TypeScript | Rust | Why |
+| --- | --- | --- | --- |
+| Signing with a signer | `issuer.sign`, which is asynchronous anyway | `sign_async` and `sign_with_async`; the synchronous `sign` and its siblings refuse with `Error::Configuration` and send nothing | Rust's synchronous API stays as it was for local keys |
+| The deadline | `signerTimeout`, seconds; the signer's `signal` is aborted | `signer_timeout`, a `Duration`; the signer's future is dropped when the process's timer thread wakes it | each language's types; `latticegate-jose` has no runtime |
+| How a signer says why | throws a `LatticegateError` with `ERR_SIGNER_UNAVAILABLE` or `ERR_SIGNER_REFUSED`; anything else thrown is `ERR_SIGNER_UNAVAILABLE` | returns a `SignerError` (`Unavailable`, `Refused`, `InvalidResponse`) | each language's errors |
+| Reading the signer | each member of the object once, `sign` included, so a getter cannot change later | `algorithm`, `public_key` and `max_message_len` once, when the issuer is built | a JavaScript object can change under the issuer |
+| A signer that panics or throws something unreadable | what it throws is rebuilt as a signer error (code, cleaned message, no `cause`); a getter or Proxy that throws is `ERR_SIGNER_UNAVAILABLE` | a panic in its future is `SignerUnavailable` (`catch_unwind`; aborts under `panic = "abort"`) | each language's failures |
+| The timer | `setTimeout` | one timer thread per process for every remote signature (ADR 0019, section 6) | `latticegate-jose` has no runtime |
+| The AWS client | a `KMSClient` (`@aws-sdk/client-kms`, a peer dependency) | an `aws_sdk_kms::Client` (`aws-sdk-kms`, without its default features) | each SDK |
+| The time to read the public key at start-up | `timeout`, seconds | `timeout`, a `Duration`, which needs the client's asynchronous sleep (the SDK's default with Tokio) | each SDK's mechanism |
+| Minimum runtime of the AWS signer | Node.js 20 | Rust 1.94.1, the MSRV of `aws-sdk-kms` (the core crates keep 1.85) | the SDKs' |
+
+Go and Python have no signers: their issuers sign with local keys only.
 
 ## Verifying a request: `requireAuth` / `createAuthenticator` and `AuthLayer`
 
