@@ -13,6 +13,9 @@ name: ci
 #                                            (an app per framework, run end to end) and
 #                                            the examples it makes (examples/<framework>)
 #                          site              the website and the files it is built from
+#                          go / ...          the Go module: lint, tests on Linux, macOS and
+#                                            Windows with Go 1.27.0 and the current release,
+#                                            fuzzing, and tokens across Go, Rust and TypeScript
 #   Push to main,        everything, including the slow known-answer runs
 #   weekly, by hand      and a longer run of every fuzz target.
 #
@@ -67,6 +70,7 @@ jobs:
       long: ${{ steps.areas.outputs.long }}
       js: ${{ steps.areas.outputs.js }}
       site: ${{ steps.areas.outputs.site }}
+      go: ${{ steps.areas.outputs.go }}
       fuzz: ${{ steps.areas.outputs.fuzz }}
       fuzz_targets: ${{ steps.areas.outputs.fuzz_targets }}
     steps:
@@ -99,6 +103,7 @@ jobs:
           python3 scripts/check-error-docs.py
           python3 scripts/build-llms.py --check
           python3 scripts/build-exchange-presets.py --check
+          python3 scripts/build-go-policy.py --check
           python3 scripts/check-assistant-rules.py
       - name: Version numbers agree
         run: python3 scripts/check-release-version.py
@@ -400,6 +405,9 @@ jobs:
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       - name: Differential tests against independent implementations
         run: scripts/interop.sh
+        env:
+          # Tokens across the kits need the npm package's build: job go / interop.
+          LATTICEGATE_INTEROP_SKIP: tokens
 
   # Long known-answer runs, named one by one. A blanket `-- --ignored` would
   # also start the three 60-million-iteration ML-DSA runs (several core-hours
@@ -566,6 +574,8 @@ jobs:
           LATTICEGATE_CRYPTO: wasm
       - run: pnpm --filter latticegate typecheck
       - run: pnpm --filter latticegate lint
+      - name: The adapter cases other languages read are the kit's (vectors/adapter-cases)
+        run: node packages/latticegate/scripts/export-adapter-cases.mjs --check
       - name: The packed tarball works by name, on every export
         run: pnpm --filter latticegate test:exports
       # packages/cli is outside the pnpm workspace (it has no dependencies);
@@ -724,6 +734,137 @@ jobs:
       - run: pnpm --filter latticegate-site typecheck
       - run: pnpm --filter latticegate-site lint
 
+  # -------------------------------------------------------------------- go
+
+  # The Go module (go/, ADR 0015): the standard library only, no cgo, Go 1.27
+  # or later. Module downloads are small, so no cache is used.
+  go-lint:
+    name: go / lint
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l go interop/go-tokens)"
+          if [ -n "$unformatted" ]; then echo "run gofmt -w on:"; echo "$unformatted"; exit 1; fi
+      - name: The module requires nothing and builds without cgo
+        working-directory: go
+        run: |
+          if grep -Eq '^require' go.mod; then echo "go/go.mod must require nothing (ADR 0015)"; exit 1; fi
+          CGO_ENABLED=0 go build ./...
+          outside="$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./... | grep -v '^github.com/BetaBots-LLC/latticegate/go' || true)"
+          if [ -n "$outside" ]; then echo "imports outside the standard library: $outside"; exit 1; fi
+      - name: go vet
+        run: |
+          (cd go && go vet ./...)
+          (cd go/examples && go vet ./...)
+          (cd interop/go-tokens && go vet ./...)
+      - name: staticcheck
+        env:
+          STATICCHECK: honnef.co/go/tools/cmd/staticcheck@v0.8.2
+        run: |
+          (cd go && go run "$STATICCHECK" ./...)
+          (cd go/examples && go run "$STATICCHECK" ./...)
+          (cd interop/go-tokens && go run "$STATICCHECK" ./...)
+
+  go-test:
+    name: go / test (${{ matrix.os }}, Go ${{ matrix.go }})
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        # The minimum, the first release with crypto/mldsa, and the current one.
+        go: ["1.27.0", stable]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      # Test the Go that was installed, not a newer one go.mod could fetch.
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - name: Tests with the race detector (the README's examples, the 48 adapter cases on net/http, the policy table)
+        working-directory: go
+        shell: bash
+        run: go test -race ./...
+      - name: chi, gin and echo against the adapter cases
+        if: matrix.os == 'ubuntu-24.04'
+        working-directory: go/examples
+        run: go test -race ./...
+
+  go-fuzz:
+    name: go / fuzz
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Each fuzz target (30 s on a pull request, 120 s on main)
+        working-directory: go
+        env:
+          FUZZTIME: ${{ github.event_name == 'pull_request' && '30s' || '120s' }}
+        run: |
+          go test -run='^$' -fuzz='^FuzzParse$' -fuzztime="$FUZZTIME" ./internal/strictjson
+          go test -run='^$' -fuzz='^FuzzVerify$' -fuzztime="$FUZZTIME" .
+          go test -run='^$' -fuzz='^FuzzParseJWK$' -fuzztime="$FUZZTIME" .
+          go test -run='^$' -fuzz='^FuzzBearerToken$' -fuzztime="$FUZZTIME" ./middleware
+      - name: Inputs a target failed on
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-fuzz-findings
+          path: go/**/testdata/fuzz
+          if-no-files-found: ignore
+
+  # Tokens and JWKs across the Go module, latticegate-jose and the npm
+  # package, in every direction (scripts/interop.sh, step 4). It builds the
+  # npm package itself, so that a change to go/ alone does not start every
+  # js job.
+  go-interop:
+    name: go / interop with Rust and TypeScript
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-js
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown && rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: wasm
+          workspaces: bindings/wasm -> ../../target/wasm
+          cache-directories: target/tools
+          save-if: false
+      - run: pnpm --filter latticegate build
+      - name: The adapter cases the Go tests read are the kit's
+        run: node packages/latticegate/scripts/export-adapter-cases.mjs --check
+      - name: Tokens and JWKs cross between Go, Rust and TypeScript in every direction
+        env:
+          LATTICEGATE_INTEROP_ONLY: tokens
+        run: scripts/interop.sh
+
   # ------------------------------------------------------------------ gate
 
   ci:
@@ -755,6 +896,10 @@ jobs:
       - js-recipes-mcp
       - js-starter
       - site
+      - go-lint
+      - go-test
+      - go-fuzz
+      - go-interop
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

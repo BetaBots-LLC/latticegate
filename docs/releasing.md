@@ -28,6 +28,7 @@ number.
 | Command-line binaries (Linux x86-64 and arm64, static musl; macOS arm64 and x86-64; Windows x86-64) | GitHub Releases | `latticegate-<version>-<target>.tar.gz` / `.zip`, with `SHA256SUMS` and build attestations |
 | The same binaries for JavaScript projects (not in 0.1.1) | npm | `latticegate-cli` (the launcher, command `latticegate`) and `latticegate-cli-linux-x64`, `-linux-arm64`, `-darwin-arm64`, `-darwin-x64`, `-win32-x64` (one binary each) |
 | Homebrew formula (not in 0.1.1) | GitHub Releases | `latticegate.rb`, copied by hand into a tap ([below](#homebrew-tap)) |
+| Go module (not in 0.1.1) | a git tag of this repository, served by the Go module proxy | `github.com/BetaBots-LLC/latticegate/go`, tag `go/vx.y.z` ([below](#the-go-module)) |
 
 `cargo binstall latticegate-cli` needs nothing published: it reads
 `[package.metadata.binstall]` from the crate on crates.io and downloads the
@@ -250,7 +251,8 @@ and the steps that submit the fuzz targets to OSS-Fuzz, are in
    latticegate-cli@x.y.z --version` and `cargo binstall latticegate-cli`
    print it; `npm create latticegate@x.y.z -- --dry-run` in an empty folder
    names the new version; docs.rs has built the crates. Update the Homebrew tap
-   ([below](#homebrew-tap)).
+   ([below](#homebrew-tap)), and tag the Go module
+   ([below](#the-go-module)).
 7. The website's playground runs the npm package from the registry (the
    site's build cannot compile the WebAssembly): set `latticegate` in
    `site/package.json` to the new version, run `pnpm install`, and merge
@@ -261,6 +263,25 @@ and the steps that submit the fuzz targets to OSS-Fuzz, are in
 
 If a job fails, fix the cause and re-run the failed jobs: nothing is
 published twice.
+
+## The Go module
+
+The Go module in `go/` ([ADR 0015](decisions/0015-go-module.md)) is
+released by a tag, not by a workflow: Go reads modules from git tags, and a
+module in a sub-directory is tagged with that directory as a prefix. After
+the release's other tags, on the same commit:
+
+```sh
+git tag go/vx.y.z && git push origin go/vx.y.z
+GOPROXY=proxy.golang.org go list -m github.com/BetaBots-LLC/latticegate/go@vx.y.z   # asks the proxy to fetch it
+```
+
+The version is the release's version; nothing in Go source states it, so
+`scripts/check-release-version.py` has nothing to check there. A tag, once
+the proxy has fetched it, can never be changed: a mistake is fixed with the
+next version and a `retract` directive in `go/go.mod`. `go/examples` and
+`interop/go-tokens` are not published and are never tagged. pkg.go.dev shows
+the documentation once the proxy has the version.
 
 ## Homebrew tap
 

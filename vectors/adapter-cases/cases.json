@@ -1,0 +1,1675 @@
+{
+ "format": "latticegate-adapter-cases/v1",
+ "generated": "by packages/latticegate/scripts/export-adapter-cases.mjs from adapterCases in packages/latticegate/src/testing.ts; do not edit",
+ "fixture": {
+  "issuer": "https://issuer.test",
+  "audience": "orders-api",
+  "scopes": [
+   "orders:read"
+  ],
+  "path": "/api/orders",
+  "subject": "alice",
+  "jwksUri": "https://issuer.test/.well-known/jwks.json",
+  "outage": {
+   "jwksStatus": 502,
+   "advanceSeconds": 301,
+   "afterSeconds": 31
+  }
+ },
+ "refusalMustNotContain": [
+  "err_",
+  "audience",
+  "expired",
+  "signature",
+  "issuer",
+  "kid",
+  "jwks",
+  "fetch",
+  "502",
+  "evil"
+ ],
+ "keys": {
+  "fixture": {
+   "algorithm": "ML-DSA-65",
+   "published": true
+  },
+  "unpublished-1": {
+   "algorithm": "ML-DSA-65",
+   "published": false
+  },
+  "unpublished-2": {
+   "algorithm": "ML-DSA-65",
+   "published": false
+  },
+  "unpublished-3": {
+   "algorithm": "ML-DSA-87",
+   "published": false
+  }
+ },
+ "tokens": {
+  "token-1": {
+   "key": "fixture",
+   "header": {
+    "typ": "at+jwt"
+   },
+   "claims": {
+    "aud": "orders-api",
+    "iss": "https://issuer.test",
+    "latticegate_test_token": true,
+    "scope": "orders:read orders:write",
+    "sub": "alice"
+   },
+   "times": {
+    "iat": 0,
+    "exp": 300
+   },
+   "jti": true
+  },
+  "token-2": {
+   "from": "token-1",
+   "change": "signature-first-character"
+  },
+  "token-3": {
+   "key": "fixture",
+   "header": {
+    "typ": "at+jwt"
+   },
+   "claims": {
+    "aud": "billing-api",
+    "iss": "https://issuer.test",
+    "latticegate_test_token": true,
+    "scope": "orders:read",
+    "sub": "alice"
+   },
+   "times": {
+    "iat": 0,
+    "exp": 300
+   },
+   "jti": false
+  },
+  "token-4": {
+   "key": "unpublished-1",
+   "header": {
+    "typ": "at+jwt"
+   },
+   "claims": {
+    "aud": "orders-api",
+    "iss": "https://evil.example",
+    "latticegate_test_token": true,
+    "scope": "orders:read",
+    "sub": "alice"
+   },
+   "times": {
+    "iat": 0,
+    "exp": 300
+   },
+   "jti": false
+  },
+  "token-5": {
+   "key": "unpublished-2",
+   "header": {
+    "typ": "at+jwt"
+   },
+   "claims": {
+    "aud": "orders-api",
+    "iss": "https://issuer.test",
+    "latticegate_test_token": true,
+    "sub": "mallory"
+   },
+   "times": {
+    "iat": 0,
+    "exp": 300
+   },
+   "jti": false
+  },
+  "token-6": {
+   "key": "fixture",
+   "header": {
+    "typ": "at+jwt"
+   },
+   "claims": {
+    "aud": "orders-api",
+    "iss": "https://issuer.test",
+    "latticegate_test_token": true,
+    "scope": "orders:read",
+    "sub": "alice"
+   },
+   "times": {
+    "iat": -3600,
+    "exp": -3300
+   },
+   "jti": true
+  },
+  "token-7": {
+   "header": {
+    "alg": "RS256",
+    "kid": {
+     "keyIdOf": "fixture"
+    },
+    "typ": "at+jwt"
+   },
+   "signature": "c2lnbmF0dXJlLWJ5dGVzLXRoYXQtYXJlLW5vdC1jaGVja2VkLWJ5LWFueW9uZQ",
+   "claims": {
+    "aud": "orders-api",
+    "iss": "https://issuer.test",
+    "latticegate_test_token": true,
+    "scope": "orders:read",
+    "sub": "mallory"
+   },
+   "times": {
+    "iat": 0,
+    "exp": 300
+   },
+   "jti": false
+  },
+  "token-8": {
+   "header": {
+    "alg": "ES256",
+    "kid": {
+     "keyIdOf": "fixture"
+    },
+    "typ": "at+jwt"
+   },
+   "signature": "c2lnbmF0dXJlLWJ5dGVzLXRoYXQtYXJlLW5vdC1jaGVja2VkLWJ5LWFueW9uZQ",
+   "claims": {
+    "aud": "orders-api",
+    "iss": "https://issuer.test",
+    "latticegate_test_token": true,
+    "scope": "orders:read",
+    "sub": "mallory"
+   },
+   "times": {
+    "iat": 0,
+    "exp": 300
+   },
+   "jti": false
+  },
+  "token-9": {
+   "header": {
+    "alg": "none",
+    "kid": {
+     "keyIdOf": "fixture"
+    },
+    "typ": "at+jwt"
+   },
+   "signature": "",
+   "claims": {
+    "aud": "orders-api",
+    "iss": "https://issuer.test",
+    "latticegate_test_token": true,
+    "scope": "orders:read",
+    "sub": "mallory"
+   },
+   "times": {
+    "iat": 0,
+    "exp": 300
+   },
+   "jti": false
+  },
+  "token-10": {
+   "header": {
+    "alg": "HS256",
+    "kid": {
+     "keyIdOf": "fixture"
+    },
+    "typ": "at+jwt"
+   },
+   "signature": "c2lnbmF0dXJlLWJ5dGVzLXRoYXQtYXJlLW5vdC1jaGVja2VkLWJ5LWFueW9uZQ",
+   "claims": {
+    "aud": "orders-api",
+    "iss": "https://issuer.test",
+    "latticegate_test_token": true,
+    "scope": "orders:read",
+    "sub": "mallory"
+   },
+   "times": {
+    "iat": 0,
+    "exp": 300
+   },
+   "jti": false
+  },
+  "token-11": {
+   "key": "unpublished-3",
+   "header": {
+    "typ": "at+jwt"
+   },
+   "claims": {
+    "aud": "orders-api",
+    "iss": "https://issuer.test",
+    "latticegate_test_token": true,
+    "sub": "mallory"
+   },
+   "times": {
+    "iat": 0,
+    "exp": 300
+   },
+   "jti": false
+  },
+  "token-12": {
+   "key": "fixture",
+   "header": {
+    "typ": "JWT"
+   },
+   "claims": {
+    "aud": "orders-api",
+    "iss": "https://issuer.test",
+    "latticegate_test_token": true,
+    "scope": "orders:read",
+    "sub": "alice"
+   },
+   "times": {
+    "iat": 0,
+    "exp": 300
+   },
+   "jti": false
+  },
+  "token-13": {
+   "key": "fixture",
+   "header": {
+    "typ": "at+jwt"
+   },
+   "claims": {
+    "aud": "orders-api",
+    "iss": "https://issuer.test",
+    "latticegate_test_token": true,
+    "scope": "orders:write",
+    "sub": "alice"
+   },
+   "times": {
+    "iat": 0,
+    "exp": 300
+   },
+   "jti": true
+  },
+  "token-14": {
+   "key": "fixture",
+   "header": {
+    "typ": "at+jwt"
+   },
+   "claims": {
+    "aud": "orders-api",
+    "iss": "https://issuer.test",
+    "latticegate_test_token": true,
+    "scope": "orders:readx Orders:Read",
+    "sub": "alice"
+   },
+   "times": {
+    "iat": 0,
+    "exp": 300
+   },
+   "jti": true
+  },
+  "token-15": {
+   "key": "fixture",
+   "header": {
+    "typ": "at+jwt"
+   },
+   "claims": {
+    "aud": "orders-api",
+    "iss": "https://issuer.test",
+    "latticegate_test_token": true,
+    "sub": "alice"
+   },
+   "times": {
+    "iat": 0,
+    "exp": 300
+   },
+   "jti": true
+  }
+ },
+ "cases": [
+  {
+   "name": "a valid token",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 200,
+   "headers": {},
+   "checkBody": true,
+   "body": {
+    "user": "alice"
+   },
+   "code": null,
+   "outage": false
+  },
+  {
+   "name": "scheme in lower case",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 200,
+   "headers": {},
+   "checkBody": true,
+   "body": {
+    "user": "alice"
+   },
+   "code": null,
+   "outage": false
+  },
+  {
+   "name": "scheme in upper case",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "BEARER ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 200,
+   "headers": {},
+   "checkBody": true,
+   "body": {
+    "user": "alice"
+   },
+   "code": null,
+   "outage": false
+  },
+  {
+   "name": "scheme in mixed case",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "BeArEr ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 200,
+   "headers": {},
+   "checkBody": true,
+   "body": {
+    "user": "alice"
+   },
+   "code": null,
+   "outage": false
+  },
+  {
+   "name": "several spaces after the scheme",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer   ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 200,
+   "headers": {},
+   "checkBody": true,
+   "body": {
+    "user": "alice"
+   },
+   "code": null,
+   "outage": false
+  },
+  {
+   "name": "no Authorization header",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": []
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "unauthorized",
+    "message": "Authentication required."
+   },
+   "code": "ERR_BEARER_MISSING",
+   "outage": false
+  },
+  {
+   "name": "another scheme (Basic)",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      "Basic YWxpY2U6c2VjcmV0"
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "unauthorized",
+    "message": "Authentication required."
+   },
+   "code": "ERR_BEARER_MISSING",
+   "outage": false
+  },
+  {
+   "name": "no space after the scheme",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "unauthorized",
+    "message": "Authentication required."
+   },
+   "code": "ERR_BEARER_MISSING",
+   "outage": false
+  },
+  {
+   "name": "a token in the query string only",
+   "request": {
+    "method": "GET",
+    "path": [
+     "/api/orders?access_token=",
+     {
+      "token": "token-1"
+     }
+    ],
+    "headers": []
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "unauthorized",
+    "message": "Authentication required."
+   },
+   "code": "ERR_BEARER_MISSING",
+   "outage": false
+  },
+  {
+   "name": "two Authorization headers",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ],
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 400,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_request\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_request",
+    "message": "Bad request."
+   },
+   "code": "ERR_BEARER_MULTIPLE",
+   "outage": false
+  },
+  {
+   "name": "two credentials in one header",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Basic YWxpY2U6c2VjcmV0, Bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 400,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_request\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_request",
+    "message": "Bad request."
+   },
+   "code": "ERR_BEARER_MULTIPLE",
+   "outage": false
+  },
+  {
+   "name": "Bearer without a token",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      "Bearer"
+     ]
+    ]
+   },
+   "status": 400,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_request\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_request",
+    "message": "Bad request."
+   },
+   "code": "ERR_BEARER_MALFORMED",
+   "outage": false
+  },
+  {
+   "name": "Bearer followed by spaces only",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      "Bearer    "
+     ]
+    ]
+   },
+   "status": 400,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_request\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_request",
+    "message": "Bad request."
+   },
+   "code": "ERR_BEARER_MALFORMED",
+   "outage": false
+  },
+  {
+   "name": "whitespace inside the token",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1",
+        "to": 100
+       },
+       " ",
+       {
+        "token": "token-1",
+        "from": 100
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 400,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_request\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_request",
+    "message": "Bad request."
+   },
+   "code": "ERR_BEARER_MALFORMED",
+   "outage": false
+  },
+  {
+   "name": "a comma inside the token",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1",
+        "to": 100
+       },
+       ",",
+       {
+        "token": "token-1",
+        "from": 100
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 400,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_request\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_request",
+    "message": "Bad request."
+   },
+   "code": "ERR_BEARER_MALFORMED",
+   "outage": false
+  },
+  {
+   "name": "a tab between Bearer and the token",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer\t",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 400,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_request\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_request",
+    "message": "Bad request."
+   },
+   "code": "ERR_BEARER_MALFORMED",
+   "outage": false
+  },
+  {
+   "name": "bytes that are not visible ASCII",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1",
+        "to": 50
+       },
+       "é",
+       {
+        "token": "token-1",
+        "from": 50
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 400,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_request\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_request",
+    "message": "Bad request."
+   },
+   "code": "ERR_BEARER_MALFORMED",
+   "outage": false
+  },
+  {
+   "name": "a byte that is not visible ASCII in the scheme (checked before the scheme)",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Beareré ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 400,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_request\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_request",
+    "message": "Bad request."
+   },
+   "code": "ERR_BEARER_MALFORMED",
+   "outage": false
+  },
+  {
+   "name": "padding in the middle of the token",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1",
+        "to": 50
+       },
+       "=",
+       {
+        "token": "token-1",
+        "from": 50
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 400,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_request\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_request",
+    "message": "Bad request."
+   },
+   "code": "ERR_BEARER_MALFORMED",
+   "outage": false
+  },
+  {
+   "name": "not a JWT",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      "Bearer abc"
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_MALFORMED",
+   "outage": false
+  },
+  {
+   "name": "a tampered signature",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-2"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_SIGNATURE_INVALID",
+   "outage": false
+  },
+  {
+   "name": "the wrong audience",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-3"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_AUDIENCE_MISMATCH",
+   "outage": false
+  },
+  {
+   "name": "the wrong issuer",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-4"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_UNKNOWN_ISSUER",
+   "outage": false
+  },
+  {
+   "name": "our issuer's name, a key it never published",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-5"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_KEY_NOT_FOUND",
+   "outage": false
+  },
+  {
+   "name": "an expired token",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-6"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_EXPIRED",
+   "outage": false
+  },
+  {
+   "name": "classical alg RS256",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-7"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_ALGORITHM_NOT_ALLOWED",
+   "outage": false
+  },
+  {
+   "name": "classical alg ES256",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-8"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_ALGORITHM_NOT_ALLOWED",
+   "outage": false
+  },
+  {
+   "name": "classical alg none",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-9"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_ALGORITHM_NOT_ALLOWED",
+   "outage": false
+  },
+  {
+   "name": "classical alg HS256",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-10"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_ALGORITHM_NOT_ALLOWED",
+   "outage": false
+  },
+  {
+   "name": "ML-DSA-87, outside the default pq-web allow-list",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-11"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_ALGORITHM_NOT_ALLOWED",
+   "outage": false
+  },
+  {
+   "name": "not an access token (typ JWT)",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-12"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_TYPE_MISMATCH",
+   "outage": false
+  },
+  {
+   "name": "a missing scope",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-13"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 403,
+   "headers": {
+    "www-authenticate": "Bearer error=\"insufficient_scope\", scope=\"orders:read\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "insufficient_scope",
+    "message": "The access token does not allow this request."
+   },
+   "code": "ERR_INSUFFICIENT_SCOPE",
+   "outage": false
+  },
+  {
+   "name": "a scope that only starts like the required one",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-14"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 403,
+   "headers": {
+    "www-authenticate": "Bearer error=\"insufficient_scope\", scope=\"orders:read\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "insufficient_scope",
+    "message": "The access token does not allow this request."
+   },
+   "code": "ERR_INSUFFICIENT_SCOPE",
+   "outage": false
+  },
+  {
+   "name": "no scope claim",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-15"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 403,
+   "headers": {
+    "www-authenticate": "Bearer error=\"insufficient_scope\", scope=\"orders:read\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "insufficient_scope",
+    "message": "The access token does not allow this request."
+   },
+   "code": "ERR_INSUFFICIENT_SCOPE",
+   "outage": false
+  },
+  {
+   "name": "HEAD with a valid token reaches the route",
+   "request": {
+    "method": "HEAD",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 200,
+   "headers": {},
+   "checkBody": false,
+   "code": null,
+   "outage": false
+  },
+  {
+   "name": "HEAD without a token",
+   "request": {
+    "method": "HEAD",
+    "path": "/api/orders",
+    "headers": []
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer",
+    "cache-control": "no-store"
+   },
+   "checkBody": false,
+   "code": "ERR_BEARER_MISSING",
+   "outage": false
+  },
+  {
+   "name": "OPTIONS without a token",
+   "request": {
+    "method": "OPTIONS",
+    "path": "/api/orders",
+    "headers": []
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "unauthorized",
+    "message": "Authentication required."
+   },
+   "code": "ERR_BEARER_MISSING",
+   "outage": false
+  },
+  {
+   "name": "POST without a token",
+   "request": {
+    "method": "POST",
+    "path": "/api/orders",
+    "headers": []
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "unauthorized",
+    "message": "Authentication required."
+   },
+   "code": "ERR_BEARER_MISSING",
+   "outage": false
+  },
+  {
+   "name": "PUT without a token",
+   "request": {
+    "method": "PUT",
+    "path": "/api/orders",
+    "headers": []
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "unauthorized",
+    "message": "Authentication required."
+   },
+   "code": "ERR_BEARER_MISSING",
+   "outage": false
+  },
+  {
+   "name": "PATCH without a token",
+   "request": {
+    "method": "PATCH",
+    "path": "/api/orders",
+    "headers": []
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "unauthorized",
+    "message": "Authentication required."
+   },
+   "code": "ERR_BEARER_MISSING",
+   "outage": false
+  },
+  {
+   "name": "DELETE without a token",
+   "request": {
+    "method": "DELETE",
+    "path": "/api/orders",
+    "headers": []
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "unauthorized",
+    "message": "Authentication required."
+   },
+   "code": "ERR_BEARER_MISSING",
+   "outage": false
+  },
+  {
+   "name": "POST without a token, with a body of a type the server cannot parse: refused before the body is parsed",
+   "request": {
+    "method": "POST",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "content-type",
+      "application/x-unknown"
+     ]
+    ],
+    "body": "an order in a format that no parser knows"
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "unauthorized",
+    "message": "Authentication required."
+   },
+   "code": "ERR_BEARER_MISSING",
+   "outage": false
+  },
+  {
+   "name": "POST without a token, with JSON that does not parse: refused before the body is parsed",
+   "request": {
+    "method": "POST",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "content-type",
+      "application/json"
+     ]
+    ],
+    "body": "{\"order\": 1, \"note\": \"cut off in the middle"
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "unauthorized",
+    "message": "Authentication required."
+   },
+   "code": "ERR_BEARER_MISSING",
+   "outage": false
+  },
+  {
+   "name": "a value planted before the adapter, then a valid token: the verified token replaces it",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ],
+    "plant": {
+     "claims": {
+      "sub": "mallory"
+     },
+     "scopes": [
+      "admin"
+     ]
+    }
+   },
+   "status": 200,
+   "headers": {},
+   "checkBody": true,
+   "body": {
+    "user": "alice"
+   },
+   "code": null,
+   "outage": false
+  },
+  {
+   "name": "a value planted before the adapter, then no token: it is removed",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [],
+    "plant": {
+     "claims": {
+      "sub": "mallory"
+     },
+     "scopes": [
+      "admin"
+     ]
+    }
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "unauthorized",
+    "message": "Authentication required."
+   },
+   "code": "ERR_BEARER_MISSING",
+   "outage": false
+  },
+  {
+   "name": "a value planted before the adapter, then a malformed header: it is removed",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      "Bearer a b"
+     ]
+    ],
+    "plant": {
+     "claims": {
+      "sub": "mallory"
+     },
+     "scopes": [
+      "admin"
+     ]
+    }
+   },
+   "status": 400,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_request\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_request",
+    "message": "Bad request."
+   },
+   "code": "ERR_BEARER_MALFORMED",
+   "outage": false
+  },
+  {
+   "name": "a value planted before the adapter, then a token without the scope: it is removed",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-13"
+       }
+      ]
+     ]
+    ],
+    "plant": {
+     "claims": {
+      "sub": "mallory"
+     },
+     "scopes": [
+      "admin"
+     ]
+    }
+   },
+   "status": 403,
+   "headers": {
+    "www-authenticate": "Bearer error=\"insufficient_scope\", scope=\"orders:read\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "insufficient_scope",
+    "message": "The access token does not allow this request."
+   },
+   "code": "ERR_INSUFFICIENT_SCOPE",
+   "outage": false
+  },
+  {
+   "name": "a JWK Set outage",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 503,
+   "headers": {
+    "www-authenticate": null,
+    "cache-control": "no-store",
+    "retry-after": "30"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "temporarily_unavailable",
+    "message": "Try again later."
+   },
+   "code": "ERR_JWKS_UNAVAILABLE",
+   "outage": true
+  }
+ ]
+}

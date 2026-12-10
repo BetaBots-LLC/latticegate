@@ -15,6 +15,56 @@ middleware. This page lists what is shared and every difference that
 remains, with the reason it is deliberate. A difference that is not listed
 is a bug.
 
+## Go: the same behaviour on the standard library
+
+> [!note] Not in 0.1.1
+> The Go module (`go/`, [ADR 0015](decisions/0015-go-module.md)) is
+> published with the next release.
+
+The Go module (`github.com/BetaBots-LLC/latticegate/go`,
+[guide](../go/README.md)) is a third implementation of the token layer, on
+Go's standard library alone (`crypto/mldsa`, Go 1.27). What it has, beside
+the other two:
+
+| Piece | TypeScript | Rust | Go |
+| --- | --- | --- | --- |
+| ML-DSA tokens and AKP JWKs (RFC 9964), thumbprints, JWK Sets | `jwt`, `jwk` | `latticegate-jose` | `latticegate`: `Sign`, `Verifier`, `ParsePrivateJWK`, `ParsePublicJWK`, `ParseJWKSet` |
+| JWS of other payloads | — | `jws::sign`, `jws::verify` | `SignJWS`, `VerifyJWS` |
+| The checks, their order and their error codes | `jwt.verify` (the Rust core in WebAssembly) | `Verifier` | `Verifier`: the same order and `ERR_*` codes |
+| Strict JSON for headers, claims and keys | the Rust core's | `serde_json` with duplicates refused | `internal/strictjson`, the same rules (ADR 0015) |
+| Access-token issuer, JWK Set, rotation | `createIssuer` | `AccessTokenIssuer` | `issuer.New` |
+| Cached remote JWK Set | `createRemoteJwkSet` | `RemoteJwks` | `jwks.New` |
+| HTTP middleware | `requireAuth`, `createAuthenticator` | `AuthLayer`, `latticegate-actix` | `middleware.New`: `net/http`, and chi, gin and echo in a few lines |
+| The adapter kit's 48 request cases | `checkAdapter` | — (its own cases) | run against `net/http`, chi, gin and echo from `vectors/adapter-cases/cases.json` |
+| Test helper | `latticegate/testing` | the `testing` feature | `latticegatetest` |
+| Policy profiles' decisions | `policy.check` | `latticegate-policy` | `policy.Check`, from the same TOML (as generated JSON) |
+| Token exchange, classical verification, sessions, telemetry, SLH-DSA, ML-KEM, custom TOML profiles, token budgets | yes (no classical verification, no SLH-DSA) | yes | not in Go |
+
+The same: tokens and JWKs cross between the three in every direction
+(`scripts/interop.sh`, step 4: keys, thumbprints, valid tokens and nineteen
+mutations each, refused with the same code); the bearer-token rules and
+every answer of the middleware, checked by the adapter kit's cases; the
+issuer's rules (`at+jwt`, the claims it sets and refuses, five minutes by
+default and at most a day, the 16,384-byte limit); the remote JWK Set's
+rules (https, redirects, cache, cool-down, limits, never past its lifetime);
+`latticegate_test_token` refused everywhere but by a verifier built from the
+test issuer.
+
+Deliberate differences:
+
+| Behaviour | TypeScript | Rust | Go | Why |
+| --- | --- | --- | --- | --- |
+| Two credentials in one `Authorization` value (`Basic x, Bearer y`) | `ERR_BEARER_MULTIPLE`, 400 | another scheme: `ERR_BEARER_MISSING`, 401 | as TypeScript | the Go middleware passes the adapter kit's cases, which are the npm package's |
+| Durations and times | seconds as numbers, `Date` | `Duration`, seconds as `i64` | `time.Duration` (whole seconds), `time.Time` | each language's types |
+| Lifetime and tolerance options | `expiresIn` and `clockTolerance` in seconds | the same | `time.Duration`; `NoClockTolerance` for none, since zero means the default | Go's zero values |
+| The claims of a verified token | an object | your `Deserialize` type | `Claims`, a map from the strict reader, and the verified `Payload` bytes | Go's `encoding/json` matches struct fields without regard to case; decode `Payload` with `encoding/json/v2` for a struct |
+| A failure in the issuer's claims | `ERR_INVALID_ARGUMENT` | `Error::Configuration` | `ERR_INVALID_ARGUMENT` | the npm package's codes |
+| Wiping a private key | not possible in JavaScript | zeroized on drop | not possible: `crypto/mldsa` holds the seed | the key never prints or marshals its seed (`fmt`, `log/slog`, `encoding/json`) |
+| Keeping the test helper out of production | a test run is detected | a Cargo feature for `[dev-dependencies]` | every function takes the test's `testing.TB`, and refuses outside a test binary (`testing.Testing`) | each language's mechanism |
+| A failure in a test helper | a rejected promise | a panic | `t.Fatal` | each language's convention |
+| `crypto/mldsa` with the FIPS 140-3 Go Cryptographic Module v1.0.0 (`GOFIPS140=v1.0.0`) | — | — | refused at start-up (`ERR_CONFIGURATION`) | that module version has no ML-DSA |
+| Minimum runtime | Node.js 20 | Rust 1.85 | Go 1.27 | `crypto/mldsa` is new in Go 1.27 |
+
 ## Issuing: `createIssuer` and `AccessTokenIssuer`
 
 The same:

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Fails if a tracked text file holds a compact JWS shaped like a real
-identity provider's token: three dot-separated base64url segments, the
-first two encoded JSON objects, the second with an `iss` on a provider's
-host (Microsoft Entra ID, Firebase, Google, Amazon Cognito, Okta, Auth0,
-WorkOS, Supabase, Clerk).
+"""Fails if a text file of the repository (tracked, or new and not ignored)
+holds a compact JWS shaped like a real identity provider's token: three
+dot-separated base64url segments, the first two encoded JSON objects, the
+second with an `iss` on a provider's host (Microsoft Entra ID, Firebase,
+Google, Amazon Cognito, Okta, Auth0, WorkOS, Supabase, Clerk).
 
 Such a token is never a real credential here (tests sign throwaway tokens
 with keys they make), but secret scanners, GitHub's push protection and
@@ -103,7 +103,13 @@ def findings(line):
 
 def tracked_files():
     output = subprocess.run(
-        ["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True
+        # Tracked files, and new files not yet added (but not ignored ones),
+        # so that a fixture is caught before it is committed: the Go module
+        # (go/), the adapter cases (vectors/adapter-cases/) and everything else.
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
     ).stdout
     return [name for name in output.decode("utf-8").split("\0") if name]
 
@@ -135,7 +141,7 @@ def main():
                     "payload JSON texts and the signature, put back together at run time), as "
                     "crates/tower/tests/exchange-cases/cases.json does, or build the token when the test runs"
                 )
-    print(f"{scanned} tracked text files scanned, {problems} provider-shaped token(s)")
+    print(f"{scanned} text files scanned, {problems} provider-shaped token(s)")
     return 1 if problems else 0
 
 

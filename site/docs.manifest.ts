@@ -56,6 +56,7 @@ export const docsManifest: DocsGroup[] = [
       { source: "crates/jose/README.md", slug: "guides/rust-tokens", title: "Rust: tokens and keys" },
       { source: "crates/latticegate/README.md", slug: "guides/rust-core", title: "Rust: algorithms and hybrids" },
       { source: "crates/policy/README.md", slug: "guides/rust-policy", title: "Rust: policy engine" },
+      { source: "go/README.md", slug: "guides/go", title: "Go" },
       { source: "packages/mcp/README.md", slug: "guides/mcp", title: "MCP server" },
     ],
   },
@@ -144,6 +145,7 @@ export const docsManifest: DocsGroup[] = [
       decision("0012-slh-dsa"),
       decision("0013-actix-web-and-tonic"),
       decision("0014-runtime-cryptography-in-javascript"),
+      decision("0015-go-module"),
     ],
   },
 ];

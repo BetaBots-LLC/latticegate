@@ -24,6 +24,19 @@ updates:
       rust:
         patterns: ["*"]
 
+  # The Go module has no dependencies (ADR 0015); this keeps its go.mod's
+  # toolchain current and the examples' chi, gin and echo up to date.
+  - package-ecosystem: gomod
+    directories:
+      - /go
+      - /go/examples
+      - /interop/go-tokens
+    schedule:
+      interval: weekly
+    groups:
+      go:
+        patterns: ["*"]
+
   - package-ecosystem: npm
     directory: /
     schedule:

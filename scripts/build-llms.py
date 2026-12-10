@@ -2,7 +2,7 @@
 """Builds llms-full.txt: one self-contained file for AI assistants that can
 take a large context. It holds the rules and quick starts of llms.txt, then
 the full guides (npm package with its auth kit, latticegate-jose,
-latticegate-tower, latticegate-actix, the core crate, the CLI, policy profiles, the error
+latticegate-tower, latticegate-actix, the Go module, the core crate, the CLI, policy profiles, the error
 reference, the telemetry reference, the recipes, the TanStack Start example, the compliance page,
 ADR 0005 on the middleware, and the assistant entry points), each between
 section markers, with relative links rewritten to absolute URLs.
@@ -33,6 +33,7 @@ GUIDES = [
     ("crates/jose/README.md", "Rust tokens: latticegate-jose, including the migration verifier"),
     ("crates/tower/README.md", "Rust API middleware: latticegate-tower (AuthLayer for axum and Tower, RemoteJwks)"),
     ("crates/actix/README.md", "Rust actix-web middleware: latticegate-actix (AuthMiddleware, the Auth extractor)"),
+    ("go/README.md", "Go module: net/http middleware, issuer, remote JWK Set, Verifier, test helper (from 0.2.0)"),
     ("crates/latticegate/README.md", "Rust core: latticegate (algorithms chosen at run time, PKCS#8/SPKI, hybrids)"),
     ("crates/cli/README.md", "Command-line tool: latticegate"),
     ("docs/profiles.md", "Policy profiles"),

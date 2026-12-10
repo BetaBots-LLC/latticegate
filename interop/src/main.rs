@@ -17,7 +17,7 @@ use std::process::ExitCode;
 
 use latticegate_interop::report::Report;
 use latticegate_interop::stream::{Cases, scale};
-use latticegate_interop::{accumulated, exchange, mldsa, mlkem, slhdsa, wycheproof};
+use latticegate_interop::{accumulated, exchange, mldsa, mlkem, slhdsa, tokens, wycheproof};
 
 /// Default ML-KEM cases per parameter set (times `LATTICEGATE_INTEROP_SCALE`).
 const KEM_CASES: u64 = 5000;
@@ -74,7 +74,7 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("latticegate-interop: {error}");
             eprintln!(
-                "usage: latticegate-interop rust [--only SUITE] [--case N] [--out FILE] | emit --out FILE | check --input FILE --out FILE | matrix FILE... | versions"
+                "usage: latticegate-interop rust [--only SUITE] [--case N] [--out FILE] | emit --out FILE | check --input FILE --out FILE | matrix FILE... | tokens emit FILE [N] | tokens check FILE RESULTS | versions"
             );
             ExitCode::from(2)
         }
@@ -101,6 +101,44 @@ fn finish(report: &Report) -> ExitCode {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+/// `tokens emit FILE [N]` and `tokens check FILE OUT`: latticegate-jose's
+/// side of the token interop with the Go module and the npm package
+/// (`src/tokens.rs`).
+fn tokens_command(args: &[String]) -> Result<ExitCode, String> {
+    match args {
+        [command, out, rest @ ..] if command == "emit" && rest.len() <= 1 => {
+            let n = match rest.first() {
+                Some(n) => n
+                    .parse::<usize>()
+                    .map_err(|_| format!("tokens emit: {n} is not a number"))?,
+                None => 4,
+            };
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_nanos())
+                .to_le_bytes();
+            let json = tokens::emit(n, &nonce)?;
+            write(Some(out), &json)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        [command, input, out] if command == "check" => {
+            let text = std::fs::read_to_string(input)
+                .map_err(|error| format!("cannot read {input}: {error}"))?;
+            let checked = tokens::check(&text).map_err(|error| format!("{input}: {error}"))?;
+            write(Some(out), &checked.json)?;
+            for line in &checked.lines {
+                println!("{line}");
+            }
+            Ok(if checked.agreed {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            })
+        }
+        _ => Err("usage: tokens emit FILE [N] | tokens check FILE RESULTS".to_owned()),
     }
 }
 
@@ -235,6 +273,7 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             }
             Ok(finish(&report))
         }
+        "tokens" => tokens_command(rest),
         "versions" => {
             println!("{VERSIONS}");
             Ok(ExitCode::SUCCESS)

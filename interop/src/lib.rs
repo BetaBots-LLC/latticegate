@@ -11,4 +11,5 @@ pub mod mlkem;
 pub mod report;
 pub mod slhdsa;
 pub mod stream;
+pub mod tokens;
 pub mod wycheproof;

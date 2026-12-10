@@ -129,3 +129,61 @@ only rejected by a full-length comparison (`Strcmp`).
   key-generation, encapsulation and signing runs whose outputs are hashed
   together and compared with a single published digest, plus an exhaustive
   sweep of the ML-DSA field operations over every element of the field.
+
+## Adapter cases
+
+`adapter-cases/cases.json` is not vendored: it is this project's own data,
+the adapter kit's request cases (`adapterCases` in
+`packages/latticegate/src/testing.ts`) exported once so that other
+languages run the same requests. The Go module's middleware tests read it
+(`go/internal/adaptercases`), and a Python package will. It is written by
+`node packages/latticegate/scripts/export-adapter-cases.mjs` (after
+`pnpm --filter latticegate build`); CI runs the script with `--check` and
+fails when the TypeScript kit and the file differ. Never edit it by hand.
+
+The file holds no signed token: a compact JWT in a tracked file reads as a
+leaked credential to secret scanners (`scripts/check-no-token-fixtures.py`).
+Each language makes the keys and signs the tokens when its tests run.
+
+The format, `latticegate-adapter-cases/v1`, is plain JSON:
+
+| Member | What it is |
+| --- | --- |
+| `fixture` | The configuration of the middleware under test: `issuer`, `audience`, `scopes` (required by the protected route), `path`, `subject` (the `sub` of the valid tokens; the route answers `{"user": <sub>}`), `jwksUri` (where the issuer's JWK Set is served) and `outage` (`jwksStatus`, the status the JWK Set endpoint answers during the outage case; `advanceSeconds`, how far the remote set's clock jumps before it; `afterSeconds`, how far after it) |
+| `refusalMustNotContain` | Words that no part of a refusal (status, headers, body), lower-cased, may contain: a refusal never says why |
+| `keys` | Keys by name: `algorithm`, and `published` (whether the issuer's JWK Set holds it). Make a fresh key for each name; `fixture` is the issuer's |
+| `tokens` | Tokens by id; see below |
+| `cases` | The requests, in order; see below |
+
+A token is either signed or derived:
+
+- **Signed**: `key` names the key that signs it (then `alg` and `kid` are
+  that key's algorithm and RFC 9964 thumbprint), or `signature` is the
+  third part as it is (a token that names another algorithm, signed by
+  nobody); `header` holds the other header members (a member whose value
+  is `{"keyIdOf": "<key>"}` is that key's `kid`); `claims` are the claims
+  but `iat`, `exp` and `jti`; `times` gives `iat` and `exp` as offsets in
+  seconds from the time the test signs; `jti: true` adds a random `jti`
+  (16 random bytes, base64url). Sign with hedged ML-DSA and the empty
+  context over `BASE64URL(header) "." BASE64URL(claims)`.
+- **Derived**: `from` names another token and `change` what was done to it
+  after signing. `signature-first-character` replaces the first character of
+  the signature part with `B` if it is `A`, and with `A` otherwise.
+
+A case has `name`; `request`: `method`, `path` and `headers` (a list of
+`[name, value]` pairs, names in lower case; the same name may appear twice,
+and must reach the server as two field lines), with `plant` (a value to put
+where the adapter keeps its result before the adapter runs: it must be
+replaced by the verified token, or never reach the route) and `body` (to
+send as it is) when set. `path` and each header value are a string, or a
+list of parts: a string as it is, or `{"token": "<id>"}` with optional
+`from` and `to` (a slice of that token, as in `token[from:to]`). Characters
+outside ASCII go as their UTF-8 bytes. The expected answer: `status`;
+`headers`, which the answer must have with exactly these values (names in
+lower case), or must not have where the value is `null`; `body`, the JSON
+body, compared only when `checkBody` is true (not for `HEAD`); `code`, the
+error code the middleware's error hook must receive exactly once, or
+`null` where the route runs; and `outage`, true for the case that runs
+while the JWK Set cannot be fetched. Where `code` is set, the answer must
+not repeat any 16-character window (at offsets 0, 16, 32, ...) of a
+request header value other than `content-type`, or of the body.

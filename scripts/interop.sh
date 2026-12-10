@@ -15,6 +15,13 @@
 #   2. Go standard library crypto/mlkem and Cloudflare circl sign/slhdsa,
 #      both directions, via interop/go.
 #   3. Node.js node:crypto, both directions, via interop/node.
+#   4. Tokens and JWKs across the three kits, every direction: latticegate-jose
+#      (interop/src/tokens.rs), the Go module (interop/go-tokens, on go/) and
+#      the npm package (interop/node/tokens.mjs, on packages/latticegate/dist,
+#      which `pnpm --filter latticegate build` makes). Each emits keys (private
+#      and public AKP JWKs, a JWK Set) and, per key, a valid access token and
+#      19 mutations of it with the error code a verifier must give; each of
+#      the other two imports the keys and verifies every token.
 #
 # Case counts at LATTICEGATE_INTEROP_SCALE=1, per parameter set:
 #   Rust oracles        ML-KEM 5000, ML-DSA 1000, SLH-DSA 40 per "f" set and
@@ -22,11 +29,13 @@
 #                       one in-process SLH-DSA case signs 18 times)
 #   latticegate -> Go/Node  ML-KEM 200, ML-DSA 100, SLH-DSA 8 per "f" set, 2 per "s" set
 #   Go/Node -> latticegate  ML-KEM and ML-DSA 200, SLH-DSA 8 per "f" set, 2 per "s" set
+#   Tokens              4 keys per ML-DSA parameter set and implementation, 20 tokens per key
 #
 # Environment:
 #   LATTICEGATE_INTEROP_SCALE=N             multiply every case count by N (default 1)
 #   LATTICEGATE_INTEROP_ACCUMULATED_MILLION=1  also run the 1 000 000-iteration digests
-#   LATTICEGATE_INTEROP_SKIP="go node"      skip a toolchain that is not installed
+#   LATTICEGATE_INTEROP_SKIP="go node"      skip a toolchain that is not installed; "tokens" skips step 4
+#   LATTICEGATE_INTEROP_ONLY=tokens         run step 4 only (CI job go / interop)
 #   CARGO_TARGET_DIR                        default: target/interop
 #
 # Exit status: 0 if every comparison agreed, 1 on any disagreement, 2 if a
@@ -40,10 +49,15 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target/interop}"
 RESULTS="$CARGO_TARGET_DIR/results"
 SCALE="${LATTICEGATE_INTEROP_SCALE:-1}"
 SKIP="${LATTICEGATE_INTEROP_SKIP:-}"
+ONLY="${LATTICEGATE_INTEROP_ONLY:-}"
 BIN="$CARGO_TARGET_DIR/release/latticegate-interop"
 
 case "$SCALE" in
   '' | *[!0-9]* | 0) echo "LATTICEGATE_INTEROP_SCALE must be a positive integer" >&2; exit 2 ;;
+esac
+case "$ONLY" in
+  '' | tokens) ;;
+  *) echo "LATTICEGATE_INTEROP_ONLY must be empty or tokens" >&2; exit 2 ;;
 esac
 
 mkdir -p "$RESULTS"
@@ -94,6 +108,57 @@ skipped() {
 }
 
 must build cargo build --release --locked --manifest-path "$ROOT/interop/Cargo.toml"
+
+# Step 4: tokens and JWKs across latticegate-jose, the Go module and the npm package.
+tokens_step() {
+  if skipped tokens; then
+    echo "== tokens: skipped (LATTICEGATE_INTEROP_SKIP)" >&2
+    return
+  fi
+  if ! command -v go >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
+    echo "the token interop needs Go (1.27 or later; an older go fetches it) and Node.js 24 or later; install them or set LATTICEGATE_INTEROP_SKIP=tokens" >&2
+    exit 2
+  fi
+  if [ ! -s "$ROOT/packages/latticegate/dist/node.js" ]; then
+    echo "the token interop needs the npm package built: pnpm install && pnpm --filter latticegate build (or set LATTICEGATE_INTEROP_SKIP=tokens)" >&2
+    exit 2
+  fi
+  local n=$((4 * SCALE)) producer checker
+  must tokens-go-build sh -c "cd '$ROOT/interop/go-tokens' && go vet ./... && go build -buildvcs=false -o '$CARGO_TARGET_DIR/go-tokens' ."
+  must tokens-emit-rust "$BIN" tokens emit "$RESULTS/tokens-rust.json" "$n"
+  must tokens-emit-go "$CARGO_TARGET_DIR/go-tokens" emit "$RESULTS/tokens-go.json" "$n"
+  must tokens-emit-typescript node "$ROOT/interop/node/tokens.mjs" emit "$RESULTS/tokens-typescript.json" "$n"
+  for producer in rust go typescript; do
+    for checker in rust go typescript; do
+      [ "$producer" = "$checker" ] && continue
+      local out="$RESULTS/tokens-$producer-$checker.json"
+      case "$checker" in
+        rust) compare "tokens-$producer-$checker" "$out" "$BIN" tokens check "$RESULTS/tokens-$producer.json" "$out" ;;
+        go) compare "tokens-$producer-$checker" "$out" "$CARGO_TARGET_DIR/go-tokens" check "$RESULTS/tokens-$producer.json" "$out" ;;
+        typescript) compare "tokens-$producer-$checker" "$out" node "$ROOT/interop/node/tokens.mjs" check "$RESULTS/tokens-$producer.json" "$out" ;;
+      esac
+    done
+  done
+}
+
+token_matrix() {
+  local results
+  shopt -s nullglob
+  results=("$RESULTS"/tokens-*-*.json)
+  shopt -u nullglob
+  if [ "${#results[@]}" -gt 0 ]; then
+    echo >&2
+    node "$ROOT/interop/node/tokens.mjs" matrix "${results[@]}"
+  fi
+}
+
+if [ "$ONLY" = tokens ]; then
+  tokens_step
+  token_matrix
+  echo "Case files and per-step results: $RESULTS" >&2
+  exit "$status"
+fi
+
 compare rust "$RESULTS/rust.json" "$BIN" rust --out "$RESULTS/rust.json"
 must emit "$BIN" emit --out "$RESULTS/latticegate-cases.json"
 
@@ -123,6 +188,8 @@ else
   compare node-emitted "$RESULTS/node-emitted.json" "$BIN" check --input "$RESULTS/node-cases.json" --out "$RESULTS/node-emitted.json"
 fi
 
+tokens_step
+
 echo >&2
 shopt -s nullglob
 rc=0
@@ -132,5 +199,6 @@ if [ "$rc" -eq 1 ]; then
 elif [ "$rc" -ne 0 ]; then
   exit 2
 fi
+token_matrix
 echo "Case files and per-step results: $RESULTS" >&2
 exit "$status"

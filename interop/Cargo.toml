@@ -23,7 +23,7 @@ edition = "2024"
 rust-version = "1.85"
 publish = false
 license = "Apache-2.0 OR MIT"
-description = "Differential tests of latticegate-mlkem, latticegate-mldsa and latticegate-slhdsa against independent ML-KEM, ML-DSA and SLH-DSA implementations. Not published."
+description = "Differential tests of latticegate-mlkem, latticegate-mldsa and latticegate-slhdsa against independent ML-KEM, ML-DSA and SLH-DSA implementations, and of latticegate-jose tokens and JWKs against the Go module and the npm package. Not published."
 
 [workspace]
 
@@ -37,6 +37,8 @@ latticegate-mldsa = { path = "../crates/mldsa", features = ["hazmat"] }
 # `hazmat`: deterministic signing and slh_sign_internal / slh_verify_internal
 # (FIPS 205, Section 9), which a byte-exact comparison needs.
 latticegate-slhdsa = { path = "../crates/slhdsa", features = ["hazmat"] }
+# The token interop (src/tokens.rs): latticegate-jose against the Go module and the npm package.
+latticegate-jose = { path = "../crates/jose" }
 
 # Oracles. Exact versions: a silent upgrade would change what was compared.
 ml-kem = { version = "=0.3.4", features = ["hazmat"] }

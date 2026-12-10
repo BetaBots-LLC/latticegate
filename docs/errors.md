@@ -1238,6 +1238,36 @@ argument type in every position to keep this from happening.
 call that caused it (never include keys or tokens). Treat the operation as
 failed.
 
+## In Go
+
+> [!note] Not in 0.1.1
+> The Go module ([guide](../go/README.md)) is published with the next
+> release.
+
+The Go module returns a `*latticegate.Error` (possibly wrapped) whose
+`Code` is the code of this page and whose `Kind` is its kind;
+`latticegate.CodeOf(err)` reads the code through wrapping, and
+`Error.Docs()` is the URL of the code's section here. Match on the code,
+never on the message. These are the codes it returns, and where:
+
+| Code | Returned by (Go) |
+| --- | --- |
+| `ERR_INVALID_ARGUMENT` | `Sign` (claims that are not an object, of the wrong types, or in milliseconds; a lifetime outside 1 s to 24 h), `issuer.Issuer.Sign` (claims the issuer sets, an empty subject, a scope that is not scope tokens), `policy.Check` (a use that is not one), `DecodeBase64URL` |
+| `ERR_INVALID_LENGTH` | `NewPublicKey`, `NewPrivateKeyFromSeed` (an expanded private key, or a key of another parameter set) |
+| `ERR_UNKNOWN_ALGORITHM` | `ParseAlgorithm`, `policy.Check` (with the closest registered name as a suggestion) |
+| `ERR_ALGORITHM_NOT_ENABLED` | `ParseAlgorithm` for a classical name: the Go module signs and verifies ML-DSA only |
+| `ERR_CONFIGURATION` | `NewVerifier`, `middleware.New`, `issuer.New`, `jwks.New` (at start-up); at request time, keys that fit no allowed algorithm, or `crypto/mldsa` unavailable (`GOFIPS140=v1.0.0`) |
+| `ERR_UNKNOWN_PROFILE` | `policy.Check`, `middleware.New` with a `Profile` that is not built in |
+| `ERR_JWK_INVALID` | `ParsePrivateJWK`, `ParsePublicJWK`, `ParseJWKSet` |
+| `ERR_JWT_*` (every code of kinds `malformed`, `policy` and `signature` above, `ERR_JWT_CLAIMS_REJECTED` aside) | `Verifier.Verify`, `VerifyJWS`, and the middleware; `ERR_JWT_TOO_LARGE` also for an `Authorization` value over 16,448 characters |
+| `ERR_BEARER_MISSING`, `ERR_BEARER_MULTIPLE`, `ERR_BEARER_MALFORMED`, `ERR_INSUFFICIENT_SCOPE` | `middleware.BearerToken`, `middleware.Authenticator.Authenticate` |
+| `ERR_JWKS_UNAVAILABLE`, `ERR_JWKS_INVALID` | `jwks.RemoteSet`, and a `Verifier` or middleware that uses one |
+| `ERR_RANDOM_SOURCE` | `GenerateKey`, signing |
+| `ERR_INTERNAL` | a bug: please report it |
+
+The middleware answers each code as the npm package's does (400, 401, 403,
+503 with `Retry-After`, 500 for the rest), with the same JSON bodies.
+
 ## Rust and CLI equivalents
 
 The Rust crates return the same conditions as typed errors. The CLI

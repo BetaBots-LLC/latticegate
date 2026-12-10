@@ -205,6 +205,50 @@ deterministically or with an injected addrnd (`crypto.sign` does not expose
 OpenSSL's deterministic mode: two signatures of the same message differ),
 and has no HashSLH-DSA; those rows are `n/s`.
 
+### Tokens and JWKs across the three kits (`go-tokens/`, `src/tokens.rs`, `node/tokens.mjs`)
+
+Step 4 of `scripts/interop.sh`, and the only one that compares whole tokens
+rather than primitives: the Go module (`go/`, through `go-tokens`, which uses
+nothing but its public API), latticegate-jose (`src/tokens.rs`) and the npm
+package (`node/tokens.mjs`, on the build in `packages/latticegate/dist`)
+each emit a case file, and each of the other two checks it. The three
+verifiers share their rules and error codes by design; this step shows that
+they also read each other's encodings alike (JSON with non-ASCII, escapes,
+U+2028 and nesting in the claims; base64url; AKP JWKs; RFC 9964
+thumbprints) and refuse the same broken tokens with the same codes.
+
+A case file (`latticegate-token-cases/v1`) holds the producer's name; the
+`issuer`, `audience` and fixed `now` every checker verifies with (all three
+ML-DSA algorithms allowed, `typ` `at+jwt` required); `keys`, each with
+`algorithm`, `private_jwk`, `public_jwk` and `thumbprint`; `jwks`, the JWK
+Set of all public keys; and `tokens`, each with `algorithm`, `case`,
+`mutation`, the compact `token`, `expect` (`accept`, or the `ERR_*` code a
+verifier must give) and, for a valid token, `sub`. Per key there is one
+valid access token (with claims that exercise the JSON encoders: non-ASCII,
+quotes, backslashes, U+2028, nested arrays and objects, a float) and 19
+mutations: the signature's last byte flipped and the payload changed, both
+`ERR_JWT_SIGNATURE_INVALID`; `alg` switched to another ML-DSA set and `kid`
+unknown, `ERR_JWT_KEY_NOT_FOUND`; `alg` `none`, `ERR_JWT_ALGORITHM_NOT_ALLOWED`;
+five parts and an appended `=`, `ERR_JWT_MALFORMED`; a token over 16,384
+bytes, `ERR_JWT_TOO_LARGE`; and tokens signed over a header or claims a
+verifier must refuse: expired, another audience, another issuer, `typ`
+`JWT`, a claim named twice, `exp` a string, no `exp`, `nbf` and `iat` in the
+future, `crit` naming an unknown extension, and `b64` false.
+
+The checker imports every public JWK (its thumbprint must be the
+producer's, and its `kid`), every private JWK (the public key derived from
+its seed must be `pub`) and the JWK Set (every key), then verifies every
+token, and writes a results file (`latticegate-token-results/v1`: the
+producer, the checker, one row per kind of check with its agreements and
+disagreements, and each disagreement in words). `node node/tokens.mjs
+matrix` prints all six directions. Default: 4 keys per parameter set and
+producer, so 240 tokens per producer and direction;
+`LATTICEGATE_INTEROP_SCALE` multiplies the keys.
+
+```sh
+LATTICEGATE_INTEROP_ONLY=tokens scripts/interop.sh   # this step alone, after pnpm --filter latticegate build
+```
+
 ## Versions tested
 
 | Implementation | Version | Notes |
@@ -335,7 +379,8 @@ from the saved case file rather than from a seed.
 | --- | --- |
 | `LATTICEGATE_INTEROP_SCALE=N` | multiplies every case count (default: 5000 ML-KEM and 1000 ML-DSA cases per parameter set for the Rust oracles, 200 and 100 per set in the file exchange, 200 cases per set from Go and Node; SLH-DSA: 40 cases per "f" set and 4 per "s" set for the Rust oracles, 8 and 2 in each direction of the file exchange) |
 | `LATTICEGATE_INTEROP_ACCUMULATED_MILLION=1` | adds the 1 000 000-iteration accumulated digests |
-| `LATTICEGATE_INTEROP_SKIP="go node"` | skips a toolchain that is not installed (otherwise its absence is an error) |
+| `LATTICEGATE_INTEROP_SKIP="go node"` | skips a toolchain that is not installed (otherwise its absence is an error); `tokens` skips step 4 |
+| `LATTICEGATE_INTEROP_ONLY=tokens` | runs step 4 only: tokens and JWKs across the Go module, latticegate-jose and the npm package (needs Go 1.27, Node.js and `pnpm --filter latticegate build`) |
 
 The individual steps:
 

@@ -108,6 +108,29 @@ AddressSanitizer runtime of `nightly-2025-05-07` deadlocks while it starts
 on macOS 26 (in `get_dyld_hdr`), so its targets print nothing and never
 end.
 
+## The Go module's fuzz tests
+
+> [!note] Not in 0.1.1
+> The Go module (`go/`) is published with the next release.
+
+The Go module (`go/`, [ADR 0015](decisions/0015-go-module.md)) has native
+Go fuzz tests, seeded from the adapter kit's cases
+(`vectors/adapter-cases/cases.json`):
+
+| Test | Package | What it drives, and what must hold |
+| --- | --- | --- |
+| `FuzzParse` | `./internal/strictjson` | the strict JSON reader: no panic; what it accepts, `encoding/json` accepts too, and reads back the same |
+| `FuzzVerify` | `.` | compact JWS parsing and every check of the `Verifier`: no panic, every refusal an error with a code, nothing accepted that the key did not sign |
+| `FuzzParseJWK` | `.` | `ParsePublicJWK`, `ParsePrivateJWK`, `ParseJWKSet`: no panic, refusals with `ERR_JWK_INVALID`, an accepted key written back reads as the same key |
+| `FuzzBearerToken` | `./middleware` | the `Authorization` header parser: no panic, refusals with a request code, a token it returns is a `b64token` from the header |
+
+```sh
+cd go && go test -run='^$' -fuzz='^FuzzVerify$' -fuzztime=20s .
+```
+
+CI's `go / fuzz` runs each for 30 seconds on a pull request and 120 seconds
+on `main`; inputs a target fails on are uploaded as `go-fuzz-findings`.
+
 ## Planted panics
 
 `fuzz/planted-panics.sh` checks the targets themselves, in the style of

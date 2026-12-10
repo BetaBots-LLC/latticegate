@@ -26,6 +26,9 @@ Areas:
               Markdown file, llms.txt, the version, the examples and profiles
               the landing page quotes, and examples/axum, which the axum
               quick start shows
+  go          the Go module (go/) and what it is checked against: the
+              adapter cases it runs, the policy profiles it copies, its
+              generator, the token interop with Rust and TypeScript
   fuzz        at least one fuzz target (fuzz/fuzz_targets/) is to run: the
               ones whose code changed (FUZZ_TARGETS below), every one when
               the fuzz crate, the lockfiles or the CI definition change
@@ -71,6 +74,8 @@ RULES = {
         r"^site/start\.manifest\.ts$",
         r"^site/plugins/tested-sources\.ts$",
         r"^docs/telemetry\.(json|md)$",
+        # The adapter kit's cases as data (js / package checks the export).
+        r"^vectors/adapter-cases/",
         # The npm package embeds self-test vectors from these (decision record 0014).
         r"^vectors/(acvp/ML-(DSA|KEM)-|wycheproof/mlkem_|PINS\.txt$)",
     ],
@@ -85,6 +90,18 @@ RULES = {
         r"^examples/axum/",
         r"^packages/latticegate/(package\.json|examples/)",
         r"^skills/",
+    ],
+    "go": [
+        r"^go/",
+        r"^vectors/adapter-cases/",
+        r"^crates/policy/profiles/",
+        r"^scripts/build-go-policy\.py$",
+        r"^packages/latticegate/scripts/export-adapter-cases\.mjs$",
+        r"^packages/latticegate/src/testing\.ts$",
+        r"^interop/(go-tokens/|node/tokens\.mjs$|src/tokens\.rs$)",
+        r"^scripts/interop\.sh$",
+        r"^crates/(jose|mldsa)/src/",
+        r"^docs/profiles\.md$",
     ],
 }
 
