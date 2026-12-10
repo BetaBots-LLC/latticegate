@@ -209,13 +209,28 @@ jobs:
         run: cargo test -p latticegate -p latticegate-cli --locked --no-fail-fast
       # --all-features above selects the AWS-LC backend (decision record
       # 0016): the first-party backend runs the same suites here, with every
-      # other feature.
+      # other feature. With `scan-tls` here and not in the step before it,
+      # the command-line tool's `scan tls` is tested built in and left out
+      # (decision record 0020).
       - name: The first-party backend, with every feature but aws-lc
         shell: bash
         run: >-
           cargo test --locked --no-fail-fast
           -p latticegate -p latticegate-jose -p latticegate-tower -p latticegate-actix -p latticegate-cli
-          --features latticegate/hybrid,latticegate/slh-dsa,latticegate/dit,latticegate-jose/classical,latticegate-jose/dit,latticegate-jose/hazmat-external-signature,latticegate-tower/fetch,latticegate-tower/axum,latticegate-tower/testing,latticegate-tower/dit,latticegate-tower/exchange,latticegate-tower/telemetry,latticegate-tower/tonic,latticegate-actix/fetch,latticegate-actix/testing,latticegate-actix/telemetry,latticegate-actix/dit,latticegate-cli/hybrid,latticegate-cli/slh-dsa,latticegate-cli/classical,latticegate-cli/dit
+          --features latticegate/hybrid,latticegate/slh-dsa,latticegate/dit,latticegate-jose/classical,latticegate-jose/dit,latticegate-jose/hazmat-external-signature,latticegate-tower/fetch,latticegate-tower/axum,latticegate-tower/testing,latticegate-tower/dit,latticegate-tower/exchange,latticegate-tower/telemetry,latticegate-tower/tonic,latticegate-actix/fetch,latticegate-actix/testing,latticegate-actix/telemetry,latticegate-actix/dit,latticegate-cli/hybrid,latticegate-cli/slh-dsa,latticegate-cli/classical,latticegate-cli/dit,latticegate-cli/scan-tls
+      # The command-line tool as it ships (decision record 0020): built on
+      # its own, so that no other package's features (rustls with AWS-LC
+      # under latticegate-tower's `fetch`) are unified into it; no AWS-LC in
+      # its tree; and its `scan tls` tests against the loopback servers of
+      # tools/tls-test-servers, a package outside the workspace.
+      - name: The command-line tool with its release features, on its own
+        shell: bash
+        run: |
+          if cargo tree -e normal -p latticegate-cli --features hybrid,classical,slh-dsa,scan-tls --locked --target all --prefix none | grep -E '^aws-lc-(rs|sys) '; then
+            echo "::error::AWS-LC is in the dependency tree of the command-line tool's release build"
+            exit 1
+          fi
+          cargo test -p latticegate-cli --features hybrid,classical,slh-dsa,scan-tls --locked --no-fail-fast
       # An application that enables latticegate/aws-lc itself and uses jose
       # and tower with default features signs and verifies on AWS-LC.
       - name: One backend per build, whichever crate enables aws-lc
@@ -277,6 +292,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      # The TLS test servers of `scan tls` (decision record 0020) have a
+      # lockfile of their own.
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: tools/tls-test-servers/Cargo.toml
 
   # ------------------------------------------------------------- assurance
 

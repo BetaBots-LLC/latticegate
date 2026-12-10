@@ -42,6 +42,9 @@ import sys
 
 EVERYTHING = r"^\.github/(workflows/ci\.yml|actions/)|^scripts/ci-areas\.py$|^\.gitattributes$"
 
+# A negative lookahead: the path is not test data of `latticegate scan`.
+SCAN_DATA_EXCEPT = r"^(?!crates/cli/tests/(scan-corpus|cyclonedx)/)"
+
 RULES = {
     "rust": [
         r"^crates/",
@@ -51,6 +54,8 @@ RULES = {
         r"^examples/axum/",
         r"^bindings/",
         r"^tools/backend-unification/",
+        # The TLS servers the tests of `latticegate scan tls` start.
+        r"^tools/tls-test-servers/",
         r"^Cargo\.(toml|lock)$",
         r"^deny\.toml$",
         r"^docs/telemetry\.json$",
@@ -75,7 +80,9 @@ RULES = {
         r"^packages/",
         r"^examples/",
         r"^bindings/",
-        r"^crates/",
+        # Every crate but the test data of `latticegate scan` (its corpus and
+        # the vendored CycloneDX schema), which only the rust jobs read.
+        SCAN_DATA_EXCEPT + r"^crates/",
         r"^Cargo\.(toml|lock)$",
         r"^pnpm-(lock|workspace)\.yaml$",
         r"^docs/recipes/",
@@ -91,7 +98,7 @@ RULES = {
     ],
     "site": [
         r"^site/",
-        r"\.md$",
+        SCAN_DATA_EXCEPT + r".*\.md$",
         r"^llms(-full)?\.txt$",
         r"^Cargo\.toml$",
         r"^pnpm-(lock|workspace)\.yaml$",
@@ -121,7 +128,7 @@ RULES = {
     ],
     "py": [
         r"^bindings/python/",
-        r"^crates/",
+        SCAN_DATA_EXCEPT + r"^crates/",
         r"^vectors/adapter-cases/",
         r"^interop/python/",
     ],

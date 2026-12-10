@@ -1,0 +1,27 @@
+{
+  "about": "TypeScript on jose: key imports, a protected header, a verification allow-list, a typed constant, jwtVerify through a named and a namespace import without algorithms, a JWK Set with an RSA key, an EC key without alg and an ML-DSA key, and JWKs whose alg is not a classical JOSE name (reported by key type) or appears twice (a note). Not reported: comments, a template literal, a message string, a pinned jwtVerify, one whose options are a variable, the ML-DSA key, JSONC settings and the documentation.",
+  "exit_code": 1,
+  "complete": true,
+  "findings": [
+    ["jwks.json", 7, "RS256", "jwk", "high", "verify", null, "alg", "denied"],
+    ["jwks.json", 12, "EC P-256 key", "jwk", "high", "verify", null, "kty", "unknown"],
+    ["keys/odd-keys.json", 2, "RSA key", "jwk", "high", "verify", null, "kty", "unknown"],
+    ["keys/odd-keys.json", 3, "RSA key", "jwk", "high", "verify", null, "kty", "unknown"],
+    ["keys/odd-keys.json", 4, "ES256", "jwk", "high", "verify", null, "alg", "denied"],
+    ["src/remote.ts", 6, "(not pinned)", "unpinned", "high", "verify", "jose", "jwtVerify", "unknown"],
+    ["src/remote.ts", 7, "(not pinned)", "unpinned", "high", "verify", "jose", "jose.jwtVerify", "unknown"],
+    ["src/token.ts", 6, "ES256", "library-call", "high", "sign", "jose", "importPKCS8", "denied"],
+    ["src/token.ts", 9, "ES256", "library-call", "high", "sign", "jose", ".setProtectedHeader", "denied"],
+    ["src/token.ts", 16, "RS256", "library-call", "high", "verify", "jose", "importSPKI", "denied"],
+    ["src/token.ts", 22, "ES256", "library-call", "high", "verify", "jose", "jwtVerify", "denied"],
+    ["src/token.ts", 22, "PS256", "library-call", "high", "verify", "jose", "jwtVerify", "denied"],
+    ["src/token.ts", 27, "RS384", "source-setting", "medium", "unknown", null, "fallbackAlg", "denied"]
+  ],
+  "suppressed": [],
+  "not_read": {},
+  "out_of_scope": {"other-type": 1},
+  "skipped_directories": [],
+  "excluded": [],
+  "stale_suppressions": 0,
+  "notes": 1
+}

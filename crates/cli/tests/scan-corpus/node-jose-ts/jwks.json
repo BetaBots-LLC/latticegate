@@ -1,0 +1,25 @@
+{
+  "keys": [
+    {
+      "kty": "RSA",
+      "kid": "2024-rsa",
+      "use": "sig",
+      "alg": "RS256",
+      "n": "sXchDaQebHnPiGvyDOAT4saGEUetSyo9MKLOoWFsueri23bOdgWp4Dy1WlUzewbgBHod5pcM9H95GQRV3JDXboIRROSBigeC5yjU1hGzHHyXss8UDprecbAYxknTcQkhslANGRUZmdTOQ5qTRsLAt6BTYuyvVRdhS8exSZEy_c4gs_7svlJJQ4H9_NxsiIoLwAEk7-Q3UXERGYw_75IDrGA84-lA_-Ct4eTlXHBIY2EaV7t7LjJaynVJCpkv4LKjTTAumiGUIuQhrNhZLuF_RJLqHpM2kgWFLU7-VTdL1VbC2tejvcI2BlMkEpk1BzBZI0KQB0GaDWFLN-aEAw3vRw",
+      "e": "AQAB"
+    },
+    {
+      "kty": "EC",
+      "kid": "2025-ec",
+      "crv": "P-256",
+      "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+      "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"
+    },
+    {
+      "kty": "AKP",
+      "kid": "2026-mldsa",
+      "alg": "ML-DSA-65",
+      "pub": "not-a-real-key-the-scanner-does-not-decode-it"
+    }
+  ]
+}

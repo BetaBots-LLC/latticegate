@@ -1,0 +1,1 @@
+alg: RS256 removed in 3.0

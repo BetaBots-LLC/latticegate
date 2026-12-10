@@ -1,0 +1,13 @@
+{
+  "about": "Decoys: classical names in comments, docstrings, documentation, test names, bare lists, comparisons, a regular expression and a lockfile. Not read, so the scan is incomplete: a binary file with a .json name, a minified file and a one-line bundle; not entered: node_modules/ next to yarn.lock. Nothing is reported, and the exit status is 0.",
+  "exit_code": 0,
+  "complete": false,
+  "findings": [],
+  "suppressed": [],
+  "not_read": {"binary": ["assets/blob.json"], "minified": ["static/js/bundle.js", "static/js/jwt.min.js"]},
+  "out_of_scope": {"lockfile": 1, "other-type": 2},
+  "skipped_directories": ["node_modules: next to yarn.lock"],
+  "excluded": [],
+  "stale_suppressions": 0,
+  "notes": 0
+}

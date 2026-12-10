@@ -1,0 +1,4 @@
+auth:
+  algorithm: ML-DSA-65
+  algorithms: [ML-DSA-65, ML-DSA-44]
+  session_alg: HS256

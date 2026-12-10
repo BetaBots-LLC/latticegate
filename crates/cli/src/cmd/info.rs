@@ -74,6 +74,9 @@ fn features() -> Vec<&'static str> {
     if cfg!(feature = "aws-lc") {
         features.push("aws-lc");
     }
+    if cfg!(feature = "scan-tls") {
+        features.push("scan-tls");
+    }
     features
 }
 
@@ -166,7 +169,7 @@ pub(crate) fn run() -> Result<Report, CliError> {
     let _ = writeln!(human, "\n{}\n", statement());
     let _ = writeln!(
         human,
-        "features:   {}   (available: hybrid, classical, dit, slh-dsa, aws-lc)",
+        "features:   {}   (available: hybrid, classical, dit, slh-dsa, aws-lc, scan-tls)",
         if features.is_empty() {
             "none".to_owned()
         } else {

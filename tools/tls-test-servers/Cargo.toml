@@ -1,0 +1,27 @@
+# The TLS servers `latticegate scan tls` is tested against (decision record
+# 0020): rustls with AWS-LC, certificates made at run time with rcgen. A
+# package of its own, outside the workspace and with its own lockfile, so
+# that its rustls with AWS-LC never reaches the command-line tool through
+# feature unification: the tests run the tool as it ships. Never published.
+#
+#   cargo build --locked --manifest-path tools/tls-test-servers/Cargo.toml
+#   tls-test-servers serve SCENARIO --dir DIR   # prints "listening ADDRESS"
+#   tls-test-servers smoke --bin PATH           # a scan of a hybrid server
+#
+# crates/cli/tests/scan_tls.rs builds and starts it; CI and the release
+# workflow run `smoke` against the binary they built.
+[package]
+name = "tls-test-servers"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0 OR MIT"
+
+[dependencies]
+rustls = { version = "0.23.48", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+# `aws_lc_rs_unstable`: ML-DSA certificates.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs_unstable", "pem"] }
+serde_json = "1"
+
+[workspace]

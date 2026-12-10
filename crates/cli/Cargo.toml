@@ -11,6 +11,10 @@ homepage.workspace = true
 categories = ["cryptography", "command-line-utilities", "authentication"]
 keywords = ["post-quantum", "ml-dsa", "ml-kem", "jwt", "cli"]
 readme = "README.md"
+# The scan corpus and the vendored CycloneDX schema are test data of this
+# repository (tests/scan_code.rs, tests/scan_tls.rs); the crate does not
+# ship them.
+exclude = ["tests/scan-corpus/", "tests/cyclonedx/"]
 
 [[bin]]
 name = "latticegate"
@@ -67,6 +71,27 @@ dit = ["latticegate/dit", "latticegate-jose/dit"]
 # and `verify` then read the message into memory (no external μ). Off by
 # default and not in the released binaries. Needs a C compiler.
 aws-lc = ["latticegate/aws-lc", "latticegate-jose/aws-lc"]
+# `scan tls` (decision record 0020): one TLS handshake, two at most, with an
+# endpoint, reporting the key exchange and the signature it negotiates.
+# rustls without a built-in provider, and a provider of this crate's own
+# made from pure-Rust crates (RustCrypto, dalek) and the first-party ML-KEM
+# for the hybrid groups: no C compiler, so the static musl binaries stay as
+# decision record 0008 builds them. Off by default; on in the released
+# binaries. Needs Rust 1.87 (rsa 0.10, as `classical`).
+scan-tls = [
+    "dep:rustls",
+    "dep:rustls-native-certs",
+    "dep:latticegate-mlkem",
+    "dep:x25519-dalek",
+    "dep:p256",
+    "dep:p384",
+    "dep:ed25519-dalek",
+    "dep:rsa",
+    "dep:sha2",
+    "dep:hmac",
+    "dep:aes-gcm",
+    "dep:chacha20poly1305",
+]
 
 [dependencies]
 latticegate = { path = "../latticegate", version = "0.1.1" }
@@ -79,6 +104,37 @@ zeroize = { workspace = true, features = ["alloc"] }
 # Constant-time Base64, for private keys (the JWK `priv` member) and for
 # signatures and ciphertexts on the command line.
 base64ct = { version = "1.8", features = ["alloc"] }
+# The suppression file of `scan code` (.latticegate-scan.toml). The parser
+# latticegate-policy already uses for its profiles: no new crate.
+toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse"] }
+
+# Behind `scan-tls` (decision record 0020). Every one is Rust; most are
+# already in the released binaries through `hybrid` and `classical`.
+# rustls without a provider feature: no aws-lc-rs and no ring. `tls12`: a
+# server that speaks only TLS 1.2 is reported, not refused.
+rustls = { version = "0.23.48", optional = true, default-features = false, features = ["std", "tls12"] }
+# The operating system's trust store, for the certificate check the report
+# shows (never required to pass); latticegate-tower uses it too.
+rustls-native-certs = { version = "0.8", optional = true }
+# Ephemeral ML-KEM keys for the hybrid and ML-KEM groups: the first-party
+# primitive itself, whichever backend `latticegate` is built with, because
+# the AWS-LC backend generates no ML-KEM keys (decision record 0016).
+latticegate-mlkem = { path = "../mlkem", version = "0.1.1", optional = true, default-features = false }
+x25519-dalek = { version = "3", optional = true, default-features = false, features = ["static_secrets", "zeroize"] }
+p256 = { version = "0.14", optional = true, default-features = false, features = ["ecdh", "ecdsa"] }
+p384 = { version = "0.14", optional = true, default-features = false, features = ["ecdh", "ecdsa"] }
+ed25519-dalek = { version = "3", optional = true, default-features = false }
+rsa = { version = "0.10", optional = true, default-features = false, features = ["pkcs1v15"] }
+sha2 = { version = "0.11", optional = true, default-features = false }
+hmac = { version = "0.13", optional = true, default-features = false }
+aes-gcm = { version = "0.11", optional = true, default-features = false, features = ["aes"] }
+chacha20poly1305 = { version = "0.11", optional = true, default-features = false }
+
+# Unix only: `O_NOFOLLOW` and `O_NONBLOCK`, so that `scan code` opens a file
+# the scanned tree names without following a symbolic link or blocking on a
+# FIFO (decision record 0020). Already in the tree through getrandom.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 # Windows only: a file's volume serial number and file index (what a device
 # and inode number are on Unix), so that writing outputs recognises two
@@ -90,6 +146,15 @@ winapi-util = "0.1.11"
 [dev-dependencies]
 tempfile = "3"
 hex = { workspace = true }
+# tests/scan_code.rs and tests/scan_tls.rs: the CycloneDX documents `--cbom`
+# writes are validated against the vendored CycloneDX 1.7 schema
+# (tests/cyclonedx/), without network: no `resolve-http`, no `resolve-file`.
+jsonschema = { version = "0.65", default-features = false }
+# The vendored schema files are checked against their recorded SHA-256.
+sha2 = { version = "0.11", default-features = false }
+# tests/scan_tls.rs runs the TLS servers of tools/tls-test-servers, a package
+# outside the workspace: their rustls with AWS-LC never reaches the tested
+# binary through feature unification, so the tests run what ships.
 
 [lints]
 workspace = true

@@ -148,9 +148,21 @@ jobs:
       # unless a command asks for them.
       # `slh-dsa`: SLH-DSA keys and detached signatures (decision record
       # 0012); used only when a command names an SLH-DSA algorithm or key.
+      # `scan-tls`: `latticegate scan tls` (decision record 0020), on rustls
+      # with a provider in Rust: it adds no C code, so the musl builds below
+      # are unchanged.
       - name: Build the command-line tool
         shell: bash
-        run: cargo build --release --locked -p latticegate-cli --features hybrid,classical,slh-dsa --target "${{ matrix.target }}"
+        run: cargo build --release --locked -p latticegate-cli --features hybrid,classical,slh-dsa,scan-tls --target "${{ matrix.target }}"
+      # Decision record 0020: AWS-LC is a dependency of the TLS test
+      # servers only, never of the tool.
+      - name: No AWS-LC in the tool's dependency tree
+        shell: bash
+        run: |
+          if cargo tree -e normal -p latticegate-cli --features hybrid,classical,slh-dsa,scan-tls --locked --target "${{ matrix.target }}" --prefix none | grep -E '^aws-lc-(rs|sys) '; then
+            echo "::error::AWS-LC is in the dependency tree of the command-line tool"
+            exit 1
+          fi
       - name: The Linux binary is statically linked
         if: runner.os == 'Linux'
         run: |
@@ -183,6 +195,21 @@ jobs:
         run: |
           "target/${{ matrix.target }}/release/latticegate" --version
           "target/${{ matrix.target }}/release/latticegate" info
+          # The ML-DSA-only project of the scan corpus has no finding: exit 0.
+          "target/${{ matrix.target }}/release/latticegate" scan code crates/cli/tests/scan-corpus/negative-mldsa
+      # The released binary scans a TLS server on loopback (rustls with
+      # AWS-LC, built for the runner from tools/tls-test-servers, which has
+      # its own lockfile): X25519MLKEM768 chosen, the signature verified,
+      # the certificate trusted through --ca. AWS-LC on Windows uses the
+      # NASM objects aws-lc-sys ships prebuilt (as in CI).
+      - name: The binary scans a TLS server on loopback
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then export AWS_LC_SYS_PREBUILT_NASM=1; fi
+          cargo build --locked --manifest-path tools/tls-test-servers/Cargo.toml --target-dir target/tls-test-servers
+          exe="${{ runner.os == 'Windows' && '.exe' || '' }}"
+          "target/tls-test-servers/debug/tls-test-servers$exe" smoke --bin "target/${{ matrix.target }}/release/latticegate$exe"
       - name: Signed statement of where and how this archive was built
         if: env.DRY_RUN == '0'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

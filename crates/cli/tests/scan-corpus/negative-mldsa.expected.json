@@ -1,0 +1,13 @@
+{
+  "about": "Negative: ML-DSA only (TypeScript, a JWK Set, YAML, env and Rust), with HMAC sessions, a composite name and a jwtVerify pinned to ML-DSA-65. Nothing classical is in use, so nothing is reported, and the exit status is 0.",
+  "exit_code": 0,
+  "complete": true,
+  "findings": [],
+  "suppressed": [],
+  "not_read": {},
+  "out_of_scope": {"other-type": 1},
+  "skipped_directories": [],
+  "excluded": [],
+  "stale_suppressions": 0,
+  "notes": 0
+}

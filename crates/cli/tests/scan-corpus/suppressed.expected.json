@@ -1,0 +1,17 @@
+{
+  "about": "A suppression file in the scanned tree: a directory suppression with its reason, a stale suppression (a warning), and an excluded directory, which makes the scan incomplete.",
+  "exit_code": 1,
+  "complete": false,
+  "findings": [
+    ["src/new.js", 3, "ES256", "library-call", "high", "sign", "jsonwebtoken", "jwt.sign", "denied"]
+  ],
+  "suppressed": [
+    ["legacy/partner.js", 3, "RS256", "library-call", "high", "verify", "jsonwebtoken", "jwt.verify", "denied"]
+  ],
+  "not_read": {},
+  "out_of_scope": {},
+  "skipped_directories": [],
+  "excluded": ["fixtures/"],
+  "stale_suppressions": 1,
+  "notes": 0
+}

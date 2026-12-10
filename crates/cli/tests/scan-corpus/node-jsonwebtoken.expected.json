@@ -1,0 +1,27 @@
+{
+  "about": "An Express API on jsonwebtoken: calls, an algorithm constant, an option set outside any call, defaults behind || and ??, two verify calls that name no algorithm, JSON and env configuration, a build/ directory that nothing explains (read), and a test that verifies RS256. Not reported: comments, test names, HS256, the README, a verify call whose options are a variable; not read: the minified file; not entered: dist/ and node_modules/ next to package.json; out of scope: the lockfile.",
+  "exit_code": 1,
+  "complete": false,
+  "findings": [
+    [".env", 3, "ES256", "config", "medium", "unknown", null, "JWT_ALG", "denied"],
+    ["config/default.json", 4, "RS256", "config", "high", "unknown", null, "algorithm", "denied"],
+    ["src/auth.js", 10, "RS256", "source-setting", "medium", "unknown", null, "ALGORITHM", "denied"],
+    ["src/auth.js", 13, "RS256", "library-call", "high", "sign", "jsonwebtoken", "jwt.sign", "denied"],
+    ["src/auth.js", 18, "ES256", "library-call", "high", "verify", "jsonwebtoken", "jwt.verify", "denied"],
+    ["src/auth.js", 18, "RS256", "library-call", "high", "verify", "jsonwebtoken", "jwt.verify", "denied"],
+    ["src/auth.js", 25, "ES384", "source-setting", "medium", "unknown", null, "algorithm", "denied"],
+    ["src/auth/build/legacy.js", 3, "RS512", "library-call", "high", "sign", "jsonwebtoken", "jwt.sign", "denied"],
+    ["src/session.js", 4, "ES256", "source-setting", "medium", "unknown", null, "SESSION_ALG", "denied"],
+    ["src/session.js", 5, "PS256", "source-setting", "medium", "unknown", null, "algorithm", "denied"],
+    ["src/session.js", 8, "(not pinned)", "unpinned", "high", "verify", "jsonwebtoken", "jwt.verify", "unknown"],
+    ["src/session.js", 12, "(not pinned)", "unpinned", "high", "verify", "jsonwebtoken", "jwt.verify", "unknown"],
+    ["test/auth.test.js", 11, "RS256", "library-call", "high", "verify", "jsonwebtoken", "jwt.verify", "denied"]
+  ],
+  "suppressed": [],
+  "not_read": {"minified": ["public/vendor.min.js"]},
+  "out_of_scope": {"lockfile": 1, "other-type": 1},
+  "skipped_directories": ["dist: next to package.json", "node_modules: next to package.json"],
+  "excluded": [],
+  "stale_suppressions": 0,
+  "notes": 0
+}

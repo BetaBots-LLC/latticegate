@@ -16,8 +16,10 @@ use crate::keys::KeyFormat;
 latticegate generates ML-DSA (FIPS 204) and ML-KEM (FIPS 203) keys (and, built
 with the `slh-dsa` feature, SLH-DSA (FIPS 205) keys for detached signatures),
 signs and verifies with them, issues and verifies ML-DSA JSON Web Tokens (RFC 9964),
-explains what a policy profile allows, and checks before production whether
-post-quantum tokens fit through cookies, proxies and API gateways.
+explains what a policy profile allows, checks before production whether
+post-quantum tokens fit through cookies, proxies and API gateways, and finds
+the classical (quantum-vulnerable) signatures a codebase or a TLS endpoint
+still uses.
 
 Every default is the safe one: post-quantum algorithms only, hedged signing
 with fresh randomness from the operating system, private keys stored as seeds
@@ -48,10 +50,12 @@ EXIT STATUS
     0   Success: the key was written, the signature or token is valid, the
         algorithm is allowed, the token fits every limit.
     1   A negative answer: the signature or token is invalid, the policy
-        denies the algorithm, or the token exceeds a limit.
+        denies the algorithm, the token exceeds a limit, or `scan` found a
+        classical algorithm in use.
     2   The command line is wrong.
     3   An input could not be read or is malformed (missing file, corrupt
-        key, invalid JSON, a key of the wrong algorithm).
+        key, invalid JSON, a key of the wrong algorithm), or `scan` could
+        not scan.
     4   Refused for safety: secret output to a terminal, or overwriting an
         existing file, without --force-terminal or --force.
     5   The operating system failed: the random source, or writing output.
@@ -129,6 +133,194 @@ EXIT STATUS
         about = "Check whether tokens fit through cookies, proxies and gateways, before production"
     )]
     Doctor(DoctorArgs),
+
+    /// Find classical (quantum-vulnerable) signatures and key exchange in code and on TLS endpoints.
+    #[command(subcommand)]
+    Scan(ScanCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum ScanCommand {
+    /// Find the token and signature algorithms a codebase uses, with file and line.
+    #[command(
+        long_about = "\
+Find the token and signature algorithms a codebase uses, and judge each
+classical (quantum-vulnerable) one against a policy profile (pq-web unless
+you name another). Read-only: nothing found is executed, imported or loaded,
+and no network is used.
+
+What is a finding: an exact algorithm name (RS256, ES256, EdDSA, RSA-OAEP ...)
+bound to a use. An argument of a call of jsonwebtoken or jose (JavaScript and
+TypeScript), PyJWT, golang-jwt or the Rust jsonwebtoken crate; the `alg` or
+the key type of a JWK; or the value (or default value) of a setting named alg,
+algorithm or algorithms (or ending in one) in JSON, YAML, TOML, env, INI and
+properties files, or in source code. Also a finding: a jsonwebtoken, jose or
+golang-jwt verification call that names no algorithm (kind `unpinned`).
+Each has a confidence: high, or medium for a setting outside a known library
+call or with a name that only ends in alg. Not reported: names in comments,
+documentation, test names, lockfiles and bare strings; post-quantum (ML-DSA)
+and symmetric (HS256) algorithms.
+
+Version control is never entered; node_modules, dist, build, target, vendor
+and the like only where a manifest next to them explains them (package.json,
+Cargo.toml, go.mod ...); every directory left out is listed. Files and
+directories are opened without following symbolic links; .gitignore is not
+read. Files in scope that are not read (too large, minified, binary, links)
+are listed and make the scan incomplete.
+
+Suppress a finding, with a reason the report shows, in .latticegate-scan.toml.
+That file is part of the scanned tree: whoever changes the tree changes it.
+In CI, pass --suppressions FILE from outside the tree (or
+--no-suppression-file) and --strict (see docs/scan.md).
+
+A scan that finds nothing is not evidence that nothing is there.",
+        after_long_help = concat!("\
+EXAMPLES
+    latticegate scan code .
+    latticegate scan code services/auth --profile nist-default --cbom /tmp/auth.cdx.json
+    latticegate scan code . --strict --suppressions \"$RUNNER_TEMP/scan.toml\"
+    latticegate scan code . --json | jq '.findings[] | [.file, .line, .algorithm]'
+
+", "\
+EXIT STATUS
+    0   Nothing classical found in what was read (see `complete` and the
+        lists of what was not read).
+    1   Findings: a classical algorithm in use, or a verification call that
+        names none (suppressed ones do not count, except with --strict).
+    2   Bad arguments (unknown profile, invalid date).
+    3   Could not scan: the path does not exist or cannot be read, the
+        suppression file is invalid, a file or directory could not be read,
+        or a --max-files or --max-bytes bound was reached, and nothing was
+        found. With --strict also: a path excluded, a stale suppression, or
+        a file in scope not read.
+    4   --cbom exists, or lies inside the scanned directory (use --force).
+    5   The CBOM could not be written.")
+    )]
+    Code(ScanCodeArgs),
+
+    /// Report the key exchange and signature a TLS endpoint negotiates.
+    #[command(
+        long_about = "\
+Connect to a TLS endpoint, make a handshake and nothing after it, and report
+the protocol version, the key-exchange group and the signature algorithm it
+negotiated, whether a post-quantum hybrid group was offered and chosen, and
+every certificate it presented; each is judged against a policy profile
+(pq-web unless you name another). The judgements are reported; the exit
+status says only whether something classical was found, under any profile.
+
+The name is resolved within --timeout; the addresses are tried in order and
+the first that accepts a connection is scanned (the report names it). The
+first handshake offers the hybrid groups first (X25519MLKEM768,
+SecP256r1MLKEM768, SecP384r1MLKEM1024), then ML-KEM, then the classical
+groups, as a post-quantum client would. If the endpoint chooses a classical
+group, a second handshake to the same address offers the post-quantum groups
+only: a handshake_failure or insufficient_security alert means it negotiates
+none; anything else leaves that unknown.
+
+The handshake signature must verify with the certificate's key: if it does
+not, or cannot be checked, nothing the endpoint presented is authenticated,
+no trust statement is made, and the scan is not clean (exit status 3). The
+certificate is then checked against the operating system's trust store (or
+--ca) and the result reported, never required. Names from certificates are
+printed in RFC 4514 form with control characters escaped.
+
+Built with the `scan-tls` feature (the prebuilt binaries are). A scan that
+finds nothing is not evidence that nothing is there.",
+        after_long_help = concat!("\
+EXAMPLES
+    latticegate scan tls example.com
+    latticegate scan tls 10.0.0.5:8443 --server-name api.internal --ca internal-ca.pem
+    latticegate scan tls example.com --cbom example.cdx.json --json
+
+", "\
+EXIT STATUS
+    0   The handshake signature verified and nothing classical was found:
+        a post-quantum or hybrid key exchange, a post-quantum handshake
+        signature and post-quantum signatures on every certificate presented.
+    1   Findings: a classical key exchange, handshake signature or
+        certificate signature (the profile's judgement does not change this).
+    2   Bad arguments, or a build without the `scan-tls` feature.
+    3   Could not scan: the name did not resolve within the timeout, no
+        address accepted a connection, the handshake timed out, the endpoint
+        does not speak TLS or refused everything this scanner offers; or the
+        handshake completed but its signature did not verify or could not be
+        checked (the full report is printed).
+    4   --cbom exists (use --force).
+    5   The CBOM could not be written.")
+    )]
+    Tls(ScanTlsArgs),
+}
+
+/// Options both scans have.
+#[derive(Debug, Args)]
+pub(crate) struct ScanCommonArgs {
+    /// The profile findings are judged against. Default: pq-web.
+    #[arg(long, value_name = "NAME")]
+    pub(crate) profile: Option<String>,
+
+    /// The date to judge on, YYYY-MM-DD. Default: today (UTC).
+    #[arg(long, value_name = "DATE")]
+    pub(crate) date: Option<String>,
+
+    /// Also write a cryptographic bill of materials (CycloneDX 1.7 JSON) to this file; - for standard output.
+    #[arg(long, value_name = "FILE")]
+    pub(crate) cbom: Option<OsString>,
+
+    /// Replace --cbom if it exists.
+    #[arg(long)]
+    pub(crate) force: bool,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct ScanCodeArgs {
+    /// The directory (or one file) to scan.
+    #[arg(value_name = "PATH", default_value = ".")]
+    pub(crate) path: OsString,
+
+    #[command(flatten)]
+    pub(crate) common: ScanCommonArgs,
+
+    /// The suppression file, from outside the scanned tree to pin it. Default: .latticegate-scan.toml in PATH.
+    #[arg(long, value_name = "FILE", conflicts_with = "no_suppression_file")]
+    pub(crate) suppressions: Option<OsString>,
+
+    /// Do not read PATH/.latticegate-scan.toml: report every finding.
+    #[arg(long)]
+    pub(crate) no_suppression_file: bool,
+
+    /// Exit non-zero for anything that changed what was scanned: a suppressed finding (1); an exclusion, a stale suppression, a file in scope not read (3).
+    #[arg(long)]
+    pub(crate) strict: bool,
+
+    /// Visit at most this many directory entries (files and directories).
+    #[arg(long, value_name = "N", default_value_t = 100_000, value_parser = clap::value_parser!(u64).range(1..=10_000_000))]
+    pub(crate) max_files: u64,
+
+    /// Read at most this many bytes in all (every byte read counts).
+    #[arg(long, value_name = "BYTES", default_value_t = 1 << 30, value_parser = clap::value_parser!(u64).range(1..=1 << 40))]
+    pub(crate) max_bytes: u64,
+}
+
+#[derive(Debug, Args)]
+pub(crate) struct ScanTlsArgs {
+    /// The endpoint: HOST or HOST:PORT, an IPv6 address in brackets (`[::1]:8443`). Default port: 443.
+    #[arg(value_name = "HOST:PORT")]
+    pub(crate) target: String,
+
+    #[command(flatten)]
+    pub(crate) common: ScanCommonArgs,
+
+    /// The name sent in SNI and checked in the certificate. Default: HOST.
+    #[arg(long, value_name = "NAME")]
+    pub(crate) server_name: Option<String>,
+
+    /// Check the certificate against the CA certificates in this PEM file instead of the system's.
+    #[arg(long, value_name = "FILE")]
+    pub(crate) ca: Option<OsString>,
+
+    /// Seconds to wait for the connection and for each handshake.
+    #[arg(long, value_name = "SECONDS", default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..=120))]
+    pub(crate) timeout: u64,
 }
 
 /// Options for commands that write files.

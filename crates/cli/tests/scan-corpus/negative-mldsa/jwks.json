@@ -1,0 +1,7 @@
+{
+  "keys": [
+    { "kty": "AKP", "alg": "ML-DSA-65", "kid": "a", "pub": "not-a-real-key" },
+    { "kty": "AKP", "alg": "ML-DSA-87", "kid": "b", "pub": "not-a-real-key" },
+    { "kty": "oct", "alg": "HS256", "kid": "session" }
+  ]
+}

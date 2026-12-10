@@ -1406,6 +1406,21 @@ whose `code()` is the code of this page (`ERR_BEARER_*`, `ERR_JWT_*`,
 `ERR_INSUFFICIENT_SCOPE`, `ERR_JWKS_*`); the gRPC forms also send it to the
 client, in the metadata entry `latticegate-error-code`.
 
+`latticegate scan` (the command-line tool only) has codes of its own, with
+no npm equivalent: `invalid-suppressions` (exit status 3: the suppression
+file is not valid, or in the scanned tree it is a symbolic link or a special
+file), `cbom-inside-scanned-tree` (4: `--cbom` names a file inside the
+scanned directory, as written or through a link; write it elsewhere or pass
+`--force`), `feature-not-enabled` (2: `scan tls` in a build without the
+`scan-tls` feature), and, when `scan tls` could not scan an endpoint (3),
+`resolve-failed` (also: no answer within `--timeout`), `connection-failed`
+(no address accepted a connection), `connection-closed`, `timeout`,
+`not-tls`, `tls-refused` (the endpoint sent an alert; the alert is in the
+message) and `tls-handshake-failed`. A `scan tls` whose handshake signature
+did not verify is not an error object: it is a full report with exit status
+3 and `signature.verified: false`. The
+[scan guide](scan.md) says what each means and what to do.
+
 `latticegate_jose::Error::kind()` returns the same kinds for the token
 errors (`Malformed`, `Key`, `Policy`, `Signature`, `Configuration`,
 `Random`). In Rust, match on the variant or on `kind()`, not on the

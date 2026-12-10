@@ -1,0 +1,22 @@
+{
+  "about": "A Python service on PyJWT: encode and decode calls, a settings constant, a default in os.environ.get, and YAML configuration. Not reported: docstrings, comments, an f-string, an unrelated constant, a YAML description, ML-DSA-65, HS256, a decode without algorithms (PyJWT refuses it at run time); not entered: .venv/ (a virtual environment); out of scope: poetry.lock.",
+  "exit_code": 1,
+  "complete": true,
+  "findings": [
+    ["app/auth.py", 13, "RS256", "library-call", "high", "sign", "PyJWT", "jwt.encode", "denied"],
+    ["app/auth.py", 20, "ES256", "library-call", "high", "verify", "PyJWT", "jwt.decode", "denied"],
+    ["app/auth.py", 20, "RS256", "library-call", "high", "verify", "PyJWT", "jwt.decode", "denied"],
+    ["app/settings.py", 3, "ES384", "source-setting", "medium", "unknown", null, "JWT_ALGORITHM", "denied"],
+    ["app/settings.py", 6, "RS256", "source-setting", "medium", "unknown", null, "JWT_ALGORITHM", "denied"],
+    ["config.yaml", 7, "RS256", "config", "high", "verify", null, "algorithms", "denied"],
+    ["config.yaml", 9, "PS256", "config", "medium", "unknown", null, "signing_alg", "denied"],
+    ["config.yaml", 10, "ES256", "config", "high", "unknown", null, "algorithm", "denied"]
+  ],
+  "suppressed": [],
+  "not_read": {},
+  "out_of_scope": {"lockfile": 1},
+  "skipped_directories": [".venv: a Python virtual environment (pyvenv.cfg)"],
+  "excluded": [],
+  "stale_suppressions": 0,
+  "notes": 0
+}

@@ -174,6 +174,8 @@ latticegate keygen --out issuer.jwk
 latticegate jwt sign --key issuer.jwk --claims claims.json > token.jwt
 latticegate jwt verify --key issuer.pub.jwk --issuer https://id.example.com --audience orders-api token.jwt
 latticegate doctor            # do these tokens fit through cookies, proxies and load balancers?
+latticegate scan code .       # where does this codebase still use RS256, ES256 ...? (file, line, how it was found)
+latticegate scan tls example.com   # which key exchange and signature does this endpoint negotiate?
 latticegate <command> --json  # every command can print exactly one JSON object for scripts
 ```
 
@@ -216,6 +218,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Decide which algorithms to accept, and until when: `policy.check(profile, algorithm, use, { date })`.
 - Count verifications, refusals by error code and JWK Set fetches, and watch the share of classical tokens during a migration (from 0.2.0): pass `telemetry: { meter: metrics.getMeter("latticegate"), tracer: trace.getTracer("latticegate") }` (from `@opentelemetry/api`) to `requireAuth` or `createAuthenticator`; in Rust enable the `telemetry` feature of `latticegate-tower` and install a `metrics` recorder and a `tracing` subscriber. Never add the token, a claim or a key to telemetry yourself; the names and values are in the telemetry reference.
 - Find out whether tokens fit your infrastructure: `policy.tokenBudget(profile, { claims, transport })` or `latticegate doctor`.
+- Find what still uses RSA and elliptic curves before migrating (from 0.2.0): `latticegate scan code .` and `latticegate scan tls host:443`, with `--cbom FILE` for a CycloneDX bill of materials (outside the scanned directory); in CI use `--strict --suppressions FILE` with the file taken from the base branch, because a pull request can change the tree's own `.latticegate-scan.toml`; never describe a clean scan as proof that nothing classical remains: it means nothing classical was found in what was read.
 
 ## Contents of this file
 
@@ -227,6 +230,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Python package: FastAPI, Starlette, Django and Flask middleware, issuer, remote JWK Set, jwt, test helper (from 0.2.0): `bindings/python/README.md`
 - Rust core: latticegate (algorithms chosen at run time, PKCS#8/SPKI, hybrids): `crates/latticegate/README.md`
 - Command-line tool: latticegate: `crates/cli/README.md`
+- Scan for classical cryptography: latticegate scan code and scan tls (from 0.2.0): `docs/scan.md`
 - Policy profiles: `docs/profiles.md`
 - Error reference: `docs/errors.md`
 - Telemetry: OpenTelemetry metrics and spans, names and attribute values: `docs/telemetry.md`
@@ -5769,6 +5773,9 @@ tokens still fit through my infrastructure?**
 - `doctor`: the worst-case size of your tokens against the documented limits
   of browsers, nginx, Apache, Node.js, HAProxy, Envoy, AWS, Cloudflare and
   HTTP/2, with an exit status that can gate CI.
+- `scan`: where a codebase uses RSA and elliptic-curve signatures (`scan
+  code`), and what a TLS endpoint negotiates (`scan tls`), judged against a
+  profile, with a CycloneDX cryptographic bill of materials.
 
 > [!warning] Status: experimental — unaudited
 > The cryptography underneath ([`latticegate-mldsa`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mldsa),
@@ -6025,9 +6032,39 @@ More:
 `latticegate <command> --help` is the full reference for each command, with
 examples and exit statuses.
 
+Find the classical signatures a codebase uses, and what a TLS endpoint
+negotiates ([the guide](https://latticegate.dev/docs/guides/scan) explains
+every line of the reports, what is read and what a clean report does not
+prove):
+
+```sh
+latticegate scan code .                                   # file, line, algorithm, how it was found
+latticegate scan code services/auth --cbom auth.cdx.json  # also a CycloneDX 1.7 CBOM
+latticegate scan tls api.example.com                      # group, signature, certificate
+latticegate scan tls 10.0.0.5:8443 --server-name api.internal --ca internal-ca.pem
+```
+
+Each is read-only. A finding is an exact classical name (`RS256`, `ES256`,
+`EdDSA` …) bound to a use: an argument of a `jsonwebtoken`, `jose`,
+PyJWT, golang-jwt or Rust `jsonwebtoken` call, a JWK, or an algorithm
+setting (or its default) in code, JSON, YAML, TOML, env, INI or properties
+files; or a jsonwebtoken, jose or golang-jwt verification call that names
+no algorithm (`unpinned`). Names in comments, documentation, test names
+and lockfiles are not findings; files in scope that are not read
+(minified, binary, too large) are listed and make the scan incomplete.
+Suppress a finding, with a reason the report keeps showing, in
+`.latticegate-scan.toml`; the report always says which suppression file was
+used. `scan tls` judges every certificate presented, and a handshake whose
+signature does not verify is never a clean result. `scan tls` needs the
+`scan-tls` feature (below).
+
 ### In CI
 
 ```yaml
+- name: No classical algorithm in use (suppressions pinned to the base branch)
+  run: |
+    git show origin/main:.latticegate-scan.toml > "$RUNNER_TEMP/scan.toml" || : > "$RUNNER_TEMP/scan.toml"
+    latticegate scan code . --strict --suppressions "$RUNNER_TEMP/scan.toml" --cbom "$RUNNER_TEMP/cbom.cdx.json"
 - name: Post-quantum tokens fit our proxies
   run: latticegate doctor --profile pq-web --claims config/typical-claims.json --other-headers-bytes 1500
 - name: No deprecated algorithm in our verifier configuration
@@ -6070,11 +6107,18 @@ needs one.
 | Code | Meaning |
 | --- | --- |
 | 0 | Success: the key was written, the signature or token is valid, the algorithm is allowed, the token fits. |
-| 1 | A negative answer: the signature or token is invalid, the policy denies the algorithm, or the token exceeds a limit. |
+| 1 | A negative answer: the signature or token is invalid, the policy denies the algorithm, the token exceeds a limit, or `scan` found a classical algorithm in use (or, in code, a verification call that names none). |
 | 2 | The command line is wrong (including an inconsistent configuration, such as a key outside the allow-list). |
-| 3 | An input could not be read or is malformed: a missing file, a corrupt key, invalid JSON, a key of the wrong algorithm. |
-| 4 | Refused for safety: secret output to a terminal, or overwriting an existing file, without `--force-terminal` or `--force`. |
+| 3 | An input could not be read or is malformed: a missing file, a corrupt key, invalid JSON, a key of the wrong algorithm; or `scan` could not scan (an unreadable path or file, an invalid suppression file, a bound reached with nothing found, with `--strict` anything excluded, stale or not read; an endpoint that could not be reached or does not speak TLS, or whose handshake signature did not verify). |
+| 4 | Refused for safety: secret output to a terminal, overwriting an existing file, or a CBOM inside the scanned directory, without `--force-terminal` or `--force`. |
 | 5 | The operating system failed: the random source, or writing an output file. |
+
+`scan` exits 1 when it finds a classical algorithm in use, whatever the
+profile decides about it (the decision is in the report), and 0 when it
+found nothing classical in what it read: `scan code` reports `complete:
+false` when files in scope were not read or paths were excluded, and
+`--strict` turns that into 3. [docs/scan.md](https://latticegate.dev/docs/guides/scan)
+has the full tables.
 
 `policy check` exits 0 for "deprecated" (still accepted) unless you pass
 `--fail-on-deprecated`. `doctor` exits 1 only for limits marked `error`;
@@ -6115,8 +6159,15 @@ happens; warnings still go to standard error as text. Schema version 1:
 | `policy show` | `name`, `title`, `status`, `revised`, `audience`, `description`, `key_establishment`, `signatures`, `tokens`, `tls`, `basis`, `note` |
 | `policy check` | `profile`, `algorithm`, `quantum`, `date`, `decisions` (`role`, `decision`, `reason`, `until`, `basis`), `permitted`, `allowed_by` |
 | `doctor` | `profile`, `algorithm`, `date`, `transport`, `claims_bytes`, `claims_source`, `header_extra_bytes`, `sizes`, `worst_case`, `checks` (`id`, `component`, `severity`, `limit_bytes`, `measured_bytes`, `excess_bytes`, `algorithm`, `exceeded`, `explanation`, `source`, `url`), `exceeded_errors`, `exceeded_info`, `fits` |
+| `scan code` | `root`, `profile`, `date`, `findings` (`file`, `line`, `algorithm`, `kind`, `confidence`, `library`, `symbol`, `use`, `purpose`, `quantum`, `judgement` (`decision`, `reason`, `until`, `deprecated_after`, `disallowed_after`, `basis`)), `suppressed` (the same, and `reason`), `stale_suppressions` (`path`, `algorithm`, `line`, `reason`), `suppression_file` (`path`, `origin`: `scanned-tree`, `command-line` or `none`, `inside_scanned_tree`, `ignored`), `excluded` (`by`, `paths`, `total`), `files` (`scanned`, `bytes`, `entries`, `out_of_scope` (count per reason), `not_read` (per reason: `paths`, `total`), `skipped_directories` (`paths`, `total`), `unreadable` (`paths`, `total`)), `notes`, `complete`, `strict`, `strict_failures`, `cbom`, `note` |
+| `scan tls` | `target`, `addresses`, `address`, `server_name`, `profile`, `date`, `handshakes` (`offered_groups`, `completed`, `version`, `cipher_suite`, `group`, `hello_retry_request`, `signature_scheme`, `error` (`code`, `message`, `alert`)), `protocol` (`version`, `cipher_suite`, `judgement`), `key_exchange` (`group`, `quantum`, `hello_retry_request`, `post_quantum_offered`, `post_quantum_chosen`, `post_quantum_supported`, `judgement`), `signature` (`scheme`, `judged_as`, `quantum`, `verified`, `verification`, `judgement`), `certificate` (`subject`, `issuer`, `serial`, `not_before`, `not_after`, `public_key`, `signature_algorithm`, `judged_as`, `quantum`, `chain_length`, `trusted` (`null` unless the handshake signature verified), `trust`, `judgement`), `chain` (`position`, `subject`, `issuer`, `public_key`, `signature_algorithm`, `judged_as`, `quantum`, `signature_verified`, `signature_verification`, `judgement`), `findings` (`kind`, `algorithm`, `quantum`, `judgement`), `cbom`, `note` |
 
-`tests/json_schema.rs` fails if a command's members differ from this table.
+`tests/json_schema.rs` fails if a command's members differ from this table
+(`tests/scan_tls.rs` for `scan tls`). An error of `scan tls` adds
+`handshakes` to `error`. An incomplete `scan code` is a full report with
+`complete: false`, not an error object (exit status 3 when a file or
+directory could not be read or a bound was reached, or with `--strict`); so
+is a `scan tls` whose handshake signature did not verify (exit status 3).
 The members do not change within schema 1; a release that adds, removes or
 renames one also increments `schema`.
 
@@ -6134,16 +6185,18 @@ $ latticegate verify --json --key issuer.pub.jwk --signature notes.sig notes.txt
 
 | `slh-dsa` | off | SLH-DSA (FIPS 205), the six SHAKE parameter sets `SLH-DSA-SHAKE-128s` to `-256f`, for `keygen` (PEM, hex), `sign` and `verify`: detached signatures only. `jwk` and `jwt` refuse SLH-DSA keys (no JOSE identifier is registered). `doctor` and `policy check` explain its sizes and what each profile permits. |
 | `aws-lc` | off | ML-DSA and ML-KEM in [AWS-LC](https://github.com/aws/aws-lc), through `aws-lc-rs`, instead of the first-party code ([ADR 0016](https://latticegate.dev/docs/project/decisions/0016-a-second-backend-aws-lc)). Needs a C compiler (on Windows x86-64 also NASM, or `AWS_LC_SYS_PREBUILT_NASM=1`). ML-DSA keys and tokens are unchanged. What AWS-LC cannot do here is refused with exit status 2 and `error.code` `not-supported-by-backend`: a `--context` or `--context-hex`, ML-KEM key generation and ML-KEM seed keys (expanded PEM keys work), SLH-DSA, X-Wing. `sign` and `verify` read the message into memory (up to 1 GiB) instead of streaming it. `latticegate info` names the backend and lists the refusals. Not in the prebuilt binaries. |
+| `scan-tls` | off | `scan tls`: rustls with a TLS provider of this crate's own, in Rust (no C compiler): X25519, P-256, P-384, the first-party ML-KEM and the three hybrid groups of RFC 10024; AES-GCM and ChaCha20-Poly1305; ECDSA, Ed25519, RSA and ML-DSA verification ([ADR 0020](https://latticegate.dev/docs/project/decisions/0020-scan)). Without it, `scan tls` exits 2 with `feature-not-enabled`; `scan code` needs no feature. Needs Rust 1.87. In the prebuilt binaries from the next release. |
 | `dit` | off | On AArch64 processors that have it, sets the `DIT` bit (data-independent timing) around every operation on a private key and restores it afterwards. Does nothing on other architectures. `latticegate info` says whether it is on. It is one hardening measure, not a claim that the code is constant-time ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Since 0.1.1. |
 
 ```sh
-cargo install latticegate-cli --locked --features classical   # or --features hybrid, or several: --features classical,hybrid,slh-dsa,dit
+cargo install latticegate-cli --locked --features classical   # or --features hybrid, or several: --features classical,hybrid,slh-dsa,scan-tls,dit
 ```
 
 The prebuilt binaries on GitHub Releases are built with `hybrid`,
-`classical` and `slh-dsa`; each stays off until a command asks for it
-(`--accept-classical`, `--alg X-Wing`, `--alg SLH-DSA-SHAKE-128s` or an
-SLH-DSA key). They are not built with `dit` or `aws-lc` yet.
+`classical` and `slh-dsa` (and `scan-tls` from the next release); each
+stays off until a command asks for it (`--accept-classical`, `--alg
+X-Wing`, `--alg SLH-DSA-SHAKE-128s` or an SLH-DSA key, `scan tls`). They are
+not built with `dit` or `aws-lc` yet.
 
 `latticegate info` names the backend. Without features (a run on
 2026-12-09, aarch64-apple-darwin):
@@ -6156,7 +6209,7 @@ audited:    no   FIPS 140-3 validated: no
 
 The cryptography in this build is unaudited and is not FIPS 140-3 validated. It implements FIPS 203 and FIPS 204 and is tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors. Do not rely on it to protect production secrets yet.
 
-features:   none   (available: hybrid, classical, dit, slh-dsa, aws-lc)
+features:   none   (available: hybrid, classical, dit, slh-dsa, aws-lc, scan-tls)
 timing:     AArch64 data-independent timing (DIT) is not built in (the `dit` feature)
 signatures: ML-DSA-44, ML-DSA-65 (default), ML-DSA-87
 SLH-DSA:    not built in (the `slh-dsa` feature)
@@ -6188,7 +6241,7 @@ self-test:  passed (ML-DSA, ML-KEM)
 
 ML-DSA and ML-KEM in this build run in AWS-LC, through aws-lc-rs: another project's code, which this project has not reviewed. This project makes no audit or FIPS 140-3 validation claim for this build, whichever AWS-LC it links; what AWS states about AWS-LC is quoted, with its source, in docs/compliance.md. What AWS-LC cannot do here is refused, not done by this project's own code (the `refused` list). One check runs in this project's code as well: an expanded ML-KEM private key must pass latticegate-mlkem's import checks before AWS-LC receives it, so that both backends refuse the same keys.
 
-features:   aws-lc   (available: hybrid, classical, dit, slh-dsa, aws-lc)
+features:   aws-lc   (available: hybrid, classical, dit, slh-dsa, aws-lc, scan-tls)
 timing:     AArch64 data-independent timing (DIT) is not built in (the `dit` feature)
 signatures: ML-DSA-44, ML-DSA-65 (default), ML-DSA-87
 SLH-DSA:    not built in (the `slh-dsa` feature)
@@ -6227,8 +6280,11 @@ components:
 - **What runs.** Every cryptographic operation is done by the
   [`latticegate`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/latticegate) core (signatures, KEM, PKCS#8) and
   [`latticegate-jose`](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose) (tokens), on the first-party primitives. This
-  crate adds no cryptography of its own. `latticegate info` lists every
-  component.
+  crate adds no cryptography of its own for keys, signatures and tokens.
+  `latticegate info` lists every component. The one exception is the TLS
+  client of `scan tls` (feature `scan-tls`): rustls with a provider of this
+  crate's own, from RustCrypto, dalek and the first-party ML-KEM. It
+  protects nothing: it makes one handshake, sends no data and closes.
 - **Private keys.** Read into buffers that are wiped when dropped and sized
   up front so they are not reallocated; written through a temporary file
   created with mode 0600 (on Unix) in the destination's directory and moved into place
@@ -6299,7 +6355,7 @@ for `/`, and another case of the name).
 
 ```sh
 CARGO_TARGET_DIR=target/cli cargo test -p latticegate-cli --all-features   # the aws-lc backend
-CARGO_TARGET_DIR=target/cli cargo test -p latticegate-cli --features classical,hybrid,slh-dsa,dit
+CARGO_TARGET_DIR=target/cli cargo test -p latticegate-cli --features classical,hybrid,slh-dsa,scan-tls,dit
 CARGO_TARGET_DIR=target/cli cargo test -p latticegate-cli            # without classical/hybrid
 ```
 
@@ -6320,6 +6376,8 @@ The integration tests run the built binary end to end.
 | `tests/json_schema.rs` | every command's `--json` object has exactly the members documented above; error objects; exit codes match `exit_code` |
 | `tests/secrets.rs` | no private key or shared secret, in hex, Base64 or base64url, appears in any output of any command, including the error paths for corrupt keys |
 | `tests/help.rs` | every command's `--help` has a description, examples and exit statuses; this README shows every command |
+| `tests/scan_code.rs` | every project of the corpus (`tests/scan-corpus/`: jsonwebtoken, jose, PyJWT, golang-jwt, the Rust `jsonwebtoken`, configuration only, ML-DSA only, decoys only, suppressions) yields exactly the findings of its `<project>.expected.json`, compared on file, line, algorithm, kind, confidence, use, library, symbol and decision (expectations written by hand), with the exit status, completeness and every list of what was not read: a missed finding fails as an invented one does, and a planted one of each is shown to fail; manifests and dependency directories stored as `*.fixture` and given their real names in a temporary copy; suppressions, their origin, `--suppressions`, `--no-suppression-file` and `--strict`; a suppression file that is a link to a marker file (never echoed); control and bidirectional characters in names; nesting 100,000 deep; FIFOs and symbolic links; directories skipped only next to their manifest; a CBOM path in the scanned tree or through a link; incomplete scans; CBOMs valid against the vendored CycloneDX 1.7.2 schema (`tests/cyclonedx/`, checked against its SHA-256) |
+| `tests/scan_tls.rs` | with `scan-tls`, against TLS servers on loopback from `tools/tls-test-servers` (rustls with AWS-LC in a package of its own, so that AWS-LC never reaches the tested binary; certificates made at run time): a classical group only (the post-quantum handshake refused with `handshake_failure`), a hybrid group offered and chosen, a hybrid group offered and a classical one chosen by a server that prefers it (the second handshake to the same address), SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM768 and MLKEM1024 against AWS-LC, RSA, ECDSA P-256 and P-384, Ed25519 and ML-DSA-65 certificates, an RSA root over an ML-DSA chain (every certificate judged), a CertificateVerify that does not verify (exit 3, no trust statement), control characters in a certificate's name (RFC 4514), TLS 1.2-only servers, a server that stalls, one that drips a byte every 300 ms (the deadline holds), one that closes, one that speaks HTTP, a chain over 1 MiB, a closed port; CBOMs valid against the schema |
 | `tests/robustness.rs` | random and mutated key files (all formats), signatures, ciphertexts, tokens and claims, and random command lines, through the binary: no panic, only documented exit statuses |
 | `src/fuzz.rs` | 5000 random and mutated inputs in process into every parser (key files for every algorithm, tokens, claims, hex, Base64, signature and ciphertext decoding) |
 
@@ -6328,6 +6386,426 @@ The integration tests run the built binary end to end.
 Apache-2.0 OR MIT.
 
 <!-- END crates/cli/README.md -->
+
+<!-- BEGIN docs/scan.md -->
+<!-- Scan for classical cryptography: latticegate scan code and scan tls (from 0.2.0); source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/scan.md -->
+
+# Scan for classical cryptography
+
+`latticegate scan` answers the first question of a post-quantum migration:
+where do we use RSA and elliptic curves today? It has two modes, both
+read-only:
+
+- **`latticegate scan code PATH`** finds the token and signature algorithms
+  a codebase uses, with file and line.
+- **`latticegate scan tls HOST:PORT`** reports the key exchange and the
+  signature a TLS endpoint negotiates, and whether it chose a post-quantum
+  hybrid group.
+
+Each classical (quantum-vulnerable) algorithm found is judged against a
+policy profile (`pq-web` unless you pass `--profile`). Both print a report,
+`--json`, and with `--cbom FILE` a cryptographic bill of materials in
+CycloneDX 1.7. Why it works the way it does:
+[ADR 0020](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0020-scan.md).
+
+> [!important] What a clean report does not prove
+> A scan that finds nothing is not evidence that nothing is there: exit
+> status 0 means nothing classical was found in what was read. `scan code`
+> reads the languages, libraries and file types listed below and nothing
+> else: not algorithms chosen at run time or by a condition, options passed
+> in a variable, keys in a vault or a hardware module, dependencies,
+> binaries, or the files it reports as not read. `scan tls` sees one
+> negotiation, with one client, now: other clients, other names on the same
+> address, the servers behind a load balancer and the connections the
+> endpoint makes itself can differ. Every report says so.
+
+The profiles are this project's reading of published guidance. A finding
+"denied" by a profile, or a report without findings, says nothing about
+compliance with, approval under, or certification against any document a
+profile cites. The profile judges each finding in the report; it does not
+change the exit status, which says only whether something classical was
+found (in both modes, under every profile).
+
+## Install
+
+`scan code` is in every build. `scan tls` needs the `scan-tls` feature,
+which the prebuilt binaries (GitHub Releases, npm `latticegate-cli`,
+cargo-binstall, Homebrew) have:
+
+```sh
+cargo install latticegate-cli --locked --features scan-tls   # Rust 1.87 or later
+```
+
+A build without it answers `scan tls` with exit status 2 and the error code
+`feature-not-enabled`.
+
+## Scan a codebase
+
+```console
+$ latticegate scan code orders-api
+latticegate scan code orders-api (profile pq-web, 2026-12-09)
+
+13 findings (classical, quantum-vulnerable algorithms in use, or verification calls that name none):
+  .env:3  ES256  config (JWT_ALG), medium confidence, use: unknown
+      pq-web: denied (quantum-vulnerable and not tolerated by this profile)
+  config/default.json:4  RS256  config (algorithm), high confidence, use: unknown
+      pq-web: denied (quantum-vulnerable and not tolerated by this profile)
+  src/auth.js:13  RS256  library-call (jsonwebtoken, jwt.sign), high confidence, use: sign
+      pq-web: denied (quantum-vulnerable and not tolerated by this profile)
+  [...]
+  src/session.js:4  ES256  source-setting (SESSION_ALG), medium confidence, use: unknown
+      pq-web: denied (quantum-vulnerable and not tolerated by this profile)
+  src/session.js:8  (not pinned)  unpinned (jsonwebtoken, jwt.verify), high confidence, use: verify
+      pq-web: unknown (the call names no algorithm, so it accepts whatever the key allows (RS256, ES256 ... for a classical key); name the algorithms it may accept)
+  [...]
+
+Suppression file: none; 0 findings suppressed, 0 paths excluded.
+Read 7 files (2473 bytes, 18 directory entries visited).
+Not read (minified): public/vendor.min.js.
+Directories not entered: dist: next to package.json, node_modules: next to package.json.
+Out of scope: 1 lockfile, 1 other-type.
+INCOMPLETE: not every file in scope was read (listed above and in the warnings).
+
+A scan that finds nothing is not evidence that nothing is there: exit status 0 means nothing classical was found in what was read. [...]
+```
+
+(The `node-jsonwebtoken` project of the test corpus,
+`crates/cli/tests/scan-corpus/`, scanned on 2026-12-09; `[...]` marks lines
+left out here.)
+
+### Reading a finding
+
+`src/auth.js:13  RS256  library-call (jsonwebtoken, jwt.sign), high confidence, use: sign`
+says: on line 13 of `src/auth.js`, RS256 is an argument of `jwt.sign` from
+`jsonwebtoken`, and the scan is sure of it.
+
+| Kind | What was found | Confidence |
+| --- | --- | --- |
+| `library-call` | An argument of a call that takes an algorithm, in a file that imports the library: `jsonwebtoken` and `jose` (JavaScript, TypeScript), PyJWT, golang-jwt, the Rust `jsonwebtoken` crate. | high |
+| `unpinned` | A verification call that names no algorithm, so it accepts whatever the key allows: `jwt.verify(token, key)` or with an options object without `algorithms` (jsonwebtoken); `jwtVerify`, `compactVerify`, `flattenedVerify`, `generalVerify` likewise (jose); `Parse` or `ParseWithClaims` without `WithValidMethods` or a `SigningMethod` check (golang-jwt). The algorithm is `(not pinned)`. | high |
+| `jwk` | The `alg` of a JWK; or its key type (`EC P-256 key`, `RSA key`) when no `alg` it has is a classical JOSE name (none, a typo, `RS1`, a post-quantum name on an RSA key). | high |
+| `config` | A setting named `alg`, `algorithm` or `algorithms` in JSON, YAML, TOML, env, INI or properties files (`jwt.algorithm` counts). | high |
+| `config` | A setting whose name ends in one of those, or in `alg_values_supported` (`JWT_ALG`, `signing_alg`, `id_token_signing_alg_values_supported`). | medium |
+| `source-setting` | An algorithm setting in code outside a known call: `{ algorithm: 'ES384' }`, `JWT_ALGORITHM = "ES384"`, `const JWT_ALG: &str = "EdDSA"`, and a default: `process.env.JWT_ALG \|\| 'RS256'`, `?? 'RS256'`, Python `or "RS256"`, `os.environ.get("JWT_ALG", "RS256")`. | medium |
+
+`use` is what the code does with the algorithm: `sign` (a signing call, a
+private JWK), `verify` (a verification call, an allow-list such as
+`algorithms`, a public JWK), `key-establishment` (JWE key management such
+as `RSA-OAEP-256`, an encryption JWK), or `unknown`, which is judged as
+signing, the stricter.
+
+Which verification calls are `unpinned`, library by library:
+
+| Library | Reported | Not reported |
+| --- | --- | --- |
+| jsonwebtoken | `verify(token, key)`; `verify(token, key, { audience })` | options with `algorithms`; options passed in a variable (not followed) |
+| jose | `jwtVerify(token, JWKS)` and the other verify functions, also through `import * as jose`, with an options object without `algorithms` | options with `algorithms`; options in a variable. jose itself still checks that the key fits the header's `alg`. |
+| golang-jwt | `jwt.Parse`, `jwt.ParseWithClaims` (any import alias) with no `WithValidMethods` and no `SigningMethod…` check in the call | a `Parse` on a parser made with `NewParser(WithValidMethods(...))`; a key function that checks `t.Method.(*jwt.SigningMethodECDSA)` |
+| PyJWT | nothing: `jwt.decode` without `algorithms` raises at run time | |
+| Rust `jsonwebtoken` | nothing: `Validation::new` always names an algorithm | |
+
+The second line is the profile's decision on that use, on the date:
+
+- `denied (reason)`;
+- `allowed; deprecated after 2030-12-31, disallowed after 2035-12-31`: the
+  profile tolerates it for now, and these are its dates (with `--profile
+  compat` or `nist-default`);
+- `deprecated, accepted until 2035-12-31`: past the first date;
+- `unknown (reason)`: the algorithm is not in latticegate's registry
+  (`ES256K`, the JWE algorithms), the JWK names none, or the call pins
+  none. No profile allows what it does not list.
+
+### What it reads, and what it does not
+
+The scan reports an exact classical name (`RS256`, `ES256`, `EdDSA`,
+`RSA-OAEP` …, letter case included) only where it is bound to a use. It
+stays silent about everything else, and that is deliberate:
+
+| Read | Not reported |
+| --- | --- |
+| `.js` `.mjs` `.cjs` `.jsx` `.ts` `.mts` `.cts` `.tsx` `.rs` `.py` `.go` (tokenized: comments and strings are told apart) | names in comments and documentation strings; test names (`it('RS256', ...)`); bare strings and lists (`['RS256', 'ES256']`); comparisons (`alg === 'RS256'`); names inside longer strings; a ternary (`cond ? 'RS256' : x`), which is not followed |
+| `.json` `.jwk` `.jwks` (parsed; JSONC comments allowed; a member that appears twice is read twice and noted) | members whose name is not an algorithm setting |
+| `.yml` `.yaml` `.toml` `.env` `.env.*` `*.env` `.ini` `.properties` `.cfg` `.conf` | comments, descriptions |
+| | post-quantum and hybrid algorithms (`ML-DSA-65`, `ML-DSA-65-ES256`), symmetric ones (`HS256`, `A128KW`), `none` |
+
+**Out of scope**, counted: lockfiles (`package-lock.json`, `yarn.lock`,
+`Cargo.lock`, `go.sum`, `poetry.lock` …), documentation and every other
+type.
+
+**In scope but not read**, listed by path, and the scan is then
+incomplete (`complete: false`): files over 1 MiB; binary files; files that
+are not UTF-8; minified source (`.min.` in the name, or a line over 4,096
+bytes; JSON is exempt, since a one-line JSON file is ordinary); JSON that
+does not parse; source with brackets nested more than 128 deep; symbolic
+links; FIFOs, devices and other special files; names that are not UTF-8.
+
+**Directories left out by name**, each listed with its reason:
+
+- `.git`, `.hg`, `.svn`, wherever they are (version control);
+- dependencies and build output only next to what makes them:
+  `node_modules`, `dist`, `build`, `.next`, `.nuxt`, `coverage`,
+  `jspm_packages` next to `package.json` or a JavaScript lockfile;
+  `dist` and `build` also next to `pyproject.toml`, `setup.py` or
+  `setup.cfg`; `target` next to `Cargo.toml` or `Cargo.lock`; `vendor` next
+  to `go.mod`, `composer.json` or `Gemfile` (or their lockfiles);
+  `bower_components` next to `bower.json`; `.tox` next to `tox.ini`;
+  `.venv` and `venv` when they hold `pyvenv.cfg`.
+
+Anything else is read: `src/auth/build/` with nothing beside it that
+explains it is source, and a `node_modules` that no manifest explains is
+scanned. `.gitignore` is not read: `.env` files are usually ignored by git,
+and they are where an algorithm is set.
+
+Every file is opened without following a symbolic link and without
+blocking, and must be a regular file once open, so a link or a FIFO put in
+place of a file is refused, not read. At most 100,000 directory entries are
+visited and 1 GiB read (`--max-files`, `--max-bytes`); every entry and
+every byte counts. A scan that reaches a bound stops, says so, and exits 3
+unless it found something. Nothing found is run or loaded, and no network
+is used.
+
+Test code is read: a test that verifies RS256 tokens uses RS256. Leave a
+directory out with `exclude` (below) if you do not want it scanned.
+
+### Suppressing a finding
+
+When a finding is a decision you have made, record it in a suppression
+file:
+
+```toml
+# Paths are relative to the scanned directory, with `/`.
+exclude = ["tests/fixtures/"]          # not walked; listed in the report
+
+[[suppress]]
+path = "legacy/"                       # a file, or a directory ending in /
+algorithm = "RS256"
+reason = "Partner tokens until the partner migrates (ticket SEC-42, review 2027-06)"
+
+[[suppress]]
+path = "src/partner.ts"
+algorithm = "ES256"
+line = 12                              # optional
+reason = "Verifies the bank's ES256 tokens; tracked in SEC-57"
+```
+
+`reason` is required. Control, bidirectional and invisible format
+characters are refused in every value. A suppressed finding stays in the
+report, under "suppressed" with its reason, and in the CBOM, marked as
+such; it does not count for the exit status unless `--strict`. A
+suppression that matches nothing is reported as stale, with a warning.
+Errors in the file name a line and a column and never repeat the file's
+text.
+
+**Where the file comes from matters.** By default the scan reads
+`.latticegate-scan.toml` from the scanned directory. That file is part of
+the tree it governs: whoever can change the tree (a pull request, a
+dependency update) can change it, suppress a finding, or exclude a
+directory. So the report always says which file was used, how many findings
+it suppressed and which paths it excluded, and an exclusion makes the scan
+incomplete. The file must be a regular file of the tree: a symbolic link
+there is refused, not followed.
+
+| Option | Effect |
+| --- | --- |
+| (none) | `.latticegate-scan.toml` of the scanned directory, if there is one |
+| `--suppressions FILE` | this file instead (links followed: it is yours); the tree's file is not read. A file inside the scanned tree is used, with a warning that it is not pinned. |
+| `--no-suppression-file` | no suppression file at all |
+| `--strict` | anything that changes what the scan saw fails it: a suppressed finding counts as a finding (exit 1); an excluded path, a stale suppression or a file in scope not read exits 3 (`strict_failures` in `--json` says which) |
+
+### Exit status of `scan code`
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Nothing classical found in what was read. Check `complete` and the lists of what was not read. |
+| 1 | Findings: a classical algorithm in use, or a verification call that names none (suppressed ones do not count, except with `--strict`). |
+| 2 | Bad arguments (an unknown profile, an invalid date, `--suppressions` with `--no-suppression-file`). |
+| 3 | Could not scan: the path does not exist or cannot be read, the suppression file is invalid (`invalid-suppressions`), a file or directory could not be read, or a bound was reached, and nothing was found. With `--strict` also: a path excluded, a stale suppression, a file in scope not read. |
+| 4 | `--cbom` exists (`file-exists`), or lies inside the scanned directory (`cbom-inside-scanned-tree`); `--force` overrides both. |
+| 5 | The CBOM could not be written. |
+
+A scan that found something exits 1 even when it is incomplete, and says
+it is incomplete. The CBOM is never written into the scanned directory
+unless `--force`: a directory of the tree may be a link that sends it
+elsewhere, so a path inside the tree, as written or once links are
+resolved, is refused.
+
+## Scan a TLS endpoint
+
+```console
+$ latticegate scan tls 127.0.0.1:58723 --server-name localhost --ca ca.pem
+latticegate scan tls 127.0.0.1:58723 (address 127.0.0.1:58723, name localhost; profile pq-web, 2026-12-09)
+
+protocol:      TLS 1.3, TLS13_AES_128_GCM_SHA256
+               pq-web: allowed
+key exchange:  X25519MLKEM768 (hybrid)
+               a post-quantum group was offered first and chosen
+               pq-web: allowed
+signature:     ecdsa_secp256r1_sha256, judged as ES256 (classical, quantum-vulnerable), verified
+               pq-web: denied (quantum-vulnerable and not tolerated by this profile)
+certificate:   CN=localhost (EC P-256)
+               issued by CN=latticegate scan test CA, signed with ecdsa-with-SHA256 (classical); signature verified with the next certificate's key
+               valid 1975-01-01T00:00:00Z to 4096-01-01T00:00:00Z; trusted for localhost by the CA file ca.pem
+               pq-web: denied (quantum-vulnerable and not tolerated by this profile)
+  chain 2:    CN=latticegate scan test CA (EC P-256)
+               issued by CN=latticegate scan test CA, signed with ecdsa-with-SHA256 (classical); signature self-signed: verified with its own key
+               pq-web: denied (quantum-vulnerable and not tolerated by this profile)
+
+3 findings: ecdsa_secp256r1_sha256 (signature), ecdsa-with-SHA256 (certificate 1 of 2) (certificate), ecdsa-with-SHA256 (certificate 2 of 2) (certificate).
+
+handshakes:
+  1. offered X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024, MLKEM768, MLKEM1024, MLKEM512, x25519, secp256r1, secp384r1: TLS 1.3, X25519MLKEM768
+
+A scan that finds nothing is not evidence that nothing is there. [...]
+```
+
+(A loopback server of the test suite, `tools/tls-test-servers`, scenario
+`hybrid`, on 2026-12-09.) The key exchange is a hybrid; the endpoint still
+authenticates with ECDSA, and both presented certificates are signed with
+it: three findings.
+
+### What it does
+
+It resolves the name within `--timeout` (a resolver that does not answer
+is left behind), tries the addresses in the order the resolver gives them,
+and scans the first that accepts a connection; the report names it and
+lists the others (`addresses` in `--json`). It makes a TLS handshake and
+nothing after it (no request, no data), and closes it. The first handshake
+offers what a post-quantum client offers: the hybrid groups of RFC 10024
+first, then ML-KEM, then the classical groups, with key shares for
+X25519MLKEM768 and X25519. If the endpoint chooses a classical group, a
+second handshake to the same address offers the post-quantum groups alone,
+and the report says which of these it is:
+
+- `a post-quantum group was offered first and chosen`;
+- `... offered alone, one was accepted: the endpoint prefers a classical group`
+  (it can do better; its configuration puts classical first);
+- `... offered alone, they were refused (handshake_failure): the endpoint
+  negotiates none`: only a `handshake_failure` or `insufficient_security`
+  alert means this;
+- `... a second handshake offering them alone did not complete (why), so
+  whether the endpoint supports one is not known`: any other alert, a
+  timeout or a closed connection (`post_quantum_supported` is then `null`
+  in `--json`, and the alert is in `handshakes[1].error.alert`).
+
+A HelloRetryRequest (the endpoint asked for another key share) is reported.
+A TLS 1.2 endpoint is reported with its ECDHE group and its signature, and
+no second handshake: TLS 1.2 has no post-quantum group. An endpoint that
+speaks only TLS 1.1 or older, RSA key transport or CBC cipher suites refuses
+the handshake, and the scan says it could not scan it.
+
+**The endpoint must prove it holds the certificate's key.** The handshake
+signature (CertificateVerify in TLS 1.3, ServerKeyExchange in TLS 1.2) is
+verified with the leaf certificate's key. If it does not verify, or this
+scanner cannot check it (ECDSA P-521 and Ed448 are offered so that such
+endpoints are seen, but not verified), nothing the endpoint presented is
+authenticated: the report says `COULD NOT VERIFY`, makes no trust
+statement, and the scan exits 3, never 0.
+
+**Every certificate presented is judged**, not only the leaf: each one's
+signature algorithm (RSASSA-PSS with its parameters read: SHA-256, -384 or
+-512 with MGF1 of the same hash and a salt of the hash's length, judged as
+PS256, PS384 or PS512; other parameters are reported as classical and
+unjudged), and how its signature was checked: with the next certificate's
+key, as self-signed, through the trust anchor, or not. Then the leaf is
+checked against the operating system's trust store, or against the CA
+certificates of `--ca FILE` (for an internal PKI), for the host name or
+`--server-name NAME`. The result is reported; it never stops the scan.
+
+Names from certificates are printed in RFC 4514 form: `,`, `+`, `"`, `\`,
+`<`, `>`, `;` and `=` are escaped, and control, bidirectional and format
+characters are written as hex pairs (`\1B`), so a certificate cannot
+rewrite the terminal or pass one attribute off as two.
+
+| Option | Default |
+| --- | --- |
+| `--server-name NAME` | the host: the name sent in SNI and checked in the certificate |
+| `--ca FILE` | the system's trust store |
+| `--timeout SECONDS` | 10, for resolving, for the connection and for each handshake (1 to 120); at most 1 MiB is received per handshake |
+| `--profile NAME`, `--date YYYY-MM-DD` | `pq-web`, today |
+
+The scanner's own TLS stack is rustls with a pure-Rust provider: the
+first-party ML-KEM for the hybrid and ML-KEM groups, RustCrypto and dalek
+for the rest ([ADR 0020](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0020-scan.md) lists what each
+verification checks).
+
+### What a finding is
+
+| Kind | When |
+| --- | --- |
+| `key-exchange` | the negotiated group is classical (`x25519`, `secp256r1`, `secp384r1`) |
+| `signature` | the endpoint's handshake signature is classical (`ecdsa_secp256r1_sha256`, `rsa_pss_rsae_sha256` …) |
+| `certificate` | a presented certificate is signed with a classical algorithm (`sha256WithRSAEncryption`, `ecdsa-with-SHA256` …); one finding per certificate, with its position in the chain |
+
+Signature schemes are judged as the JOSE algorithm with the same primitive,
+curve and hash (`ecdsa_secp256r1_sha256` as ES256, `rsa_pss_rsae_sha256` as
+PS256), the group for key establishment, and the version with the
+profile's TLS rule. A profile that denies TLS 1.2, or allows a classical
+group until a date, changes the judgement shown, not the exit status.
+
+### Exit status of `scan tls`
+
+| Status | Meaning |
+| --- | --- |
+| 0 | The handshake signature verified, and nothing classical: a post-quantum or hybrid group, a post-quantum handshake signature, post-quantum signatures on every certificate presented. |
+| 1 | Findings: a classical group, handshake signature or certificate signature. |
+| 2 | Bad arguments, or a build without `scan-tls` (`feature-not-enabled`). |
+| 3 | Could not scan: `resolve-failed`, `connection-failed`, `timeout`, `connection-closed`, `not-tls`, `tls-refused`, `tls-handshake-failed`; or the handshake completed but its signature did not verify or could not be checked (a full report, with `signature.verified: false`). |
+| 4 | `--cbom` exists (use `--force`). |
+| 5 | The CBOM could not be written. |
+
+## JSON and the CBOM
+
+`--json` prints one object, the command-line tool's envelope (`schema`,
+`command`, `ok`, `exit_code`, `warnings`) with the members the
+[command-line tool's README](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/crates/cli/README.md#json-output) lists for
+`scan code` and `scan tls`. Strings in JSON are exact (a file name with a
+control character is escaped by JSON itself); the human report and the
+warnings escape such characters as `\u{1B}`.
+
+`--cbom FILE` writes CycloneDX 1.7 JSON (`-` for standard output; the
+report then goes to standard error). Each classical algorithm found in code
+is one `cryptographic-asset` component, and every place it was found is an
+entry of `evidence.occurrences` with `location`, `line` and `symbol`; a
+suppressed occurrence is marked (`latticegate:suppressed-occurrence`). The
+document's `metadata.properties` say how complete it is:
+`latticegate:complete`, the counts of suppressed findings, excluded paths,
+files not read and directories not entered, the file that excluded paths
+(`latticegate:excluded-by`), and one property per path
+(`latticegate:excluded`, `latticegate:not-read` as `reason: path`,
+`latticegate:skipped-directory`). A TLS scan writes a `protocol` component
+(TLS, its version, the cipher suite with `tlsGroups` and
+`tlsSignatureSchemes`) and components for the group, the signature, the
+record protection, and every certificate presented with its public key and
+chain position. The profile's judgement is in `properties`;
+`certificationLevel` is `none`. The test suite validates every CBOM it
+makes against the CycloneDX 1.7.2 schema.
+
+## In CI
+
+A pull request can change `.latticegate-scan.toml` along with the code it
+governs. In CI, take the suppression file from the base branch, which the
+pull request cannot change, and write the CBOM outside the checkout:
+
+```yaml
+- name: No classical algorithm in use
+  run: |
+    git show origin/main:.latticegate-scan.toml > "$RUNNER_TEMP/scan.toml" \
+      || : > "$RUNNER_TEMP/scan.toml"
+    latticegate scan code . --strict \
+      --suppressions "$RUNNER_TEMP/scan.toml" \
+      --cbom "$RUNNER_TEMP/cbom.cdx.json"
+```
+
+(Fetch the base branch first, `actions/checkout` with `fetch-depth: 0`. An
+empty file suppresses nothing.) Exit status 1 fails the step when a
+classical algorithm is in use, or a verification call names none; status 3
+fails it when the scan could not read everything or, with `--strict`, when
+a path was excluded, a suppression is stale or a file in scope was not
+read. Without `--suppressions`, a pull request that adds an `exclude` or a
+`[[suppress]]` entry to the tree's own file passes; the report still says
+so. Keep the CBOM as a build artifact to track the inventory over time.
+
+<!-- END docs/scan.md -->
 
 <!-- BEGIN docs/profiles.md -->
 <!-- Policy profiles; source: https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/profiles.md -->
@@ -8201,6 +8679,21 @@ The middleware of `latticegate-tower` (`AuthLayer`, its gRPC forms) and of
 whose `code()` is the code of this page (`ERR_BEARER_*`, `ERR_JWT_*`,
 `ERR_INSUFFICIENT_SCOPE`, `ERR_JWKS_*`); the gRPC forms also send it to the
 client, in the metadata entry `latticegate-error-code`.
+
+`latticegate scan` (the command-line tool only) has codes of its own, with
+no npm equivalent: `invalid-suppressions` (exit status 3: the suppression
+file is not valid, or in the scanned tree it is a symbolic link or a special
+file), `cbom-inside-scanned-tree` (4: `--cbom` names a file inside the
+scanned directory, as written or through a link; write it elsewhere or pass
+`--force`), `feature-not-enabled` (2: `scan tls` in a build without the
+`scan-tls` feature), and, when `scan tls` could not scan an endpoint (3),
+`resolve-failed` (also: no answer within `--timeout`), `connection-failed`
+(no address accepted a connection), `connection-closed`, `timeout`,
+`not-tls`, `tls-refused` (the endpoint sent an alert; the alert is in the
+message) and `tls-handshake-failed`. A `scan tls` whose handshake signature
+did not verify is not an error object: it is a full report with exit status
+3 and `signature.verified: false`. The
+[scan guide](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/scan.md) says what each means and what to do.
 
 `latticegate_jose::Error::kind()` returns the same kinds for the token
 errors (`Malformed`, `Key`, `Policy`, `Signature`, `Configuration`,
