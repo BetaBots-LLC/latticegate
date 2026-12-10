@@ -20,6 +20,7 @@ use common::{
     FixedRandom, MlDsa44, MlDsa65, MlDsa87, PrivateKey, Scheme, array, load_json, prehash_digest,
     prehash_from_acvp, unhex,
 };
+use latticegate_mldsa::Error;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -265,15 +266,32 @@ fn siggen_case<S: Scheme>(group: &SigGenGroup, case: &SigGenCase) {
             let message = unhex(case.message.as_deref().expect("message"));
             let prehash = prehash_from_acvp(&case.hash_alg);
             let digest = prehash_digest(prehash, &message);
+            // ACVP pairs every function with every parameter set: the
+            // hazmat variant without the strength check signs them all.
             let mut rng = FixedRandom::new(&rnd);
-            let signature =
-                S::sign_prehashed(key, &mut rng, prehash, &digest, &context).expect("sign");
+            let signature = S::sign_prehashed_unchecked(key, &mut rng, prehash, &digest, &context)
+                .expect("sign");
             assert!(rng.fully_consumed(), "{id}");
             assert_eq!(
-                S::verify_prehashed(&pk, prehash, &digest, &context, &signature),
+                S::verify_prehashed_unchecked(&pk, prehash, &digest, &context, &signature),
                 Ok(()),
                 "{id}"
             );
+            // The default API signs and verifies exactly the adequate
+            // functions (FIPS 204, Section 5.4), with the same bytes, and
+            // refuses the others before drawing rnd.
+            let mut rng = FixedRandom::new(&rnd);
+            let checked = S::sign_prehashed(key, &mut rng, prehash, &digest, &context);
+            let verified = S::verify_prehashed(&pk, prehash, &digest, &context, &signature);
+            if prehash.is_adequate_for(S::LAMBDA) {
+                assert_eq!(checked.as_deref(), Ok(&signature[..]), "{id}");
+                assert!(rng.fully_consumed(), "{id}");
+                assert_eq!(verified, Ok(()), "{id}");
+            } else {
+                assert_eq!(checked, Err(Error::PreHashTooWeak), "{id}");
+                assert!(!rng.fully_consumed(), "{id}: refused before rnd is drawn");
+                assert_eq!(verified, Err(Error::PreHashTooWeak), "{id}");
+            }
             signature
         }
         ("internal", "none", false) => {
@@ -495,7 +513,16 @@ fn sigver_case<S: Scheme>(group: &SigVerGroup, case: &SigVerCase) -> bool {
             let message = unhex(case.message.as_deref().expect("message"));
             let prehash = prehash_from_acvp(&case.hash_alg);
             let digest = prehash_digest(prehash, &message);
-            S::verify_prehashed(&pk, prehash, &digest, &context, &signature)
+            let result = S::verify_prehashed_unchecked(&pk, prehash, &digest, &context, &signature);
+            // The default API gives the same verdict for an adequate
+            // function and refuses the others (FIPS 204, Section 5.4).
+            let checked = S::verify_prehashed(&pk, prehash, &digest, &context, &signature);
+            if prehash.is_adequate_for(S::LAMBDA) {
+                assert_eq!(checked, result, "{id}");
+            } else {
+                assert_eq!(checked, Err(Error::PreHashTooWeak), "{id}");
+            }
+            result
         }
         ("internal", "none", false) => {
             let m_prime = unhex(case.message.as_deref().expect("message"));
@@ -509,7 +536,7 @@ fn sigver_case<S: Scheme>(group: &SigVerGroup, case: &SigVerCase) -> bool {
     };
     assert_eq!(result.is_ok(), case.test_passed, "{id}: {result:?}");
     if !case.test_passed {
-        assert_eq!(result, Err(latticegate_mldsa::Error::Verification), "{id}");
+        assert_eq!(result, Err(Error::Verification), "{id}");
     }
     case.test_passed
 }

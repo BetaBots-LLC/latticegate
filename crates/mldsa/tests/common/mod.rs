@@ -150,6 +150,8 @@ pub trait Scheme {
     const PK_LEN: usize;
     const SK_LEN: usize;
     const SIG_LEN: usize;
+    /// λ: the strength a pre-hash needs for this set (FIPS 204, Section 5.4).
+    const LAMBDA: u16;
 
     /// (pk, expanded sk) from a seed, via `SigningKey::from_seed`.
     fn keygen(seed: &[u8; 32]) -> (Vec<u8>, Vec<u8>);
@@ -173,6 +175,14 @@ pub trait Scheme {
         digest: &[u8],
         context: &[u8],
     ) -> Result<Vec<u8>, Error>;
+    /// The hazmat `sign_prehashed_unchecked`: any function, any set.
+    fn sign_prehashed_unchecked(
+        key: PrivateKey<'_>,
+        rng: &mut dyn SecureRandom,
+        prehash: PreHash,
+        digest: &[u8],
+        context: &[u8],
+    ) -> Result<Vec<u8>, Error>;
     fn sign_mu(
         key: PrivateKey<'_>,
         rng: &mut dyn SecureRandom,
@@ -188,6 +198,14 @@ pub trait Scheme {
     fn mu(pk: &[u8], message: &[u8], context: &[u8]) -> Result<[u8; 64], Error>;
     fn verify(pk: &[u8], message: &[u8], context: &[u8], signature: &[u8]) -> Result<(), Error>;
     fn verify_prehashed(
+        pk: &[u8],
+        prehash: PreHash,
+        digest: &[u8],
+        context: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Error>;
+    /// The hazmat `verify_prehashed_unchecked`: any function, any set.
+    fn verify_prehashed_unchecked(
         pk: &[u8],
         prehash: PreHash,
         digest: &[u8],
@@ -225,6 +243,7 @@ macro_rules! scheme {
             const PK_LEN: usize = latticegate_mldsa::$module::VERIFYING_KEY_LEN;
             const SK_LEN: usize = latticegate_mldsa::$module::SIGNING_KEY_LEN;
             const SIG_LEN: usize = latticegate_mldsa::$module::SIGNATURE_LEN;
+            const LAMBDA: u16 = latticegate_mldsa::$module::LAMBDA;
 
             fn keygen(seed: &[u8; 32]) -> (Vec<u8>, Vec<u8>) {
                 let key = latticegate_mldsa::$module::SigningKey::from_seed(seed);
@@ -269,6 +288,18 @@ macro_rules! scheme {
             ) -> Result<Vec<u8>, Error> {
                 Self::signing_key(key)
                     .sign_prehashed(rng, prehash, digest, context)
+                    .map(|s| s.to_vec())
+            }
+
+            fn sign_prehashed_unchecked(
+                key: PrivateKey<'_>,
+                rng: &mut dyn SecureRandom,
+                prehash: PreHash,
+                digest: &[u8],
+                context: &[u8],
+            ) -> Result<Vec<u8>, Error> {
+                Self::signing_key(key)
+                    .sign_prehashed_unchecked(rng, prehash, digest, context)
                     .map(|s| s.to_vec())
             }
 
@@ -321,6 +352,17 @@ macro_rules! scheme {
                 signature: &[u8],
             ) -> Result<(), Error> {
                 Self::verifying_key(pk)?.verify_prehashed(prehash, digest, context, signature)
+            }
+
+            fn verify_prehashed_unchecked(
+                pk: &[u8],
+                prehash: PreHash,
+                digest: &[u8],
+                context: &[u8],
+                signature: &[u8],
+            ) -> Result<(), Error> {
+                Self::verifying_key(pk)?
+                    .verify_prehashed_unchecked(prehash, digest, context, signature)
             }
 
             fn verify_internal(pk: &[u8], m_prime: &[u8], signature: &[u8]) -> Result<(), Error> {

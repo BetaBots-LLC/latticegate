@@ -34,6 +34,8 @@ from latticegate.auth import Authenticator, AuthResult
 from latticegate.jwks import FetchResponse
 
 FORMAT = "latticegate-adapter-cases/v1"
+#: The number of cases of the kit: every runner checks that it ran this many.
+KIT_CASES = 57
 METHODS = ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]
 
 
@@ -48,6 +50,10 @@ def load() -> dict[str, Any]:
     data: dict[str, Any] = json.loads(cases_path().read_text(encoding="utf-8"))
     assert data["format"] == FORMAT, (
         f"{cases_path()} has format {data['format']!r}; this runner reads {FORMAT!r}"
+    )
+    assert len(data["cases"]) == KIT_CASES, (
+        f"{cases_path()} has {len(data['cases'])} cases; the kit has {KIT_CASES}. Export it again with "
+        "node packages/latticegate/scripts/export-adapter-cases.mjs"
     )
     return data
 
@@ -148,10 +154,17 @@ class Fixture:
             spec = self.file["tokens"][token_id]
             if "from" in spec:
                 token = sign(spec["from"])
-                assert spec["change"] == "signature-first-character", spec["change"]
-                dot = token.rindex(".")
-                first = "B" if token[dot + 1] == "A" else "A"
-                signed[token_id] = token[: dot + 1] + first + token[dot + 2 :]
+                if spec["change"] == "signature-first-character":
+                    dot = token.rindex(".")
+                    first = "B" if token[dot + 1] == "A" else "A"
+                    signed[token_id] = token[: dot + 1] + first + token[dot + 2 :]
+                else:
+                    # The claims changed after signing: the original's header and signature.
+                    assert spec["change"] == "claims", spec["change"]
+                    header_part, payload, signature_part = token.split(".")
+                    original = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+                    changed = b64(json.dumps({**original, **spec["claims"]}).encode())
+                    signed[token_id] = f"{header_part}.{changed}.{signature_part}"
                 return signed[token_id]
             header: dict[str, Any] = {}
             for name, value in spec.get("header", {}).items():

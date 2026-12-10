@@ -347,7 +347,7 @@ What changes for a user who switches:
 | ML-DSA `sign` and `verify` with the empty context (hedged) | yes | yes, in AWS-LC |
 | ML-DSA with a non-empty context | yes | refused (over 255 bytes: `ContextTooLong`, as under `native`) |
 | `sign_with_rng` (your signing randomness) | yes | refused |
-| HashML-DSA (`sign_prehashed*`, `verify_prehashed`) | yes | refused (a context over 255 bytes is `ContextTooLong` first, as under `native`) |
+| HashML-DSA (`sign_prehashed*`, `verify_prehashed`) | yes | refused (a context over 255 bytes is `ContextTooLong`, then a pre-hash weaker than the set `WeakPreHash`, before the refusal, as under `native`) |
 | External μ (`sign_mu*`, `verify_mu`) | yes | refused; `mu_hasher` works under both |
 | ML-KEM key generation, `from_seed`, `to_seed`, PKCS#8 seed and `both` forms | yes | refused |
 | ML-KEM expanded-key import, with one consistency trial (probabilistic: see `from_expanded_bytes`) | yes | yes, in AWS-LC (without the first-party range check on ŝ) |
@@ -410,8 +410,16 @@ it encapsulates.
   to 12 imported per test run. Keep ML-KEM keys as seeds, or import
   expanded keys only from a source you trust. X25519MLKEM768 rejects the
   all-zero X25519 output on both sides (RFC 10024 §4.3, RFC 7748 §6.1).
-  HashML-DSA refuses pre-hash functions weaker than the parameter set
-  (FIPS 204 §5.4).
+  Pre-hash signing and verification (`sign_prehashed*`,
+  `verify_prehashed`) refuse a function weaker than the parameter set
+  (FIPS 204 §5.4: at least λ bits of collision and second-preimage
+  strength; FIPS 205 §10.2: at least 8n) with one error,
+  `Error::WeakPreHash`, for ML-DSA and SLH-DSA under either backend, before
+  the backend is asked. The rule is the primitives' own:
+  `latticegate-mldsa` and `latticegate-slhdsa` refuse the same pairings,
+  and a refusal from them is reported as the same error. SHA2-512,
+  SHA3-512 and SHAKE256 suit every parameter set; the table is in
+  [`latticegate-mldsa`'s README](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/mldsa#hashml-dsa-the-pre-hash-must-be-as-strong-as-the-parameter-set).
 - **Timing.** The primitives are written and checked to avoid
   secret-dependent branches, memory accesses and divisions on the targets
   their READMEs list; nothing is "guaranteed constant-time". This crate's
@@ -439,7 +447,7 @@ it runs under.
 
 | Suite | What it checks | Source of expected values |
 | --- | --- | --- |
-| `tests/sig.rs` | Round trips for every ML-DSA parameter set; byte-identical signatures to the typed `latticegate-mldsa` keys for the same seed and randomness (pure, pre-hash, external μ); every rejection path; names | `latticegate-mldsa` |
+| `tests/sig.rs` | Round trips for every ML-DSA parameter set; byte-identical signatures to the typed `latticegate-mldsa` keys for the same seed and randomness (pure, pre-hash, external μ); every rejection path; the pre-hash strength rule for every algorithm of the build and all twelve functions, against the primitives' own refusals, under either backend; names | `latticegate-mldsa`, `latticegate-slhdsa` |
 | `tests/kem.rs` | Round trips for every KEM in the build; byte-identical keys, ciphertexts and secrets to the typed `latticegate-mlkem` keys; implicit rejection; the §7.2 modulus check; expanded-key import | `latticegate-mlkem` |
 | `tests/xwing.rs` | The three test vectors of the draft (Appendix C) and its X.509 example (Appendix D, our export is byte-identical); differential test against RustCrypto `x-wing` 0.1 | draft-connolly-cfrg-xwing-kem-11; `x-wing` |
 | `tests/x25519mlkem768.rs` | Client share, server share and secret recomputed from RustCrypto `ml-kem` 0.3 and `x25519-dalek`; all-zero X25519 rejection with three low-order points on both sides; length and §7.2 checks | independent recomputation (no official vectors exist that we could find) |

@@ -156,7 +156,7 @@ fmt.Println(response.Code, response.Header().Get("WWW-Authenticate"))
 The middleware is `net/http` middleware, so chi takes it as it is, echo
 wraps it, and gin needs a handler of a few lines. These adapters are in a
 module of their own ([examples](examples)), so that this module has no
-dependency; its tests run the same 48 request cases against each of them.
+dependency; its tests run the same 57 request cases against each of them.
 
 chi:
 

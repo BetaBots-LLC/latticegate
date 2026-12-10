@@ -101,7 +101,7 @@ macro_rules! fuzz_tests {
         mod $tests {
             use super::*;
             use latticegate_mldsa::$module::{
-                SIGNATURE_LEN, SIGNING_KEY_LEN, SigningKey, VERIFYING_KEY_LEN, VerifyingKey,
+                LAMBDA, SIGNATURE_LEN, SIGNING_KEY_LEN, SigningKey, VERIFYING_KEY_LEN, VerifyingKey,
             };
 
             const OMEGA: usize = $omega;
@@ -158,8 +158,18 @@ macro_rules! fuzz_tests {
                     let ph = PreHash::ALL[len % PreHash::ALL.len()];
                     let digest = vec![0u8; ph.digest_len()];
                     assert_eq!(
-                        vk.verify_prehashed(ph, &digest, b"", &sig),
+                        vk.verify_prehashed_unchecked(ph, &digest, b"", &sig),
                         Err(Error::Verification)
+                    );
+                    // The default API: the same verdict, or the refusal of
+                    // a function weaker than the set.
+                    assert_eq!(
+                        vk.verify_prehashed(ph, &digest, b"", &sig),
+                        Err(if ph.is_adequate_for(LAMBDA) {
+                            Error::Verification
+                        } else {
+                            Error::PreHashTooWeak
+                        })
                     );
                 }
             }
@@ -349,32 +359,69 @@ macro_rules! fuzz_tests {
                         assert_eq!(vk.verify(b"m", &ctx, &sig), Err(Error::Verification));
                     }
                 }
+                // Every function with every digest length, through the
+                // hazmat variants without the strength check (the stream
+                // of `g` is the one the default API drew from before it
+                // refused weak functions); the default API is checked
+                // beside them with a source that always fails, which
+                // draws nothing from `g`.
                 for ph in PreHash::ALL {
+                    let adequate = ph.is_adequate_for(LAMBDA);
                     for dlen in 0..=80usize {
                         let digest = g.bytes(dlen);
-                        let r = sk.sign_prehashed(&mut g, ph, &digest, b"c");
+                        let r = sk.sign_prehashed_unchecked(&mut g, ph, &digest, b"c");
+                        let checked = sk
+                            .sign_prehashed(
+                                &mut BudgetRandom {
+                                    budget: 0,
+                                    drawn: 0,
+                                },
+                                ph,
+                                &digest,
+                                b"c",
+                            )
+                            .err();
+                        if !adequate {
+                            assert_eq!(checked, Some(Error::PreHashTooWeak), "{ph:?} {dlen}");
+                        }
                         if dlen == ph.digest_len() {
                             let sig = r.unwrap();
-                            assert_eq!(vk.verify_prehashed(ph, &digest, b"c", &sig), Ok(()));
+                            if adequate {
+                                assert_eq!(checked, Some(Error::Random), "{ph:?} {dlen}");
+                            }
+                            assert_eq!(
+                                vk.verify_prehashed_unchecked(ph, &digest, b"c", &sig),
+                                Ok(())
+                            );
                             // Domain separation: not valid as pure ML-DSA,
                             // nor under another pre-hash of the same length.
                             assert!(vk.verify(&digest, b"c", &sig).is_err());
                             for other in PreHash::ALL {
                                 if other != ph && other.digest_len() == dlen {
                                     assert!(
-                                        vk.verify_prehashed(other, &digest, b"c", &sig).is_err()
+                                        vk.verify_prehashed_unchecked(other, &digest, b"c", &sig)
+                                            .is_err()
                                     );
                                 }
                             }
                         } else {
                             assert_eq!(r.err(), Some(Error::InvalidLength), "{ph:?} {dlen}");
+                            if adequate {
+                                assert_eq!(checked, Some(Error::InvalidLength), "{ph:?} {dlen}");
+                            }
                             let sig = sk.sign(&mut g, b"x", b"").unwrap();
                             assert_eq!(
-                                vk.verify_prehashed(ph, &digest, b"c", &sig),
+                                vk.verify_prehashed_unchecked(ph, &digest, b"c", &sig),
                                 Err(Error::Verification)
                             );
                         }
-                        // Over-long context is reported before a bad digest.
+                        // Over-long context is reported before a bad digest,
+                        // and before the strength.
+                        assert_eq!(
+                            sk.sign_prehashed_unchecked(&mut g, ph, &digest, &[0u8; 256])
+                                .err(),
+                            Some(Error::ContextTooLong)
+                        );
                         assert_eq!(
                             sk.sign_prehashed(&mut g, ph, &digest, &[0u8; 256]).err(),
                             Some(Error::ContextTooLong)

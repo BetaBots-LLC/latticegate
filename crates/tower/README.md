@@ -63,8 +63,9 @@ async fn orders(Auth(token): Auth) -> String {
 ```
 
 That is the whole configuration. Every refused request is answered by the
-layer (401, 403, 503 …) with an empty body; the line `on_reject` prints says
-why and what to do. To see the API answer 200 without an identity provider,
+layer (401, 403, 503 …) with a short JSON body that never says why, the one
+every latticegate middleware sends; the line `on_reject` prints says why and
+what to do. To see the API answer 200 without an identity provider,
 test it with a `TestIssuer` ([Test your routes](#test-your-routes-feature-testing)).
 
 The tokens must be OAuth access tokens (`typ` header `at+jwt`, RFC 9068)
@@ -172,18 +173,25 @@ scope check is `token.has_scope("orders:write")`.
 ## What the client sees
 
 The layer answers by itself, without calling your service, in every case
-but success, with `Cache-Control: no-store`. The body is always empty; the
-reason goes to `on_reject`.
+but success, with `Cache-Control: no-store`, `Content-Type:
+application/json; charset=utf-8` and the JSON body of the npm package's, the Go and the
+Python middleware: `{"error":"unauthorized","message":"Authentication
+required."}` (401 without a bearer credential), `invalid_request` (400),
+`invalid_token` (401), `insufficient_scope` (403) or
+`temporarily_unavailable` (503), each with a fixed message
+(`Rejection::body`). It never says why; the reason goes to `on_reject`.
 
 | Situation | Status | Headers | `Rejection` |
 | --- | --- | --- | --- |
 | No `Authorization` header | 401 | `WWW-Authenticate: Bearer` | `MissingCredentials` |
 | Another scheme (`Basic`, `DPoP` …) | 401 | `WWW-Authenticate: Bearer` | `OtherScheme` |
-| Two `Authorization` headers, an empty token, whitespace or a character outside `b64token` in the token, non-ASCII bytes | 400 | `WWW-Authenticate: Bearer error="invalid_request"` | `MalformedCredentials(..)` |
+| Two `Authorization` headers, or two credentials in one (a comma, then `Bearer` again: `Basic x, Bearer y`, `Bearer a,Bearer b`, as two headers joined by a proxy) | 400 | `WWW-Authenticate: Bearer error="invalid_request"` | `MalformedCredentials(..)`, code `ERR_BEARER_MULTIPLE` |
+| An empty token, whitespace or a character outside `b64token` in the token, non-ASCII bytes | 400 | `WWW-Authenticate: Bearer error="invalid_request"` | `MalformedCredentials(..)` |
+| An `Authorization` value longer than the verifier's token limit and 64 bytes (16,448 bytes by default), refused before it is read | 401 | `WWW-Authenticate: Bearer error="invalid_token"` | `InvalidToken(TokenTooLarge { .. })` |
 | Malformed or oversized token, bad signature, unknown key, wrong issuer, audience or `typ`, expired, not yet valid, classical algorithm or `none`, claims that do not fit your type | 401 | `WWW-Authenticate: Bearer error="invalid_token"` | `InvalidToken(jose::Error)` |
 | Valid token without a required scope | 403 | `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"` | `InsufficientScope { missing, .. }` |
 | The issuer's keys cannot be fetched or used, or the cached copy expired and cannot be refreshed | 503 | `Retry-After: <seconds>` (see below) | `KeysUnavailable { error, .. }` |
-| `Auth` extractor in a route without the layer | 500, empty body | — | `MissingAuthLayer` in the response extensions, for your logs; a server bug, never a client's |
+| `Auth` extractor in a route without the layer | 500, `{"error":"server_error","message":"Internal error."}` | `Cache-Control: no-store` | `MissingAuthLayer` in the response extensions, for your logs; a server bug, never a client's |
 
 The codes follow RFC 6750, Section 3.1: no error code when no credentials
 were sent, `invalid_request` (400) for a malformed request,
@@ -200,9 +208,12 @@ set expires. A retry earlier than that gets the same answer.
 ## Plain Tower, hyper and tonic
 
 `AuthLayer` is a `tower::Layer` over `http::Request<B>` for any request
-and response body (the response body must implement `Default`, as
-`axum::body::Body`, `http_body_util::Full` and `Empty` do). Behind it, the
-verified token is in the request extensions:
+body, and any response body that can be made from a `&'static str`, which a
+refusal's JSON body is written into (`axum::body::Body`,
+`http_body_util::Full<Bytes>`, `String`, `Bytes`, `Vec<u8>`; not `Empty`).
+In front of a tonic server, use `auth.grpc()` ([gRPC](#grpc-with-tonic-feature-tonic)),
+which answers with gRPC statuses. Behind it, the verified token is in the
+request extensions:
 
 ```rust
 use std::convert::Infallible;
@@ -272,8 +283,9 @@ For a framework with its own request types, `auth.authenticate_values(lines)`
 takes the values of the request's `Authorization` header lines as bytes, in
 the order they arrived, and returns the `VerifiedToken` or the `Rejection`:
 the same reading of the header, the same checks, hook and telemetry. Answer
-with the status and headers of `rejection.response()`; `rejection.code()` is
-the stable error code. `latticegate-actix` is that adapter for actix-web.
+with `rejection.response()` (its status, headers and JSON body);
+`rejection.code()` is the stable error code. `latticegate-actix` is that
+adapter for actix-web, and the Python package's adapters use it too.
 
 ## gRPC with tonic (feature `tonic`)
 
@@ -359,8 +371,10 @@ layer with a `RemoteJwks` (a `ConfigError` at start-up, saying to use
 remote set.
 
 Both read the token from the ASCII `authorization` metadata exactly as the
-layer reads the `Authorization` header; binary `authorization-bin` metadata
-is refused, as a second header is. The verified token is in the request's
+layer reads the `Authorization` header; binary `authorization-bin` metadata,
+alone or next to an ASCII entry, is refused as malformed
+(`ERR_BEARER_MALFORMED`, a credential in a form the layer never reads). The
+verified token is in the request's
 extensions; a refused call never reaches the service:
 
 | Situation | gRPC status | Metadata |
@@ -797,7 +811,7 @@ without one, see [Key rotation](#key-rotation-and-what-happens-during-it).
 
 | Suite | What it checks |
 | --- | --- |
-| `tests/header.rs` | No header, other schemes, `bearer`/`BEARER`, extra spaces, two headers, empty tokens, whitespace and non-`b64token` characters, non-ASCII and non-UTF-8 bytes, a token in the query string, 100 KB values; the service is never called |
+| `tests/header.rs` | No header, other schemes, `bearer`/`BEARER`, extra spaces, two headers, empty tokens, whitespace and non-`b64token` characters, non-ASCII and non-UTF-8 bytes, a token in the query string, 100 KB values and every value over the limit refused before it is read, the limit following a caller-built verifier's `max_token_len`; the JSON bodies; the service is never called |
 | `tests/verify.rs` | Tampered tokens, wrong audience and issuer, expiry, `typ` `at+jwt` by default (ID-token-like and untyped JWTs refused, with a reason that says what to do), `require_type`, `any_type`, classical algorithms and `none`, the default and CNSA2 allow-lists, scopes (403, and a non-string `scope`), typed claims, a caller-built verifier, static JWK Sets, every configuration that must not build, `poll_ready` forwarding with a service whose readiness belongs to the instance, other body types, a `VerifiedToken` planted by an outer layer |
 | `tests/remote.rs` | With a fake client and clock: 20 concurrent cold requests make 1 fetch; forged key-ID floods right after a routine fetch, inside and after the cool-down; a rotation right after a routine fetch picked up at once, a second one within the cool-down picked up after it; early refresh (one request waits, the others do not; a failed one keeps the set and is retried after the cool-down); the cache lifetime to the nanosecond; failing fetches rate-limited with `Retry-After` and no detail in the body; a hanging fetch timed out and cancelled; a panicking fetcher or timer; a fetch that outlives the request that started it; valid tokens not waiting for a refetch, and holding no capacity of a `ConcurrencyLimit(1)` service; a set the verifier refuses (duplicate key ID) neither installed nor blocking recovery; an expired cache that cannot be refreshed fails closed; a timer that goes back; no Tokio runtime, and another executor; oversized, malformed, duplicate-member, private-key, symmetric-key, too-many-keys and classical-only documents; non-200 answers; same-origin redirects; URL, limit and cap checks; URLs redacted in `Debug` and errors |
 | `tests/random.rs` | 6000 seeded random `Authorization` values and token mutations: no panic, no success, the service never called |
@@ -805,10 +819,10 @@ without one, see [Key rotation](#key-rotation-and-what-happens-during-it).
 | `tests/issuer.rs` | Tokens of `AccessTokenIssuer` through a layer with the default settings, and plain JWTs refused; a rotation end to end with `RemoteJwks` (the next key published before use needs no refetch, old tokens verify until they expire, the retired key is refused after one refetch); `ServeJwks` (feature `axum`): headers, body, `HEAD`, 405, sets it refuses to serve (no ML-DSA key, duplicate key IDs, 33 keys), every set it serves accepted by `RemoteJwks`, and a real connection with a query string |
 | `tests/messages.rs` | Every rejection, key-set error and configuration error names the safe fix first; a setting that weakens a check appears only in a sentence that says "only"; an answer to a request never mentions switching a check off |
 | `tests/testing.rs`, `tests/example_testing.rs` (features `testing`, `axum`) | Every `TestIssuer` helper gets the status and rejection it documents; every token is marked; expired tokens stay expired at the largest leeway; tokens of another `TestIssuer` are refused; the README example runs, and its copy above matches the file |
-| `tests/axum.rs` (features `axum`, `fetch`) | `examples/axum_api.rs` through its router; the extractor without the layer (500, empty body, the explanation in the response extensions); typed claims |
-| `tests/adapter_cases/` | The requests every Rust adapter must answer alike, in one place: a valid token, no header, another scheme, two headers, malformed values, non-ASCII bytes, a token in the query string, tampered, wrong audience, wrong issuer, expired, a JWT that is not an access token, a missing scope, a key-set outage, a `VerifiedToken` planted by other middleware, every HTTP method, and for gRPC `authorization-bin`; the expected status, challenge, `Retry-After`, `Cache-Control`, empty body, error code and gRPC status. `tests/adapters.rs`, `tests/grpc.rs` and `latticegate-actix`'s `tests/adapters.rs` run them |
-| `tests/adapters.rs` (feature `axum`) | The shared cases through axum, served by `axum::serve` on a loopback socket and sent byte for byte by an HTTP/1.1 client, and through `authenticate_values` |
-| `tests/grpc.rs` (feature `tonic`) | The shared cases through a real tonic server and client over a loopback socket, with `auth.grpc()` and with the interceptor; the interceptor refusing a `RemoteJwks`; the plain `AuthLayer` in front of tonic (HTTP statuses as the tonic client maps them); the gRPC answer of each kind of refusal |
+| `tests/axum.rs` (features `axum`, `fetch`) | `examples/axum_api.rs` through its router, with the JSON bodies of its refusals; the extractor without the layer (500 with the `server_error` body, the explanation in the response extensions); typed claims |
+| `tests/adapter_cases/` | No list of cases: the runner of the adapter kit's cases, read from `vectors/adapter-cases/cases.json` (the npm package's `adapterCases` as data, which the Go and Python middleware run too), with the keys made and the tokens signed when the tests run; each answer checked as the kit's `checkAdapter` checks it: status, `WWW-Authenticate`, `Retry-After`, `Cache-Control`, the JSON body, a refusal that says nothing about why and repeats nothing of the request, the code reported to `on_reject` once, the route run only with this request's token. `tests/adapters.rs`, `tests/grpc.rs` and `latticegate-actix`'s `tests/adapters.rs` run it |
+| `tests/adapters.rs` (features `axum`, `testing`) | Every case of the kit through axum, served by `axum::serve` on a loopback socket and sent byte for byte by an HTTP/1.1 client, and the 36 that are header lines alone through `authenticate_values` |
+| `tests/grpc.rs` (features `tonic`, `testing`) | The kit's 38 cases a gRPC client can send, through a real tonic server and client over a loopback socket, with `auth.grpc()` and with the interceptor (37: not the outage); binary `authorization-bin` metadata refused alone and next to a valid token; the interceptor refusing a `RemoteJwks`; the gRPC answer of each kind of refusal |
 | Unit tests | Header syntax, URL rules and redaction, same-origin redirects, the locked cache decision against a fetch that completes in between, scope challenges that cannot be injected |
 | `tests/exchange_cases.rs` (feature `exchange`) | The token-exchange cases shared with the npm package, `tests/exchange-cases/cases.json` (145 cases, 1,222 steps of which 1,220 are requests, the preset descriptions, 74 configuration mistakes and the table of restricting claims), made by `tests/exchange-cases/generate.mjs` from the TypeScript tests. The file holds no compact JWS: secret scanners, GitHub's and those of anyone who vendors this crate, would read a token whose `iss` is a real provider's as a leaked credential, so each token is stored in parts (its header and payload JSON texts and its signature, in the table `tokens`) and put back by the tests before a case runs. The cases cover algorithm confusion (HMAC keyed with the provider's public key in every encoding, `none`, other algorithms), the JOSE envelope, every provider's token kinds, claims and times, the exp cap, scopes, audiences, `map_claims` limits, restricting claims, actors, replay identifiers, key-set rules (weak, lying, private, small-order and off-curve keys), outages, and every way an HTTP request can be wrong |
 | `tests/exchange.rs` (features `exchange`, `axum`) | The endpoint and `ServeJwks` mounted in axum, with an `AuthLayer` behind them; an endless body stopped near the limit; a body that never arrives; hooks that read the provider's claims; `on_error` with the request head; the provider's keys usable by no post-quantum verifier; seeded mutations of provider tokens |
@@ -832,8 +846,6 @@ For this crate:
 - A refetch that fails while the cached set is still current is not
   reported here (the kit calls `onError`); the requests it affects reach
   `on_reject` as usual.
-- Bodies: refusals here have an empty body; the kit's carry a short JSON
-  problem.
 - The token exchange: the differences are listed in the parity page (hooks
   `scopes_with` and `map_claims` are synchronous here, the HTTP endpoint is a
   Tower service rather than Fetch and Node.js handlers, and a few inputs that

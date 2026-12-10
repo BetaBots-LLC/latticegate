@@ -226,6 +226,220 @@ fn weak_prehash_is_refused_for_the_parameter_set() {
     );
 }
 
+/// A context one byte over the limit of FIPS 204 and FIPS 205.
+const LONG_CONTEXT: [u8; 256] = [0x63; 256];
+
+/// For every function of `PreHash::ALL`, whether the primitive behind
+/// `algorithm` refuses it as too weak, asked through the primitive's own
+/// `sign_prehashed` with a source that fails (an adequate function gets as
+/// far as drawing randomness). Also asserts the primitive's order of checks
+/// (ADR 0018): with a context over 255 bytes, signing fails with
+/// `ContextTooLong` and verification with `Verification`, whatever the
+/// function.
+fn primitive_refusals(algorithm: SignatureAlgorithm) -> Vec<bool> {
+    macro_rules! ml_dsa {
+        ($module:ident) => {{
+            use latticegate_mldsa::Error as E;
+            let key = latticegate_mldsa::$module::SigningKey::from_seed(&SEED);
+            let verifier = key.verifying_key();
+            PreHash::ALL
+                .iter()
+                .map(|&prehash| {
+                    let digest = vec![0u8; prehash.digest_len()];
+                    let both = key.sign_prehashed(&mut Failing, prehash, &digest, &LONG_CONTEXT);
+                    assert_eq!(both, Err(E::ContextTooLong), "{algorithm} {prehash:?}");
+                    assert_eq!(
+                        verifier.verify_prehashed(prehash, &digest, &LONG_CONTEXT, &[0; 8]),
+                        Err(E::Verification),
+                        "{algorithm} {prehash:?}"
+                    );
+                    match key.sign_prehashed(&mut Failing, prehash, &digest, b"") {
+                        Err(latticegate_mldsa::Error::PreHashTooWeak) => true,
+                        Err(latticegate_mldsa::Error::Random) => false,
+                        other => panic!("{algorithm} {prehash:?}: {other:?}"),
+                    }
+                })
+                .collect()
+        }};
+    }
+    match algorithm {
+        SignatureAlgorithm::MlDsa44 => ml_dsa!(mldsa44),
+        SignatureAlgorithm::MlDsa65 => ml_dsa!(mldsa65),
+        SignatureAlgorithm::MlDsa87 => ml_dsa!(mldsa87),
+        #[cfg(feature = "slh-dsa")]
+        other => slh_dsa_refusals(other),
+        #[cfg(not(feature = "slh-dsa"))]
+        other => panic!("{other} is not in this build"),
+    }
+}
+
+/// [`primitive_refusals`] for the SLH-DSA primitive, whose `PreHash` lists
+/// the same twelve functions in the same order.
+#[cfg(feature = "slh-dsa")]
+fn slh_dsa_refusals(algorithm: SignatureAlgorithm) -> Vec<bool> {
+    use latticegate_slhdsa as slh;
+    macro_rules! slh_dsa {
+        ($module:ident) => {{
+            let key = slh::$module::SigningKey::from_seed(&[7; slh::$module::SEED_LEN]);
+            let verifier = key.verifying_key();
+            PreHash::ALL
+                .iter()
+                .zip(slh::PreHash::ALL)
+                .map(|(&prehash, theirs)| {
+                    assert_eq!(prehash.oid_der(), theirs.oid_der());
+                    let digest = vec![0u8; theirs.digest_len()];
+                    let both = key.sign_prehashed(&mut Failing, theirs, &digest, &LONG_CONTEXT);
+                    assert_eq!(
+                        both,
+                        Err(slh::Error::ContextTooLong),
+                        "{algorithm} {prehash:?}"
+                    );
+                    assert_eq!(
+                        verifier.verify_prehashed(theirs, &digest, &LONG_CONTEXT, &[0; 8]),
+                        Err(slh::Error::Verification),
+                        "{algorithm} {prehash:?}"
+                    );
+                    match key.sign_prehashed(&mut Failing, theirs, &digest, b"") {
+                        Err(slh::Error::PreHashTooWeak) => true,
+                        Err(slh::Error::Random) => false,
+                        other => panic!("{algorithm} {prehash:?}: {other:?}"),
+                    }
+                })
+                .collect()
+        }};
+    }
+    match algorithm {
+        SignatureAlgorithm::SlhDsaShake128s => slh_dsa!(shake128s),
+        SignatureAlgorithm::SlhDsaShake128f => slh_dsa!(shake128f),
+        SignatureAlgorithm::SlhDsaShake192s => slh_dsa!(shake192s),
+        SignatureAlgorithm::SlhDsaShake192f => slh_dsa!(shake192f),
+        SignatureAlgorithm::SlhDsaShake256s => slh_dsa!(shake256s),
+        SignatureAlgorithm::SlhDsaShake256f => slh_dsa!(shake256f),
+        other => panic!("{other} is not SLH-DSA"),
+    }
+}
+
+/// One rule and one error for the strength of a pre-hash: for every
+/// signature algorithm of this build's backend and every one of the twelve
+/// functions, `sign_prehashed`, `sign_prehashed_with_rng` and
+/// `verify_prehashed` refuse exactly the functions the primitive refuses
+/// (FIPS 204, Section 5.4; FIPS 205, Section 10.2), with the same
+/// `Error::WeakPreHash`, before any randomness is drawn and before the
+/// backend is asked; an adequate function gets as far as the backend (the
+/// random source, the signature check, or the AWS-LC backend's refusal of
+/// HashML-DSA). An input with a context over 255 bytes as well gets the
+/// context's error, in `latticegate` as in the primitives.
+#[test]
+fn weak_prehash_is_one_rule_for_every_algorithm_and_backend() {
+    let mut checked = 0;
+    for &algorithm in backend::active().signature_algorithms() {
+        let key = SigningKey::from_seed(algorithm, &vec![7u8; algorithm.seed_len()]).unwrap();
+        let verifier = key.verifying_key();
+        let weak = Error::WeakPreHash {
+            algorithm: algorithm.name(),
+            required_bits: algorithm.lambda(),
+        };
+        let refusals = primitive_refusals(algorithm);
+        let mut adequate = 0;
+        for (&prehash, &refused_by_primitive) in PreHash::ALL.iter().zip(&refusals) {
+            let id = format!("{algorithm} {prehash:?}");
+            let digest = vec![0x42u8; prehash.digest_len()];
+            assert_eq!(
+                !prehash.is_adequate_for(algorithm.lambda()),
+                refused_by_primitive,
+                "{id}"
+            );
+            // A context over 255 bytes, with any function, weak ones
+            // included: the context is checked first, as in the
+            // primitives (asserted by `primitive_refusals`), so the answer
+            // is the same under either backend (ADR 0018).
+            assert_eq!(
+                key.sign_prehashed(prehash, &digest, &LONG_CONTEXT),
+                Err(Error::ContextTooLong),
+                "{id}"
+            );
+            assert_eq!(
+                key.sign_prehashed_with_rng(&mut Failing, prehash, &digest, &LONG_CONTEXT),
+                Err(Error::ContextTooLong),
+                "{id}"
+            );
+            assert_eq!(
+                verifier.verify_prehashed(prehash, &digest, &LONG_CONTEXT, &[0u8; 8]),
+                Err(Error::InvalidSignature),
+                "{id}"
+            );
+            let with_rng = key.sign_prehashed_with_rng(&mut Failing, prehash, &digest, b"");
+            let verified = verifier.verify_prehashed(prehash, &digest, b"", &[0u8; 8]);
+            if refused_by_primitive {
+                // A weak function with a digest of the wrong length: the
+                // strength comes before the length.
+                assert_eq!(
+                    key.sign_prehashed(prehash, &digest[1..], b""),
+                    Err(weak.clone()),
+                    "{id}"
+                );
+                assert_eq!(with_rng, Err(weak.clone()), "{id}");
+                assert_eq!(verified, Err(weak.clone()), "{id}");
+                assert_eq!(
+                    key.sign_prehashed(prehash, &digest, b""),
+                    Err(weak.clone()),
+                    "{id}"
+                );
+            } else {
+                adequate += 1;
+                if AWS_LC {
+                    assert_refused(with_rng);
+                    assert_refused(verified);
+                } else {
+                    assert_eq!(with_rng, Err(Error::RandomSource), "{id}");
+                    assert_eq!(verified, Err(Error::InvalidSignature), "{id}");
+                }
+            }
+            checked += 1;
+        }
+        // 128 bits: all but the three 112-bit functions; 192: SHA2-384,
+        // SHA3-384 and the three 256-bit ones; 256: SHA2-512, SHA3-512 and
+        // SHAKE256.
+        let expected = match algorithm.lambda() {
+            128 => 9,
+            192 => 5,
+            _ => 3,
+        };
+        assert_eq!(adequate, expected, "{algorithm}");
+        // The message names the functions that are adequate, and no other.
+        let message = weak.to_string();
+        for name in [
+            "SHA2-512",
+            "SHA3-512",
+            "SHAKE256",
+            algorithm.specification(),
+        ] {
+            assert!(message.contains(name), "{message}");
+        }
+        assert_eq!(
+            message.contains("SHA2-384"),
+            algorithm.lambda() <= 192,
+            "{message}"
+        );
+        assert_eq!(
+            message.contains("SHAKE128"),
+            algorithm.lambda() <= 128,
+            "{message}"
+        );
+        assert!(!message.contains("224"), "{message}");
+    }
+    let algorithms = backend::active().signature_algorithms().len();
+    assert_eq!(checked, 12 * algorithms);
+    assert_eq!(
+        algorithms,
+        if AWS_LC {
+            3
+        } else {
+            3 + 6 * usize::from(cfg!(feature = "slh-dsa"))
+        }
+    );
+}
+
 #[test]
 fn rejection_paths() {
     let key = SigningKey::from_seed(SignatureAlgorithm::MlDsa65, &SEED).unwrap();

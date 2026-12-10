@@ -9,8 +9,10 @@ published keys (`RemoteJwks`: fetched, cached and refreshed), requires
 refused request itself, before your handler runs. It answers exactly as the
 TypeScript middleware does ([Protect an API](protect-an-api.md)): 400 for a
 malformed `Authorization` header, 401 for a missing or invalid token, 403
-for a missing scope, 503 when the keys cannot be fetched, always with an
-empty body and `Cache-Control: no-store`; the reason goes to `on_reject`.
+for a missing scope, 503 when the keys cannot be fetched, always with the
+same JSON body (`{"error": …, "message": …}`, a fixed text per kind of
+refusal that never says why) and `Cache-Control: no-store`; the reason goes
+to `on_reject`.
 For actix-web, see [Protect an actix-web API](protect-an-actix-web-api.md);
 for gRPC answers in a tonic server, [Protect a gRPC service](protect-a-grpc-service.md).
 
@@ -196,4 +198,4 @@ Every setting that weakens a default says so in its name: `any_audience()`,
 | 503 with `Retry-After` | `KeysUnavailable` | The service cannot fetch the JWK Set: check the URL (https) and the network path. |
 | 403 | `InsufficientScope` | The token's `scope` claim lacks a required scope. |
 | `build()` fails at start-up | `ConfigError` | The message names the contradiction (no audience, a classical algorithm, an http URL to a remote host). |
-| 500 with an empty body | `MissingAuthLayer` | A route uses `Auth` without the layer in front of it. |
+| 500 with `{"error":"server_error"}` | `MissingAuthLayer` | A route uses `Auth` without the layer in front of it. |

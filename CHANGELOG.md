@@ -35,7 +35,7 @@ maturity label means.
   and no install script.
 - `latticegate/testing`: the adapter kit. `createAdapterFixture`,
   `adapterCases(fixture)` and `checkAdapter({ fixture, send })` publish the
-  48 requests every adapter must answer correctly, so that an adapter for
+  57 requests every adapter must answer correctly, so that an adapter for
   any framework can be held to the same bar. The requests cover header
   spellings and malformations, two `Authorization` fields, a token in the
   URL, bad tokens, scopes, every method, a value planted before the adapter,
@@ -212,7 +212,8 @@ maturity label means.
   layer for a tonic server; `auth.interceptor()` is for keys held in memory
   only. Refusals map to `UNAUTHENTICATED`, `PERMISSION_DENIED` and
   `UNAVAILABLE`, with the error code in the metadata entry
-  `latticegate-error-code`. `authorization-bin` is refused.
+  `latticegate-error-code`. `authorization-bin` is refused as malformed
+  (`ERR_BEARER_MALFORMED`).
 - `AuthLayer::authenticate_values()`, the entry point that every Rust
   adapter uses, and `Rejection::code()`, the stable error code. Recipes
   [Protect an actix-web API](docs/recipes/protect-an-actix-web-api.md) and
@@ -222,7 +223,7 @@ maturity label means.
   Express and on Fastify; the guard takes the token it verified, never a
   value on the request, so controllers need no change. `latticegate/elysia`:
   `auth.onRequest`, for `.onRequest()` before `.derive(auth)`, does the same
-  for Elysia. Both early forms pass all 48 cases of the adapter kit
+  for Elysia. Both early forms pass every case of the adapter kit
   ([#60](https://github.com/BetaBots-LLC/latticegate/issues/60)).
 - npm: where the JavaScript runtime has ML-DSA or ML-KEM in WebCrypto and
   passes a known-answer self-test at first use, `mldsa`, `mlkem`,
@@ -258,8 +259,13 @@ maturity label means.
   adapters for FastAPI, any ASGI or WSGI application, Django and Flask,
   typed claims with Pydantic models, and `latticegate.testing`. The remote
   JWK Set is fetched directly over TLS 1.3 within one deadline, and no
-  proxy setting is read. Published from the release workflow with PyPI
-  trusted publishing and attestations
+  proxy setting is read. The header checks and the answers are the Rust
+  core's; the binding has none of its own. Django: a request whose bearer
+  token the adapter verified skips Django's CSRF check only if it carries
+  no ambient credential (no cookie named in `LATTICEGATE["AMBIENT_COOKIES"]`,
+  by default the session cookie); with one, Django's check runs as usual.
+  Published from the release workflow with PyPI trusted publishing and
+  attestations
   ([ADR 0017](docs/decisions/0017-python-package.md),
   [#40](https://github.com/BetaBots-LLC/latticegate/issues/40)).
 - A second backend: the feature `aws-lc` of `latticegate` (passed on by
@@ -278,9 +284,22 @@ maturity label means.
   [#39](https://github.com/BetaBots-LLC/latticegate/issues/39)).
 - `Backend::fips_mode()`, `self_test_failures()` and `check_context()`.
 - The adapter kit's request cases as data for other languages,
-  `vectors/adapter-cases/cases.json`: the Go middleware and the Python
-  adapters run all 48. `scripts/interop.sh` exchanges tokens and JWKs
-  between Rust, TypeScript, Go and Python in every direction.
+  `vectors/adapter-cases/cases.json`: the Go middleware, the Python
+  adapters and the Rust adapters (axum, actix-web, tonic) run them, and
+  each runner asserts its count. Next to it, `bearer-values.json`: 2,038
+  `Authorization` values with the outcome of each, written by the Rust
+  reference and run by TypeScript, Go and Python, so that "the same rules"
+  is a file ([#68](https://github.com/BetaBots-LLC/latticegate/issues/68)).
+  `scripts/interop.sh` exchanges tokens and JWKs between Rust, TypeScript,
+  Go and Python in every direction.
+- `latticegate/testing`: nine more cases in the adapter kit (57 in all):
+  two Bearer credentials joined by a comma, a second word after a valid
+  token, claims changed after signing, OPTIONS, POST, PUT, PATCH and DELETE
+  with a valid token, and a planted value followed by an expired token.
+  An adapter that passed the 48 may fail one of these: that is the point.
+- `latticegate-tower`: `Rejection::body`, `Rejection::keys_unavailable`,
+  `server_error_response`, `MalformedCredentials::MultipleCredentials` and
+  `GrpcAuthService`; `latticegate-jose`: `Verifier::max_token_len`.
 - The NIST ACVP and Wycheproof vectors also run through `latticegate`'s
   public API, under either backend, with the cases a backend cannot
   express counted as not runnable.
@@ -315,6 +334,45 @@ maturity label means.
 - `latticegate-jose`: a `VerifyingKey` is expanded at its first verification,
   not at import; import accepts and refuses the same keys with the same
   errors.
+- `latticegate-mldsa`: `sign_prehashed` and `verify_prehashed` refuse a
+  pre-hash function weaker than the parameter set with the new
+  `Error::PreHashTooWeak` (FIPS 204, Section 5.4), as `latticegate-slhdsa`
+  does ([ADR 0018](docs/decisions/0018-pre-hash-strength-is-checked-by-default.md),
+  [#66](https://github.com/BetaBots-LLC/latticegate/issues/66)). These
+  calls now fail when signing and when verifying, signatures made with 0.1
+  included:
+  - SHA2-224, SHA2-512/224 and SHA3-224 with every parameter set;
+  - SHA2-256, SHA2-512/256, SHA3-256 and SHAKE128 with ML-DSA-65 and
+    ML-DSA-87;
+  - SHA2-384 and SHA3-384 with ML-DSA-87.
+
+  Pre-hash with SHA2-512, SHA3-512 or SHAKE256, which suit every set, and
+  sign again, or sign the message itself with `sign`.
+  `PreHash::is_adequate_for(LAMBDA)` checks a choice at start-up. Old weak
+  signatures can only be checked with the `hazmat`-only
+  `verify_prehashed_unchecked`, which, like `sign_prehashed_unchecked`,
+  exists for test vectors and interoperability tests. `latticegate`
+  already refused these pairings; its `Error::WeakPreHash` message now
+  names the adequate functions. Both primitives and `latticegate` check in
+  one order: context length, strength, digest length.
+- `latticegate-tower`, `latticegate-actix`: a refusal carries the JSON body
+  of every other latticegate middleware (`{"error": …, "message": …}`),
+  `Content-Type: application/json; charset=utf-8` and
+  `Cache-Control: no-store`, where 0.1 sent an empty body; the extractor's
+  500 carries `server_error`. `Rejection::response` and `AuthService` now
+  need a body type that can be made from `&'static str` (axum's `Body`,
+  `Full<Bytes>`, `String`, `Bytes`, `Vec<u8>`): `Empty`, `BoxBody` and
+  tonic's body no longer work with the plain layer, so put `auth.grpc()`
+  in front of a tonic server
+  ([#68](https://github.com/BetaBots-LLC/latticegate/issues/68)).
+- One reading of the `Authorization` header in Rust, TypeScript, Go and
+  Python (docs/parity.md, "The Authorization header"). In Rust, a comma
+  followed by `Bearer` in one value is 400 `ERR_BEARER_MULTIPLE` (0.1: 401
+  without a code, or 400 `ERR_BEARER_MALFORMED`), and a value over the
+  token limit plus 64 bytes (16,448 by default) is 401 `ERR_JWT_TOO_LARGE`
+  before it is parsed. In npm and Go the check for a second credential
+  runs before the scheme is read, and `Bearer` followed directly by a
+  comma counts as one (#68).
 - `latticegate-jose` does every ML-DSA operation through `latticegate`, so
   that the backend of a build is decided in one crate; its API is
   unchanged.
@@ -341,6 +399,11 @@ maturity label means.
 
 ### Security
 
+- An over-long token is refused before any key is looked up, in Rust, npm
+  and Go as in Python: it gets 401 `ERR_JWT_TOO_LARGE` and cannot cause a
+  JWK Set fetch. Before, the Rust layer with `RemoteJwks`, the npm
+  middleware and the Go middleware fetched first, so that during a key
+  outage such a request got 503 (#68).
 - `latticegate-jose` and `latticegate-tower` 0.1.0 and 0.1.1: a `Verifier`
   that requires a token type (as `AuthLayer` does by default) panicked on a
   token whose `typ` header has a multi-byte character across its 13th byte.

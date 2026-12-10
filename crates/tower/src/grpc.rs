@@ -19,16 +19,18 @@
 //!   [`AuthLayer::interceptor`] refuses a layer with a `RemoteJwks`.
 //!
 //! Both read the bearer token from the ASCII `authorization` metadata,
-//! exactly as the layer reads the `Authorization` header (one entry,
-//! `Bearer`, any case, `1*SP b64token`). Binary `authorization-bin` metadata
-//! is refused, as a second `Authorization` header is. On success the
+//! exactly as the layer reads the `Authorization` header (one entry, one
+//! credential, `Bearer`, any case, `1*SP b64token`). Binary
+//! `authorization-bin` metadata, alone or next to an ASCII entry, is refused
+//! as malformed (`ERR_BEARER_MALFORMED`): a credential in a form the layer
+//! never reads, not a second one. On success the
 //! [`VerifiedToken<C>`] is in the request's extensions
 //! (`request.extensions().get::<VerifiedToken>()` in the handler); on a
 //! refusal the service is not called and the client gets:
 //!
 //! | [`Rejection`] | gRPC status |
 //! | --- | --- |
-//! | `MissingCredentials`, `OtherScheme`, `MalformedCredentials`, `InvalidToken`, `TestToken` | `UNAUTHENTICATED` |
+//! | `MissingCredentials`, `OtherScheme`, `MalformedCredentials` (two `authorization` entries or two credentials in one, `ERR_BEARER_MULTIPLE`, included), `InvalidToken`, `TestToken` | `UNAUTHENTICATED` |
 //! | `InsufficientScope` | `PERMISSION_DENIED` |
 //! | `KeysUnavailable` | `UNAVAILABLE`, with `retry-after: <seconds>` metadata |
 //!
@@ -41,20 +43,22 @@
 
 use core::fmt;
 use core::marker::PhantomData;
+use core::task::{Context, Poll};
 use std::sync::Arc;
 
-use http::HeaderMap;
 use http::header::AUTHORIZATION;
+use http::{HeaderMap, Request, Response};
 use latticegate_jose::Claims;
 use serde::de::DeserializeOwned;
 use tonic::metadata::{MetadataMap, MetadataValue};
 use tonic::service::Interceptor;
 use tonic::{Code, Status};
 use tower_layer::Layer;
+use tower_service::Service;
 
 use crate::bearer::{self, Credential};
 use crate::error::invalid;
-use crate::layer::{Answer, AuthService, Shared, Step};
+use crate::layer::{ResponseFuture, Shared, Step, guard};
 use crate::observe::VerificationProbe;
 use crate::rejection::is_scope_token;
 use crate::{AuthLayer, ConfigError, KeySetError, MalformedCredentials, Rejection};
@@ -164,10 +168,71 @@ impl<C> fmt::Debug for GrpcAuthLayer<C> {
 }
 
 impl<S, C> Layer<S> for GrpcAuthLayer<C> {
-    type Service = AuthService<S, C>;
+    type Service = GrpcAuthService<S, C>;
 
     fn layer(&self, inner: S) -> Self::Service {
-        AuthService::new(inner, Arc::clone(&self.shared), Answer::Grpc)
+        GrpcAuthService {
+            inner,
+            shared: Arc::clone(&self.shared),
+            claims: PhantomData,
+        }
+    }
+}
+
+/// The service [`GrpcAuthLayer`] wraps around yours: the checks of
+/// [`AuthService`](crate::AuthService), every refusal answered as a gRPC
+/// status (a trailers-only response, with an empty body of the service's
+/// own type). See [`GrpcAuthLayer`].
+pub struct GrpcAuthService<S, C = Claims> {
+    inner: S,
+    shared: Arc<Shared>,
+    claims: PhantomData<fn() -> C>,
+}
+
+impl<S: Clone, C> Clone for GrpcAuthService<S, C> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            shared: Arc::clone(&self.shared),
+            claims: PhantomData,
+        }
+    }
+}
+
+impl<S: fmt::Debug, C> fmt::Debug for GrpcAuthService<S, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GrpcAuthService")
+            .field("inner", &self.inner)
+            .field("shared", &self.shared)
+            .finish()
+    }
+}
+
+impl<S, C, ReqBody, ResBody> Service<Request<ReqBody>> for GrpcAuthService<S, C>
+where
+    S: Service<Request<ReqBody>, Response = Response<ResBody>> + Clone + Send + 'static,
+    S::Future: Send + 'static,
+    S::Error: 'static,
+    ReqBody: Send + 'static,
+    ResBody: Default + 'static,
+    C: DeserializeOwned + Clone + Send + Sync + 'static,
+{
+    type Response = Response<ResBody>;
+    type Error = S::Error;
+    type Future = ResponseFuture<S::Future, ResBody, S::Error>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, request: Request<ReqBody>) -> Self::Future {
+        guard::<S, C, ReqBody, ResBody>(
+            &self.shared,
+            &mut self.inner,
+            request,
+            credential,
+            |rejection| status(rejection).into_http(),
+        )
     }
 }
 
@@ -248,6 +313,7 @@ where
                 .get_all("authorization")
                 .iter()
                 .map(MetadataValue::as_bytes),
+            self.shared.credentials_limit,
         );
         let outcome = match self.shared.start::<C>(credential) {
             Step::Done(outcome) => outcome,
@@ -273,24 +339,30 @@ where
     }
 }
 
-/// The credential of a gRPC request given as HTTP headers (the Tower form).
-pub(crate) fn credential(headers: &HeaderMap) -> Credential<'_> {
+/// The credential of a gRPC request given as HTTP headers (the Tower form);
+/// a value longer than `max_len` is not read.
+fn credential(headers: &HeaderMap, max_len: usize) -> Credential<'_> {
     read(
         headers.contains_key(AUTHORIZATION_BIN),
         headers
             .get_all(AUTHORIZATION)
             .iter()
             .map(http::HeaderValue::as_bytes),
+        max_len,
     )
 }
 
 /// The `authorization` values, read as the `Authorization` header is; any
 /// `authorization-bin` entry refuses the request.
-fn read<'a>(binary: bool, ascii: impl IntoIterator<Item = &'a [u8]>) -> Credential<'a> {
+fn read<'a>(
+    binary: bool,
+    ascii: impl IntoIterator<Item = &'a [u8]>,
+    max_len: usize,
+) -> Credential<'a> {
     if binary {
         return Credential::Malformed(MalformedCredentials::BinaryAuthorization);
     }
-    bearer::extract(ascii)
+    bearer::extract(ascii, max_len)
 }
 
 impl Rejection {

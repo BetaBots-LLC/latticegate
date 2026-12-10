@@ -309,7 +309,7 @@ installs each wheel where it runs (the Linux ones in clean
 without Rust, on x86-64 and ARM64; macOS on arm64 and, for the x86-64
 wheel, under Rosetta with an x86-64 Python; Windows), builds the sdist into a
 wheel in one container and tests it in another, and runs the package's
-tests, the 48 adapter cases among them, against the installed wheel, with
+tests, the 57 adapter cases among them, against the installed wheel, with
 the test requirements pinned by hash (`bindings/python/requirements-dev.txt`)
 and no framework test skipped. Then `pypi`, in the `release` environment,
 waits for approval, downloads the eight artifacts by name, refuses any file

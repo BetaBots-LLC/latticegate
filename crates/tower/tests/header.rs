@@ -17,7 +17,15 @@ async fn no_authorization_header_is_a_bare_bearer_challenge() {
     // RFC 6750, Section 3.1: no error code when no credentials were sent.
     assert_eq!(header(&response, "www-authenticate"), Some("Bearer"));
     assert_eq!(header(&response, "cache-control"), Some("no-store"));
-    assert!(response.body().is_empty());
+    // The body of every latticegate middleware: it never says why.
+    assert_eq!(
+        header(&response, "content-type"),
+        Some("application/json; charset=utf-8")
+    );
+    assert_eq!(
+        response.body(),
+        r#"{"error":"unauthorized","message":"Authentication required."}"#
+    );
     assert_eq!(calls.count(), 0);
     assert!(matches!(rejections.last(), Rejection::MissingCredentials));
 }
@@ -84,7 +92,10 @@ async fn assert_invalid_request(value: &[u8], expected: MalformedCredentials) {
         header(&response, "www-authenticate"),
         Some(r#"Bearer error="invalid_request""#)
     );
-    assert!(response.body().is_empty());
+    assert_eq!(
+        response.body(),
+        r#"{"error":"invalid_request","message":"Bad request."}"#
+    );
     assert_eq!(calls.count(), 0, "{value:?}");
     match rejections.last() {
         Rejection::MalformedCredentials(why) => assert_eq!(why, expected, "{value:?}"),
@@ -187,13 +198,72 @@ async fn very_long_values_are_refused_before_any_decoding() {
         rejections.last(),
         Rejection::InvalidToken(latticegate_tower::jose::Error::TokenTooLarge { .. })
     ));
-    // A long value with a space far inside is malformed, not long.
+    // RFC 9110, Section 5.4: a value longer than the verifier's limit and
+    // 64 bytes for the scheme (16,448 bytes) is refused before it is read,
+    // whatever it holds, as a token over the limit, as the npm package and
+    // the Go middleware refuse it.
+    for value in [
+        format!("Bearer {long} {long}"),
+        format!("Basic {long}"),
+        format!("Bearer {}", "a".repeat(16_448 - 7 + 1)),
+    ] {
+        let response = send(&layer, &calls, request(Some(&value))).await;
+        assert_status(&response, StatusCode::UNAUTHORIZED);
+        assert!(
+            matches!(
+                rejections.last(),
+                Rejection::InvalidToken(latticegate_tower::jose::Error::TokenTooLarge {
+                    len,
+                    max: 16_448,
+                }) if len == value.len()
+            ),
+            "{}",
+            rejections.last()
+        );
+    }
+    // Within the limit, the value is read: a space inside is malformed.
+    let half = "a".repeat(8_000);
     let response = send(
         &layer,
         &calls,
-        request(Some(&format!("Bearer {long} {long}"))),
+        request(Some(&format!("Bearer {half} {half}"))),
     )
     .await;
     assert_status(&response, StatusCode::BAD_REQUEST);
+    assert_eq!(calls.count(), 0);
+}
+
+#[tokio::test]
+async fn the_length_limit_follows_the_verifiers_token_limit() {
+    use latticegate_tower::jose::{Error as JoseError, Issuer, Verifier, profile};
+    let rejections = Rejections::default();
+    let calls = Calls::default();
+    let verifier = Verifier::builder()
+        .allow(profile::PQ_WEB)
+        .issuer(Issuer::new(common::ISSUER).key(common::issuer_key().verifying_key()))
+        .audience(common::AUDIENCE)
+        .max_token_len(32_768)
+        .build()
+        .expect("verifier");
+    let layer = latticegate_tower::AuthLayer::builder()
+        .verifier(verifier)
+        .on_reject(rejections.hook())
+        .build()
+        .expect("layer");
+    // Read, and refused by the verifier as not a JWT.
+    let within = format!("Bearer {}", "a".repeat(20_000));
+    let response = send(&layer, &calls, request(Some(&within))).await;
+    assert_status(&response, StatusCode::UNAUTHORIZED);
+    assert!(matches!(
+        rejections.last(),
+        Rejection::InvalidToken(JoseError::Malformed(_))
+    ));
+    // Not read: longer than 32,768 bytes and 64.
+    let beyond = format!("Bearer {}", "a".repeat(32_768 + 64));
+    send(&layer, &calls, request(Some(&beyond))).await;
+    assert!(matches!(
+        rejections.last(),
+        Rejection::InvalidToken(JoseError::TokenTooLarge { max: 32_832, .. })
+    ));
     assert_eq!(calls.count(), 0);
 }

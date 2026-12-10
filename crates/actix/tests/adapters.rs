@@ -1,8 +1,8 @@
-//! The adapter cases shared by every Rust adapter (latticegate-tower's
-//! `tests/adapter_cases/`), through actix-web: an `HttpServer` on a loopback
-//! socket, with `AuthMiddleware` in front of the route, and with the `Auth`
-//! extractor alone; then what only actix-web has to show: a refused request
-//! is answered before its body is read.
+//! The adapter kit's request cases (`vectors/adapter-cases/cases.json`, read
+//! by latticegate-tower's `tests/adapter_cases/`), through actix-web: an
+//! `HttpServer` on a loopback socket, with `AuthMiddleware` in front of the
+//! route, and with the `Auth` extractor alone; then what only actix-web has
+//! to show: a refused request is answered before its body is read.
 
 #[path = "../../tower/tests/adapter_cases/mod.rs"]
 mod adapter_cases;
@@ -12,15 +12,18 @@ use std::time::Duration;
 
 use actix_web::dev::{ServerHandle, Service as _};
 use actix_web::{App, HttpMessage as _, HttpResponse, HttpServer, web};
-use adapter_cases::{Fixture, Keys, PATH, SUBJECT, SUBJECT_HEADER, send, send_raw};
-use latticegate_actix::{Auth, AuthLayer, AuthMiddleware, VerifiedToken};
+use adapter_cases::{Fixture, KIT_CASES, Recorder, Report, send, send_raw};
+use latticegate_actix::{Auth, AuthLayer, AuthMiddleware};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-async fn orders(Auth(token): Auth) -> HttpResponse {
+/// The header in which `/create` returns the subject it saw.
+const SUBJECT_HEADER: &str = "x-subject";
+
+/// The protected route: `{"user": <sub>}` of the verified token, recorded.
+async fn orders(recorder: web::Data<Recorder>, Auth(token): Auth) -> HttpResponse {
     let subject = token.claims.sub.unwrap_or_default();
-    HttpResponse::Ok()
-        .insert_header((SUBJECT_HEADER, subject.clone()))
-        .body(subject)
+    recorder.saw(&subject);
+    HttpResponse::Ok().json(serde_json::json!({ "user": subject }))
 }
 
 /// A handler that reads a JSON body after the token.
@@ -50,24 +53,28 @@ impl Running {
     }
 }
 
-/// Serves [`PATH`] (every method) and `/create` (POST, JSON) on a loopback
-/// port; outside the adapter, middleware plants a `VerifiedToken` in every
-/// request if `planted` is given.
-fn start(mode: Mode, layer: AuthLayer, planted: Option<VerifiedToken>) -> Running {
+/// Serves the fixture's path (every method) and `/create` (POST, JSON) on
+/// a loopback port; outside the adapter, middleware plants a verified token
+/// for another subject when the case asks for one.
+fn start(mode: Mode, layer: AuthLayer, fixture: &Fixture) -> Running {
     let auth = AuthMiddleware::from(layer);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
     let addr = listener.local_addr().expect("address");
+    let path = fixture.path.clone();
+    let planting = fixture.planting();
+    let recorder = web::Data::new(fixture.recorder());
     let server = match mode {
         Mode::Middleware => HttpServer::new(move || {
-            let planted = planted.clone();
+            let planting = planting.clone();
             App::new()
-                .route(PATH, web::route().to(orders))
+                .app_data(recorder.clone())
+                .route(&path, web::route().to(orders))
                 .route("/create", web::post().to(create))
                 .wrap(auth.clone())
                 // The last `wrap` runs first: the planting comes before the adapter.
                 .wrap_fn(move |request, service| {
-                    if let Some(token) = &planted {
-                        request.extensions_mut().insert(token.clone());
+                    if let Some(token) = planting.get() {
+                        request.extensions_mut().insert(token);
                     }
                     service.call(request)
                 })
@@ -77,14 +84,15 @@ fn start(mode: Mode, layer: AuthLayer, planted: Option<VerifiedToken>) -> Runnin
         .expect("listen")
         .run(),
         Mode::Extractor => HttpServer::new(move || {
-            let planted = planted.clone();
+            let planting = planting.clone();
             App::new()
                 .app_data(auth.clone())
-                .route(PATH, web::route().to(orders))
+                .app_data(recorder.clone())
+                .route(&path, web::route().to(orders))
                 .route("/create", web::post().to(create))
                 .wrap_fn(move |request, service| {
-                    if let Some(token) = &planted {
-                        request.extensions_mut().insert(token.clone());
+                    if let Some(token) = planting.get() {
+                        request.extensions_mut().insert(token);
                     }
                     service.call(request)
                 })
@@ -100,49 +108,46 @@ fn start(mode: Mode, layer: AuthLayer, planted: Option<VerifiedToken>) -> Runnin
 }
 
 async fn run_cases(mode: Mode) {
-    let fixture = Fixture::new();
-    let planted = fixture.planted().await;
-    let mut servers = Vec::new();
-    for keys in [Keys::Static, Keys::Outage] {
-        for plant in [false, true] {
-            let running = start(
-                mode,
-                fixture.layer_for(keys),
-                plant.then(|| planted.clone()),
-            );
-            servers.push(((keys, plant), running));
-        }
-    }
-    let cases = fixture.http_cases();
-    assert!(cases.len() > 30, "{} cases", cases.len());
-    for case in &cases {
-        let (_, server) = servers
-            .iter()
-            .find(|(key, _)| *key == (case.keys, case.plant))
-            .expect("a server for the case");
+    let fixture = Fixture::new().await;
+    let keys = start(mode, fixture.layer(), &fixture);
+    let outage = start(mode, fixture.outage_layer().await, &fixture);
+    let mut report = Report::new(&format!("actix-web, {mode:?}"));
+    for case in fixture.cases() {
+        let server = if case.outage { &outage } else { &keys };
+        fixture.begin(case);
         let answer = send(server.addr, case).await;
-        case.check_http(&answer, &fixture.take_rejections());
+        let observed = fixture.finish(case);
+        report.add(case, case.check_http(&fixture, &answer, &observed));
     }
-    for (_, server) in servers {
-        server.stop().await;
-    }
+    keys.stop().await;
+    outage.stop().await;
+    report.finish(KIT_CASES);
 }
 
 #[actix_web::test]
-async fn the_middleware_answers_every_adapter_case() {
+async fn the_middleware_answers_every_case_of_the_kit() {
     run_cases(Mode::Middleware).await;
 }
 
 #[actix_web::test]
-async fn the_extractor_alone_answers_every_adapter_case() {
+async fn the_extractor_alone_answers_every_case_of_the_kit() {
     run_cases(Mode::Extractor).await;
 }
 
 #[actix_web::test]
 async fn a_refused_request_is_answered_before_its_body_is_read() {
-    let fixture = Fixture::new();
-    let server = start(Mode::Middleware, fixture.layer(), None);
-    let valid = format!("Bearer {}", fixture.valid());
+    let fixture = Fixture::new().await;
+    let server = start(Mode::Middleware, fixture.layer(), &fixture);
+    let valid = String::from_utf8(
+        fixture
+            .cases()
+            .iter()
+            .find(|case| case.status == 200)
+            .expect("a valid case")
+            .authorization()[0]
+            .to_vec(),
+    )
+    .expect("ASCII");
     let post = |content_type: &'static [u8], body: &'static [u8], token: Option<String>| {
         let addr = server.addr;
         async move {
@@ -171,8 +176,11 @@ async fn a_refused_request_is_answered_before_its_body_is_read() {
             String::from_utf8_lossy(content_type)
         );
         assert_eq!(answer.header("www-authenticate").as_deref(), Some("Bearer"));
-        assert!(answer.body.is_empty());
-        assert_eq!(fixture.take_rejections().len(), 1);
+        assert_eq!(
+            answer.body,
+            br#"{"error":"unauthorized","message":"Authentication required."}"#
+        );
+        assert_eq!(fixture.finish(&fixture.cases()[0]).codes.len(), 1);
     }
     // With a valid token, the handler's body extractor sees the same bodies
     // and refuses them itself (actix-web's `Json` answers 400 to both).
@@ -183,11 +191,14 @@ async fn a_refused_request_is_answered_before_its_body_is_read() {
         let answer = post(content_type, body, Some(valid.clone())).await;
         assert!(matches!(answer.status, 400 | 415), "{}", answer.status);
         assert_eq!(answer.header("www-authenticate"), None);
-        assert!(fixture.take_rejections().is_empty());
+        assert!(fixture.finish(&fixture.cases()[0]).codes.is_empty());
     }
     let ok = post(b"application/json", b"{\"n\":1}", Some(valid)).await;
     assert_eq!(ok.status, 200);
-    assert_eq!(ok.header(SUBJECT_HEADER).as_deref(), Some(SUBJECT));
+    assert_eq!(
+        ok.header(SUBJECT_HEADER).as_deref(),
+        Some(fixture.subject.as_str())
+    );
     assert_eq!(ok.body, b"{\"n\":1}");
 
     // A body announced and never sent: the refusal does not wait for it.
@@ -263,7 +274,8 @@ async fn typed_claims_and_a_missing_middleware() {
     assert_eq!(response.status(), 200);
     assert_eq!(read_body(response).await, "user-123@acme");
     // A handler asking for another claims type than the middleware's: a
-    // configuration error, 500 with an empty body, explained for the logs.
+    // configuration error, 500 with the JSON body of every latticegate
+    // middleware, which says nothing about it; explained for the logs.
     let response = call_service(&app, request("/plain")).await;
     assert_eq!(response.status(), 500);
     let error = *response
@@ -271,7 +283,17 @@ async fn typed_claims_and_a_missing_middleware() {
         .extensions()
         .get::<MissingAuthMiddleware>()
         .expect("the error, for a logging middleware");
-    assert!(read_body(response).await.is_empty());
+    assert_eq!(
+        response
+            .headers()
+            .get("cache-control")
+            .map(|value| value.as_bytes()),
+        Some(&b"no-store"[..])
+    );
+    assert_eq!(
+        read_body(response).await,
+        r#"{"error":"server_error","message":"Internal error."}"#
+    );
     let explanation = error.to_string();
     assert!(
         explanation.contains(std::any::type_name::<latticegate_actix::jose::Claims>())

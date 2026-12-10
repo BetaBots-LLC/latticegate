@@ -231,7 +231,10 @@ def test_the_authenticator_reads_the_header_as_the_core_does() -> None:
         (f"Bearer {token},Bearer {token}",): "ERR_BEARER_MULTIPLE",
         (f"Bearer {token}, bearer {token}",): "ERR_BEARER_MULTIPLE",
         (f"Basic YWxp, Bearer {token}",): "ERR_BEARER_MULTIPLE",
-        (f"Bearer\t, Bearer {token}",): "ERR_BEARER_MALFORMED",
+        # Two credentials are found before the first is read (RFC 9110, Section 11.6.2).
+        (f"Bearer\t, Bearer {token}",): "ERR_BEARER_MULTIPLE",
+        (f"Bearer\t{token}",): "ERR_BEARER_MALFORMED",
+        ("Basic " + "a" * 16_500,): "ERR_JWT_TOO_LARGE",
         (f"Bearer {token},",): "ERR_BEARER_MALFORMED",
         ("Bearer a b",): "ERR_BEARER_MALFORMED",
         ("Bearer " + "a" * 16_500,): "ERR_JWT_TOO_LARGE",

@@ -1,0 +1,16 @@
+# libFuzzer dictionary of the bearer target: the words and separators of
+# the Authorization grammar (RFC 9110, Sections 5.3, 5.5 and 11; RFC 6750,
+# Section 2.1). Generic tokens only: nothing here is aimed at a particular bug.
+"Bearer"
+"bearer"
+"BEARER"
+"Basic"
+"Bearer "
+", Bearer "
+",Bearer "
+","
+" "
+"\x09"
+"="
+"=="
+"."

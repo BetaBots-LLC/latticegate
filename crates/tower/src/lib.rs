@@ -3,7 +3,7 @@
 //! verifies the token as an ML-DSA JWT ([RFC 9964]) with
 //! [`latticegate-jose`](latticegate_jose), and either passes the request on
 //! with the verified token in its extensions or answers 400, 401, 403 or
-//! 503 itself.
+//! 503 itself, with the JSON body every latticegate middleware sends.
 //!
 //! **Status: experimental and unaudited.** The token verification is
 //! `latticegate-jose`'s; neither crate has been reviewed by a third party,
@@ -107,6 +107,8 @@
 #[cfg(feature = "axum")]
 mod axum;
 mod bearer;
+#[cfg(test)]
+mod bearer_values;
 mod error;
 #[cfg(feature = "exchange")]
 pub mod exchange;
@@ -137,11 +139,11 @@ pub use crate::error::ConfigError;
 #[cfg(feature = "fetch")]
 pub use crate::fetch::{HttpsFetcher, MAX_RESPONSE_HEAD_LEN};
 #[cfg(feature = "tonic")]
-pub use crate::grpc::{AuthInterceptor, ERROR_CODE_METADATA, GrpcAuthLayer};
+pub use crate::grpc::{AuthInterceptor, ERROR_CODE_METADATA, GrpcAuthLayer, GrpcAuthService};
 #[cfg(feature = "axum")]
 pub use crate::jwks::{JWKS_CACHE_CONTROL, JWKS_CONTENT_TYPE, ServeJwks};
 pub use crate::layer::{AuthLayer, AuthLayerBuilder, AuthService, DEFAULT_TYPE, ResponseFuture};
-pub use crate::rejection::{MalformedCredentials, Rejection};
+pub use crate::rejection::{MalformedCredentials, Rejection, server_error_response};
 pub use crate::remote::{
     BoxFuture, DEFAULT_CACHE_LIFETIME, DEFAULT_COOLDOWN, DEFAULT_MAX_BODY_LEN, DEFAULT_MAX_KEYS,
     DEFAULT_TIMEOUT, FetchError, JwksFetcher, KeySetError, MAX_CACHE_LIFETIME, MAX_COOLDOWN,

@@ -70,6 +70,13 @@
    "change": "signature-first-character"
   },
   "token-3": {
+   "from": "token-1",
+   "change": "claims",
+   "claims": {
+    "sub": "alice-tampered"
+   }
+  },
+  "token-4": {
    "key": "fixture",
    "header": {
     "typ": "at+jwt"
@@ -87,7 +94,7 @@
    },
    "jti": false
   },
-  "token-4": {
+  "token-5": {
    "key": "unpublished-1",
    "header": {
     "typ": "at+jwt"
@@ -105,7 +112,7 @@
    },
    "jti": false
   },
-  "token-5": {
+  "token-6": {
    "key": "unpublished-2",
    "header": {
     "typ": "at+jwt"
@@ -122,7 +129,7 @@
    },
    "jti": false
   },
-  "token-6": {
+  "token-7": {
    "key": "fixture",
    "header": {
     "typ": "at+jwt"
@@ -140,7 +147,7 @@
    },
    "jti": true
   },
-  "token-7": {
+  "token-8": {
    "header": {
     "alg": "RS256",
     "kid": {
@@ -162,7 +169,7 @@
    },
    "jti": false
   },
-  "token-8": {
+  "token-9": {
    "header": {
     "alg": "ES256",
     "kid": {
@@ -184,7 +191,7 @@
    },
    "jti": false
   },
-  "token-9": {
+  "token-10": {
    "header": {
     "alg": "none",
     "kid": {
@@ -206,7 +213,7 @@
    },
    "jti": false
   },
-  "token-10": {
+  "token-11": {
    "header": {
     "alg": "HS256",
     "kid": {
@@ -228,7 +235,7 @@
    },
    "jti": false
   },
-  "token-11": {
+  "token-12": {
    "key": "unpublished-3",
    "header": {
     "typ": "at+jwt"
@@ -245,7 +252,7 @@
    },
    "jti": false
   },
-  "token-12": {
+  "token-13": {
    "key": "fixture",
    "header": {
     "typ": "JWT"
@@ -263,7 +270,7 @@
    },
    "jti": false
   },
-  "token-13": {
+  "token-14": {
    "key": "fixture",
    "header": {
     "typ": "at+jwt"
@@ -281,7 +288,7 @@
    },
    "jti": true
   },
-  "token-14": {
+  "token-15": {
    "key": "fixture",
    "header": {
     "typ": "at+jwt"
@@ -299,7 +306,7 @@
    },
    "jti": true
   },
-  "token-15": {
+  "token-16": {
    "key": "fixture",
    "header": {
     "typ": "at+jwt"
@@ -618,6 +625,40 @@
    "outage": false
   },
   {
+   "name": "two Bearer credentials in one header, as two headers joined by a comma",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1"
+       },
+       ",Bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 400,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_request\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_request",
+    "message": "Bad request."
+   },
+   "code": "ERR_BEARER_MULTIPLE",
+   "outage": false
+  },
+  {
    "name": "Bearer without a token",
    "request": {
     "method": "GET",
@@ -686,6 +727,37 @@
         "token": "token-1",
         "from": 100
        }
+      ]
+     ]
+    ]
+   },
+   "status": 400,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_request\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_request",
+    "message": "Bad request."
+   },
+   "code": "ERR_BEARER_MALFORMED",
+   "outage": false
+  },
+  {
+   "name": "a second word after a valid token",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1"
+       },
+       " extra"
       ]
      ]
     ]
@@ -927,7 +999,7 @@
    "outage": false
   },
   {
-   "name": "the wrong audience",
+   "name": "the claims changed after signing",
    "request": {
     "method": "GET",
     "path": "/api/orders",
@@ -938,6 +1010,36 @@
        "Bearer ",
        {
         "token": "token-3"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_SIGNATURE_INVALID",
+   "outage": false
+  },
+  {
+   "name": "the wrong audience",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-4"
        }
       ]
      ]
@@ -967,7 +1069,7 @@
       [
        "Bearer ",
        {
-        "token": "token-4"
+        "token": "token-5"
        }
       ]
      ]
@@ -997,7 +1099,7 @@
       [
        "Bearer ",
        {
-        "token": "token-5"
+        "token": "token-6"
        }
       ]
      ]
@@ -1027,7 +1129,7 @@
       [
        "Bearer ",
        {
-        "token": "token-6"
+        "token": "token-7"
        }
       ]
      ]
@@ -1057,7 +1159,7 @@
       [
        "Bearer ",
        {
-        "token": "token-7"
+        "token": "token-8"
        }
       ]
      ]
@@ -1087,7 +1189,7 @@
       [
        "Bearer ",
        {
-        "token": "token-8"
+        "token": "token-9"
        }
       ]
      ]
@@ -1117,7 +1219,7 @@
       [
        "Bearer ",
        {
-        "token": "token-9"
+        "token": "token-10"
        }
       ]
      ]
@@ -1147,7 +1249,7 @@
       [
        "Bearer ",
        {
-        "token": "token-10"
+        "token": "token-11"
        }
       ]
      ]
@@ -1177,7 +1279,7 @@
       [
        "Bearer ",
        {
-        "token": "token-11"
+        "token": "token-12"
        }
       ]
      ]
@@ -1207,7 +1309,7 @@
       [
        "Bearer ",
        {
-        "token": "token-12"
+        "token": "token-13"
        }
       ]
      ]
@@ -1237,7 +1339,7 @@
       [
        "Bearer ",
        {
-        "token": "token-13"
+        "token": "token-14"
        }
       ]
      ]
@@ -1267,7 +1369,7 @@
       [
        "Bearer ",
        {
-        "token": "token-14"
+        "token": "token-15"
        }
       ]
      ]
@@ -1297,7 +1399,7 @@
       [
        "Bearer ",
        {
-        "token": "token-15"
+        "token": "token-16"
        }
       ]
      ]
@@ -1336,6 +1438,136 @@
    "status": 200,
    "headers": {},
    "checkBody": false,
+   "code": null,
+   "outage": false
+  },
+  {
+   "name": "OPTIONS with a valid token reaches the route",
+   "request": {
+    "method": "OPTIONS",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 200,
+   "headers": {},
+   "checkBody": true,
+   "body": {
+    "user": "alice"
+   },
+   "code": null,
+   "outage": false
+  },
+  {
+   "name": "POST with a valid token reaches the route",
+   "request": {
+    "method": "POST",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 200,
+   "headers": {},
+   "checkBody": true,
+   "body": {
+    "user": "alice"
+   },
+   "code": null,
+   "outage": false
+  },
+  {
+   "name": "PUT with a valid token reaches the route",
+   "request": {
+    "method": "PUT",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 200,
+   "headers": {},
+   "checkBody": true,
+   "body": {
+    "user": "alice"
+   },
+   "code": null,
+   "outage": false
+  },
+  {
+   "name": "PATCH with a valid token reaches the route",
+   "request": {
+    "method": "PATCH",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 200,
+   "headers": {},
+   "checkBody": true,
+   "body": {
+    "user": "alice"
+   },
+   "code": null,
+   "outage": false
+  },
+  {
+   "name": "DELETE with a valid token reaches the route",
+   "request": {
+    "method": "DELETE",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-1"
+       }
+      ]
+     ]
+    ]
+   },
+   "status": 200,
+   "headers": {},
+   "checkBody": true,
+   "body": {
+    "user": "alice"
+   },
    "code": null,
    "outage": false
   },
@@ -1603,6 +1835,44 @@
    "outage": false
   },
   {
+   "name": "a value planted before the adapter, then an expired token: it is removed",
+   "request": {
+    "method": "GET",
+    "path": "/api/orders",
+    "headers": [
+     [
+      "authorization",
+      [
+       "Bearer ",
+       {
+        "token": "token-7"
+       }
+      ]
+     ]
+    ],
+    "plant": {
+     "claims": {
+      "sub": "mallory"
+     },
+     "scopes": [
+      "admin"
+     ]
+    }
+   },
+   "status": 401,
+   "headers": {
+    "www-authenticate": "Bearer error=\"invalid_token\"",
+    "cache-control": "no-store"
+   },
+   "checkBody": true,
+   "body": {
+    "error": "invalid_token",
+    "message": "The access token is not valid."
+   },
+   "code": "ERR_JWT_EXPIRED",
+   "outage": false
+  },
+  {
    "name": "a value planted before the adapter, then a token without the scope: it is removed",
    "request": {
     "method": "GET",
@@ -1613,7 +1883,7 @@
       [
        "Bearer ",
        {
-        "token": "token-13"
+        "token": "token-14"
        }
       ]
      ]

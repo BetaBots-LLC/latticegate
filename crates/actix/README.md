@@ -82,19 +82,20 @@ with ML-DSA: `AccessTokenIssuer` of `latticegate-jose` (re-exported as
 
 The middleware answers by itself, before your handler runs and before
 anything reads the request body, in every case but success, with
-`Cache-Control: no-store` and an empty body. The reason goes to
+`Cache-Control: no-store` and the JSON body every latticegate middleware sends (`{"error": …,
+"message": …}`, a fixed text per kind of refusal that never says why). The reason goes to
 `on_reject`, with its stable error code (`rejection.code()`, the codes of
 the [error reference](https://latticegate.dev/docs/reference/errors)).
 
 | Situation | Status | Headers | `rejection.code()` |
 | --- | --- | --- | --- |
 | No `Authorization` header, or another scheme (`Basic` …) | 401 | `WWW-Authenticate: Bearer` | `ERR_BEARER_MISSING` |
-| Two `Authorization` headers | 400 | `WWW-Authenticate: Bearer error="invalid_request"` | `ERR_BEARER_MULTIPLE` |
+| Two `Authorization` headers, or two credentials in one (a comma, then `Bearer` again) | 400 | `WWW-Authenticate: Bearer error="invalid_request"` | `ERR_BEARER_MULTIPLE` |
 | An empty token, whitespace or a character outside `b64token` in it, non-ASCII bytes | 400 | `WWW-Authenticate: Bearer error="invalid_request"` | `ERR_BEARER_MALFORMED` |
-| A malformed or forged token, an unknown key, another issuer, audience or `typ`, expired, a classical algorithm or `none` | 401 | `WWW-Authenticate: Bearer error="invalid_token"` | `ERR_JWT_*` |
+| A malformed or forged token, an unknown key, another issuer, audience or `typ`, expired, a classical algorithm or `none`; an `Authorization` value over 16,448 bytes, refused before it is read | 401 | `WWW-Authenticate: Bearer error="invalid_token"` | `ERR_JWT_*` (`ERR_JWT_TOO_LARGE` for the last) |
 | A valid token without a required scope | 403 | `WWW-Authenticate: Bearer error="insufficient_scope", scope="…"` | `ERR_INSUFFICIENT_SCOPE` |
 | The issuer's keys cannot be fetched or used | 503 | `Retry-After: <seconds>` | `ERR_JWKS_UNAVAILABLE`, `ERR_JWKS_INVALID` |
-| `Auth` in a route with neither the middleware nor its app data | 500, empty body | — | `MissingAuthMiddleware` in the response extensions, for your logs |
+| `Auth` in a route with neither the middleware nor its app data | 500, `{"error":"server_error","message":"Internal error."}` | `Cache-Control: no-store` | `MissingAuthMiddleware` in the response extensions, for your logs |
 
 These are the answers of `AuthLayer`, made by the same function. A token in
 the query string or the body is never read. A refused `POST` gets 401 even
@@ -285,7 +286,7 @@ later, so that no resolution can pick an affected release. The decision is
 
 | Suite | What it checks |
 | --- | --- |
-| `tests/adapters.rs` | The cases every Rust adapter of `AuthLayer` runs (`crates/tower/tests/adapter_cases/`, shared with the axum and tonic tests), through an actix-web `HttpServer` on a loopback socket, with the middleware and with the extractor alone: no header, another scheme, two headers, malformed values, non-ASCII bytes, a token in the query string, tampered, wrong audience, wrong issuer, expired, a JWT that is not an access token, a missing scope, a key-set outage, a `VerifiedToken` planted by other middleware, every method; status, `WWW-Authenticate`, `Retry-After`, `Cache-Control`, an empty body, the handler not called, the code reported to `on_reject`. Then a refused `POST` with an unknown content type or malformed JSON (401, not the body extractor's answer), a body announced and never sent (answered without waiting for it), typed claims, and the extractor without any configuration (500) |
+| `tests/adapters.rs` | Every case of the adapter kit (`vectors/adapter-cases/cases.json`, the npm package's cases as data, read by latticegate-tower's `tests/adapter_cases/`, which the axum and tonic tests use too), through an actix-web `HttpServer` on a loopback socket, with the middleware and with the extractor alone: status, `WWW-Authenticate`, `Retry-After`, `Cache-Control`, the JSON body, the handler not called on a refusal, the code reported to `on_reject` once. Then a refused `POST` with an unknown content type or malformed JSON (401, not the body extractor's answer), a body announced and never sent (answered without waiting for it), typed claims, and the extractor without any configuration (500 with the `server_error` body) |
 | `tests/example_testing.rs`, `tests/readme.rs` | The README's `TestIssuer` example runs, and its copy above matches the file |
 | README | The other Rust blocks compile and run as doctests |
 

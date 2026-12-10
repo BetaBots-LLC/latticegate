@@ -9,15 +9,21 @@
 /// 2.16.840.1.101.3.4.2, which becomes part of the signed message M′.
 ///
 /// The caller computes the digest; this crate signs and verifies it. FIPS
-/// 204, Section 5.4 asks for a pre-hash with at least λ bits of collision
-/// and second-preimage strength (λ = 128, 192, 256 for ML-DSA-44/65/87; the
-/// `LAMBDA` constant of each parameter-set module). Functions whose strength
-/// is lower (SHA2-224, SHA2-512/224 and SHA3-224 give 112 bits; SHA2-256,
-/// SHA2-512/256, SHA3-256 and SHAKE128 give 128) are accepted for
-/// interoperability and conformance testing, so choosing an adequate one is
-/// the caller's responsibility. [`PreHash::is_adequate_for`] makes the check
-/// (`prehash.is_adequate_for(mldsa87::LAMBDA)`); configuration layers should
-/// apply it before signing.
+/// 204, Section 5.4: "the digest that is signed needs to be generated using
+/// an approved hash function or XOF (e.g., from FIPS 180 or FIPS 202) that
+/// provides at least λ bits of classical security strength against both
+/// collision and second preimage attacks" (λ = 128, 192, 256 for
+/// ML-DSA-44/65/87; the `LAMBDA` constant of each parameter-set module).
+/// `sign_prehashed` and `verify_prehashed` refuse a weaker function with
+/// [`Error::PreHashTooWeak`](crate::Error::PreHashTooWeak): SHA2-224,
+/// SHA2-512/224 and SHA3-224 (112 bits) for every set, SHA2-256,
+/// SHA2-512/256, SHA3-256 and SHAKE128 (128 bits) for ML-DSA-65 and -87,
+/// and SHA2-384 and SHA3-384 (192 bits) for ML-DSA-87. SHA2-512, SHA3-512
+/// and SHAKE256 suit every set. [`PreHash::is_adequate_for`] makes the same
+/// check (`prehash.is_adequate_for(mldsa87::LAMBDA)`), for configuration
+/// layers that want to refuse earlier. The NIST ACVP vectors pair every
+/// function with every parameter set; the `hazmat` feature's
+/// `sign_prehashed_unchecked` and `verify_prehashed_unchecked` run them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PreHash {
@@ -137,9 +143,10 @@ impl PreHash {
     /// using an approved hash function or XOF ... that provides at least λ
     /// bits of classical security strength against both collision and
     /// second preimage attacks". Pass the `LAMBDA` constant of the
-    /// parameter-set module. [`sign_prehashed`](crate::mldsa65::SigningKey::sign_prehashed)
-    /// does not apply this check itself, because ACVP tests every function
-    /// with every parameter set.
+    /// parameter-set module.
+    /// [`sign_prehashed`](crate::mldsa65::SigningKey::sign_prehashed) and
+    /// [`verify_prehashed`](crate::mldsa65::VerifyingKey::verify_prehashed)
+    /// apply this check and refuse a function for which it is false.
     #[must_use]
     pub const fn is_adequate_for(self, lambda: u16) -> bool {
         self.security_strength() >= lambda

@@ -55,6 +55,13 @@ func TestBearerToken(t *testing.T) {
 		{[]string{"Bearer abc, Bearer def"}, "", latticegate.CodeBearerMultiple},
 		{[]string{"Bearer abc,bearer"}, "", latticegate.CodeBearerMultiple},
 		{[]string{"Bearer abc,Bearerx"}, "", latticegate.CodeBearerMalformed},
+		// Two credentials are found before the first is read, as latticegate-tower does.
+		{[]string{"Bearer\tabc, Bearer def"}, "", latticegate.CodeBearerMultiple},
+		{[]string{"Basic x,\tBEARER\ty"}, "", latticegate.CodeBearerMultiple},
+		{[]string{"Basic x, Digest y"}, "", latticegate.CodeBearerMissing},
+		{[]string{"Basic x, Bearer, Basic y"}, "", latticegate.CodeBearerMultiple},
+		{[]string{"Foo a=b, Bearer=c"}, "", latticegate.CodeBearerMissing},
+		{[]string{"Basic " + strings.Repeat("a", MaxAuthorizationLength)}, "", latticegate.CodeJWTTooLarge},
 		{[]string{"Bearer " + strings.Repeat("a", MaxAuthorizationLength)}, "", latticegate.CodeJWTTooLarge},
 	} {
 		token, err := BearerToken(c.values)

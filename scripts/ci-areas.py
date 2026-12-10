@@ -45,6 +45,9 @@ EVERYTHING = r"^\.github/(workflows/ci\.yml|actions/)|^scripts/ci-areas\.py$|^\.
 RULES = {
     "rust": [
         r"^crates/",
+        # The adapter kit's cases as data, which the axum, actix-web and
+        # tonic adapters' tests run.
+        r"^vectors/adapter-cases/",
         r"^examples/axum/",
         r"^bindings/",
         r"^tools/backend-unification/",

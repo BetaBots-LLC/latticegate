@@ -675,3 +675,28 @@ func TestTestTokenCheckWithAnyKeySource(t *testing.T) {
 		t.Error("a value that is not a pointer was marked")
 	}
 }
+
+// unreachableKeys is a key source whose keys can never be had, counting
+// how often it is asked.
+type unreachableKeys struct{ asked int }
+
+func (u *unreachableKeys) CurrentKeys(context.Context) (*JWKSet, error) {
+	u.asked++
+	return nil, errors.New("connection refused")
+}
+
+// A token no verifier reads is refused before any key is looked up, so it
+// cannot make a remote key set fetch, even while the keys are unavailable
+// (latticegate-tower, the npm package and Python answer it so too).
+func TestAnOverLongTokenIsRefusedBeforeTheKeys(t *testing.T) {
+	keys := &unreachableKeys{}
+	verifier := verifierFor(t, keys, VerifierConfig{})
+	_, err := verifier.Verify(context.Background(), strings.Repeat("A", DefaultMaxTokenLength+1))
+	if CodeOf(err) != CodeJWTTooLarge || keys.asked != 0 {
+		t.Fatalf("got %v after %d key lookups; want ERR_JWT_TOO_LARGE and none", err, keys.asked)
+	}
+	_, err = verifier.Verify(context.Background(), strings.Repeat("A", DefaultMaxTokenLength))
+	if CodeOf(err) != CodeJWKSUnavailable || keys.asked != 1 {
+		t.Fatalf("at the limit: got %v after %d key lookups; want ERR_JWKS_UNAVAILABLE after one", err, keys.asked)
+	}
+}

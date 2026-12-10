@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Exports the adapter kit's request cases (adapterCases in src/testing.ts)
 // to vectors/adapter-cases/cases.json, which other languages read: the Go
-// module's middleware tests run every case against a net/http server, and a
-// Python package will read the same file. The format is described in
-// vectors/README.md.
+// module's middleware tests run every case against a net/http server, the
+// Python package's against FastAPI, Starlette, Django and Flask, and the
+// Rust adapters' against axum, actix-web and tonic. The format is described
+// in vectors/README.md.
 //
 // No token is stored: a compact JWT in a tracked file reads as a leaked
 // credential to secret scanners (scripts/check-no-token-fixtures.py). Each
@@ -130,6 +131,27 @@ async function exportCases() {
     );
     if (sibling !== undefined && !(await signedByFixture(text, jws))) {
       specs[id] = { from: sibling[1].id, change: "signature-first-character" };
+      continue;
+    }
+    // Another token's header and signature on changed claims: the claims changed after signing.
+    const twin = [...tokens].find(
+      ([other, entry]) =>
+        other !== text &&
+        entry.jws.signature === jws.signature &&
+        other.slice(0, other.indexOf(".")) === text.slice(0, text.indexOf(".")),
+    );
+    if (twin !== undefined && !(await signedByFixture(text, jws))) {
+      const original = twin[1].jws.payload;
+      const changed = Object.fromEntries(
+        Object.entries(jws.payload).filter(([name, value]) => JSON.stringify(original[name]) !== JSON.stringify(value)),
+      );
+      if (
+        Object.keys(original).some((name) => !Object.hasOwn(jws.payload, name)) ||
+        Object.keys(changed).some((name) => ["iat", "exp", "jti"].includes(name))
+      ) {
+        throw new Error(`${id}: claims removed, or a time or jti changed, after signing; extend the format first`);
+      }
+      specs[id] = { from: twin[1].id, change: "claims", claims: sortKeys(changed) };
       continue;
     }
     const { iat, exp, jti, ...claims } = jws.payload;

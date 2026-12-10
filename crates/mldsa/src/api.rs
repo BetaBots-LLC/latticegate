@@ -9,6 +9,7 @@ macro_rules! parameter_set {
         params: $params:ty,
         k: $k:literal,
         l: $l:literal,
+        lambda: $lambda:literal,
         name: $name:literal $(,)?
     ) => {
         $(#[$doc])*
@@ -35,6 +36,7 @@ macro_rules! parameter_set {
 
             #[doc = concat!("λ, the collision strength of c̃ for ", $name, " in bits (FIPS 204, Table 1): the strength a HashML-DSA pre-hash needs (Section 5.4; see [`PreHash::is_adequate_for`]).")]
             pub const LAMBDA: u16 = <$params as crate::params::Params>::LAMBDA;
+            const _: () = assert!(LAMBDA == $lambda);
 
             /// Fixed message signed by the pairwise consistency test of
             /// [`SigningKey::generate`].
@@ -386,18 +388,72 @@ macro_rules! parameter_set {
                 /// `digest` is `PH(M)`, already computed by the caller with
                 /// the function `prehash` (FIPS 204, Section 5.4: it "must be
                 /// computed within a FIPS 140-validated cryptographic
-                /// module" for validated use). Pure ML-DSA
-                /// ([`sign`](Self::sign)) is preferred by the standard; use
-                /// each key for one of the two only (Section 5.4; DSA-R17,
-                /// DSA-R19).
+                /// module" for validated use). FIPS 204, Section 5.4: "the
+                /// digest that is signed needs to be generated using an
+                /// approved hash function or XOF ... that provides at least
+                /// λ bits of classical security strength against both
+                /// collision and second preimage attacks". This function
+                /// refuses a `prehash` weaker than that for this parameter
+                #[doc = concat!("set (λ = [`LAMBDA`] = ", stringify!($lambda), " bits; see [`PreHash::is_adequate_for`]).")]
+                /// SHA2-512, SHA3-512 and SHAKE256 are adequate for every
+                /// parameter set. Pure ML-DSA ([`sign`](Self::sign)) is
+                /// preferred by the standard; use each key for one of the
+                /// two only (Section 5.4; DSA-R17, DSA-R19).
                 ///
                 /// # Errors
                 ///
                 /// [`Error::ContextTooLong`] if `context` exceeds 255 bytes,
-                /// [`Error::InvalidLength`] if `digest` is not
+                /// [`Error::PreHashTooWeak`] if `prehash` is weaker than
+                /// this parameter set (checked before any randomness is
+                /// drawn), [`Error::InvalidLength`] if `digest` is not
                 /// `prehash.digest_len()` bytes long, [`Error::Random`] if
                 /// `rng` fails.
                 pub fn sign_prehashed<R: SecureRandom + ?Sized>(
+                    &self,
+                    rng: &mut R,
+                    prehash: PreHash,
+                    digest: &[u8],
+                    context: &[u8],
+                ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                    // Algorithm 4, line 1 first, as the unchecked variant
+                    // does.
+                    crate::hash::context_length(context)?;
+                    // FIPS 204, Section 5.4 (see above). The pre-hash
+                    // function and the parameter set are public: this
+                    // branch depends on no secret.
+                    if !prehash.is_adequate_for(LAMBDA) {
+                        return Err(Error::PreHashTooWeak);
+                    }
+                    self.sign_prehashed_any(rng, prehash, digest, context)
+                }
+
+                /// **Hazmat, test-only.** [`sign_prehashed`](Self::sign_prehashed)
+                /// without the strength check: signs a digest of any of the
+                /// twelve functions with any parameter set. It exists for
+                /// the NIST ACVP vectors, which pair every function with
+                /// every parameter set, and for interoperability tests with
+                /// implementations that accept such pairings. A signature
+                /// over a digest weaker than λ is only as strong as that
+                /// digest, and [`VerifyingKey::verify_prehashed`] refuses
+                /// it. Available only with the `hazmat` feature.
+                ///
+                /// # Errors
+                ///
+                /// As [`sign_prehashed`](Self::sign_prehashed), except
+                /// [`Error::PreHashTooWeak`].
+                #[cfg(feature = "hazmat")]
+                pub fn sign_prehashed_unchecked<R: SecureRandom + ?Sized>(
+                    &self,
+                    rng: &mut R,
+                    prehash: PreHash,
+                    digest: &[u8],
+                    context: &[u8],
+                ) -> Result<[u8; SIGNATURE_LEN], Error> {
+                    self.sign_prehashed_any(rng, prehash, digest, context)
+                }
+
+                /// Algorithm 4 for any pre-hash function.
+                fn sign_prehashed_any<R: SecureRandom + ?Sized>(
                     &self,
                     rng: &mut R,
                     prehash: PreHash,
@@ -678,12 +734,70 @@ macro_rules! parameter_set {
                 /// FIPS 204, Algorithm 5 (HashML-DSA.Verify). `digest` is
                 /// `PH(M)` computed by the caller with `prehash`.
                 ///
+                /// Refuses, as [`SigningKey::sign_prehashed`] does, a
+                /// `prehash` weaker than this parameter set (FIPS 204,
+                /// Section 5.4: the digest "needs to be generated using" a
+                /// function with at least λ bits of collision and
+                /// second-preimage strength). A signature over a weaker
+                /// digest is only as strong as that digest, so accepting it
+                /// would let a collision in the pre-hash stand in for a
+                /// forgery: verification fails closed.
+                ///
+                /// The checks come in the order of signing: the context
+                /// length, then the strength, then the digest length.
+                ///
                 /// # Errors
                 ///
-                /// [`Error::Verification`] if the signature is invalid, has
-                /// the wrong length, if `context` exceeds 255 bytes, or if
-                /// `digest` is not `prehash.digest_len()` bytes long.
+                /// [`Error::Verification`] if `context` exceeds 255 bytes
+                /// (checked first); then [`Error::PreHashTooWeak`] if
+                /// `prehash` is weaker than this parameter set; then
+                /// [`Error::Verification`] if `digest` is not
+                /// `prehash.digest_len()` bytes long or if the signature is
+                /// invalid or has the wrong length.
                 pub fn verify_prehashed(
+                    &self,
+                    prehash: PreHash,
+                    digest: &[u8],
+                    context: &[u8],
+                    signature: &[u8],
+                ) -> Result<(), Error> {
+                    // Algorithm 5, line 1 first (return false), as signing
+                    // checks the context first.
+                    if crate::hash::context_length(context).is_err() {
+                        return Err(Error::Verification);
+                    }
+                    // FIPS 204, Section 5.4 (see above). The pre-hash
+                    // function and the parameter set are public.
+                    if !prehash.is_adequate_for(LAMBDA) {
+                        return Err(Error::PreHashTooWeak);
+                    }
+                    self.verify_prehashed_any(prehash, digest, context, signature)
+                }
+
+                /// **Hazmat, test-only.** [`verify_prehashed`](Self::verify_prehashed)
+                /// without the strength check. It exists for the NIST ACVP
+                /// vectors, which pair every function with every parameter
+                /// set, and for interoperability tests with implementations
+                /// that accept such pairings. Available only with the
+                /// `hazmat` feature.
+                ///
+                /// # Errors
+                ///
+                /// As [`verify_prehashed`](Self::verify_prehashed), except
+                /// [`Error::PreHashTooWeak`].
+                #[cfg(feature = "hazmat")]
+                pub fn verify_prehashed_unchecked(
+                    &self,
+                    prehash: PreHash,
+                    digest: &[u8],
+                    context: &[u8],
+                    signature: &[u8],
+                ) -> Result<(), Error> {
+                    self.verify_prehashed_any(prehash, digest, context, signature)
+                }
+
+                /// Algorithm 5 for any pre-hash function.
+                fn verify_prehashed_any(
                     &self,
                     prehash: PreHash,
                     digest: &[u8],

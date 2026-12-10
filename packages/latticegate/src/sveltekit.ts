@@ -28,9 +28,9 @@
  * CSRF check refuses (403, "Cross-site POST form submissions are
  * forbidden") a `POST`, `PUT`, `PATCH` or `DELETE` without a `Content-Type`
  * (or with a form type) whose `Origin` is not the app's, token or no token.
- * A request without a token of that kind gets SvelteKit's 403, not this
- * hook's 401; an API client that sends a `Content-Type` such as
- * `application/json` reaches the hook.
+ * A request of that kind gets SvelteKit's 403, not this hook's 401 (without
+ * a token) or the route's answer (with a valid one); an API client that
+ * sends a `Content-Type` such as `application/json` reaches the hook.
  *
  * Options and answers are those of `createAuthenticator` (`latticegate/auth`).
  * Imports nothing from `@sveltejs/kit`: the types below describe the parts

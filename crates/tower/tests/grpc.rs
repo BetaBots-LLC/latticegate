@@ -1,15 +1,20 @@
-//! The adapter cases shared by every Rust adapter (`adapter_cases/`),
-//! through a real tonic server and client over a loopback socket: the
-//! `GrpcAuthLayer` in front of the server, the `AuthInterceptor` around one
-//! service, and the plain `AuthLayer` in front of a tonic server. The
+//! The adapter kit's request cases (`vectors/adapter-cases/cases.json`, read
+//! by `adapter_cases/`) that a gRPC client can send, through a real tonic
+//! server and client over a loopback socket: the `GrpcAuthLayer` in front
+//! of the server, and the `AuthInterceptor` around one service. The
 //! protected service is the gRPC health service's generated server
 //! (tonic-health), implemented here to return the verified token's subject.
+//!
+//! The kit's other cases are about HTTP itself: methods other than `GET`, a
+//! query string and request bodies (a gRPC call is a `POST` of a message),
+//! and bytes that ASCII metadata cannot carry. What only gRPC has, binary
+//! `authorization-bin` metadata, is tested here on its own.
 
 mod adapter_cases;
 
 use std::net::SocketAddr;
 
-use adapter_cases::{Case, Fixture, GrpcAnswer, Keys, SUBJECT, SUBJECT_HEADER};
+use adapter_cases::{Fixture, GrpcAnswer, Planting, Recorder, Report, SUBJECT_HEADER};
 use latticegate_tower::{AuthLayer, ConfigError, ERROR_CODE_METADATA, VerifiedToken};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -24,8 +29,8 @@ use tonic_health::pb::health_server::{Health, HealthServer};
 use tonic_health::pb::{HealthCheckRequest, HealthCheckResponse};
 
 /// The protected service: answers with the subject of the verified token in
-/// its extensions, or INTERNAL if there is none (an adapter bug).
-struct Orders;
+/// its extensions, recorded, or INTERNAL if there is none (an adapter bug).
+struct Orders(Recorder);
 
 #[tonic::async_trait]
 impl Health for Orders {
@@ -37,6 +42,7 @@ impl Health for Orders {
             return Err(Status::internal("no VerifiedToken in the extensions"));
         };
         let subject = token.claims.sub.clone().unwrap_or_default();
+        self.0.saw(&subject);
         let mut response = tonic::Response::new(HealthCheckResponse {
             status: ServingStatus::Serving as i32,
         });
@@ -57,15 +63,17 @@ impl Health for Orders {
     }
 }
 
-/// Middleware outside the adapter that plants a `VerifiedToken` in every
-/// request.
+/// Middleware outside the adapter that plants a verified token for another
+/// subject when the case asks for one.
 fn plant(
-    token: VerifiedToken,
+    planting: Planting,
 ) -> tower::util::MapRequestLayer<
     impl Fn(http::Request<tonic::body::Body>) -> http::Request<tonic::body::Body> + Clone,
 > {
     tower::util::MapRequestLayer::new(move |mut request: http::Request<tonic::body::Body>| {
-        request.extensions_mut().insert(token.clone());
+        if let Some(token) = planting.get() {
+            request.extensions_mut().insert(token);
+        }
         request
     })
 }
@@ -76,9 +84,6 @@ enum Form {
     Layer,
     /// `InterceptedService::new(service, auth.interceptor()?)`.
     Interceptor,
-    /// `Server::builder().layer(auth)`: the HTTP answers, mapped by the
-    /// tonic client.
-    HttpLayer,
 }
 
 struct Running {
@@ -87,7 +92,7 @@ struct Running {
     task: JoinHandle<()>,
 }
 
-async fn start(form: Form, layer: AuthLayer, planted: Option<VerifiedToken>) -> Running {
+async fn start(form: Form, layer: AuthLayer, fixture: &Fixture) -> Running {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind a loopback port");
@@ -99,21 +104,13 @@ async fn start(form: Form, layer: AuthLayer, planted: Option<VerifiedToken>) -> 
     };
     // tonic's Server::layer: the first layer added is the outermost, so the
     // planting middleware runs before the adapter.
-    let builder = Server::builder().layer(tower::util::option_layer(planted.map(plant)));
+    let builder = Server::builder().layer(plant(fixture.planting()));
+    let orders = Orders(fixture.recorder());
     let task = match form {
         Form::Layer => {
             let router = builder
                 .layer(layer.grpc())
-                .add_service(HealthServer::new(Orders));
-            tokio::spawn(async move {
-                router
-                    .serve_with_incoming_shutdown(incoming, shutdown)
-                    .await
-                    .expect("serve");
-            })
-        }
-        Form::HttpLayer => {
-            let router = builder.layer(layer).add_service(HealthServer::new(Orders));
+                .add_service(HealthServer::new(orders));
             tokio::spawn(async move {
                 router
                     .serve_with_incoming_shutdown(incoming, shutdown)
@@ -123,7 +120,7 @@ async fn start(form: Form, layer: AuthLayer, planted: Option<VerifiedToken>) -> 
         }
         Form::Interceptor => {
             let interceptor = layer.interceptor().expect("keys held in memory");
-            let service = InterceptedService::new(HealthServer::new(Orders), interceptor);
+            let service = InterceptedService::new(HealthServer::new(orders), interceptor);
             let mut builder = builder;
             let router = builder.add_service(service);
             tokio::spawn(async move {
@@ -153,16 +150,22 @@ impl Running {
     }
 }
 
-async fn call(client: &mut HealthClient<Channel>, case: &Case) -> GrpcAnswer {
+/// Sends the case's `authorization` values as ASCII metadata, and `binary`
+/// as `authorization-bin` metadata.
+async fn call(
+    client: &mut HealthClient<Channel>,
+    authorization: &[&[u8]],
+    binary: Option<&[u8]>,
+) -> GrpcAnswer {
     let mut request = tonic::Request::new(HealthCheckRequest::default());
-    for line in &case.authorization {
+    for line in authorization {
         let text = std::str::from_utf8(line).expect("ASCII metadata");
         request.metadata_mut().append(
             "authorization",
             MetadataValue::try_from(text).expect("a valid metadata value"),
         );
     }
-    if let Some(binary) = &case.binary {
+    if let Some(binary) = binary {
         request
             .metadata_mut()
             .append_bin("authorization-bin", MetadataValue::from_bytes(binary));
@@ -188,56 +191,107 @@ async fn call(client: &mut HealthClient<Channel>, case: &Case) -> GrpcAnswer {
     }
 }
 
-async fn run(form: Form, keys: &[Keys]) {
-    let fixture = Fixture::new();
-    let planted = fixture.planted().await;
-    let mut servers = Vec::new();
-    for &keys in keys {
-        for plant in [false, true] {
-            let running = start(
-                form,
-                fixture.layer_for(keys),
-                plant.then(|| planted.clone()),
-            )
-            .await;
-            servers.push(((keys, plant), running));
+/// The kit's cases a gRPC client can send (`Case::grpc`), through
+/// `form`: every one with the interceptor but the outage, which needs a
+/// remote JWK Set (`interceptor()` refuses one).
+async fn run(form: Form) {
+    let fixture = Fixture::new().await;
+    let keys = start(form, fixture.layer(), &fixture).await;
+    let outage = match form {
+        Form::Layer => Some(start(form, fixture.outage_layer().await, &fixture).await),
+        Form::Interceptor => None,
+    };
+    let mut report = Report::new(&format!("tonic, {form:?}"));
+    let mut expected = 0;
+    for case in fixture.cases() {
+        if !case.grpc() || (case.outage && outage.is_none()) {
+            continue;
         }
-    }
-    let cases: Vec<Case> = fixture
-        .grpc_cases()
-        .into_iter()
-        .filter(|case| keys.contains(&case.keys))
-        .collect();
-    assert!(cases.len() > 15, "{} cases", cases.len());
-    for case in &cases {
-        let (_, server) = servers
-            .iter()
-            .find(|(key, _)| *key == (case.keys, case.plant))
-            .expect("a server for the case");
+        expected += 1;
+        let server = match (&outage, case.outage) {
+            (Some(outage), true) => outage,
+            _ => &keys,
+        };
         let mut client = server.client().await;
-        let answer = call(&mut client, case).await;
-        case.check_grpc(&answer, &fixture.take_rejections(), &fixture);
+        fixture.begin(case);
+        let answer = call(&mut client, &case.authorization(), None).await;
+        let observed = fixture.finish(case);
+        report.add(case, case.check_grpc(&fixture, &answer, &observed));
     }
-    for (_, server) in servers {
+    keys.stop().await;
+    if let Some(outage) = outage {
+        outage.stop().await;
+    }
+    // Every case of the kit but those about HTTP itself (other methods, the
+    // query string, bodies) and bytes ASCII metadata cannot carry.
+    assert_eq!(
+        expected,
+        if form == Form::Layer {
+            GRPC_CASES
+        } else {
+            GRPC_CASES - 1
+        },
+        "the kit's cases for gRPC"
+    );
+    report.finish(expected);
+}
+
+/// The kit's cases a gRPC client can send: [`adapter_cases::KIT_CASES`]
+/// but the 14 with another method than `GET`, the one with a query string,
+/// the 2 with bytes outside visible ASCII, the one with a tab and the one
+/// with trailing spaces.
+const GRPC_CASES: usize = adapter_cases::KIT_CASES - 19;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_grpc_layer_answers_every_case_of_the_kit() {
+    run(Form::Layer).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_interceptor_answers_every_case_of_the_kit_with_keys_in_memory() {
+    run(Form::Interceptor).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn binary_authorization_metadata_is_refused_as_malformed() {
+    // gRPC only: `authorization-bin` would carry a credential the ASCII
+    // entry does not show, in a form the layer never reads: malformed
+    // (`ERR_BEARER_MALFORMED`), alone and next to a valid token.
+    let fixture = Fixture::new().await;
+    let valid = fixture
+        .cases()
+        .iter()
+        .find(|case| case.status == 200 && case.grpc())
+        .expect("a valid case")
+        .authorization()[0]
+        .to_vec();
+    for form in [Form::Layer, Form::Interceptor] {
+        let server = start(form, fixture.layer(), &fixture).await;
+        for authorization in [vec![], vec![valid.as_slice()]] {
+            let mut client = server.client().await;
+            fixture.begin(&fixture.cases()[0]);
+            let answer = call(&mut client, &authorization, Some(&valid)).await;
+            let observed = fixture.finish(&fixture.cases()[0]);
+            assert_eq!(
+                answer.code,
+                Code::Unauthenticated as i32,
+                "{form:?}: {answer:?}"
+            );
+            assert_eq!(answer.error_code.as_deref(), Some("ERR_BEARER_MALFORMED"));
+            assert_eq!(answer.subject, None);
+            assert_eq!(observed.codes, ["ERR_BEARER_MALFORMED"], "{form:?}");
+            assert!(observed.seen.is_empty(), "{form:?}");
+        }
         server.stop().await;
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_grpc_layer_answers_every_adapter_case() {
-    run(Form::Layer, &[Keys::Static, Keys::Outage]).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_interceptor_answers_every_adapter_case_with_keys_in_memory() {
-    run(Form::Interceptor, &[Keys::Static]).await;
-}
-
 #[tokio::test]
 async fn the_interceptor_refuses_a_remote_key_set_at_start_up() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::new().await;
     let error = fixture
         .outage_layer()
+        .await
         .interceptor()
         .expect_err("a remote JWK Set");
     let ConfigError::Invalid(message) = &error else {
@@ -247,50 +301,6 @@ async fn the_interceptor_refuses_a_remote_key_set_at_start_up() {
         message.contains("synchronous") && message.contains(".layer(auth.grpc())"),
         "{message}"
     );
-}
-
-/// The plain `AuthLayer` in front of a tonic server: it answers with HTTP
-/// statuses, which the tonic client maps (401 UNAUTHENTICATED, 403
-/// PERMISSION_DENIED, 503 UNAVAILABLE, but 400 INTERNAL), without the error
-/// code. Why `auth.grpc()` is the form to use.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_plain_layer_in_front_of_tonic_answers_with_http_statuses() {
-    let fixture = Fixture::new();
-    let mut by_keys = Vec::new();
-    for keys in [Keys::Static, Keys::Outage] {
-        by_keys.push((
-            keys,
-            start(Form::HttpLayer, fixture.layer_for(keys), None).await,
-        ));
-    }
-    for case in fixture.grpc_cases() {
-        // The HTTP layer reads the `Authorization` header only: it does not
-        // know `authorization-bin` (another reason for `auth.grpc()`).
-        if case.plant || case.binary.is_some() {
-            continue;
-        }
-        let (_, server) = by_keys
-            .iter()
-            .find(|(keys, _)| *keys == case.keys)
-            .expect("a server");
-        let answer = call(&mut server.client().await, &case).await;
-        fixture.take_rejections();
-        let expected = match case.status {
-            200 => Code::Ok,
-            400 => Code::Internal,
-            401 => Code::Unauthenticated,
-            403 => Code::PermissionDenied,
-            _ => Code::Unavailable,
-        };
-        assert_eq!(answer.code, expected as i32, "{}: {answer:?}", case.name);
-        assert_eq!(answer.error_code, None, "{}", case.name);
-        if case.status == 200 {
-            assert_eq!(answer.subject.as_deref(), Some(SUBJECT));
-        }
-    }
-    for (_, server) in by_keys {
-        server.stop().await;
-    }
 }
 
 #[test]
@@ -309,6 +319,11 @@ fn rejections_map_to_grpc_statuses() {
         ),
         (
             Rejection::MalformedCredentials(MalformedCredentials::MultipleAuthorizationHeaders),
+            Code::Unauthenticated,
+            "ERR_BEARER_MULTIPLE",
+        ),
+        (
+            Rejection::MalformedCredentials(MalformedCredentials::MultipleCredentials),
             Code::Unauthenticated,
             "ERR_BEARER_MULTIPLE",
         ),

@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"crypto/mldsa"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,7 +46,7 @@ const Format = "latticegate-adapter-cases/v1"
 // KitCases is the number of cases of the adapter kit (adapterCases in
 // packages/latticegate/src/testing.ts): a file with fewer is truncated, and
 // every runner checks that it ran exactly this many.
-const KitCases = 48
+const KitCases = 57
 
 // File is vectors/adapter-cases/cases.json.
 type File struct {
@@ -282,15 +283,34 @@ func (f *Fixture) Tokens(t testing.TB) map[string]string {
 		}
 		if spec.From != "" {
 			token := sign(spec.From)
-			if spec.Change != "signature-first-character" {
+			switch spec.Change {
+			case "signature-first-character":
+				dot := strings.LastIndexByte(token, '.')
+				first := byte('A')
+				if token[dot+1] == 'A' {
+					first = 'B'
+				}
+				signed[id] = token[:dot+1] + string(first) + token[dot+2:]
+			case "claims":
+				// The claims changed after signing: the header and the
+				// signature are the original's.
+				parts := strings.Split(token, ".")
+				payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				claims := map[string]any{}
+				if err := json.Unmarshal(payload, &claims); err != nil {
+					t.Fatal(err)
+				}
+				for name, value := range spec.Claims {
+					claims[name] = value
+				}
+				changed, _ := json.Marshal(claims)
+				signed[id] = parts[0] + "." + latticegate.EncodeBase64URL(changed) + "." + parts[2]
+			default:
 				t.Fatalf("adaptercases: unknown change %q", spec.Change)
 			}
-			dot := strings.LastIndexByte(token, '.')
-			first := byte('A')
-			if token[dot+1] == 'A' {
-				first = 'B'
-			}
-			signed[id] = token[:dot+1] + string(first) + token[dot+2:]
 			return signed[id]
 		}
 		header := map[string]any{}

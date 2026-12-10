@@ -39,7 +39,11 @@ async fn refused(layer: &AuthLayer, rejections: &Rejections, token: &str) -> Jos
         header(&response, "www-authenticate"),
         Some(r#"Bearer error="invalid_token""#)
     );
-    assert!(response.body().is_empty(), "the body never says why");
+    assert_eq!(
+        response.body(),
+        r#"{"error":"invalid_token","message":"The access token is not valid."}"#,
+        "the body never says why"
+    );
     assert_eq!(calls.count(), 0, "the service is never called on failure");
     match rejections.last() {
         Rejection::InvalidToken(error) => error,
@@ -317,7 +321,10 @@ async fn missing_scopes_are_403_with_the_required_scope() {
             header(&response, "www-authenticate"),
             Some(r#"Bearer error="insufficient_scope", scope="orders:read orders:write""#)
         );
-        assert!(response.body().is_empty());
+        assert_eq!(
+            response.body(),
+            r#"{"error":"insufficient_scope","message":"The access token does not allow this request."}"#
+        );
         assert_eq!(calls.count(), 0);
         match rejections.last() {
             Rejection::InsufficientScope { missing: got, .. } => assert_eq!(got, missing),

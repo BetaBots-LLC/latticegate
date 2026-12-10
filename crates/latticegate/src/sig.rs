@@ -369,15 +369,78 @@ impl SignatureAlgorithm {
 
     /// Fails with [`Error::WeakPreHash`] if `prehash` is weaker than this
     /// parameter set requires.
+    ///
+    /// The one rule for pre-hash strength, for ML-DSA and SLH-DSA under
+    /// either backend: the rule of the primitives, `PreHash::is_adequate_for`
+    /// against their own constants (`LAMBDA` of `latticegate-mldsa`,
+    /// `PREHASH_STRENGTH` of `latticegate-slhdsa`, which
+    /// [`lambda`](Self::lambda) returns). Every public pre-hash function
+    /// applies it after the context length and before the backend is called
+    /// (the order of the primitives, ADR 0018), so that the AWS-LC backend,
+    /// which has no HashML-DSA, still answers a weak function with this
+    /// error rather than its refusal of the capability. The first-party
+    /// primitives check again and their refusal becomes the same error
+    /// ([`PreHashRefusal`]).
     fn check_prehash(self, prehash: PreHash) -> Result<(), Error> {
         if prehash.is_adequate_for(self.lambda()) {
             Ok(())
         } else {
-            Err(Error::WeakPreHash {
-                algorithm: self.name(),
-                required_bits: self.lambda(),
-            })
+            Err(self.weak_prehash())
         }
+    }
+
+    /// The error for a pre-hash function weaker than this parameter set.
+    fn weak_prehash(self) -> Error {
+        Error::WeakPreHash {
+            algorithm: self.name(),
+            required_bits: self.lambda(),
+        }
+    }
+}
+
+/// An error of a primitive's pre-hash function, which may be its refusal of
+/// a function weaker than the parameter set: `PreHashTooWeak` of
+/// `latticegate-mldsa` (FIPS 204, Section 5.4) and of `latticegate-slhdsa`
+/// (FIPS 205, Section 10.2). That refusal is reported as
+/// [`Error::WeakPreHash`], the error of
+/// [`SignatureAlgorithm::check_prehash`], never as a key or signature error.
+#[cfg(not(feature = "aws-lc"))]
+trait PreHashRefusal: Into<Error> {
+    /// Whether this is the refusal of a weak pre-hash function.
+    fn is_weak_prehash(&self) -> bool;
+
+    /// The error of pre-hash signing: [`Error::WeakPreHash`] for the
+    /// refusal, otherwise the usual conversion.
+    fn signing_error(self, algorithm: SignatureAlgorithm) -> Error {
+        if self.is_weak_prehash() {
+            algorithm.weak_prehash()
+        } else {
+            self.into()
+        }
+    }
+
+    /// The error of pre-hash verification: [`Error::WeakPreHash`] for the
+    /// refusal, otherwise [`Error::InvalidSignature`].
+    fn verifying_error(self, algorithm: SignatureAlgorithm) -> Error {
+        if self.is_weak_prehash() {
+            algorithm.weak_prehash()
+        } else {
+            Error::InvalidSignature
+        }
+    }
+}
+
+#[cfg(not(feature = "aws-lc"))]
+impl PreHashRefusal for latticegate_mldsa::Error {
+    fn is_weak_prehash(&self) -> bool {
+        *self == Self::PreHashTooWeak
+    }
+}
+
+#[cfg(all(feature = "slh-dsa", not(feature = "aws-lc")))]
+impl PreHashRefusal for latticegate_slhdsa::Error {
+    fn is_weak_prehash(&self) -> bool {
+        *self == Self::PreHashTooWeak
     }
 }
 
@@ -848,7 +911,8 @@ impl SigningInner {
     }
 
     /// `prehash` is strong enough and `digest` has its length (checked by
-    /// the caller).
+    /// the caller). The primitives check the strength again; their refusal
+    /// is the caller's error ([`PreHashRefusal`]).
     fn sign_prehashed_with_rng<R: SecureRandom + ?Sized>(
         &self,
         rng: &mut R,
@@ -856,14 +920,21 @@ impl SigningInner {
         digest: &[u8],
         context: &[u8],
     ) -> Result<Vec<u8>, Error> {
+        let algorithm = self.algorithm();
         with_signing_key!(
             self,
-            ml_dsa | key | Ok(key.sign_prehashed(rng, prehash, digest, context)?.to_vec()),
+            ml_dsa
+                | key
+                | key
+                    .sign_prehashed(rng, prehash, digest, context)
+                    .map(|signature| signature.to_vec())
+                    .map_err(|error| error.signing_error(algorithm)),
             slh_dsa
                 | key
-                | Ok(key
-                    .sign_prehashed(rng, slh_prehash(prehash)?, digest, context)?
-                    .to_vec())
+                | key
+                    .sign_prehashed(rng, slh_prehash(prehash)?, digest, context)
+                    .map(|signature| signature.to_vec())
+                    .map_err(|error| error.signing_error(algorithm))
         )
     }
 
@@ -955,6 +1026,9 @@ impl VerifyingInner {
             .map_err(|_| Error::InvalidSignature))
     }
 
+    /// As [`SigningInner::sign_prehashed_with_rng`]: a weak `prehash` is
+    /// refused by the caller first, and the primitives' refusal is the same
+    /// error.
     fn verify_prehashed(
         &self,
         prehash: PreHash,
@@ -962,18 +1036,19 @@ impl VerifyingInner {
         context: &[u8],
         signature: &[u8],
     ) -> Result<(), Error> {
+        let algorithm = self.algorithm();
         with_verifying_key!(
             self,
             ml_dsa
                 | key
                 | key
                     .verify_prehashed(prehash, digest, context, signature)
-                    .map_err(|_| Error::InvalidSignature),
+                    .map_err(|error| error.verifying_error(algorithm)),
             slh_dsa
                 | key
                 | key
                     .verify_prehashed(slh_prehash(prehash)?, digest, context, signature)
-                    .map_err(|_| Error::InvalidSignature)
+                    .map_err(|error| error.verifying_error(algorithm))
         )
     }
 
@@ -1224,26 +1299,32 @@ impl SigningKey {
     /// message.
     ///
     /// This refuses pre-hash functions weaker than the parameter set
-    /// ([`SignatureAlgorithm::lambda`]). FIPS 204, Section 5.4: SHA-256 and
-    /// SHAKE128 are enough for ML-DSA-44 only, SHA-384 for ML-DSA-65;
-    /// ML-DSA-87 needs SHA-512, SHA3-512 or SHAKE256. FIPS 205,
-    /// Section 10.2: at least 8n bits of collision and second-preimage
-    /// strength, so SHA-256 and SHAKE128 for the 128 sets only, SHA-384 for
-    /// the 192 sets, and SHA-512, SHA3-512 or SHAKE256 for every set.
+    /// ([`SignatureAlgorithm::lambda`]), as `latticegate-mldsa` and
+    /// `latticegate-slhdsa` do, with one error, [`Error::WeakPreHash`], for
+    /// both families under either backend. FIPS 204, Section 5.4: the
+    /// digest "needs to be generated using" a function with at least λ
+    /// bits of collision and second-preimage strength, so SHA-256 and
+    /// SHAKE128 are enough for ML-DSA-44 only, SHA-384 for ML-DSA-44 and
+    /// -65; ML-DSA-87 needs SHA-512, SHA3-512 or SHAKE256. FIPS 205,
+    /// Section 10.2: at least 8n bits, so SHA-256 and SHAKE128 for the 128
+    /// sets only, SHA-384 for the 128 and 192 sets, and SHA-512, SHA3-512 or
+    /// SHAKE256 for every set.
     ///
     /// # Errors
     ///
-    /// [`Error::WeakPreHash`], [`Error::InvalidLength`] if `digest` has the
-    /// wrong length for `prehash`, [`Error::ContextTooLong`],
-    /// [`Error::RandomSource`]; with the `aws-lc` feature,
-    /// [`Error::NotSupportedByBackend`] (aws-lc-rs has no HashML-DSA).
+    /// In this order, under either backend and as the primitives do (ADR
+    /// 0018): [`Error::ContextTooLong`], [`Error::WeakPreHash`],
+    /// [`Error::InvalidLength`] if `digest` has the wrong length for
+    /// `prehash`; then [`Error::RandomSource`], or with the `aws-lc`
+    /// feature [`Error::NotSupportedByBackend`] (aws-lc-rs has no
+    /// HashML-DSA).
     pub fn sign_prehashed(
         &self,
         prehash: PreHash,
         digest: &[u8],
         context: &[u8],
     ) -> Result<Vec<u8>, Error> {
-        self.check_prehashed(prehash, digest)?;
+        self.check_prehashed(prehash, digest, context)?;
         self.inner.sign_prehashed(prehash, digest, context)
     }
 
@@ -1259,14 +1340,26 @@ impl SigningKey {
         digest: &[u8],
         context: &[u8],
     ) -> Result<Vec<u8>, Error> {
-        self.check_prehashed(prehash, digest)?;
+        self.check_prehashed(prehash, digest, context)?;
         self.inner
             .sign_prehashed_with_rng(rng, prehash, digest, context)
     }
 
     /// The checks of [`SigningKey::sign_prehashed`] that come before any
-    /// signing: the strength of `prehash` and the length of `digest`.
-    fn check_prehashed(&self, prehash: PreHash, digest: &[u8]) -> Result<(), Error> {
+    /// signing, in the order of the primitives (ADR 0018), so that an input
+    /// with several faults gets the same error under either backend: the
+    /// length of `context` (FIPS 204, Algorithm 4, line 1; FIPS 205,
+    /// Algorithm 23, line 1), the strength of `prehash`, the length of
+    /// `digest`.
+    fn check_prehashed(
+        &self,
+        prehash: PreHash,
+        digest: &[u8],
+        context: &[u8],
+    ) -> Result<(), Error> {
+        if context.len() > 255 {
+            return Err(Error::ContextTooLong);
+        }
         self.algorithm().check_prehash(prehash)?;
         if digest.len() != prehash.digest_len() {
             return Err(Error::InvalidLength {
@@ -1390,10 +1483,13 @@ impl VerifyingKey {
     ///
     /// # Errors
     ///
+    /// In this order, under either backend and as the primitives do (ADR
+    /// 0018): [`Error::InvalidSignature`] for a context over 255 bytes (FIPS
+    /// 204, Algorithm 5, and FIPS 205, Algorithm 25, line 1: return false);
     /// [`Error::WeakPreHash`] if `prehash` is weaker than the parameter set
-    /// requires (see [`SigningKey::sign_prehashed`]); otherwise
-    /// [`Error::InvalidSignature`] for every failure. With the `aws-lc`
-    /// feature, [`Error::NotSupportedByBackend`].
+    /// requires (see [`SigningKey::sign_prehashed`]); then
+    /// [`Error::InvalidSignature`] for every other failure, or with the
+    /// `aws-lc` feature [`Error::NotSupportedByBackend`].
     pub fn verify_prehashed(
         &self,
         prehash: PreHash,
@@ -1401,6 +1497,10 @@ impl VerifyingKey {
         context: &[u8],
         signature: &[u8],
     ) -> Result<(), Error> {
+        // The context first, then the strength: the order of the primitives.
+        if context.len() > 255 {
+            return Err(Error::InvalidSignature);
+        }
         self.algorithm().check_prehash(prehash)?;
         self.inner
             .verify_prehashed(prehash, digest, context, signature)

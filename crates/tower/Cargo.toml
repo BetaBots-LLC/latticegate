@@ -147,15 +147,17 @@ required-features = ["exchange"]
 name = "telemetry"
 required-features = ["telemetry"]
 
-# The shared adapter cases (tests/adapter_cases/) through axum, on a socket.
+# The adapter kit's cases (vectors/adapter-cases/cases.json, read by
+# tests/adapter_cases/) through axum, on a socket.
 [[test]]
 name = "adapters"
-required-features = ["axum"]
+required-features = ["axum", "testing"]
 
-# The shared adapter cases through a tonic server and client, on a socket.
+# The adapter kit's cases that a gRPC client can send, through a tonic server
+# and client, on a socket.
 [[test]]
 name = "grpc"
-required-features = ["tonic"]
+required-features = ["tonic", "testing"]
 
 # The README's TestIssuer example, verbatim (tests/testing.rs checks the copy).
 [[test]]

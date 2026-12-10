@@ -370,7 +370,19 @@ jobs:
             echo "the compile-fail tests passed with hazmat on: they do not test what they claim" >&2
             exit 1
           fi
-          grep -q "0 passed; 3 failed" hazmat.log
+          grep -q "0 passed; 5 failed" hazmat.log
+      # The same check for latticegate-mldsa: its derandomised entry points
+      # and its pre-hash functions without the strength check (ADR 0018).
+      - name: ML-DSA's hazmat entry points are absent from the default build (and the check fails when they are present)
+        working-directory: crates/mldsa/tools/no-hazmat
+        run: |
+          cargo test --doc --locked
+          set -o pipefail
+          if cargo test --doc --locked --features hazmat 2>&1 | tee hazmat.log; then
+            echo "the compile-fail tests passed with hazmat on: they do not test what they claim" >&2
+            exit 1
+          fi
+          grep -q "0 passed; 6 failed" hazmat.log
       - name: No secret in dead stack after any operation (opt-level 3, and 0 without "s"-set signing)
         working-directory: crates/slhdsa/tools/stack-residue
         run: |
@@ -840,7 +852,7 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
           cache: false
-      - name: Tests with the race detector (the README's examples, the 48 adapter cases on net/http, the policy table)
+      - name: Tests with the race detector (the README's examples, the 57 adapter cases on net/http, the policy table)
         working-directory: go
         shell: bash
         run: go test -race ./...
@@ -987,7 +999,7 @@ jobs:
           uvx maturin@1.16.0 build --release --locked --out dist -i "$(uv python find "${{ matrix.python }}")"
           uv pip install --require-hashes -r requirements-dev.txt
           uv pip install --no-deps dist/*.whl
-      - name: The tests against the installed wheel (the 48 adapter cases on each framework, the README, the JWK Set cache)
+      - name: The tests against the installed wheel (the 57 adapter cases on each framework, the README, the JWK Set cache)
         env:
           LATTICEGATE_EXPECT_INSTALLED: "1"
           # A framework test that would be skipped fails instead.

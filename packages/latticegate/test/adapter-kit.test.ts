@@ -129,9 +129,16 @@ describe("the cases", () => {
       headers: { "www-authenticate": null, "cache-control": "no-store", "retry-after": "30" },
     });
     expect(byName["HEAD without a token"]).toMatchObject({ status: 401, body: undefined });
-    expect(cases.filter((c) => c.request.plant !== undefined)).toHaveLength(4);
+    expect(cases.filter((c) => c.request.plant !== undefined)).toHaveLength(5);
     expect(cases.map((c) => c.request.method).filter((m) => m !== "GET")).toEqual([
+      // With a valid token: every method reaches the route.
       "HEAD",
+      "OPTIONS",
+      "POST",
+      "PUT",
+      "PATCH",
+      "DELETE",
+      // Without one: every method is refused.
       "HEAD",
       "OPTIONS",
       "POST",
@@ -344,8 +351,8 @@ describe("checkAdapter", () => {
     const fixture = await createAdapterFixture();
     const send = adapter({ ...fixture.authenticatorOptions(), onError: () => undefined });
     const { report, names } = await failedNames(fixture, send);
-    // Every refusal fails; the seven requests with a valid token and the scope pass.
-    expect(names).toHaveLength(KIT_CASES - 7);
+    // Every refusal fails; the twelve requests with a valid token and the scope pass.
+    expect(names).toHaveLength(KIT_CASES - 12);
     expect(report.failed[0]?.problems[0]).toMatch(
       /onError received nothing, expected ERR_BEARER_MISSING \(build the adapter from fixture\.authenticatorOptions\(\), and keep its onError\)/,
     );
@@ -371,9 +378,13 @@ describe("checkAdapter", () => {
         return good(request);
       },
     });
+    const threw = [expect.stringMatching(/^send threw \(socket hang up\)/)];
+    const notAnAnswer = ["send must resolve to { status, headers, body }, with status a number"];
     expect(report.failed.map((r) => [r.name, r.problems])).toEqual([
-      ["PUT without a token", [expect.stringMatching(/^send threw \(socket hang up\)/)]],
-      ["PATCH without a token", ["send must resolve to { status, headers, body }, with status a number"]],
+      ["PUT with a valid token reaches the route", threw],
+      ["PATCH with a valid token reaches the route", notAnAnswer],
+      ["PUT without a token", threw],
+      ["PATCH without a token", notAnAnswer],
     ]);
     expect(report.results).toHaveLength(KIT_CASES);
   });
@@ -385,7 +396,7 @@ describe("checkAdapter", () => {
       const { auth: _auth, ...answer } = await good(request);
       return answer;
     });
-    expect(names).toHaveLength(4);
+    expect(names).toHaveLength(5);
     expect(report.failed[0]?.problems[0]).toMatch(/^send did not report auth/);
   });
 

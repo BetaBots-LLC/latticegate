@@ -320,7 +320,7 @@ const honoApp = (options: AuthenticatorOptions, slot: Slot) =>
     })
     .get("/public", (c) => c.json({ public: true }))
     .use("/api/*", honoAuth(options) as never)
-    .get("/api/orders", (c) => c.json({ user: (c.get("auth") as AuthResult).claims.sub ?? null }));
+    .all("/api/orders", (c) => c.json({ user: (c.get("auth") as AuthResult).claims.sub ?? null }));
 
 describe("latticegate/hono", () => {
   it("passes the adapter kit through app.request", async () => {
@@ -375,7 +375,7 @@ describe("latticegate/express", () => {
         res.json({ public: true });
       });
       app.use("/api", expressAuth(options));
-      app.get("/api/orders", (req, res) => {
+      app.all("/api/orders", (req, res) => {
         res.json({ user: req.auth?.claims.sub ?? null });
       });
       const port = await listen(app.listen(0, "127.0.0.1"));

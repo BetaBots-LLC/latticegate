@@ -78,12 +78,16 @@ pub enum Error {
     InvalidSignature,
     /// The context string is longer than 255 bytes (FIPS 204, Section 5.2).
     ContextTooLong,
-    /// The pre-hash function is weaker than the parameter set requires
-    /// (FIPS 204, Section 5.4: at least λ bits of collision strength).
+    /// The pre-hash function is weaker than the parameter set requires: the
+    /// digest "needs to be generated using" a function with at least λ
+    /// (ML-DSA, FIPS 204, Section 5.4) or 8n (SLH-DSA, FIPS 205, Section
+    /// 10.2) bits of collision and second-preimage strength. The one error
+    /// for this, for both families, signing and verifying, under either
+    /// backend.
     WeakPreHash {
         /// The parameter set.
         algorithm: &'static str,
-        /// The minimum strength in bits (λ).
+        /// The minimum strength in bits (λ, or 8n for SLH-DSA).
         required_bits: u16,
     },
     /// The random source failed. Nothing was generated or signed; there is
@@ -210,21 +214,20 @@ impl fmt::Display for Error {
             Self::WeakPreHash {
                 algorithm,
                 required_bits,
-            } if algorithm.starts_with("SLH-DSA") => write!(
-                f,
-                "pre-hash function is too weak for {algorithm}: FIPS 205 Section 10.2 needs at \
-                 least {required_bits} bits of collision and second-preimage strength; use \
-                 SHA-512 or SHAKE256, or sign the message itself with pure SLH-DSA"
-            ),
-            Self::WeakPreHash {
-                algorithm,
-                required_bits,
-            } => write!(
-                f,
-                "pre-hash function is too weak for {algorithm}: FIPS 204 Section 5.4 needs at \
-                 least {required_bits} bits of collision strength; use SHA-512 or SHAKE256, or \
-                 sign the message itself with pure ML-DSA"
-            ),
+            } => {
+                let (section, pure) = if algorithm.starts_with("SLH-DSA") {
+                    ("FIPS 205 Section 10.2", "SLH-DSA")
+                } else {
+                    ("FIPS 204 Section 5.4", "ML-DSA")
+                };
+                write!(
+                    f,
+                    "pre-hash function is too weak for {algorithm}: {section} needs at least \
+                     {required_bits} bits of collision and second-preimage strength; use {}, \
+                     or sign the message itself with pure {pure}",
+                    adequate_prehash_functions(*required_bits)
+                )
+            }
             Self::RandomSource => f.write_str(
                 "the random source failed; nothing was generated (there is no fallback)",
             ),
@@ -274,6 +277,20 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The pre-hash functions with at least `required_bits` bits of collision
+/// and second-preimage strength (`PreHash::security_strength`), for the
+/// message of [`Error::WeakPreHash`]; `required_bits` is 128, 192 or 256.
+fn adequate_prehash_functions(required_bits: u16) -> &'static str {
+    match required_bits {
+        0..=128 => {
+            "SHA2-256, SHA2-384, SHA2-512, SHA2-512/256, SHA3-256, SHA3-384, SHA3-512, SHAKE128 \
+             or SHAKE256"
+        }
+        129..=192 => "SHA2-384, SHA2-512, SHA3-384, SHA3-512 or SHAKE256",
+        _ => "SHA2-512, SHA3-512 or SHAKE256",
+    }
+}
+
 impl From<latticegate_rng::RandomError> for Error {
     fn from(_: latticegate_rng::RandomError) -> Self {
         Self::RandomSource
@@ -296,8 +313,9 @@ impl From<latticegate_mlkem::Error> for Error {
 #[cfg(feature = "slh-dsa")]
 impl From<latticegate_slhdsa::Error> for Error {
     /// Maps the primitive's errors. Length and pre-hash errors are checked
-    /// by the callers first, which know what the input was; this conversion
-    /// is the fallback.
+    /// by the callers first, which know what the input was (a refusal of a
+    /// weak pre-hash by the primitive becomes `WeakPreHash` in `sig.rs`);
+    /// this conversion is the fallback.
     fn from(error: latticegate_slhdsa::Error) -> Self {
         match error {
             latticegate_slhdsa::Error::Random => Self::RandomSource,
@@ -310,8 +328,10 @@ impl From<latticegate_slhdsa::Error> for Error {
 }
 
 impl From<latticegate_mldsa::Error> for Error {
-    /// Maps the primitive's errors. Length errors are mapped by the callers,
-    /// which know what the input was; this conversion is the fallback.
+    /// Maps the primitive's errors. Length and pre-hash errors are checked
+    /// by the callers first, which know what the input was (a refusal of a
+    /// weak pre-hash by the primitive becomes `WeakPreHash` in `sig.rs`);
+    /// this conversion is the fallback.
     fn from(error: latticegate_mldsa::Error) -> Self {
         match error {
             latticegate_mldsa::Error::Random => Self::RandomSource,

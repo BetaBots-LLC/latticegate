@@ -149,6 +149,7 @@ export const docsManifest: DocsGroup[] = [
       decision("0015-go-module"),
       decision("0016-a-second-backend-aws-lc"),
       decision("0017-python-package"),
+      decision("0018-pre-hash-strength-is-checked-by-default"),
     ],
   },
 ];

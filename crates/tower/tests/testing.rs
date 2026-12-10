@@ -108,7 +108,8 @@ async fn each_helper_gets_the_answer_it_documents() {
     for (token, status) in refused {
         let (got, body) = call(&app, &token).await;
         assert_eq!(got, status);
-        assert!(body.is_empty());
+        // The refusal's fixed JSON body: it never says why.
+        assert_eq!(body, rejections.last().body());
         reasons.push(rejections.last());
     }
     assert!(matches!(

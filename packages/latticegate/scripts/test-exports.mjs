@@ -514,7 +514,7 @@ for (const [runtime, args] of runtimes) {
       kit.org === "acme" &&
       kit.refusedClaims === "ERR_JWT_CLAIMS_REJECTED" &&
       kit.guard === "ERR_CONFIGURATION" &&
-      kit.adapterKit === 48,
+      kit.adapterKit === 57,
     `${runtime} imports every kit subpath without the frameworks (the early forms of NestJS and Elysia among them) and runs issuer, remote JWK Set, authenticator, sessions, a token exchange (a small-order Ed25519 key refused), the test issuer (refused outside a test run), a claims schema and the adapter kit (${kit?.adapterKit ?? "?"})`,
   );
 }
