@@ -160,15 +160,18 @@ Four rules hold for every piece, and decide what gets built next:
 - **Discovery.** `latticegate scan` reports the classical signatures in a
   codebase and what a TLS endpoint negotiates, and writes a cryptographic bill
   of materials (CycloneDX). Inventory is the first action in the NSA advisory
-  of December 2026
-  ([research/G1](research/G1-nsa-primary-and-revised-deprecation-timeline.md),
+  of December 2026. Done on `main`
+  ([ADR 0020](decisions/0020-scan.md),
+  [research/G1](research/G1-nsa-primary-and-revised-deprecation-timeline.md),
   [#36](https://github.com/BetaBots-LLC/latticegate/issues/36)).
 
 ### 5. Production
 
-- **Signers.** Sign with a key that never leaves a key-management service;
-  AWS KMS, which already signs with ML-DSA, first
-  ([#37](https://github.com/BetaBots-LLC/latticegate/issues/37)).
+- **Signers.** Sign with a key held by a key-management service; AWS KMS,
+  which already signs with ML-DSA, first. Done on `main` for Rust and
+  TypeScript, tested against a stand-in for the service and not yet against
+  the service itself ([ADR 0019](decisions/0019-remote-signers.md),
+  [#37](https://github.com/BetaBots-LLC/latticegate/issues/37)).
 - **Native-first in JavaScript.** Use the runtime's own ML-KEM and ML-DSA
   where it exists (Node.js, Deno, Bun, Chromium, Cloudflare Workers) and fall
   back to WebAssembly elsewhere, behind the same API. Done on `main`:
