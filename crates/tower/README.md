@@ -371,8 +371,10 @@ layer with a `RemoteJwks` (a `ConfigError` at start-up, saying to use
 remote set.
 
 Both read the token from the ASCII `authorization` metadata exactly as the
-layer reads the `Authorization` header; binary `authorization-bin` metadata
-is refused, as a second header is. The verified token is in the request's
+layer reads the `Authorization` header; binary `authorization-bin` metadata,
+alone or next to an ASCII entry, is refused as malformed
+(`ERR_BEARER_MALFORMED`, a credential in a form the layer never reads). The
+verified token is in the request's
 extensions; a refused call never reaches the service:
 
 | Situation | gRPC status | Metadata |

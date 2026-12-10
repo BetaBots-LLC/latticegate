@@ -106,7 +106,9 @@ hyper server, h2 or axum), which adds `tonic`, `base64`, `http-body`,
 - `AuthInterceptor` (`auth.interceptor()?`): a tonic interceptor.
 
 Both read ASCII `authorization` metadata exactly as the layer reads the
-header; any `authorization-bin` entry is refused, as a second header is.
+header; any `authorization-bin` entry is refused as malformed
+(`ERR_BEARER_MALFORMED`: a credential in a form the layer never reads, not a
+second one; issue 68).
 Refusals map to `UNAUTHENTICATED` (no, malformed or invalid credential),
 `PERMISSION_DENIED` (missing scope) and `UNAVAILABLE` (key set unavailable,
 with `retry-after` metadata). The error code goes in the ASCII metadata

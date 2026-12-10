@@ -21,8 +21,9 @@
 //! Both read the bearer token from the ASCII `authorization` metadata,
 //! exactly as the layer reads the `Authorization` header (one entry, one
 //! credential, `Bearer`, any case, `1*SP b64token`). Binary
-//! `authorization-bin` metadata is refused, as a second `Authorization`
-//! header is. On success the
+//! `authorization-bin` metadata, alone or next to an ASCII entry, is refused
+//! as malformed (`ERR_BEARER_MALFORMED`): a credential in a form the layer
+//! never reads, not a second one. On success the
 //! [`VerifiedToken<C>`] is in the request's extensions
 //! (`request.extensions().get::<VerifiedToken>()` in the handler); on a
 //! refusal the service is not called and the client gets:

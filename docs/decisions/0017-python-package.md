@@ -209,13 +209,22 @@ What exists today (looked up on 2026-12-09):
    all of them). ASGI servers keep repeated header
    lines apart; WSGI servers (and Django's ASGI handler) join them with a
    comma: both "two `Authorization` headers" and "two credentials in one
-   line" reach the core and are refused. A request whose bearer token was
-   verified is exempt from Django's CSRF check (the decorator's view is
-   `csrf_exempt`; the middleware marks the request it verified with
-   `csrf_processing_done`, the mark `CsrfViewMiddleware` sets on a request
-   it accepted, since Django documents no per-request switch): a bearer
-   token is not an ambient credential. Every other request keeps the check
-   (issue 68).
+   line" reach the core and are refused; a server that kept only one of
+   two lines would hide the other from the application, which cannot see
+   it: the server decides what reaches the application. Django's CSRF
+   check: a request is exempt only if its bearer token was verified and it
+   carries no ambient credential, no cookie named in
+   `LATTICEGATE["AMBIENT_COOKIES"]` (default: the session cookie). The
+   token is not ambient; the session cookie is, and a view may still
+   identify the caller by it (`request.user`, Django REST framework's
+   session authentication), so with one present Django's check applies as
+   if the adapter were not there. The middleware marks a request it may
+   exempt with `csrf_processing_done`, the mark `CsrfViewMiddleware` sets on
+   a request it accepted (Django documents no per-request switch); the
+   decorator's view is `csrf_exempt`, so that an anonymous request gets the
+   adapter's 401, and with an ambient cookie it runs the installed CSRF
+   middleware itself, as Django REST framework does (issue 68, and its
+   security review).
 8. **Test helpers**: `latticegate.testing.create_test_issuer` signs real
    tokens with a key that exists only in the test process, marked with
    `latticegate_test_token`, with the faults of the npm package (expired,

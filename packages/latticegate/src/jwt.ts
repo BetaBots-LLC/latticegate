@@ -322,6 +322,21 @@ export async function verify(
     },
     "options",
   );
+  // The length first, before a remote set is asked for keys: a token no verifier reads cannot make it fetch
+  // (latticegate-tower, Go and Python answer it so too). The core checks it again, with every key source.
+  const maxTokenLength = options.maxTokenLength ?? DEFAULT_MAX_TOKEN_LENGTH;
+  if (source !== undefined && Number.isSafeInteger(maxTokenLength) && maxTokenLength > 0) {
+    const length = utf8Length(token);
+    if (length > maxTokenLength) {
+      throw new LatticegateError(
+        "ERR_JWT_TOO_LARGE",
+        `token is ${length} bytes, more than the ${maxTokenLength}-byte limit; the issuer must issue smaller tokens ` +
+          "(fewer or shorter claims). Raise the maxTokenLength option only if this service's configuration is the " +
+          "mistake (its issuer's tokens are meant to be this large)",
+        "malformed",
+      );
+    }
+  }
   const allowed = options.algorithms;
   const verifyWith = async (keyText: string): Promise<VerifiedJwt> =>
     (await onRuntimePath(allowed))
@@ -341,6 +356,14 @@ export async function verify(
   if (schema === undefined) return verified;
   // Last: the schema sees only a token that passed every other check.
   return { ...verified, claims: await applyClaimsSchema(schema, verified.claims) };
+}
+
+/** The longest token verified by default, in bytes (Rust's `DEFAULT_MAX_TOKEN_LEN`). */
+const DEFAULT_MAX_TOKEN_LENGTH = 16_384;
+
+/** The length of `text` in UTF-8, as the core counts it. */
+function utf8Length(text: string): number {
+  return new TextEncoder().encode(text).length;
 }
 
 async function verifyWithKeys(

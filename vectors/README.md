@@ -193,3 +193,26 @@ error code the middleware's error hook must receive exactly once, or
 while the JWK Set cannot be fetched. Where `code` is set, the answer must
 not repeat any 16-character window (at offsets 0, 16, 32, ...) of a
 request header value other than `content-type`, or of the body.
+
+`adapter-cases/bearer-values.json` holds what "the same rules" for the
+`Authorization` header means: sets of header lines, each with the answer of
+`latticegate-tower`'s reading of the header (the reference), written by
+`crates/tower/src/bearer_values.rs`. Its default test fails when the file
+differs from the reference's answers (CI runs it with every
+`cargo test -p latticegate-tower`); after a change of the rules or the
+inputs, write it with
+`LATTICEGATE_WRITE_BEARER_VALUES=1 cargo test -p latticegate-tower --lib bearer_values`.
+The npm package (`test/bearer-values.test.ts`), the Go middleware
+(`middleware/bearer_values_test.go`) and the Python package
+(`tests/test_bearer_values.py`, through the binding) run every set and
+assert the count. Format `latticegate-bearer-values/v1`: `limit` (the
+longest value read, 16,448 bytes), `count`, and `values`, each with
+`lines` (the header lines in order; none, one or more) and either `token`
+(what the reading returns) or `code` and `status` (the refusal). A line or
+a token is a string whose characters U+0000 to U+00FF are its bytes
+(Latin-1, so that NUL, DEL, tabs and non-ASCII bytes survive JSON; the
+file escapes every one of them), or a list of such strings and
+`{"repeat": character, "count": n}` runs. `nonAscii: true` marks a set with
+a byte from 0x80: TypeScript receives it as the Latin-1 character of the
+same number, as Node.js and undici decode header bytes; a runtime that
+decodes UTF-8 may give such a value another code (never an acceptance).

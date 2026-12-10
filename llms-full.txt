@@ -201,7 +201,7 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Protect a Rust HTTP service (axum, Tower, hyper): `latticegate-tower`: `AuthLayer::builder().issuer(..).audience(..).jwks(RemoteJwks::new(url)?).build()?`, then `.layer(auth)` and the `Auth` extractor in handlers.
 - Protect an actix-web service (from 0.2.0): `latticegate-actix`: `AuthMiddleware::builder()` with the same options, then `.wrap(auth.clone())` on a scope and the `Auth` extractor in handlers; it refuses before the body is read. A tonic gRPC server (from 0.2.0): feature `tonic` of `latticegate-tower`, `Server::builder().layer(auth.grpc())`; refusals are `UNAUTHENTICATED`, `PERMISSION_DENIED` or `UNAVAILABLE` with the code in the `latticegate-error-code` metadata. The interceptor `auth.interceptor()?` is for keys held in memory only: it cannot wait for a `RemoteJwks`.
 - Protect a Go service (from 0.2.0): `middleware.New(middleware.Config{Issuer, Audience, JWKSURI, Scopes})` from `github.com/BetaBots-LLC/latticegate/go/middleware`, then `auth.Handler(next)` (chi: `r.Use(auth.Handler)`; echo: `e.Use(echo.WrapMiddleware(auth.Handler))`) and `middleware.FromContext(r.Context())` in the handler; issue tokens with `issuer.New` and `Sign`; test with `latticegatetest.NewIssuer(t, ...)` and its `MiddlewareConfig(t)`. Match errors with `latticegate.CodeOf(err)`.
-- Protect a Python service (from 0.2.0): `auth = create_authenticator(issuer=..., audience=..., jwks_uri=..., scopes=[...])` at start-up; FastAPI `protected = require_auth(auth)` in the route's `dependencies=[Depends(protected)]` (and `token=Depends(protected)` to read it) with `FastAPI(exception_handlers=latticegate.fastapi.exception_handlers)`, or `app.add_middleware(AuthMiddleware, auth=auth)` to refuse before any body is read (then `request.auth`); Django `@require_auth(auth)` or `latticegate.django.AuthMiddleware` (then `request.latticegate_auth`; `request.auth` is Django REST framework's; a request whose bearer token was verified skips Django's CSRF check, every other keeps it); Flask `app.wsgi_app = latticegate.flask.AuthMiddleware(app.wsgi_app, auth=auth, paths=["/api/"])` (then `current_auth()`). Test with `create_test_issuer(audience=...)`, `issuer.authenticator(scopes=[...])` and `issuer.token_for(claims)`. Branch on `error.code` of `LatticegateError`.
+- Protect a Python service (from 0.2.0): `auth = create_authenticator(issuer=..., audience=..., jwks_uri=..., scopes=[...])` at start-up; FastAPI `protected = require_auth(auth)` in the route's `dependencies=[Depends(protected)]` (and `token=Depends(protected)` to read it) with `FastAPI(exception_handlers=latticegate.fastapi.exception_handlers)`, or `app.add_middleware(AuthMiddleware, auth=auth)` to refuse before any body is read (then `request.auth`); Django `@require_auth(auth)` or `latticegate.django.AuthMiddleware` (then `request.latticegate_auth`; `request.auth` is Django REST framework's; a request whose bearer token was verified and that carries no session cookie, nor another cookie listed in `LATTICEGATE["AMBIENT_COOKIES"]`, skips Django's CSRF check, every other keeps it); Flask `app.wsgi_app = latticegate.flask.AuthMiddleware(app.wsgi_app, auth=auth, paths=["/api/"])` (then `current_auth()`). Test with `create_test_issuer(audience=...)`, `issuer.authenticator(scopes=[...])` and `issuer.token_for(claims)`. Branch on `error.code` of `LatticegateError`.
 - Issue tokens in Rust: `AccessTokenIssuer::builder().issuer(..).audience(..).key(SigningKey::from_jwk(&jwk)?).build()?`, then `issuer.sign(&AccessClaims::new(user_id))` (add `.client_id(..)` when the token is for an OAuth client); it sets `iss`, `aud`, `iat`, `exp` and `jti` itself and refuses claims that name them. Serve `issuer.jwk_set()` with `ServeJwks::new(&set)?` (`latticegate-tower`, feature `axum`). Do not hand-build access tokens with `sign_jwt_with_header`: it checks nothing. Test protected routes with `TestIssuer` (`latticegate-tower`, feature `testing`, dev-dependencies only); real layers refuse its tokens.
 - Test routes protected by `requireAuth` (TypeScript): `createTestIssuer` from `latticegate/testing`, with the middleware built from `issuer.authenticatorOptions()`.
 - Write `requireAuth` for a framework the package does not ship, or test one written elsewhere: a few lines over `createAuthenticator`, held to the requests every adapter of the package passes with the adapter kit, `createAdapterFixture()` and `checkAdapter({ fixture, send })` from `latticegate/testing` (in tests only); assert `report.ok`. The recipe "Write an adapter" shows it.
@@ -3566,8 +3566,10 @@ layer with a `RemoteJwks` (a `ConfigError` at start-up, saying to use
 remote set.
 
 Both read the token from the ASCII `authorization` metadata exactly as the
-layer reads the `Authorization` header; binary `authorization-bin` metadata
-is refused, as a second header is. The verified token is in the request's
+layer reads the `Authorization` header; binary `authorization-bin` metadata,
+alone or next to an ASCII entry, is refused as malformed
+(`ERR_BEARER_MALFORMED`, a credential in a form the layer never reads). The
+verified token is in the request's
 extensions; a refused call never reaches the service:
 
 | Situation | gRPC status | Metadata |
@@ -4994,20 +4996,33 @@ MIDDLEWARE = ["latticegate.django.AuthMiddleware", ...]  # first: a refused requ
 LATTICEGATE = {"AUTHENTICATOR": "orders.auth.auth", "PATHS": ["/api/"]}
 ```
 
-CSRF: a request whose bearer token was verified is not subject to Django's
-CSRF check, so an API client can `POST`, `PUT`, `PATCH` and `DELETE` with
-its token alone, `CsrfViewMiddleware` on. A bearer token is not an ambient
-credential: a browser never sends one by itself, so a page on another site
-cannot make a request carry it (Django REST framework applies CSRF to
-session authentication only, for the same reason). The decorator marks its
-view `csrf_exempt`, as Django documents; the middleware marks only the
-request whose token it verified (`request.csrf_processing_done`, the mark
-`CsrfViewMiddleware` itself sets on a request it accepted: Django documents
-no per-request switch), from any position in `MIDDLEWARE`, since Django runs
-every middleware's request part before the CSRF check. A request without a
-bearer token, or under a path you did not list, keeps Django's CSRF check:
-it may rely on a session cookie. A refused one is answered (400, 401, 403,
-503) before the CSRF check.
+CSRF: a request is exempt from Django's CSRF check only if its bearer token
+was verified **and** it carries no ambient credential: no cookie named in
+`LATTICEGATE["AMBIENT_COOKIES"]` (by default only the session cookie,
+`settings.SESSION_COOKIE_NAME`). So an API client can `POST`, `PUT`,
+`PATCH` and `DELETE` with its token alone, `CsrfViewMiddleware` on. The
+token is not ambient: a browser never sends one by itself, so a page on
+another site cannot make a request carry it. The session cookie is: the
+browser sends it with a request from any site, and a view may identify the
+caller by it (`request.user`, Django REST framework's session
+authentication). With it present, Django's CSRF check applies exactly as if
+latticegate were not there, valid token or not, so a page that sends both
+sends the CSRF token too; otherwise another site could make the victim's
+browser send their session cookie next to the attacker's own valid token.
+List in `AMBIENT_COOKIES` every cookie your views identify a caller by
+(`["sessionid", "remember_me"]`).
+
+The middleware marks a request it verified that carries no ambient cookie
+(`request.csrf_processing_done`, the mark `CsrfViewMiddleware` sets on a
+request it accepted: Django documents no per-request switch), from any
+position in `MIDDLEWARE`, since Django runs every middleware's request part
+before the CSRF check. The decorator's view is `csrf_exempt`, so that a
+request without a valid token gets the 401; after a verified token with an
+ambient cookie it runs the CSRF middleware installed in `MIDDLEWARE` itself,
+as Django REST framework's session authentication does, and answers with its
+refusal (Django's 403). A request without a bearer token keeps Django's
+check; one under a path you did not list too. A refused request (400, 401,
+403, 503) is answered before any CSRF check.
 
 **Flask**: the WSGI middleware refuses before Flask sees the request (no
 `before_request` hook, extension or view runs, and no body is read); the
@@ -5029,6 +5044,14 @@ def orders():
 `@require_auth(auth)` on a view and `protect(blueprint, auth)` check inside
 Flask instead, after the application's own `before_request` hooks (which,
 as Flask-WTF's CSRF protection does, may read the body first).
+
+What reaches a WSGI (or Django) application is the server's choice:
+gunicorn, Werkzeug, waitress and Django's ASGI handler join repeated
+`Authorization` lines with a comma, which latticegate refuses as two
+credentials (`ERR_BEARER_MULTIPLE`). A server that kept only one of two
+lines would hand the application `Bearer A` of `Bearer A` and `Bearer B`,
+and nothing in the application can see that the other line existed: use
+one that joins them, or keeps them apart (ASGI servers do).
 
 Without a framework, `auth.check(authorization_lines)` returns the verified
 token (an `AuthResult`) or the answer to send (an `AuthFailure`: `status`,

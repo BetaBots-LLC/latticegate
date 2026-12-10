@@ -112,20 +112,33 @@ MIDDLEWARE = ["latticegate.django.AuthMiddleware", ...]  # first: a refused requ
 LATTICEGATE = {"AUTHENTICATOR": "orders.auth.auth", "PATHS": ["/api/"]}
 ```
 
-CSRF: a request whose bearer token was verified is not subject to Django's
-CSRF check, so an API client can `POST`, `PUT`, `PATCH` and `DELETE` with
-its token alone, `CsrfViewMiddleware` on. A bearer token is not an ambient
-credential: a browser never sends one by itself, so a page on another site
-cannot make a request carry it (Django REST framework applies CSRF to
-session authentication only, for the same reason). The decorator marks its
-view `csrf_exempt`, as Django documents; the middleware marks only the
-request whose token it verified (`request.csrf_processing_done`, the mark
-`CsrfViewMiddleware` itself sets on a request it accepted: Django documents
-no per-request switch), from any position in `MIDDLEWARE`, since Django runs
-every middleware's request part before the CSRF check. A request without a
-bearer token, or under a path you did not list, keeps Django's CSRF check:
-it may rely on a session cookie. A refused one is answered (400, 401, 403,
-503) before the CSRF check.
+CSRF: a request is exempt from Django's CSRF check only if its bearer token
+was verified **and** it carries no ambient credential: no cookie named in
+`LATTICEGATE["AMBIENT_COOKIES"]` (by default only the session cookie,
+`settings.SESSION_COOKIE_NAME`). So an API client can `POST`, `PUT`,
+`PATCH` and `DELETE` with its token alone, `CsrfViewMiddleware` on. The
+token is not ambient: a browser never sends one by itself, so a page on
+another site cannot make a request carry it. The session cookie is: the
+browser sends it with a request from any site, and a view may identify the
+caller by it (`request.user`, Django REST framework's session
+authentication). With it present, Django's CSRF check applies exactly as if
+latticegate were not there, valid token or not, so a page that sends both
+sends the CSRF token too; otherwise another site could make the victim's
+browser send their session cookie next to the attacker's own valid token.
+List in `AMBIENT_COOKIES` every cookie your views identify a caller by
+(`["sessionid", "remember_me"]`).
+
+The middleware marks a request it verified that carries no ambient cookie
+(`request.csrf_processing_done`, the mark `CsrfViewMiddleware` sets on a
+request it accepted: Django documents no per-request switch), from any
+position in `MIDDLEWARE`, since Django runs every middleware's request part
+before the CSRF check. The decorator's view is `csrf_exempt`, so that a
+request without a valid token gets the 401; after a verified token with an
+ambient cookie it runs the CSRF middleware installed in `MIDDLEWARE` itself,
+as Django REST framework's session authentication does, and answers with its
+refusal (Django's 403). A request without a bearer token keeps Django's
+check; one under a path you did not list too. A refused request (400, 401,
+403, 503) is answered before any CSRF check.
 
 **Flask**: the WSGI middleware refuses before Flask sees the request (no
 `before_request` hook, extension or view runs, and no body is read); the
@@ -147,6 +160,14 @@ def orders():
 `@require_auth(auth)` on a view and `protect(blueprint, auth)` check inside
 Flask instead, after the application's own `before_request` hooks (which,
 as Flask-WTF's CSRF protection does, may read the body first).
+
+What reaches a WSGI (or Django) application is the server's choice:
+gunicorn, Werkzeug, waitress and Django's ASGI handler join repeated
+`Authorization` lines with a comma, which latticegate refuses as two
+credentials (`ERR_BEARER_MULTIPLE`). A server that kept only one of two
+lines would hand the application `Bearer A` of `Bearer A` and `Bearer B`,
+and nothing in the application can see that the other line existed: use
+one that joins them, or keeps them apart (ASGI servers do).
 
 Without a framework, `auth.check(authorization_lines)` returns the verified
 token (an `AuthResult`) or the answer to send (an `AuthFailure`: `status`,

@@ -12,7 +12,6 @@ a second credential. Both are ``ERR_BEARER_MULTIPLE``, 400.
 # No `from __future__ import annotations`: FastAPI reads the routes' annotations, which name
 # classes imported inside the tests.
 
-import json
 from typing import Any
 
 import pytest
@@ -206,14 +205,22 @@ def test_django(decorated: bool) -> None:
         check(fixture, port)
 
 
+#: A session cookie of this site, which a browser sends with a cross-site request too.
+SESSION = ("cookie", "sessionid=a-session-of-this-site")
+#: A page of another site.
+EVIL = ("origin", "https://evil.example")
+#: A CSRF secret of this site's form: the cookie, and the header a page of the site sends with it.
+CSRF_SECRET = "abcdefghijklmnopqrstuvwxyz012345"
+
+
 @pytest.mark.parametrize("decorated", [False, True], ids=["middleware", "decorator"])
-def test_django_csrf_applies_where_no_bearer_token_was_verified(decorated: bool) -> None:
-    """A bearer token is not an ambient credential: a request whose token
-    the adapter verified is exempt from Django's CSRF check, from another
-    origin too. A request without one, which may rely on a session cookie,
-    keeps the check; so does a request with a valid token on a path the
-    adapter does not protect. A request with an invalid token is refused by
-    the adapter before the CSRF check matters."""
+def test_django_csrf_exempts_only_a_verified_token_without_an_ambient_cookie(decorated: bool) -> None:
+    """A request is exempt from Django's CSRF check only if its bearer token
+    was verified and it carries no ambient credential (the session cookie):
+    the token is not ambient, the cookie is, and a view may still identify
+    the caller by the cookie. With the cookie, Django's check applies as if
+    the adapter were not there. A request the adapter refuses is answered
+    before any CSRF check; a path it does not protect keeps the check."""
     need("django")
     from django.test.utils import override_settings
 
@@ -222,27 +229,55 @@ def test_django_csrf_applies_where_no_bearer_token_was_verified(decorated: bool)
     fixture = Fixture(CASES)
     tokens = fixture.tokens()
     valid, expired = (f"Bearer {tokens[_token_of(name)]}" for name in ("a valid token", "an expired token"))
-    browser = [("cookie", "sessionid=a-session-of-this-site"), ("origin", "https://evil.example")]
     with override_settings(**django_settings(fixture, decorated)), django_server() as port:
+        same_origin = ("origin", f"http://127.0.0.1:{port}")
+        csrf = [
+            ("cookie", f"sessionid=a-session-of-this-site; csrftoken={CSRF_SECRET}"),
+            ("x-csrftoken", CSRF_SECRET),
+        ]
         for method in ("POST", "PUT", "PATCH", "DELETE"):
-            # 1. A verified bearer token: exempt, the route runs.
-            answer = send(port, method, fixture.path, [("authorization", valid), *browser], "{}")
-            assert answer.status == 200, (method, answer)
-            assert json.loads(answer.body) == {"user": fixture.subject}
-            # 2. No bearer token, a session cookie, no CSRF token: Django's 403 (outside the
-            # protected path; inside it, the adapter's 401), and with a valid token on a path the
-            # adapter does not protect.
-            for headers in (browser, [("authorization", valid), *browser]):
-                answer = send(port, method, "/web/form", headers, "{}")
-                assert answer.status == 403, (method, headers[0][0], answer)
-                assert b"CSRF" in answer.body
-            answer = send(port, method, fixture.path, browser, "{}")
-            assert (answer.status, answer.headers["www-authenticate"]) == (401, "Bearer")
-            # 3. An invalid token: the adapter's refusal, before the CSRF check.
-            answer = send(port, method, fixture.path, [("authorization", expired), *browser], "{}")
-            assert answer.status == 401, (method, answer)
-            assert answer.headers["www-authenticate"] == 'Bearer error="invalid_token"'
-            assert json.loads(answer.body)["error"] == "invalid_token"
+
+            def status(path: str, headers: list[tuple[str, str]], method: str = method) -> tuple[int, bytes]:
+                answer = send(port, method, path, headers, "{}")
+                return answer.status, answer.body
+
+            # A verified token, no ambient cookie: exempt, from any origin.
+            assert status(fixture.path, [("authorization", valid), EVIL]) == (200, b'{"user": "alice"}'), (
+                method
+            )
+            # A verified token and the session cookie, no CSRF token: Django's 403, as without the adapter.
+            code, body = status(fixture.path, [("authorization", valid), SESSION, EVIL])
+            assert (code, b"CSRF" in body) == (403, True), (method, code, body[:80])
+            # A verified token, the session cookie and this site's CSRF token, same origin: the route runs.
+            assert status(fixture.path, [("authorization", valid), *csrf, same_origin])[0] == 200, method
+            # No token, or an expired one: the adapter's 401, before any CSRF check.
+            for headers in ([SESSION, EVIL], [("authorization", expired), SESSION, EVIL]):
+                assert status(fixture.path, headers)[0] == 401, (method, headers[0][0])
+            # A path the adapter does not protect: Django's check, with a valid token or without one.
+            for headers in ([("authorization", valid)], [("authorization", valid), SESSION, EVIL], [SESSION]):
+                code, body = status("/web/form", headers)
+                assert (code, b"CSRF" in body) == (403, True), (method, headers)
+
+
+def test_django_ambient_cookies_names_the_cookies_that_keep_the_csrf_check() -> None:
+    """LATTICEGATE["AMBIENT_COOKIES"]: an application whose views identify the
+    caller by another cookie lists it; a request with that cookie keeps
+    Django's CSRF check, valid token or not."""
+    need("django")
+    from django.test.utils import override_settings
+
+    from adapter_kit import send
+
+    fixture = Fixture(CASES)
+    valid = f"Bearer {fixture.tokens()[_token_of('a valid token')]}"
+    configured = django_settings(fixture, decorated=False)
+    configured["LATTICEGATE"] = {**configured["LATTICEGATE"], "AMBIENT_COOKIES": ["sessionid", "remember_me"]}
+    with override_settings(**configured), django_server() as port:
+        for cookie, expected in (("remember_me=1", 403), ("sessionid=s", 403), ("theme=dark", 200)):
+            answer = send(
+                port, "POST", fixture.path, [("authorization", valid), ("cookie", cookie), EVIL], "{}"
+            )
+            assert answer.status == expected, (cookie, answer.status)
 
 
 def _token_of(case_name: str) -> str:

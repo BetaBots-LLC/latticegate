@@ -29,21 +29,33 @@ view. ``on_error`` receives a :class:`~latticegate.auth.RequestInfo` (the
 body only when a view asks for it, so a refused request's body is never
 read.
 
-CSRF: a request whose bearer token was verified here is not subject to
-Django's CSRF check. A bearer token is not an ambient credential: a browser
-never sends one by itself, so a cross-site page cannot make a request carry
-it (the reason Django REST framework applies CSRF to session authentication
-only). The decorator marks its view ``csrf_exempt``, the mechanism Django
-documents; the CSRF check would also read the form body of a request about
-to be refused. The middleware marks only the request it verified, as
-``CsrfViewMiddleware`` marks a request it has accepted
-(``request.csrf_processing_done``: Django documents no per-request switch,
-and its other one, ``_dont_enforce_csrf_checks``, is for its test client).
-Any position in ``MIDDLEWARE`` works for that, since Django runs the request
-part of every middleware before ``CsrfViewMiddleware.process_view``. A
-request without a bearer token, or under a path the middleware does not
-protect, keeps Django's CSRF protection (it may rely on a session cookie); a
-refused one is answered before the CSRF check. WSGI servers (and Django's ASGI handler) join
+CSRF, one rule for both forms: a request is exempt from Django's CSRF check
+only if its bearer token was verified here **and** it carries no ambient
+credential, that is no cookie named in ``LATTICEGATE["AMBIENT_COOKIES"]``
+(default: the session cookie, ``settings.SESSION_COOKIE_NAME``). A bearer
+token is not ambient: a browser never sends one by itself, so a cross-site
+page cannot make a request carry it (the reason Django REST framework
+applies CSRF to session authentication only). A cookie is ambient: the
+browser sends it with a cross-site request, and a view may still identify
+the caller by it (``request.user``), so with one present Django's CSRF check
+applies exactly as if this adapter were not there, valid token or not (a
+browser client that sends both sends the CSRF token too). List in
+``AMBIENT_COOKIES`` every cookie your views identify a caller by.
+
+How: the middleware marks a request it verified that carries no ambient
+cookie as ``CsrfViewMiddleware`` marks a request it has accepted
+(``request.csrf_processing_done``; Django documents no per-request switch,
+and its other one, ``_dont_enforce_csrf_checks``, is for its test client);
+any position in ``MIDDLEWARE`` works, since Django runs the request part of
+every middleware before ``CsrfViewMiddleware.process_view``. The decorator
+marks its view ``csrf_exempt``, so that a request without a valid token gets
+this adapter's 401 rather than Django's 403, and after a verified token with
+an ambient cookie it runs the CSRF middleware installed in ``MIDDLEWARE``
+itself, as Django REST framework's session authentication does
+(``process_request``, then ``process_view(request, None, (), {})``),
+answering with its refusal (Django's 403 page); without one installed,
+nothing is checked, as without the adapter. A refused request (400, 401,
+403, 503) is answered before any CSRF check. WSGI servers (and Django's ASGI handler) join
 repeated header lines with a comma; the core reads a second ``Bearer`` after
 a comma as a second credential and refuses it (``ERR_BEARER_MULTIPLE``).
 Sync and async views and middleware stacks are supported.
@@ -57,9 +69,10 @@ import functools
 from collections.abc import Callable
 from typing import Any, TypeVar, cast
 
-from asgiref.sync import iscoroutinefunction, markcoroutinefunction
+from asgiref.sync import iscoroutinefunction, markcoroutinefunction, sync_to_async
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
+from django.middleware.csrf import CsrfViewMiddleware
 from django.utils.module_loading import import_string
 
 from ._util import latin1
@@ -100,20 +113,76 @@ def _refuse(request: HttpRequest, failure: AuthFailure) -> HttpResponse:
     return _response(failure)
 
 
+def _ambient_cookies() -> tuple[str, ...]:
+    """The cookies that identify a caller: ``LATTICEGATE["AMBIENT_COOKIES"]``,
+    or the session cookie's name."""
+    config = getattr(settings, "LATTICEGATE", None)
+    names = config.get("AMBIENT_COOKIES") if isinstance(config, dict) else None
+    if names is None:
+        return (str(settings.SESSION_COOKIE_NAME),)
+    if isinstance(names, str) or not all(isinstance(name, str) and name for name in names):
+        raise configuration_error(
+            'settings.LATTICEGATE["AMBIENT_COOKIES"] must be a list of cookie names, such as ["sessionid"]: '
+            "the cookies your views identify a caller by (a request with one keeps Django's CSRF check)"
+        )
+    return tuple(names)
+
+
+def _ambient(request: HttpRequest) -> bool:
+    """Whether the request carries a credential the browser sends by itself."""
+    return any(name in request.COOKIES for name in _ambient_cookies())
+
+
 def _verified(request: HttpRequest, outcome: Any) -> None:
-    """Keeps the verified token, and exempts the request from Django's CSRF
-    check: its credential is a bearer token, which a browser never sends by
-    itself. Only for a request whose token was verified: the attribute is
-    the one ``CsrfViewMiddleware`` sets on a request it has accepted, which
-    its ``process_view`` (and a ``csrf_protect`` view) then skip."""
+    """Keeps the verified token. Without an ambient cookie, the request is
+    exempt from Django's CSRF check: its one credential is a bearer token,
+    which a browser never sends by itself. The attribute is the one
+    ``CsrfViewMiddleware`` sets on a request it has accepted, which its
+    ``process_view`` (and a ``csrf_protect`` view) then skip. With an ambient
+    cookie, nothing is marked: Django's check applies as usual."""
     setattr(request, ATTRIBUTE, outcome)
-    request.csrf_processing_done = True
+    if not _ambient(request):
+        request.csrf_processing_done = True
+
+
+@functools.lru_cache(maxsize=8)
+def _installed_csrf(middleware: tuple[str, ...]) -> type[CsrfViewMiddleware] | None:
+    """The CSRF middleware of ``settings.MIDDLEWARE``, Django's or a subclass
+    of it, if one is installed."""
+    for path in middleware:
+        found = import_string(path)
+        if isinstance(found, type) and issubclass(found, CsrfViewMiddleware):
+            return found
+    return None
+
+
+def _no_response(request: HttpRequest) -> None:
+    return None
+
+
+def _decorated_csrf(request: HttpRequest) -> HttpResponse | None:
+    """For the decorator's view, which is ``csrf_exempt``: after a verified
+    token, exempt without an ambient cookie (as the middleware); with one,
+    the installed CSRF middleware's check of this request, run as Django REST
+    framework's session authentication runs it, and its refusal if any."""
+    if not _ambient(request):
+        request.csrf_processing_done = True
+        return None
+    installed = _installed_csrf(tuple(settings.MIDDLEWARE))
+    if installed is None:
+        return None
+    check = installed(_no_response)
+    check.process_request(request)
+    refusal: HttpResponse | None = check.process_view(request, None, (), {})
+    return refusal
 
 
 def require_auth(auth: Authenticator[Any]) -> Callable[[V], V]:
     """A view decorator: the view runs only for a request with a valid token,
-    which it finds in ``request.latticegate_auth``. Async views (functions
-    and class-based views) stay async."""
+    which it finds in ``request.latticegate_auth``; with an ambient cookie
+    (the session cookie, by default) the request must pass Django's CSRF
+    check too (see the module). Async views (functions and class-based
+    views) stay async."""
     auth = as_authenticator(auth, "require_auth")
 
     def decorate(view: V) -> V:
@@ -124,6 +193,10 @@ def require_auth(auth: Authenticator[Any]) -> Callable[[V], V]:
                 outcome = await auth.check_async(_values(request), _info(request))
                 if isinstance(outcome, AuthFailure):
                     return _refuse(request, outcome)
+                # The CSRF check may read the session (CSRF_USE_SESSIONS): off the event loop.
+                refusal = await sync_to_async(_decorated_csrf)(request)
+                if refusal is not None:
+                    return refusal
                 setattr(request, ATTRIBUTE, outcome)
                 return await view(request, *args, **kwargs)
 
@@ -135,6 +208,9 @@ def require_auth(auth: Authenticator[Any]) -> Callable[[V], V]:
                 outcome = auth.check(_values(request), _info(request))
                 if isinstance(outcome, AuthFailure):
                     return _refuse(request, outcome)
+                refusal = _decorated_csrf(request)
+                if refusal is not None:
+                    return refusal
                 setattr(request, ATTRIBUTE, outcome)
                 return view(request, *args, **kwargs)
 
@@ -153,12 +229,13 @@ def _configured() -> tuple[Authenticator[Any], tuple[str, ...]]:
             '"yourapp.auth.authenticator", "PATHS": ["/api/"]}, the dotted path of an Authenticator made '
             "with latticegate.create_authenticator(...)"
         )
-    unknown = set(config) - {"AUTHENTICATOR", "PATHS"}
+    unknown = set(config) - {"AUTHENTICATOR", "PATHS", "AMBIENT_COOKIES"}
     if unknown:
         raise configuration_error(
-            f"settings.LATTICEGATE has no option {sorted(unknown)[0]!r}; it takes AUTHENTICATOR and PATHS. "
-            "The other options belong to create_authenticator"
+            f"settings.LATTICEGATE has no option {sorted(unknown)[0]!r}; it takes AUTHENTICATOR, PATHS and "
+            "AMBIENT_COOKIES. The other options belong to create_authenticator"
         )
+    _ambient_cookies()  # checked at start-up
     auth = config["AUTHENTICATOR"]
     if isinstance(auth, str):
         auth = import_string(auth)
@@ -178,7 +255,8 @@ def _configured() -> tuple[Authenticator[Any], tuple[str, ...]]:
 class AuthMiddleware:
     """Refuses every request under ``settings.LATTICEGATE["PATHS"]`` that does
     not carry a valid token, before Django resolves its URL; a request whose
-    token it verified is exempt from Django's CSRF check (see the module).
+    token it verified and that carries no ambient cookie (the session
+    cookie, by default) is exempt from Django's CSRF check (see the module).
     Sync and async."""
 
     sync_capable = True

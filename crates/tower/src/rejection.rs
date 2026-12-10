@@ -39,9 +39,11 @@ pub enum MalformedCredentials {
     /// quote, or `=` other than trailing padding).
     InvalidCharacter,
     /// A gRPC request with binary `authorization-bin` metadata (feature
-    /// `tonic`): the token is read from ASCII `authorization` metadata only,
-    /// and a second, binary credential is refused as a second
-    /// `Authorization` header is.
+    /// `tonic`), alone or next to ASCII `authorization` metadata: the token
+    /// is read from ASCII metadata only, and binary metadata is a credential
+    /// in a form the layer never reads, not a second one it could weigh
+    /// against the first, so it is malformed (`ERR_BEARER_MALFORMED`), as
+    /// a token in any other form is.
     BinaryAuthorization,
 }
 
@@ -116,6 +118,9 @@ pub enum Rejection {
     /// reads plus 64 bytes for the scheme (16,448 bytes by default):
     /// [`TokenTooLarge`](latticegate_jose::Error::TokenTooLarge) with that
     /// value's length, refused before it is parsed (RFC 9110, Section 5.4).
+    /// A token longer than the verifier's limit is refused before any key is
+    /// looked up or fetched: it cannot make a [`RemoteJwks`](crate::RemoteJwks)
+    /// fetch, and gets this answer during a key outage too.
     InvalidToken(latticegate_jose::Error),
     /// The token verified, but carries [`TEST_TOKEN_CLAIM`](crate::TEST_TOKEN_CLAIM):
     /// it was made by a `TestIssuer` (feature `testing`), and this layer

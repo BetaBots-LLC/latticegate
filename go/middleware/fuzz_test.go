@@ -60,8 +60,11 @@ func expectedBearer(values []string) (latticegate.Code, string) {
 
 // FuzzBearerToken: the Authorization header parser never panics, and the
 // oracle: expectedBearer, an independent reading of the grammar, predicts
-// its code, or the token it returns. Seeds: every Authorization value of
-// the adapter kit's cases, with a token standing in for each token part.
+// its code, or the token it returns. The input: a byte that picks how many
+// lines the request has (lines % 3: none, first, or first and second, an
+// empty second included), as the Rust bearer target does, and two values.
+// Seeds: every Authorization value of the adapter kit's cases, with a token
+// standing in for each token part, and the line counts' edges.
 func FuzzBearerToken(f *testing.F) {
 	text, err := os.ReadFile("../../vectors/adapter-cases/cases.json")
 	if err != nil {
@@ -104,19 +107,19 @@ func FuzzBearerToken(f *testing.F) {
 				}
 				value = b.String()
 			}
-			f.Add(value, "")
+			f.Add(uint8(1), value, "")
 		}
 	}
-	f.Add("Bearer a", "Bearer b")
-	f.Add("Basic x, Bearer y", "")
-	f.Add("Bearer a,Bearer b", "")
-	f.Add("Basic x, Bearer, Basic y", "")
-	f.Add("Bearer "+strings.Repeat("A", MaxAuthorizationLength), "")
-	f.Fuzz(func(t *testing.T, first, second string) {
-		values := []string{first}
-		if second != "" {
-			values = append(values, second)
-		}
+	f.Add(uint8(0), "", "")                 // no line: missing
+	f.Add(uint8(2), "Bearer x", "")         // a second, empty line: two lines
+	f.Add(uint8(2), "", "")                 // two empty lines
+	f.Add(uint8(2), "Bearer a", "Bearer b") // two lines
+	f.Add(uint8(1), "Basic x, Bearer y", "")
+	f.Add(uint8(1), "Bearer a,Bearer b", "")
+	f.Add(uint8(1), "Basic x, Bearer, Basic y", "")
+	f.Add(uint8(1), "Bearer "+strings.Repeat("A", MaxAuthorizationLength), "")
+	f.Fuzz(func(t *testing.T, lines uint8, first, second string) {
+		values := []string{first, second}[:lines%3]
 		got, err := BearerToken(values)
 		code, token := expectedBearer(values)
 		if latticegate.CodeOf(err) != code || got != token {

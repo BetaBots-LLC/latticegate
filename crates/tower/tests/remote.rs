@@ -405,6 +405,34 @@ async fn an_expired_cache_that_cannot_be_refreshed_fails_closed() {
 }
 
 #[tokio::test]
+async fn an_over_long_token_is_refused_before_any_fetch() {
+    // An unauthenticated request cannot make the layer fetch the issuer's
+    // keys with a token no verifier reads: 401 `TokenTooLarge`, even while
+    // the keys cannot be fetched (the npm package, Go and Python answer the
+    // same).
+    let fetcher = FakeFetcher::new(|_, _| async { Err(FetchError::new("connection refused")) });
+    let rejections = Rejections::default();
+    let layer = remote_layer(remote(&fetcher, &FakeTimer::default()), &rejections);
+    let calls = Calls::default();
+    let token = "A".repeat(16_385);
+    let response = send(&layer, &calls, bearer(&token)).await;
+    assert_status(&response, StatusCode::UNAUTHORIZED);
+    assert!(matches!(
+        rejections.last(),
+        Rejection::InvalidToken(JoseError::TokenTooLarge {
+            len: 16_385,
+            max: 16_384
+        })
+    ));
+    assert_eq!(fetcher.count(), 0, "no fetch for an over-long token");
+    // At the limit, the token is read, and the keys are needed.
+    let response = send(&layer, &calls, bearer(&"A".repeat(16_384))).await;
+    assert_status(&response, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(fetcher.count(), 1);
+    assert_eq!(calls.count(), 0);
+}
+
+#[tokio::test]
 async fn a_failed_unknown_key_refetch_leaves_the_answer_401() {
     let jwks = jwks_json(&[&issuer_key()]);
     let fetcher = FakeFetcher::new(move |call, _| {

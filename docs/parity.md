@@ -96,7 +96,7 @@ Deliberate differences of Python:
 
 | Behaviour | Python | Why |
 | --- | --- | --- |
-| Django's CSRF check (`CsrfViewMiddleware`) | not applied to a request whose bearer token was verified (the decorator's view is `csrf_exempt`; the middleware marks the request it verified); applied to every other request, which may rely on a session cookie | a bearer token is not an ambient credential: a browser never sends one by itself (Django REST framework applies CSRF to session authentication only, for the same reason). Of the other frameworks here only SvelteKit has a CSRF check of its own, which answers before any hook (a documented gap of `latticegate/sveltekit`) |
+| Django's CSRF check (`CsrfViewMiddleware`) | a request is exempt only if its bearer token was verified and it carries no ambient credential, no cookie named in `LATTICEGATE["AMBIENT_COOKIES"]` (default: the session cookie); with one, Django's check applies as if the adapter were not there (the middleware leaves it to `CsrfViewMiddleware`; the decorator, whose view is `csrf_exempt`, runs the installed CSRF middleware itself, as Django REST framework's session authentication does) | the bearer token is not ambient, a browser never sends one by itself; the session cookie is, and a view may still identify the caller by it, so exempting a request that carries both would let another site act as the cookie's user. Of the other frameworks here only SvelteKit has a CSRF check of its own, which answers before any hook (a documented gap of `latticegate/sveltekit`) |
 | A claims model and the required scopes | the scopes are checked first (403), then the model (401) | TypeScript checks its schema before the scopes; Python keeps the Rust layer's order, which checks scopes inside the core |
 | An invalid key in a token's verification (`ERR_JWK_INVALID`) | 401, as Rust | the Rust layer's answer |
 | A clock that goes back | as Rust: the cache uses a monotonic clock | Python has one in every runtime |
@@ -168,10 +168,18 @@ gRPC has, is tested on its own.
 
 The npm package (`bearerToken`), the Go middleware (`BearerToken`) and the
 Rust core (`crates/tower/src/bearer.rs`, which the Python package uses)
-check the header in this order, with the same codes; the adapter kit's
-cases hold each answer, and the `bearer` fuzz target (Rust) and
-`FuzzBearerToken` (Go) check the parsers against an independent reading of
-these rules:
+check the header in this order, with the same codes. What "the same rules"
+means is a file: `vectors/adapter-cases/bearer-values.json`, 2,038 sets of
+header lines (none, one, two and three lines; the limit minus one, at and
+plus one; the scheme's case; spaces, tabs and repeated spaces; commas with
+and without `Bearer`; empty values; NUL, DEL, CR, LF and non-ASCII bytes;
+the short entries of the `bearer` fuzz target's corpus), each with the
+token the Rust core finds or the code and status it refuses with, written
+by `crates/tower/src/bearer_values.rs` and checked in CI. The Rust, npm
+and Go tests and the Python package (through the binding) run the whole
+file and assert its count. The adapter kit's cases hold each answer through
+real servers, and the `bearer` fuzz target (Rust) and `FuzzBearerToken`
+(Go) check the parsers against an independent reading of these rules:
 
 1. No `Authorization` field is `ERR_BEARER_MISSING` (401, `Bearer`), and
    two field lines are `ERR_BEARER_MULTIPLE` (400, `invalid_request`):
@@ -185,7 +193,11 @@ these rules:
    RFC 9110, Section 5.4, "A server that receives a request header field
    line, field value, or set of fields larger than it wishes to process
    MUST respond with an appropriate 4xx (Client Error) status code", here
-   the answer a token over the limit gets.
+   the answer a token over the limit gets. A token the header holds that
+   is longer than the token limit (16,384 bytes) is refused so too, before
+   any key is looked up or fetched: a request cannot make a remote JWK Set
+   fetch with a token no verifier reads, and during a key outage it gets
+   401, not 503, in every language.
 3. A byte other than visible ASCII, space and tab is `ERR_BEARER_MALFORMED`
    (400): RFC 9110, Section 5.5, `field-vchar = VCHAR / obs-text`, and no
    `b64token` holds obs-text.
@@ -211,6 +223,30 @@ these rules:
    "Bearer" 1*SP b64token` and `b64token = 1*( ALPHA / DIGIT / "-" / "." /
    "_" / "~" / "+" / "/" ) *"="`; the scheme is case-insensitive (RFC 9110,
    Section 11.1).
+
+Two edges of these rules depend on what the server hands over, not on the
+rules:
+
+- The limit applies to one value, after the lines are counted. Two lines
+  of 9,000 bytes each are `ERR_BEARER_MULTIPLE` (400) where the server keeps
+  lines apart (Rust's servers, Go's `net/http`, Node.js `headersDistinct`,
+  ASGI) and `ERR_JWT_TOO_LARGE` (401) where it joins them into one value of
+  18,000 bytes (WSGI servers, Django's ASGI handler, a Fetch `Headers`).
+  Both refuse.
+- The npm package counts the header limit in UTF-16 code units of the
+  string the runtime hands over (`value.length`), Rust and Go in bytes. They are the same where the
+  runtime decodes one header byte as one character, as Node.js and undici
+  do (Latin-1), and the file's sets with bytes from 0x80 are marked
+  `nonAscii` for that reason. A runtime that decodes header bytes as UTF-8
+  can give an over-long value with non-ASCII bytes another error code
+  (never an acceptance); the package cannot know which decoding happened.
+
+What reaches the application is the server's choice: gunicorn, Werkzeug,
+waitress and Django's ASGI handler join repeated `Authorization` lines
+with a comma, which the rules refuse as two credentials; a server that
+kept only one of two lines would hand the application `Bearer A` of
+`Bearer A` and `Bearer B`, and nothing in the application can see that the
+other line existed.
 
 Every refusal carries `Cache-Control: no-store`, `Content-Type:
 application/json; charset=utf-8` and the same JSON body, `{"error": …, "message": …}`,
@@ -242,7 +278,7 @@ Deliberate differences:
 | Response bodies | the JSON body of the rules above | the same | the same | none: a gRPC status (trailers only) with a fixed message per kind of refusal that names no value from the request | a gRPC refusal is a status and metadata, and a trailers-only response has no body to carry one |
 | How a refusal is answered | 400, 401, 403, 503 with `WWW-Authenticate` or `Retry-After` | the same | the same (the core's answer, copied into actix-web's response) | `UNAUTHENTICATED` for 400 and 401, `PERMISSION_DENIED` for 403, `UNAVAILABLE` (with `retry-after` metadata) for 503 | gRPC's status codes for the same cases; there is no challenge header in gRPC |
 | The error code sent to the client | none | none | none | the metadata entry `latticegate-error-code` | RFC 6750 fixes what an HTTP client is told; a gRPC client has no challenge to tell the cases apart |
-| Where the token is read | the `Authorization` header | the same | the same | the ASCII `authorization` metadata; `authorization-bin` is refused as a second header is | gRPC carries headers as metadata, and binary metadata is a second channel |
+| Where the token is read | the `Authorization` header | the same | the same | the ASCII `authorization` metadata; `authorization-bin`, alone or next to an ASCII entry, is refused as malformed (`ERR_BEARER_MALFORMED`: a credential in a form the layer never reads, not a second one) | gRPC carries headers as metadata, and binary metadata is a second channel |
 | A key set fetched over the network | `jwksUri` | `RemoteJwks` | `RemoteJwks` | `RemoteJwks` with `auth.grpc()`; the interceptor takes keys held in memory only | a tonic interceptor is synchronous and cannot wait for a fetch |
 | Refusing before the body is read | the adapters that hook in before parsing (Fastify `onRequest`, Elysia `onRequest`, NestJS `auth.middleware`) | the layer runs before the service | the middleware; the `Auth` extractor alone runs among the handler's extractors | the layer and the interceptor run before the message is decoded | each framework's order of hooks |
 | A broken configuration at request time | 500 with `{"error":"server_error"}` | the same (`MissingAuthLayer`, in the response extensions) | the same (`MissingAuthMiddleware`) | `interceptor()` refuses a remote key set at start-up | a tonic interceptor cannot wait for a fetch, so the mistake is refused before the first request |

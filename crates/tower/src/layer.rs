@@ -406,6 +406,10 @@ pub(crate) struct Shared {
     /// and [`SCHEME_ROOM`] (RFC 9110, Section 5.4). A longer one is refused
     /// as a token over the limit, before it is parsed.
     pub(crate) credentials_limit: usize,
+    /// The verifier's token limit: a longer token is refused before any
+    /// key is looked up or fetched, so that an unauthenticated request
+    /// cannot make the layer fetch the issuer's JWK Set with it.
+    token_limit: usize,
     /// Scopes every token must have (RFC 6749, Section 3.3 syntax).
     scopes: Arc<[String]>,
     on_reject: Option<RejectHook>,
@@ -552,6 +556,14 @@ impl Shared {
     /// verification with a static key or a current cached key set.
     pub(crate) fn start<C: DeserializeOwned>(&self, credential: Credential<'_>) -> Step<C> {
         let token = match credential {
+            Credential::Bearer(token) if token.len() > self.token_limit => {
+                // The verifier's own first check, made before the keys: the
+                // same answer with every key source, and no fetch for it.
+                return Step::Done(Err(Rejection::InvalidToken(JoseError::TokenTooLarge {
+                    len: token.len(),
+                    max: self.token_limit,
+                })));
+            }
             Credential::Bearer(token) => token,
             Credential::Missing => return Step::Done(Err(Rejection::MissingCredentials)),
             Credential::OtherScheme => return Step::Done(Err(Rejection::OtherScheme)),
@@ -1053,6 +1065,7 @@ impl<C> AuthLayerBuilder<C> {
             shared: Arc::new(Shared {
                 keys,
                 credentials_limit: token_limit.saturating_add(SCHEME_ROOM),
+                token_limit,
                 scopes: self.scopes.into(),
                 on_reject: self.on_reject,
                 accept_test_tokens: self.accept_test_tokens,

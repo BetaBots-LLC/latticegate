@@ -107,6 +107,8 @@
 #[cfg(feature = "axum")]
 mod axum;
 mod bearer;
+#[cfg(test)]
+mod bearer_values;
 mod error;
 #[cfg(feature = "exchange")]
 pub mod exchange;

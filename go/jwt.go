@@ -535,6 +535,13 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*VerifiedToken, er
 		return nil, newError(CodeInvalidArgument, "the token starts with 'Bearer '; pass only the token after the "+
 			"scheme, or use package middleware, which reads the Authorization header")
 	}
+	// The length first, before any key is looked up or fetched: a token no
+	// verifier reads cannot make a remote key set fetch (latticegate-tower,
+	// the npm package and Python answer it so too).
+	if len(token) > v.maxLength {
+		_, err := parseCompact(token, v.maxLength)
+		return nil, err
+	}
 	set, err := v.current(ctx)
 	if err != nil {
 		return nil, err

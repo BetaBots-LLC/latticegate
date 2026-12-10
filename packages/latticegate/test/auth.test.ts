@@ -565,6 +565,37 @@ describe("request parsing is linear (finding F2)", () => {
   });
 });
 
+describe("an over-long token is refused before any key fetch, as in latticegate-tower, Go and Python", () => {
+  it("answers 401 ERR_JWT_TOO_LARGE while the keys cannot be fetched, and fetches nothing", async () => {
+    let fetches = 0;
+    const keys = createRemoteJwkSet(JWKS_URL, {
+      fetch: async () => {
+        fetches += 1;
+        throw new Error("connection refused");
+      },
+    });
+    const auth = createAuthenticator({ issuer: ISSUER, audience: AUDIENCE, keys });
+    const tooLong = await rejects(
+      auth.authenticate({ authorization: `Bearer ${"A".repeat(16_385)}` }),
+      "ERR_JWT_TOO_LARGE",
+    );
+    expect(auth.failure(tooLong).status).toBe(401);
+    expect(fetches).toBe(0);
+    await rejects(
+      jwt.verify("A".repeat(16_385), keys, { issuer: ISSUER, audience: AUDIENCE, algorithms: ["ML-DSA-65"] }),
+      "ERR_JWT_TOO_LARGE",
+    );
+    expect(fetches).toBe(0);
+    // At the limit, the token is read, and the keys are needed.
+    const unavailable = await rejects(
+      auth.authenticate({ authorization: `Bearer ${"A".repeat(16_384)}` }),
+      "ERR_JWKS_UNAVAILABLE",
+    );
+    expect(auth.failure(unavailable).status).toBe(503);
+    expect(fetches).toBe(1);
+  });
+});
+
 describe("the order of the Authorization checks, as in latticegate-tower and the Go middleware", () => {
   it("finds two credentials before it reads the first, and refuses an over-long value before either", async () => {
     const { auth } = await setup();

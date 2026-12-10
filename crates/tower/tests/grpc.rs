@@ -253,9 +253,10 @@ async fn the_interceptor_answers_every_case_of_the_kit_with_keys_in_memory() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn binary_authorization_metadata_is_refused_as_a_second_credential() {
+async fn binary_authorization_metadata_is_refused_as_malformed() {
     // gRPC only: `authorization-bin` would carry a credential the ASCII
-    // entry does not show; it is refused alone and next to a valid token.
+    // entry does not show, in a form the layer never reads: malformed
+    // (`ERR_BEARER_MALFORMED`), alone and next to a valid token.
     let fixture = Fixture::new().await;
     let valid = fixture
         .cases()
