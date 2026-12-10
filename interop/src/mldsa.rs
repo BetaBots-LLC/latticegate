@@ -609,7 +609,11 @@ macro_rules! mldsa_suite {
                 // The OID and the digest come from the harness's own table
                 // (`harness_prehash`), never from latticegate, so that a wrong
                 // OID or digest length in latticegate cannot be signed the
-                // same way on both sides.
+                // same way on both sides. Every function is compared with
+                // every set (and SHAKE128, libcrux's only one, with all three)
+                // through latticegate's `hazmat` `*_prehashed_unchecked`:
+                // its default API refuses a function weaker than the set
+                // (FIPS 204, Section 5.4), which the oracles accept.
                 let prehash = PreHash::ALL[usize::try_from(case % 12).unwrap_or(0)];
                 match harness_prehash(prehash, &message) {
                     Some((oid, digest)) => {
@@ -617,12 +621,12 @@ macro_rules! mldsa_suite {
                         report.check(HARNESS_SPEC, op::PREHASH_TABLE, PS, prehash.oid_der() == oid && prehash.digest_len() == digest.len(), || {
                             format!("latticegate {prehash:?}: OID {} digest length {}; harness: OID {} digest length {}", hx(prehash.oid_der()), prehash.digest_len(), hx(oid), digest.len())
                         });
-                        let ours_ph = key.sign_prehashed(&mut FixedRandom::new(&rnd), prehash, &digest, &context).unwrap_or([0; SIG_LEN]);
+                        let ours_ph = key.sign_prehashed_unchecked(&mut FixedRandom::new(&rnd), prehash, &digest, &context).unwrap_or([0; SIG_LEN]);
                         let f_ph = f_sk.try_hash_sign_with_seed(&rnd, &digest, &context, &oid);
                         report.check(FIPS204, op::PREHASH_SIGN, PS, f_ph.as_ref().is_ok_and(|s| *s == ours_ph), ph_input);
                         report.check(FIPS204, op::PREHASH_VERIFY, PS, f_pk.hash_verify(&digest, &ours_ph, &context, &oid), ph_input);
                         if let Ok(s) = &f_ph {
-                            report.check(FIPS204, op::PREHASH_VERIFY, PS, vk.verify_prehashed(prehash, &digest, &context, s).is_ok(), ph_input);
+                            report.check(FIPS204, op::PREHASH_VERIFY, PS, vk.verify_prehashed_unchecked(prehash, &digest, &context, s).is_ok(), ph_input);
                         }
                     }
                     None => report.check(HARNESS_SPEC, op::PREHASH_TABLE, PS, false, || {
@@ -631,7 +635,7 @@ macro_rules! mldsa_suite {
                 }
                 let shake_digest = shake128_32(&message);
                 let ours_shake = key
-                    .sign_prehashed(&mut FixedRandom::new(&rnd), PreHash::Shake128, &shake_digest, &context)
+                    .sign_prehashed_unchecked(&mut FixedRandom::new(&rnd), PreHash::Shake128, &shake_digest, &context)
                     .unwrap_or([0; SIG_LEN]);
                 let lc_shake = lc::sign_pre_hashed_shake128(&lc_kp.signing_key, &message, &context, rnd);
                 report.check(LIBCRUX, op::PREHASH_SIGN, PS, lc_shake.as_ref().is_ok_and(|s| *s.as_slice() == ours_shake), input);
@@ -643,7 +647,7 @@ macro_rules! mldsa_suite {
                     input,
                 );
                 if let Ok(s) = &lc_shake {
-                    report.check(LIBCRUX, op::PREHASH_VERIFY, PS, vk.verify_prehashed(PreHash::Shake128, &shake_digest, &context, s.as_slice()).is_ok(), input);
+                    report.check(LIBCRUX, op::PREHASH_VERIFY, PS, vk.verify_prehashed_unchecked(PreHash::Shake128, &shake_digest, &context, s.as_slice()).is_ok(), input);
                 }
 
                 // -------------------------- Contexts longer than 255 bytes
@@ -663,7 +667,7 @@ macro_rules! mldsa_suite {
                 report.check(RUSTCRYPTO, op::LONG_CONTEXT, PS, rc_esk.sign_deterministic(&message, &long_ctx).is_err() == ours_refuses, long_input);
                 report.check(LIBCRUX, op::LONG_CONTEXT, PS, lc::sign(&lc_kp.signing_key, &message, &long_ctx, [0; 32]).is_err() == ours_refuses, long_input);
                 report.check(FIPS204, op::LONG_CONTEXT, PS, f_sk.try_sign_with_seed(&[0; 32], &message, &long_ctx).is_err() == ours_refuses, long_input);
-                let ours_ph_refuses = key.sign_prehashed(&mut FixedRandom::new(&rnd), PreHash::Shake128, &shake_digest, &long_ctx).is_err();
+                let ours_ph_refuses = key.sign_prehashed_unchecked(&mut FixedRandom::new(&rnd), PreHash::Shake128, &shake_digest, &long_ctx).is_err();
                 report.check(HARNESS_SPEC, op::LONG_CONTEXT, PS, ours_ph_refuses, || format!("latticegate signs (HashML-DSA); {}", long_input()));
                 report.check(FIPS204, op::LONG_CONTEXT, PS, f_sk.try_hash_sign_with_seed(&rnd, &shake_digest, &long_ctx, &PreHash::Shake128.oid_der()).is_err() == ours_ph_refuses, long_input);
                 report.check(LIBCRUX, op::LONG_CONTEXT, PS, lc::sign_pre_hashed_shake128(&lc_kp.signing_key, &message, &long_ctx, rnd).is_err() == ours_ph_refuses, long_input);

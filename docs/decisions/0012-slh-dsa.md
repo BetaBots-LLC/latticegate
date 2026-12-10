@@ -136,8 +136,9 @@ Where the shape differs, it is because SLH-DSA differs:
   Section 10.2: the digest "needs to be generated using" such a function),
   verification included, because a verifier fails closed. The ACVP vectors
   pair every function with every set; they run through `hazmat`-only
-  unchecked variants. `latticegate-mldsa`'s pre-hash functions accept every
-  pairing today; aligning them is outside this record.
+  unchecked variants. `latticegate-mldsa` 0.1 accepted every pairing; it
+  now refuses weak ones the same way
+  ([ADR 0018](0018-pre-hash-strength-is-checked-by-default.md)).
 - **Secrets are overwritten once per operation.** ML-DSA scrubs the stack
   after every hash of a secret; SLH-DSA hashes SK.seed hundreds of
   thousands of times per signature, so the crate scrubs 32 KiB below each

@@ -3,7 +3,7 @@
 # self dev-dependency turns `hazmat` on for every test target. Not a
 # workspace member and never published. Run from this directory:
 #   cargo test --doc                    # must pass
-#   cargo test --doc --features hazmat   # must fail: 3 compile_fail tests compile
+#   cargo test --doc --features hazmat   # must fail: 5 compile_fail tests compile
 [package]
 name = "latticegate-slhdsa-no-hazmat"
 version = "0.0.0"

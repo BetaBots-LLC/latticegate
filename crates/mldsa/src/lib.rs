@@ -47,14 +47,20 @@
 //!   is drawn for every signature.
 //! * **HashML-DSA** (`sign_prehashed`, `verify_prehashed`; Algorithms 4 and
 //!   5) over a digest computed by the caller with one of the twelve
-//!   [`PreHash`] functions.
+//!   [`PreHash`] functions. Both refuse, with [`Error::PreHashTooWeak`], a
+//!   function weaker than the parameter set (FIPS 204, Section 5.4: the
+//!   digest "needs to be generated using" one with at least λ bits of
+//!   collision and second-preimage strength).
 //! * **External μ** (`VerifyingKey::mu_hasher`, `sign_mu`, `verify_mu`): the
 //!   message representative μ is computed separately, possibly elsewhere, as
 //!   the NIST FAQ of 2025-03-19 on FIPS 204, Section 6 permits.
 //! * With the `hazmat` feature only: deterministic signing and the internal
 //!   algorithms with caller-supplied randomness, for known-answer testing
 //!   (FIPS 204, Section 6: these "should not be made available to
-//!   applications").
+//!   applications"), and pre-hash signing and verification without the
+//!   strength check (`sign_prehashed_unchecked`,
+//!   `verify_prehashed_unchecked`), for the ACVP vectors and for
+//!   interoperability tests with implementations that accept weak pairings.
 //!
 //! # Security notes
 //!
@@ -83,7 +89,8 @@
 //!
 //! * `getrandom` (default): re-exports `SystemRandom`, the operating
 //!   system's generator.
-//! * `hazmat`: test-only access to the derandomised internal functions.
+//! * `hazmat`: test-only access to the derandomised internal functions and
+//!   to pre-hash signing and verification without the strength check.
 
 #![no_std]
 
@@ -141,6 +148,12 @@ pub enum Error {
     /// The pairwise consistency test of key generation failed, which
     /// indicates a fault (FIPS 140-3 IG 10.3.A).
     PairwiseConsistency,
+    /// The pre-hash function is weaker than the parameter set: FIPS 204,
+    /// Section 5.4 says the digest "needs to be generated using" a function
+    /// with at least λ bits of collision and second-preimage strength
+    /// (`LAMBDA`, `PreHash::is_adequate_for`). Returned by `sign_prehashed`
+    /// and `verify_prehashed`, never by the `hazmat` `*_unchecked` variants.
+    PreHashTooWeak,
 }
 
 impl fmt::Display for Error {
@@ -152,6 +165,12 @@ impl fmt::Display for Error {
             Self::InvalidKey => "signing key is malformed",
             Self::Verification => "signature verification failed",
             Self::PairwiseConsistency => "key pair failed the pairwise consistency test",
+            Self::PreHashTooWeak => {
+                "pre-hash function too weak for this parameter set (FIPS 204, Section 5.4): use \
+                 SHA2-512, SHA3-512 or SHAKE256, which suit every set; SHA2-384 and SHA3-384 \
+                 suit ML-DSA-44 and ML-DSA-65, and SHA2-256, SHA2-512/256, SHA3-256 and \
+                 SHAKE128 suit ML-DSA-44 only (PreHash::is_adequate_for(LAMBDA) checks a choice)"
+            }
         })
     }
 }
@@ -176,6 +195,7 @@ parameter_set! {
     params: crate::params::Params44,
     k: 4,
     l: 4,
+    lambda: 128,
     name: "ML-DSA-44",
 }
 
@@ -185,6 +205,7 @@ parameter_set! {
     params: crate::params::Params65,
     k: 6,
     l: 5,
+    lambda: 192,
     name: "ML-DSA-65",
 }
 
@@ -195,5 +216,6 @@ parameter_set! {
     params: crate::params::Params87,
     k: 8,
     l: 7,
+    lambda: 256,
     name: "ML-DSA-87",
 }

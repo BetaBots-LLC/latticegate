@@ -350,6 +350,22 @@ fn prehash_strength<S: Scheme>() {
                 "{} {prehash:?}",
                 S::NAME
             );
+            // With a context over 255 bytes as well, the context is
+            // reported: it is checked first, signing and verifying (ADR
+            // 0018).
+            let long = [0x63; 256];
+            assert_eq!(
+                S::sign_prehashed(&key, &mut FailingRandom, prehash, &digest, &long),
+                Err(Error::ContextTooLong),
+                "{} {prehash:?}",
+                S::NAME
+            );
+            assert_eq!(
+                S::verify_prehashed(&pk, prehash, &digest, &long, &[0; 8]),
+                Err(Error::Verification),
+                "{} {prehash:?}",
+                S::NAME
+            );
             // The hazmat variants accept it, as ACVP needs.
             assert_eq!(
                 S::sign_prehashed_unchecked(&key, &mut FailingRandom, prehash, &digest, b""),

@@ -106,8 +106,12 @@ macro_rules! mu_tests {
                         let via_mu = sk
                             .sign_mu(&mut FixedRandom::new(&rnd_for(prehash)), &mu)
                             .unwrap();
+                        // Every function with every set: the hazmat variant
+                        // without the strength check; the default API
+                        // gives the same bytes where the function is
+                        // adequate for the set (FIPS 204, Section 5.4).
                         let via_api = sk
-                            .sign_prehashed(
+                            .sign_prehashed_unchecked(
                                 &mut FixedRandom::new(&rnd_for(prehash)),
                                 prehash,
                                 &digest,
@@ -116,9 +120,22 @@ macro_rules! mu_tests {
                             .unwrap();
                         assert_eq!(via_mu, via_api, "{prehash:?}, ctx {ctx_len}");
                         assert!(
-                            vk.verify_prehashed(prehash, &digest, &ctx, &via_api)
+                            vk.verify_prehashed_unchecked(prehash, &digest, &ctx, &via_api)
                                 .is_ok()
                         );
+                        if prehash.is_adequate_for(latticegate_mldsa::$module::LAMBDA) {
+                            let checked = sk.sign_prehashed(
+                                &mut FixedRandom::new(&rnd_for(prehash)),
+                                prehash,
+                                &digest,
+                                &ctx,
+                            );
+                            assert_eq!(checked, Ok(via_api), "{prehash:?}, ctx {ctx_len}");
+                            assert!(
+                                vk.verify_prehashed(prehash, &digest, &ctx, &via_api)
+                                    .is_ok()
+                            );
+                        }
                         // A HashML-DSA signature never verifies as pure ML-DSA
                         // over the bytes OID ‖ PH(M) (domain separator 1 vs 0).
                         let mut as_message = oid.to_vec();

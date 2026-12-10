@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{FailingRandom, FixedRandom};
+use common::{FailingRandom, FixedRandom, MlDsa44, MlDsa65, MlDsa87, PrivateKey, Scheme};
 use latticegate_mldsa::{Error, PreHash, SystemRandom};
 
 /// Expands to a module of tests for one parameter set.
@@ -13,7 +13,7 @@ macro_rules! property_tests {
         mod $tests {
             use super::*;
             use latticegate_mldsa::$module::{
-                SIGNATURE_LEN, SIGNING_KEY_LEN, SigningKey, VERIFYING_KEY_LEN, VerifyingKey,
+                LAMBDA, SIGNATURE_LEN, SIGNING_KEY_LEN, SigningKey, VERIFYING_KEY_LEN, VerifyingKey,
             };
 
             const OMEGA: usize = $omega;
@@ -161,34 +161,78 @@ macro_rules! property_tests {
                 let with_longest = sk.sign_deterministic(b"m", &longest).unwrap();
                 assert_eq!(vk.verify(b"m", &longest, &with_longest), Ok(()));
 
+                // Every function, through the hazmat variants without the
+                // strength check; the default API where the function is
+                // adequate for this set (`weak_prehash_functions_are_refused`
+                // checks the refusals).
                 for prehash in PreHash::ALL {
                     let digest = vec![9u8; prehash.digest_len()];
+                    let adequate = prehash.is_adequate_for(LAMBDA);
+                    // The context is checked first, with or without the
+                    // strength check.
                     let mut rng = FixedRandom::new(&[0; 32]);
                     assert_eq!(
                         sk.sign_prehashed(&mut rng, prehash, &digest, &long),
                         Err(Error::ContextTooLong)
                     );
+                    assert_eq!(
+                        sk.sign_prehashed_unchecked(&mut rng, prehash, &digest, &long),
+                        Err(Error::ContextTooLong)
+                    );
                     for wrong in [0, prehash.digest_len() - 1, prehash.digest_len() + 1] {
+                        let wrong_digest = digest[..1].repeat(wrong);
                         let mut rng = FixedRandom::new(&[0; 32]);
                         assert_eq!(
-                            sk.sign_prehashed(&mut rng, prehash, &digest[..1].repeat(wrong), b""),
+                            sk.sign_prehashed_unchecked(&mut rng, prehash, &wrong_digest, b""),
                             Err(Error::InvalidLength),
+                            "{prehash:?} {wrong}"
+                        );
+                        // The default API reports the strength before the
+                        // length.
+                        assert_eq!(
+                            sk.sign_prehashed(&mut rng, prehash, &wrong_digest, b""),
+                            Err(if adequate {
+                                Error::InvalidLength
+                            } else {
+                                Error::PreHashTooWeak
+                            }),
                             "{prehash:?} {wrong}"
                         );
                     }
                     let mut rng = FixedRandom::new(&[0; 32]);
-                    let signed = sk.sign_prehashed(&mut rng, prehash, &digest, b"c").unwrap();
-                    assert_eq!(vk.verify_prehashed(prehash, &digest, b"c", &signed), Ok(()));
+                    let signed = sk
+                        .sign_prehashed_unchecked(&mut rng, prehash, &digest, b"c")
+                        .unwrap();
                     assert_eq!(
-                        vk.verify_prehashed(prehash, &digest[1..], b"c", &signed),
+                        vk.verify_prehashed_unchecked(prehash, &digest, b"c", &signed),
+                        Ok(())
+                    );
+                    assert_eq!(
+                        vk.verify_prehashed_unchecked(prehash, &digest[1..], b"c", &signed),
                         Err(Error::Verification)
                     );
                     assert_eq!(
-                        vk.verify_prehashed(prehash, &digest, &long, &signed),
+                        vk.verify_prehashed_unchecked(prehash, &digest, &long, &signed),
                         Err(Error::Verification)
                     );
                     // Pure and pre-hash signatures are domain separated.
                     assert_eq!(vk.verify(&digest, b"c", &signed), Err(Error::Verification));
+                    if adequate {
+                        let mut rng = FixedRandom::new(&[0; 32]);
+                        assert_eq!(
+                            sk.sign_prehashed(&mut rng, prehash, &digest, b"c"),
+                            Ok(signed)
+                        );
+                        assert_eq!(vk.verify_prehashed(prehash, &digest, b"c", &signed), Ok(()));
+                        assert_eq!(
+                            vk.verify_prehashed(prehash, &digest[1..], b"c", &signed),
+                            Err(Error::Verification)
+                        );
+                        assert_eq!(
+                            vk.verify_prehashed(prehash, &digest, &long, &signed),
+                            Err(Error::Verification)
+                        );
+                    }
                 }
             }
 
@@ -231,10 +275,20 @@ macro_rules! property_tests {
                     Err(Error::Random)
                 );
                 let sk = key(4);
-                let digest = [0u8; 32];
+                // SHA2-512: adequate for every parameter set.
+                let digest = [0u8; 64];
                 assert_eq!(sk.sign(&mut FailingRandom, b"m", b""), Err(Error::Random));
                 assert_eq!(
-                    sk.sign_prehashed(&mut FailingRandom, PreHash::Sha2_256, &digest, b""),
+                    sk.sign_prehashed(&mut FailingRandom, PreHash::Sha2_512, &digest, b""),
+                    Err(Error::Random)
+                );
+                assert_eq!(
+                    sk.sign_prehashed_unchecked(
+                        &mut FailingRandom,
+                        PreHash::Sha2_224,
+                        &digest[..28],
+                        b""
+                    ),
                     Err(Error::Random)
                 );
                 assert_eq!(sk.sign_mu(&mut FailingRandom, &[0; 64]), Err(Error::Random));
@@ -397,11 +451,117 @@ fn errors_display_without_secrets() {
         Error::InvalidKey,
         Error::Verification,
         Error::PairwiseConsistency,
+        Error::PreHashTooWeak,
     ] {
         let text = error.to_string();
         assert!(!text.is_empty());
         let _: &dyn std::error::Error = &error;
     }
+    // The refusal of a weak pre-hash names the functions that are adequate
+    // and says what to do.
+    let text = Error::PreHashTooWeak.to_string();
+    for name in ["FIPS 204, Section 5.4", "SHA2-512", "SHA3-512", "SHAKE256"] {
+        assert!(text.contains(name), "{text}");
+    }
+}
+
+/// For every parameter set and every one of the twelve pre-hash functions:
+/// the default API refuses exactly the functions weaker than the set,
+/// signing (before any randomness is drawn) and verifying, with
+/// `Error::PreHashTooWeak`, and accepts the others; the hazmat variants
+/// accept every pairing; and a signature that the unchecked variant made
+/// over a weak pre-hash is refused by the default verification. FIPS 204,
+/// Section 5.4: the digest "needs to be generated using an approved hash
+/// function or XOF ... that provides at least λ bits of classical security
+/// strength against both collision and second preimage attacks".
+fn prehash_strength<S: Scheme>(expected_adequate: &[PreHash]) {
+    let seed = [0x5c; 32];
+    let key = PrivateKey::Seed(&seed);
+    let (pk, _) = S::keygen(&seed);
+    let rnd = [0x6b; 32];
+    let mut adequate = Vec::new();
+    for prehash in PreHash::ALL {
+        let id = format!("{} {prehash:?}", S::NAME);
+        let digest: Vec<u8> = (0..prehash.digest_len())
+            .map(|i| u8::try_from(i).unwrap() ^ 0x3c)
+            .collect();
+        // The unchecked variants sign and verify every pairing.
+        let mut rng = FixedRandom::new(&rnd);
+        let unchecked = S::sign_prehashed_unchecked(key, &mut rng, prehash, &digest, b"ctx")
+            .unwrap_or_else(|error| panic!("{id}: the hazmat variant refused: {error}"));
+        assert!(rng.fully_consumed(), "{id}");
+        assert_eq!(
+            S::verify_prehashed_unchecked(&pk, prehash, &digest, b"ctx", &unchecked),
+            Ok(()),
+            "{id}"
+        );
+        // The default API, with the same rnd and with a failing source.
+        let mut rng = FixedRandom::new(&rnd);
+        let signed = S::sign_prehashed(key, &mut rng, prehash, &digest, b"ctx");
+        let without_randomness =
+            S::sign_prehashed(key, &mut FailingRandom, prehash, &digest, b"ctx");
+        let verified = S::verify_prehashed(&pk, prehash, &digest, b"ctx", &unchecked);
+        if prehash.is_adequate_for(S::LAMBDA) {
+            adequate.push(prehash);
+            assert_eq!(signed.as_deref(), Ok(&unchecked[..]), "{id}");
+            assert!(rng.fully_consumed(), "{id}");
+            assert_eq!(without_randomness, Err(Error::Random), "{id}");
+            assert_eq!(verified, Ok(()), "{id}");
+        } else {
+            assert_eq!(signed, Err(Error::PreHashTooWeak), "{id}");
+            assert!(!rng.fully_consumed(), "{id}: refused before rnd is drawn");
+            assert_eq!(without_randomness, Err(Error::PreHashTooWeak), "{id}");
+            // The unchecked variant's valid signature over the weak
+            // digest is refused, and so is any other signature.
+            assert_eq!(verified, Err(Error::PreHashTooWeak), "{id}");
+            assert_eq!(
+                S::verify_prehashed(&pk, prehash, &digest, b"ctx", &[0; 8]),
+                Err(Error::PreHashTooWeak),
+                "{id}"
+            );
+            // With a context over 255 bytes as well, the context is
+            // reported: it is checked first, signing and verifying (ADR
+            // 0018).
+            let long = [0x63; 256];
+            assert_eq!(
+                S::sign_prehashed(key, &mut FailingRandom, prehash, &digest, &long),
+                Err(Error::ContextTooLong),
+                "{id}"
+            );
+            assert_eq!(
+                S::verify_prehashed(&pk, prehash, &digest, &long, &unchecked),
+                Err(Error::Verification),
+                "{id}"
+            );
+        }
+    }
+    assert_eq!(adequate, expected_adequate, "{}", S::NAME);
+}
+
+/// The table of the README ("HashML-DSA"): the adequate functions per
+/// parameter set, in the order of `PreHash::ALL`.
+#[test]
+fn weak_prehash_functions_are_refused() {
+    use PreHash::{
+        Sha2_256, Sha2_384, Sha2_512, Sha2_512_256, Sha3_256, Sha3_384, Sha3_512, Shake128,
+        Shake256,
+    };
+    // λ = 128: all but SHA2-224, SHA2-512/224 and SHA3-224 (112 bits).
+    prehash_strength::<MlDsa44>(&[
+        Sha2_256,
+        Sha2_384,
+        Sha2_512,
+        Sha2_512_256,
+        Sha3_256,
+        Sha3_384,
+        Sha3_512,
+        Shake128,
+        Shake256,
+    ]);
+    // λ = 192: the 192- and 256-bit functions.
+    prehash_strength::<MlDsa65>(&[Sha2_384, Sha2_512, Sha3_384, Sha3_512, Shake256]);
+    // λ = 256: the 256-bit functions only.
+    prehash_strength::<MlDsa87>(&[Sha2_512, Sha3_512, Shake256]);
 }
 
 /// Records the size of the key objects (they cache Â) and guards against

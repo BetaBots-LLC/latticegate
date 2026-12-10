@@ -336,6 +336,19 @@ It reads the answers both middlewares give alike: a 401 with
 `requireAuth` send for a token that fails verification, so the client
 refreshes against either.
 
+## Pre-hash signatures: Rust only
+
+HashML-DSA and HashSLH-DSA (a signature over a digest the caller computed:
+`sign_prehashed`, `verify_prehashed`) exist in Rust only, in `latticegate`,
+`latticegate-mldsa` and `latticegate-slhdsa`. The npm package's `mldsa`
+signs and verifies pure ML-DSA only, and neither the command-line tool, the
+Go module nor the Python package offers a pre-hash form: tokens are pure
+ML-DSA (RFC 9964), and FIPS 204 and FIPS 205 prefer the pure forms. In
+Rust, a pre-hash function weaker than the parameter set is refused when
+signing and when verifying (`Error::WeakPreHash`; FIPS 204, Section 5.4,
+FIPS 205, Section 10.2), and only the `hazmat` feature of the primitives
+offers functions that skip that check, for test vectors.
+
 ## SLH-DSA: the `slh-dsa` feature
 
 Rust and the command line only. With the `slh-dsa` feature, `latticegate`

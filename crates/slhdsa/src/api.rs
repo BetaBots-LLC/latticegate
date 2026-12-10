@@ -592,13 +592,17 @@ macro_rules! parameter_set {
                 /// would let a collision in the pre-hash stand in for a
                 /// forgery: verification fails closed.
                 ///
+                /// The checks come in the order of signing: the context
+                /// length, then the strength, then the digest length.
+                ///
                 /// # Errors
                 ///
-                /// [`Error::PreHashTooWeak`] if `prehash` is weaker than this
-                /// parameter set; [`Error::Verification`] if the signature is
-                /// invalid, has the wrong length, if `context` exceeds 255
-                /// bytes, or if `digest` is not `prehash.digest_len()` bytes
-                /// long.
+                /// [`Error::Verification`] if `context` exceeds 255 bytes
+                /// (checked first); then [`Error::PreHashTooWeak`] if
+                /// `prehash` is weaker than this parameter set; then
+                /// [`Error::Verification`] if `digest` is not
+                /// `prehash.digest_len()` bytes long or if the signature is
+                /// invalid or has the wrong length.
                 pub fn verify_prehashed(
                     &self,
                     prehash: PreHash,
@@ -606,6 +610,11 @@ macro_rules! parameter_set {
                     context: &[u8],
                     signature: &[u8],
                 ) -> Result<(), Error> {
+                    // Algorithm 25, lines 1–3 first (return false), as
+                    // signing checks the context first.
+                    context_length(context).map_err(|_| Error::Verification)?;
+                    // FIPS 205, Section 10.2 (see above). The pre-hash
+                    // function and the parameter set are public.
                     if !prehash.is_adequate_for(PREHASH_STRENGTH) {
                         return Err(Error::PreHashTooWeak);
                     }

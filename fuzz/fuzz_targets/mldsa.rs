@@ -16,15 +16,20 @@
 //! Checked beyond "no panic": an accepted key encodes back to the same
 //! bytes, and the primitive and `latticegate` accept the same keys; the
 //! one-shot verification, verification through an externally computed μ
-//! and `latticegate`'s verification agree; a changed signature never
-//! verifies and the unchanged one does; an imported expanded key encodes
-//! back to the same bytes and its signatures verify.
+//! and `latticegate`'s verification agree; HashML-DSA verification of the
+//! same bytes (the first byte of the message picks one of the twelve
+//! pre-hash functions, the rest is the digest) refuses exactly the
+//! functions weaker than the parameter set, with `PreHashTooWeak` in the
+//! primitive and `WeakPreHash` in `latticegate`, and the two agree on the
+//! others; a changed signature never verifies and the unchanged one does;
+//! an imported expanded key encodes back to the same bytes and its
+//! signatures verify.
 
 #![no_main]
 
 use std::sync::LazyLock;
 
-use latticegate::SignatureAlgorithm;
+use latticegate::{PreHash, SignatureAlgorithm};
 use latticegate_fuzz_fixtures::{FixedRandom, seed};
 use libfuzzer_sys::fuzz_target;
 
@@ -35,7 +40,7 @@ macro_rules! parameter_set {
         mod $name {
             use super::*;
             use latticegate_mldsa::$module::{
-                SIGNATURE_LEN, SigningKey, VERIFYING_KEY_LEN, VerifyingKey,
+                LAMBDA, SIGNATURE_LEN, SigningKey, VERIFYING_KEY_LEN, VerifyingKey,
             };
 
             const ALGORITHM: SignatureAlgorithm = $algorithm;
@@ -86,10 +91,13 @@ macro_rules! parameter_set {
                     .expect("a context of at most 255 bytes");
                 hasher.update(message);
                 let through_mu = key.verify_mu(&hasher.finalize(), signature).is_ok();
-                let wrapped = latticegate::VerifyingKey::from_bytes(ALGORITHM, public)
-                    .expect("the primitive accepted this key")
-                    .verify(message, context, signature);
+                let wrapped_key = latticegate::VerifyingKey::from_bytes(ALGORITHM, public)
+                    .expect("the primitive accepted this key");
+                let wrapped = wrapped_key.verify(message, context, signature);
                 assert_eq!(direct, through_mu, "verify and verify_mu disagree");
+                if let Some((&pick, digest)) = message.split_first() {
+                    prehashed(&key, &wrapped_key, pick, digest, context, signature);
+                }
                 // The AWS-LC backend verifies with the empty context only and
                 // refuses any other (decision record 0016).
                 if latticegate::backend::active().id() == latticegate::backend::BackendId::AwsLc
@@ -105,6 +113,59 @@ macro_rules! parameter_set {
                     return;
                 }
                 assert_eq!(direct, wrapped.is_ok(), "the two APIs disagree");
+            }
+
+            /// HashML-DSA verification of `digest` with the function `pick`
+            /// selects: the primitive refuses exactly the functions weaker
+            /// than the parameter set (FIPS 204, Section 5.4), and
+            /// `latticegate` refuses the same ones with its own error and
+            /// otherwise agrees with the primitive (or, on the AWS-LC
+            /// backend, refuses HashML-DSA).
+            fn prehashed(
+                key: &VerifyingKey,
+                wrapped: &latticegate::VerifyingKey,
+                pick: u8,
+                digest: &[u8],
+                context: &[u8],
+                signature: &[u8],
+            ) {
+                let prehash = PreHash::ALL[usize::from(pick) % PreHash::ALL.len()];
+                let primitive = key.verify_prehashed(prehash, digest, context, signature);
+                let wrapped = wrapped.verify_prehashed(prehash, digest, context, signature);
+                if !prehash.is_adequate_for(LAMBDA) {
+                    assert_eq!(
+                        primitive,
+                        Err(latticegate_mldsa::Error::PreHashTooWeak),
+                        "a weak pre-hash was not refused"
+                    );
+                    assert!(
+                        matches!(wrapped, Err(latticegate::Error::WeakPreHash { .. })),
+                        "latticegate did not refuse a weak pre-hash: {wrapped:?}"
+                    );
+                    return;
+                }
+                assert!(
+                    matches!(
+                        primitive,
+                        Ok(()) | Err(latticegate_mldsa::Error::Verification)
+                    ),
+                    "an adequate pre-hash was refused: {primitive:?}"
+                );
+                if latticegate::backend::active().id() == latticegate::backend::BackendId::AwsLc {
+                    assert!(
+                        matches!(
+                            wrapped,
+                            Err(latticegate::Error::NotSupportedByBackend { .. })
+                        ),
+                        "HashML-DSA was not refused by the AWS-LC backend"
+                    );
+                    return;
+                }
+                assert_eq!(
+                    primitive.is_ok(),
+                    wrapped.is_ok(),
+                    "the two APIs disagree on a pre-hash signature"
+                );
             }
 
             fn changed_signature(changes: &[u8]) {

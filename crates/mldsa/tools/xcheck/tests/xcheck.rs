@@ -8,7 +8,10 @@
 //!   * hedged ML-DSA.Sign with random rnd, message and context;
 //!   * deterministic ML-DSA.Sign (rnd = 0^32);
 //!   * HashML-DSA.Sign over every PreHash (rotating), against fips204,
-//!     and HashML-DSA-SHAKE128 against libcrux;
+//!     and HashML-DSA-SHAKE128 against libcrux, through the hazmat
+//!     `*_unchecked` variants, which accept every pairing; the default
+//!     API must give the same bytes for an adequate pairing and refuse the
+//!     others;
 //!   * Sign_internal on a raw M′ and external μ, against both oracles;
 //!   * verification outcomes of the valid signature and of mutated
 //!     signatures (bit flips, hint-area garbage, z-area garbage, c̃ flips)
@@ -23,7 +26,7 @@
 #![allow(clippy::all, deprecated)]
 
 use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
-use latticegate_mldsa::{PreHash, RandomError, SecureRandom};
+use latticegate_mldsa::{Error, PreHash, RandomError, SecureRandom};
 
 const ITERATIONS: usize = 3000;
 
@@ -164,7 +167,7 @@ macro_rules! xcheck {
     ($test:ident, $lg:ident, $fips:ident, $lc:ident, $sk:ident, $vk:ident, $sigty:ident, $seed:expr) => {
         #[test]
         fn $test() {
-            use latticegate_mldsa::$lg::{SIGNATURE_LEN, SigningKey, VerifyingKey};
+            use latticegate_mldsa::$lg::{LAMBDA, SIGNATURE_LEN, SigningKey, VerifyingKey};
             use libcrux_ml_dsa::$lc as lc;
             let mut rng = SplitMix($seed);
             let mut st = Stats::default();
@@ -288,11 +291,21 @@ macro_rules! xcheck {
                 }
 
                 // ---- HashML-DSA over a rotating pre-hash ----
+                // Every function with every set, through the hazmat variants
+                // without the strength check; the default API gives the
+                // same bytes where the function is adequate for the set and
+                // refuses the others (FIPS 204, Section 5.4).
                 let prehash = PreHash::ALL[iter % PreHash::ALL.len()];
                 let digest = digest_for(prehash, &mut rng);
                 let psig = key
-                    .sign_prehashed(&mut Fixed(rnd.to_vec(), 0), prehash, &digest, &ctx)
+                    .sign_prehashed_unchecked(&mut Fixed(rnd.to_vec(), 0), prehash, &digest, &ctx)
                     .expect("prehash sign");
+                let checked = key.sign_prehashed(&mut Fixed(rnd.to_vec(), 0), prehash, &digest, &ctx);
+                if prehash.is_adequate_for(LAMBDA) {
+                    assert_eq!(checked, Ok(psig), "{cid}: default HashML-DSA {prehash:?}");
+                } else {
+                    assert_eq!(checked, Err(Error::PreHashTooWeak), "{cid}: default HashML-DSA {prehash:?}");
+                }
                 let fpsig = fsk
                     .try_hash_sign_with_seed(&rnd, &digest, &ctx, &prehash.oid_der())
                     .expect("fips204 hash sign");
@@ -303,14 +316,14 @@ macro_rules! xcheck {
                     hex::encode(&digest)
                 );
                 assert!(fpk.hash_verify(&digest, &psig, &ctx, &prehash.oid_der()));
-                assert!(vk.verify_prehashed(prehash, &digest, &ctx, &fpsig).is_ok());
+                assert!(vk.verify_prehashed_unchecked(prehash, &digest, &ctx, &fpsig).is_ok());
                 st.sign_prehash += 1;
                 // libcrux: SHAKE128 pre-hash computes PH(M) itself.
                 if iter % 4 == 0 {
                     let mut d = [0u8; 32];
                     shake128(&msg, &mut d);
                     let s1 = key
-                        .sign_prehashed(&mut Fixed(rnd.to_vec(), 0), PreHash::Shake128, &d, &ctx)
+                        .sign_prehashed_unchecked(&mut Fixed(rnd.to_vec(), 0), PreHash::Shake128, &d, &ctx)
                         .unwrap();
                     match lc::sign_pre_hashed_shake128(&kp.signing_key, &msg, &ctx, rnd) {
                         Ok(s2) => assert_eq!(&s1[..], s2.as_slice(), "{cid}: HashML-DSA-SHAKE128 vs libcrux"),

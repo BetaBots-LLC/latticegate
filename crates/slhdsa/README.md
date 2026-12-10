@@ -392,7 +392,7 @@ Checks that are not `cargo test` targets, all in this crate's directory:
 | `scripts/asm-scan.py` | division instructions and sign-bit branches in the compiled library, five targets, four optimisation levels |
 | `tools/ct-valgrind/run.sh` | Valgrind taint checks of key generation, signing and import (needs Docker) |
 | `tools/stack-residue` | peak stack per operation, and secrets left in dead stack (`cargo run --release`, with `CARGO_PROFILE_RELEASE_OPT_LEVEL` for other levels) |
-| `tools/no-hazmat` | the derandomised entry points do not exist without the `hazmat` feature (compile-fail tests: `cargo test --doc`) |
+| `tools/no-hazmat` | the derandomised entry points and the unchecked pre-hash functions do not exist without the `hazmat` feature (compile-fail tests: `cargo test --doc`; with `--features hazmat` they must fail) |
 
 The differential tests against other implementations are in the
 repository's [`interop/`](https://github.com/BetaBots-LLC/latticegate/tree/main/interop)

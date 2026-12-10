@@ -1372,6 +1372,20 @@ lists them). It has no npm, Go or Python code; the CLI reports it with exit stat
 `error.code` `not-supported-by-backend`, and `latticegate-jose` as
 `Configuration`. Build without `aws-lc` to use the operation.
 
+`latticegate::Error::WeakPreHash` (and `PreHashTooWeak` of
+`latticegate-mldsa` and `latticegate-slhdsa`) refuses a pre-hash function
+weaker than the parameter set in `sign_prehashed`, `sign_prehashed_with_rng`
+and `verify_prehashed`: the digest of HashML-DSA "needs to be generated
+using" a function with at least λ bits of collision and second-preimage
+strength (FIPS 204, Section 5.4), and that of HashSLH-DSA at least 8n
+(FIPS 205, Section 10.2). Its fields name the parameter set and the bits it
+needs. Use SHA2-512, SHA3-512 or SHAKE256, which suit every parameter set
+(the message lists every adequate function), or sign the message itself
+with `sign`. It is the same error for ML-DSA and SLH-DSA, signing and
+verifying, under either backend. Pre-hash signing exists in Rust only, so it
+has no npm, Go or Python code and no CLI exit status. Releases 0.1.0 and
+0.1.1 of `latticegate-mldsa` accepted every pairing.
+
 The token exchange of `latticegate-tower` (feature `exchange`) returns an
 `ExchangeError` whose `code()` is an `ErrorCode` with the npm code as
 `as_str()` (`ERR_JWT_*`, `ERR_JWKS_*`, `ERR_EXCHANGE_*`, `ERR_CONFIGURATION`,

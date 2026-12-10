@@ -370,7 +370,19 @@ jobs:
             echo "the compile-fail tests passed with hazmat on: they do not test what they claim" >&2
             exit 1
           fi
-          grep -q "0 passed; 3 failed" hazmat.log
+          grep -q "0 passed; 5 failed" hazmat.log
+      # The same check for latticegate-mldsa: its derandomised entry points
+      # and its pre-hash functions without the strength check (ADR 0018).
+      - name: ML-DSA's hazmat entry points are absent from the default build (and the check fails when they are present)
+        working-directory: crates/mldsa/tools/no-hazmat
+        run: |
+          cargo test --doc --locked
+          set -o pipefail
+          if cargo test --doc --locked --features hazmat 2>&1 | tee hazmat.log; then
+            echo "the compile-fail tests passed with hazmat on: they do not test what they claim" >&2
+            exit 1
+          fi
+          grep -q "0 passed; 6 failed" hazmat.log
       - name: No secret in dead stack after any operation (opt-level 3, and 0 without "s"-set signing)
         working-directory: crates/slhdsa/tools/stack-residue
         run: |

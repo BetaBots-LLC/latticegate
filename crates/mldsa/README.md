@@ -45,10 +45,10 @@ fn main() -> Result<(), Error> {
 
 | Need | API | FIPS 204 |
 | --- | --- | --- |
-| Sign a digest computed elsewhere (HashML-DSA) | `sign_prehashed(rng, PreHash::Sha2_512, &digest, ctx)`, `verify_prehashed` | Algorithms 4, 5 |
+| Sign a digest computed elsewhere (HashML-DSA) | `sign_prehashed(rng, PreHash::Sha2_512, &digest, ctx)`, `verify_prehashed`; a function weaker than the parameter set is refused ([below](#hashml-dsa-the-pre-hash-must-be-as-strong-as-the-parameter-set)) | Algorithms 4, 5; Section 5.4 |
 | Stream a large message, or compute μ in another process | `verifying_key.mu_hasher(ctx)?` → `update` → `finalize`, then `sign_mu(rng, &mu)` / `verify_mu(&mu, sig)` | Algorithm 7 line 6, NIST FAQ of 2025-03-19 |
 | Import a private key in the expanded FIPS 204 encoding | `SigningKey::from_expanded_bytes` (strictly validated), `to_expanded_bytes` | Algorithms 24, 25 |
-| Known-answer tests | `sign_deterministic`, `sign_internal`, `sign_mu_internal`, `verify_internal`, behind the `hazmat` feature | Section 6 |
+| Known-answer tests | `sign_deterministic`, `sign_internal`, `sign_mu_internal`, `verify_internal`, and `sign_prehashed_unchecked`, `verify_prehashed_unchecked`, behind the `hazmat` feature | Section 6 |
 
 The three modules `mldsa44`, `mldsa65` and `mldsa87` have identical APIs.
 ML-DSA-87 is the parameter set of the CNSA 2.0 suite; FIPS 204 recommends no
@@ -62,13 +62,52 @@ default, and ML-DSA-65 is a common general-purpose choice.
 | Seed | 32 B | 32 B | 32 B |
 | Signature | 2420 B | 3309 B | 4627 B |
 
+### HashML-DSA: the pre-hash must be as strong as the parameter set
+
+FIPS 204, Section 5.4: "In order to maintain the same level of security
+strength when the content is hashed at the application level or using
+HashML-DSA, the digest that is signed needs to be generated using an
+approved hash function or XOF (e.g., from FIPS 180 or FIPS 202) that
+provides at least λ bits of classical security strength against both
+collision and second preimage attacks." `sign_prehashed` and
+`verify_prehashed` refuse any other pairing with `Error::PreHashTooWeak`:
+signing before it draws randomness, verification before it looks at the
+signature. Verification refuses too because a signature over a weaker
+digest is only as strong as that digest: a collision in the pre-hash would
+stand in for a forgery, so the verifier fails closed.
+
+| `PreHash` | Strength (bits) | ML-DSA-44 (λ = 128) | ML-DSA-65 (λ = 192) | ML-DSA-87 (λ = 256) |
+| --- | --- | --- | --- | --- |
+| `Sha2_224`, `Sha2_512_224`, `Sha3_224` | 112 | refused | refused | refused |
+| `Sha2_256`, `Sha2_512_256`, `Sha3_256`, `Shake128` | 128 | yes | refused | refused |
+| `Sha2_384`, `Sha3_384` | 192 | yes | yes | refused |
+| `Sha2_512`, `Sha3_512`, `Shake256` | 256 | yes | yes | yes |
+
+SHA2-512, SHA3-512 and SHAKE256 suit every parameter set. The strength is
+`PreHash::security_strength()`: half the digest length for SHA-2 and SHA-3,
+and for SHAKE128 and SHAKE256 at the output lengths HashML-DSA uses (32
+and 64 bytes) 128 and 256 bits. `prehash.is_adequate_for(mldsa65::LAMBDA)`
+makes the same check in advance, for a configuration that should fail at
+start-up. `tests/properties.rs` (`weak_prehash_functions_are_refused`)
+checks this table for every function and every parameter set.
+
+With the `hazmat` feature only, `sign_prehashed_unchecked` and
+`verify_prehashed_unchecked` accept every pairing. They exist for the NIST
+ACVP vectors, which pair every function with every parameter set, and for
+interoperability tests against implementations that accept weak pairings;
+a signature they make over a weak pre-hash is refused by `verify_prehashed`.
+Releases 0.1.0 and 0.1.1 accepted every pairing in `sign_prehashed` and
+`verify_prehashed`.
+
 ### Features
 
 - `getrandom` (default): re-exports `SystemRandom`, which asks the operating
   system for every random byte and keeps no generator state in the process.
-- `hazmat`: test-only access to the derandomised internal functions. FIPS 204,
-  Section 6 says these "should not be made available to applications"; never
-  enable it in production. Deterministic signing in particular "should not be
+- `hazmat`: test-only access to the derandomised internal functions, and to
+  pre-hash signing and verification without the strength check
+  (`*_prehashed_unchecked`). FIPS 204, Section 6 says the internal functions
+  "should not be made available to applications"; never enable it in
+  production. Deterministic signing in particular "should not be
   used on platforms where side-channel attacks are a concern" (Section 3.4).
   Cargo unifies features across a dependency graph, so any crate that enables
   `hazmat` enables it for the whole application; check `cargo tree -e
@@ -232,11 +271,11 @@ enable it, so this crate does not. Alternatively build with
 - Treat the seed exactly like the private key, and derive seeds only from
   `generate` or an approved RBG: `from_seed` is not a key-derivation
   function.
-- For HashML-DSA, compute the digest with a function that has at least λ bits
-  of collision and second-preimage strength (FIPS 204, Section 5.4):
-  `prehash.is_adequate_for(mldsa87::LAMBDA)` makes the check, and
-  `sign_prehashed` does not (ACVP tests every function with every parameter
-  set). Use one key for either pure or pre-hash signatures, and make the
+- For HashML-DSA, compute the digest in a validated module if FIPS 204
+  conformance matters to you (Section 5.4: it "must be computed within a
+  FIPS 140-validated cryptographic module"); its strength is checked for you
+  (`Error::PreHashTooWeak`, [above](#hashml-dsa-the-pre-hash-must-be-as-strong-as-the-parameter-set)).
+  Use one key for either pure or pre-hash signatures, and make the
   signature identifier say which.
 - For external μ (`sign_mu`), μ is 64 opaque bytes: the crate cannot check
   that it was formed with this key's tr, for pure rather than pre-hash
@@ -366,14 +405,14 @@ exact number of cases it ran, per file and per category.
 | Suite | Cases |
 | --- | --- |
 | NIST ACVP keyGen (`tests/acvp.rs`) | 75: public and expanded private key |
-| NIST ACVP sigGen | 360 in 24 groups: deterministic and hedged; external pure, external pre-hash with all 12 hash functions, internal with message, internal with external μ |
+| NIST ACVP sigGen | 360 in 24 groups: deterministic and hedged; external pure, external pre-hash with all 12 hash functions, internal with message, internal with external μ. The pre-hash groups pair every function with every parameter set, so they run through the `hazmat` `*_prehashed_unchecked` functions, and the default API must give the same bytes for each adequate pairing and refuse the others |
 | NIST ACVP sigGen, test revision `FIPS204-tr1` | 720 in 48 groups: the same 24 kinds of group, each once with the private key given as the 32-byte seed and once in the expanded encoding; every seed also expanded and compared with the case's keys |
-| NIST ACVP sigVer | 180 in 12 groups, honouring `testPassed` |
+| NIST ACVP sigVer | 180 in 12 groups, honouring `testPassed` (pre-hash groups as for sigGen: the same verdict from the default API for each adequate pairing, a refusal for the others) |
 | Wycheproof (`tests/wycheproof.rs`) | 9 files, 1 138 cases: every group and flag, including invalid private keys, wrong lengths, invalid contexts, invalid hint encodings and infinity-norm violations |
 | C2SP CCTV accumulated (`tests/cctv_accumulated.rs`) | 100 and 10 000 iterations per parameter set; 60 000 000 per set with `--ignored` (last run: see CONFORMANCE.md) |
 | C2SP CCTV exhaustive field operations (`src/rounding.rs`) | every r in [0, q) through mod±, Power2Round, HighBits, LowBits and UseHint |
 | Rejection-path coverage (`src/coverage_tests.rs`) | z, r0, ct0 (ML-DSA-44; unreachable for 65 and 87, with proof) and hint-weight rejections each exercised |
-| Properties (`tests/properties.rs`) | every byte of a signature modified, malformed hints, wrong lengths, 256-byte contexts, hedged signatures differ, failing random source, seed and expanded imports agree, streaming μ |
+| Properties (`tests/properties.rs`) | every byte of a signature modified, malformed hints, wrong lengths, 256-byte contexts, hedged signatures differ, failing random source, seed and expanded imports agree, streaming μ; every pre-hash function with every parameter set: each weak pairing refused by signing and verification, each adequate one accepted, the unchecked variants accepting all |
 | Robustness (`tests/robustness_fuzz.rs`) | arbitrary bytes of every length into every parser and verifier; every single-bit flip of a signature, public key and expanded private key; 200 000 random and structured forgeries per set; misuse hazards pinned |
 | Encoding boundaries (`tests/encoding_boundaries.rs`) | all-zero and all-0xff keys, seeds and signatures; hints with exactly ω and ω + 1 indices; z at both ends of its encoding |
 | Message representative (`tests/message_representative.rs`) | μ re-derived from the text of FIPS 204 for pure and pre-hash signing, contexts of 0, 1, 254 and 255 bytes |
@@ -394,7 +433,7 @@ Checks that are not `cargo test` targets, all in this crate's directory:
 | `tools/ct-valgrind/run.sh` | Valgrind taint checks of key generation, signing and import (needs Docker) |
 | `tools/stack-residue` | peak stack per operation, and secrets left in dead stack |
 | `tools/xcheck` | byte-for-byte differential test against `fips204` and `libcrux-ml-dsa` |
-| `tools/no-hazmat` | the derandomised entry points do not exist without the `hazmat` feature (compile-fail tests) |
+| `tools/no-hazmat` | the derandomised entry points and the unchecked pre-hash functions do not exist without the `hazmat` feature (compile-fail tests; with `--features hazmat` they must fail) |
 
 The mapping from each normative requirement of FIPS 204 to the code that
 enforces it and the test that checks it is in
