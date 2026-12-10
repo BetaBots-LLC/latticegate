@@ -5,6 +5,8 @@
 //! latticegate-interop emit --out FILE
 //! latticegate-interop check --input FILE --out FILE
 //! latticegate-interop matrix FILE...
+//! latticegate-interop backend [--out FILE]
+//! latticegate-interop tokens emit FILE [N] | tokens check FILE RESULTS
 //! latticegate-interop versions
 //! ```
 //!
@@ -17,7 +19,9 @@ use std::process::ExitCode;
 
 use latticegate_interop::report::Report;
 use latticegate_interop::stream::{Cases, scale};
-use latticegate_interop::{accumulated, exchange, mldsa, mlkem, slhdsa, tokens, wycheproof};
+use latticegate_interop::{
+    accumulated, backend, exchange, mldsa, mlkem, slhdsa, tokens, wycheproof,
+};
 
 /// Default ML-KEM cases per parameter set (times `LATTICEGATE_INTEROP_SCALE`).
 const KEM_CASES: u64 = 5000;
@@ -38,6 +42,9 @@ const SLH_S_CASES: u64 = 4;
 const EXCHANGE_SLH_F_CASES: u64 = 8;
 /// Default SLH-DSA cases per "s" parameter set in the file exchange.
 const EXCHANGE_SLH_S_CASES: u64 = 2;
+/// Default cases per parameter set of the `backend` step (times
+/// `LATTICEGATE_INTEROP_SCALE`): the `latticegate` API with its backend.
+const BACKEND_CASES: u64 = 200;
 /// Stack of the thread that coordinates the SLH-DSA suites (it runs them
 /// itself if no worker thread can be started).
 const SLH_STACK: usize = 32 << 20;
@@ -52,7 +59,8 @@ Implementations compared with latticegate-mlkem, latticegate-mldsa and latticega
   Node.js node:crypto (versions of Node and OpenSSL printed by interop/node)
 Input streams: SHAKE256 from RustCrypto sha3 0.10.9.
 HashML-DSA and HashSLH-DSA pre-hash table of the harness: RustCrypto sha2 0.10.9 and sha3 0.10.9.
-Wycheproof ML-DSA verify vectors: vectors/wycheproof (commit pinned in vectors/README.md).";
+Wycheproof ML-DSA verify vectors: vectors/wycheproof (commit pinned in vectors/README.md).
+The `backend` step: the public API of the latticegate crate, with the backend this binary was built with (feature backend-aws-lc: AWS-LC through aws-lc-rs).";
 
 type Suite = (&'static str, fn(&mut Report, &Cases), u64);
 
@@ -74,7 +82,7 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("latticegate-interop: {error}");
             eprintln!(
-                "usage: latticegate-interop rust [--only SUITE] [--case N] [--out FILE] | emit --out FILE | check --input FILE --out FILE | matrix FILE... | tokens emit FILE [N] | tokens check FILE RESULTS | versions"
+                "usage: latticegate-interop rust [--only SUITE] [--case N] [--out FILE] | emit --out FILE | check --input FILE --out FILE | matrix FILE... | backend [--out FILE] | tokens emit FILE [N] | tokens check FILE RESULTS | versions"
             );
             ExitCode::from(2)
         }
@@ -274,6 +282,30 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
             Ok(finish(&report))
         }
         "tokens" => tokens_command(rest),
+        "backend" => {
+            // The public API of `latticegate` with the backend of this build.
+            let mut report = Report::new();
+            let cases = Cases::Count(BACKEND_CASES * scale());
+            let started = std::time::Instant::now();
+            for run in [
+                backend::run_mldsa44,
+                backend::run_mldsa65,
+                backend::run_mldsa87,
+                backend::run_mlkem512,
+                backend::run_mlkem768,
+                backend::run_mlkem1024,
+            ] {
+                run(&mut report, &cases);
+            }
+            eprintln!(
+                "backend ({}): {cases:?} per parameter set in {:.1?}",
+                backend::backend_name(),
+                started.elapsed()
+            );
+            let json = report.to_json().map_err(|error| error.to_string())?;
+            write(option(rest, "--out"), &json)?;
+            Ok(finish(&report))
+        }
         "versions" => {
             println!("{VERSIONS}");
             Ok(ExitCode::SUCCESS)

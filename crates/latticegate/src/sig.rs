@@ -21,13 +21,17 @@ use core::fmt;
 use core::str::FromStr;
 
 use latticegate_mldsa::{MuHasher, PreHash, mldsa44, mldsa65, mldsa87};
-use latticegate_rng::{SecureRandom, SystemRandom};
+use latticegate_rng::SecureRandom;
+#[cfg(not(feature = "aws-lc"))]
+use latticegate_rng::SystemRandom;
 #[cfg(feature = "slh-dsa")]
 use latticegate_slhdsa::{shake128f, shake128s, shake192f, shake192s, shake256f, shake256s};
 
 use crate::Error;
 use crate::names::{self, Known};
-use crate::secret::{SecretBytes, boxed, key_scrub_words};
+use crate::secret::SecretBytes;
+#[cfg(not(feature = "aws-lc"))]
+use crate::secret::{boxed, key_scrub_words};
 
 /// A signature algorithm: one of the three ML-DSA parameter sets of
 /// FIPS 204 and, with the `slh-dsa` feature, the six SHAKE parameter sets of
@@ -391,10 +395,23 @@ impl FromStr for SignatureAlgorithm {
     }
 }
 
+// ---- The keys of the backend this build uses -------------------------------
+//
+// `SigningKey` and `VerifyingKey` hold the key of whichever backend this
+// build selected (decision records 0002 and 0016): the typed first-party
+// keys below, or with the `aws-lc` feature the AWS-LC keys of
+// `crate::aws_lc`. Both inner types have the same crate-internal methods;
+// the public methods add the checks every backend shares (lengths, pre-hash
+// strength) and the documentation.
+
+#[cfg(feature = "aws-lc")]
+use crate::aws_lc::{SigningInner, VerifyingInner};
+
 /// The typed primitive key behind a [`SigningKey`]. Boxed: the ML-DSA key
 /// objects cache the expanded matrix and are 37 to 97 KB; the SLH-DSA ones
 /// are the 4n-byte key (64 to 128 bytes), boxed so that every key lives on
 /// the heap.
+#[cfg(not(feature = "aws-lc"))]
 enum SigningInner {
     MlDsa44(Box<mldsa44::SigningKey>),
     MlDsa65(Box<mldsa65::SigningKey>),
@@ -415,6 +432,7 @@ enum SigningInner {
 
 /// The typed primitive key behind a [`VerifyingKey`] (22 to 68 KB for
 /// ML-DSA, 32 to 64 bytes for SLH-DSA; boxed).
+#[cfg(not(feature = "aws-lc"))]
 #[derive(Clone)]
 enum VerifyingInner {
     MlDsa44(Box<mldsa44::VerifyingKey>),
@@ -437,6 +455,7 @@ enum VerifyingInner {
 /// Runs `$body` with `$key` bound to the typed key of whichever parameter
 /// set `$inner` holds. The second form takes one body for the ML-DSA keys
 /// and another for the SLH-DSA keys, for operations whose types differ.
+#[cfg(not(feature = "aws-lc"))]
 macro_rules! with_signing_key {
     ($inner:expr, |$key:ident| $body:expr) => {
         with_signing_key!($inner, ml_dsa | $key | $body, slh_dsa | $key | $body)
@@ -463,6 +482,7 @@ macro_rules! with_signing_key {
 }
 
 /// As [`with_signing_key`], for verifying keys.
+#[cfg(not(feature = "aws-lc"))]
 macro_rules! with_verifying_key {
     ($inner:expr, |$key:ident| $body:expr) => {
         with_verifying_key!($inner, ml_dsa | $key | $body, slh_dsa | $key | $body)
@@ -490,7 +510,7 @@ macro_rules! with_verifying_key {
 
 /// The SLH-DSA primitive's description of `prehash`: the same twelve
 /// functions, with the same object identifiers (FIPS 205, Section 10.2.2).
-#[cfg(feature = "slh-dsa")]
+#[cfg(all(feature = "slh-dsa", not(feature = "aws-lc")))]
 fn slh_prehash(prehash: PreHash) -> Result<latticegate_slhdsa::PreHash, Error> {
     use latticegate_slhdsa::PreHash as Slh;
     Ok(match prehash {
@@ -519,12 +539,463 @@ fn slh_prehash(prehash: PreHash) -> Result<latticegate_slhdsa::PreHash, Error> {
 
 /// Fails with [`Error::OperationNotSupported`] for an SLH-DSA key asked for
 /// an ML-DSA-only operation.
-#[cfg(feature = "slh-dsa")]
+#[cfg(all(feature = "slh-dsa", not(feature = "aws-lc")))]
 fn no_external_mu<T>(algorithm: SignatureAlgorithm) -> Result<T, Error> {
     Err(Error::OperationNotSupported {
         algorithm: algorithm.name(),
         operation: "an external message representative (μ); FIPS 205 defines none",
     })
+}
+
+#[cfg(not(feature = "aws-lc"))]
+impl SigningInner {
+    /// FIPS 204, Algorithm 1 or FIPS 205, Algorithm 21, with randomness
+    /// from the operating system.
+    fn generate(algorithm: SignatureAlgorithm) -> Result<Self, Error> {
+        Self::generate_with_rng(algorithm, &mut SystemRandom)
+    }
+
+    fn generate_with_rng<R: SecureRandom + ?Sized>(
+        algorithm: SignatureAlgorithm,
+        rng: &mut R,
+    ) -> Result<Self, Error> {
+        Ok(match algorithm {
+            SignatureAlgorithm::MlDsa44 => {
+                Self::MlDsa44(boxed::<_, { key_scrub_words::<mldsa44::SigningKey>() }>(
+                    || Ok(mldsa44::SigningKey::generate(rng)?),
+                )?)
+            }
+            SignatureAlgorithm::MlDsa65 => {
+                Self::MlDsa65(boxed::<_, { key_scrub_words::<mldsa65::SigningKey>() }>(
+                    || Ok(mldsa65::SigningKey::generate(rng)?),
+                )?)
+            }
+            SignatureAlgorithm::MlDsa87 => {
+                Self::MlDsa87(boxed::<_, { key_scrub_words::<mldsa87::SigningKey>() }>(
+                    || Ok(mldsa87::SigningKey::generate(rng)?),
+                )?)
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake128s => {
+                Self::SlhDsaShake128s(boxed::<_, { key_scrub_words::<shake128s::SigningKey>() }>(
+                    || Ok(shake128s::SigningKey::generate(rng)?),
+                )?)
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake128f => {
+                Self::SlhDsaShake128f(boxed::<_, { key_scrub_words::<shake128f::SigningKey>() }>(
+                    || Ok(shake128f::SigningKey::generate(rng)?),
+                )?)
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake192s => {
+                Self::SlhDsaShake192s(boxed::<_, { key_scrub_words::<shake192s::SigningKey>() }>(
+                    || Ok(shake192s::SigningKey::generate(rng)?),
+                )?)
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake192f => {
+                Self::SlhDsaShake192f(boxed::<_, { key_scrub_words::<shake192f::SigningKey>() }>(
+                    || Ok(shake192f::SigningKey::generate(rng)?),
+                )?)
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake256s => {
+                Self::SlhDsaShake256s(boxed::<_, { key_scrub_words::<shake256s::SigningKey>() }>(
+                    || Ok(shake256s::SigningKey::generate(rng)?),
+                )?)
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake256f => {
+                Self::SlhDsaShake256f(boxed::<_, { key_scrub_words::<shake256f::SigningKey>() }>(
+                    || Ok(shake256f::SigningKey::generate(rng)?),
+                )?)
+            }
+        })
+    }
+
+    /// `seed` has the length of `algorithm` (checked by the caller).
+    fn from_seed(algorithm: SignatureAlgorithm, seed: &[u8]) -> Result<Self, Error> {
+        #[cfg(feature = "slh-dsa")]
+        if algorithm.is_slh_dsa() {
+            return Self::from_slh_dsa_seed(algorithm, seed);
+        }
+        let seed: &[u8; latticegate_mldsa::SEED_LEN] =
+            seed.try_into().map_err(|_| Error::InvalidLength {
+                what: "ML-DSA seed",
+                expected: latticegate_mldsa::SEED_LEN,
+                actual: seed.len(),
+            })?;
+        Ok(match algorithm {
+            SignatureAlgorithm::MlDsa44 => {
+                Self::MlDsa44(boxed::<_, { key_scrub_words::<mldsa44::SigningKey>() }>(
+                    || Ok(mldsa44::SigningKey::from_seed(seed)),
+                )?)
+            }
+            SignatureAlgorithm::MlDsa65 => {
+                Self::MlDsa65(boxed::<_, { key_scrub_words::<mldsa65::SigningKey>() }>(
+                    || Ok(mldsa65::SigningKey::from_seed(seed)),
+                )?)
+            }
+            SignatureAlgorithm::MlDsa87 => {
+                Self::MlDsa87(boxed::<_, { key_scrub_words::<mldsa87::SigningKey>() }>(
+                    || Ok(mldsa87::SigningKey::from_seed(seed)),
+                )?)
+            }
+            #[cfg(feature = "slh-dsa")]
+            _ => unreachable!("SLH-DSA seeds are handled above"),
+        })
+    }
+
+    /// [`SigningInner::from_seed`] for an SLH-DSA parameter set; `seed` has
+    /// the length of the set.
+    #[cfg(feature = "slh-dsa")]
+    fn from_slh_dsa_seed(algorithm: SignatureAlgorithm, seed: &[u8]) -> Result<Self, Error> {
+        let length = |_| Error::InvalidLength {
+            what: "SLH-DSA seed",
+            expected: algorithm.seed_len(),
+            actual: seed.len(),
+        };
+        Ok(match algorithm {
+            SignatureAlgorithm::SlhDsaShake128s => {
+                let seed: &[u8; shake128s::SEED_LEN] = seed.try_into().map_err(length)?;
+                Self::SlhDsaShake128s(boxed::<_, { key_scrub_words::<shake128s::SigningKey>() }>(
+                    || Ok(shake128s::SigningKey::from_seed(seed)),
+                )?)
+            }
+            SignatureAlgorithm::SlhDsaShake128f => {
+                let seed: &[u8; shake128f::SEED_LEN] = seed.try_into().map_err(length)?;
+                Self::SlhDsaShake128f(boxed::<_, { key_scrub_words::<shake128f::SigningKey>() }>(
+                    || Ok(shake128f::SigningKey::from_seed(seed)),
+                )?)
+            }
+            SignatureAlgorithm::SlhDsaShake192s => {
+                let seed: &[u8; shake192s::SEED_LEN] = seed.try_into().map_err(length)?;
+                Self::SlhDsaShake192s(boxed::<_, { key_scrub_words::<shake192s::SigningKey>() }>(
+                    || Ok(shake192s::SigningKey::from_seed(seed)),
+                )?)
+            }
+            SignatureAlgorithm::SlhDsaShake192f => {
+                let seed: &[u8; shake192f::SEED_LEN] = seed.try_into().map_err(length)?;
+                Self::SlhDsaShake192f(boxed::<_, { key_scrub_words::<shake192f::SigningKey>() }>(
+                    || Ok(shake192f::SigningKey::from_seed(seed)),
+                )?)
+            }
+            SignatureAlgorithm::SlhDsaShake256s => {
+                let seed: &[u8; shake256s::SEED_LEN] = seed.try_into().map_err(length)?;
+                Self::SlhDsaShake256s(boxed::<_, { key_scrub_words::<shake256s::SigningKey>() }>(
+                    || Ok(shake256s::SigningKey::from_seed(seed)),
+                )?)
+            }
+            SignatureAlgorithm::SlhDsaShake256f => {
+                let seed: &[u8; shake256f::SEED_LEN] = seed.try_into().map_err(length)?;
+                Self::SlhDsaShake256f(boxed::<_, { key_scrub_words::<shake256f::SigningKey>() }>(
+                    || Ok(shake256f::SigningKey::from_seed(seed)),
+                )?)
+            }
+            _ => unreachable!("ML-DSA seeds are handled by from_seed"),
+        })
+    }
+
+    /// `bytes` has the expanded length of `algorithm` (checked by the
+    /// caller).
+    fn from_expanded_bytes(algorithm: SignatureAlgorithm, bytes: &[u8]) -> Result<Self, Error> {
+        Ok(match algorithm {
+            SignatureAlgorithm::MlDsa44 => {
+                Self::MlDsa44(boxed::<_, { key_scrub_words::<mldsa44::SigningKey>() }>(
+                    || Ok(mldsa44::SigningKey::from_expanded_bytes(bytes)?),
+                )?)
+            }
+            SignatureAlgorithm::MlDsa65 => {
+                Self::MlDsa65(boxed::<_, { key_scrub_words::<mldsa65::SigningKey>() }>(
+                    || Ok(mldsa65::SigningKey::from_expanded_bytes(bytes)?),
+                )?)
+            }
+            SignatureAlgorithm::MlDsa87 => {
+                Self::MlDsa87(boxed::<_, { key_scrub_words::<mldsa87::SigningKey>() }>(
+                    || Ok(mldsa87::SigningKey::from_expanded_bytes(bytes)?),
+                )?)
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake128s => {
+                Self::SlhDsaShake128s(boxed::<_, { key_scrub_words::<shake128s::SigningKey>() }>(
+                    || Ok(shake128s::SigningKey::from_expanded_bytes(bytes)?),
+                )?)
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake128f => {
+                Self::SlhDsaShake128f(boxed::<_, { key_scrub_words::<shake128f::SigningKey>() }>(
+                    || Ok(shake128f::SigningKey::from_expanded_bytes(bytes)?),
+                )?)
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake192s => {
+                Self::SlhDsaShake192s(boxed::<_, { key_scrub_words::<shake192s::SigningKey>() }>(
+                    || Ok(shake192s::SigningKey::from_expanded_bytes(bytes)?),
+                )?)
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake192f => {
+                Self::SlhDsaShake192f(boxed::<_, { key_scrub_words::<shake192f::SigningKey>() }>(
+                    || Ok(shake192f::SigningKey::from_expanded_bytes(bytes)?),
+                )?)
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake256s => {
+                Self::SlhDsaShake256s(boxed::<_, { key_scrub_words::<shake256s::SigningKey>() }>(
+                    || Ok(shake256s::SigningKey::from_expanded_bytes(bytes)?),
+                )?)
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake256f => {
+                Self::SlhDsaShake256f(boxed::<_, { key_scrub_words::<shake256f::SigningKey>() }>(
+                    || Ok(shake256f::SigningKey::from_expanded_bytes(bytes)?),
+                )?)
+            }
+        })
+    }
+
+    fn algorithm(&self) -> SignatureAlgorithm {
+        match self {
+            Self::MlDsa44(_) => SignatureAlgorithm::MlDsa44,
+            Self::MlDsa65(_) => SignatureAlgorithm::MlDsa65,
+            Self::MlDsa87(_) => SignatureAlgorithm::MlDsa87,
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake128s(_) => SignatureAlgorithm::SlhDsaShake128s,
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake128f(_) => SignatureAlgorithm::SlhDsaShake128f,
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake192s(_) => SignatureAlgorithm::SlhDsaShake192s,
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake192f(_) => SignatureAlgorithm::SlhDsaShake192f,
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake256s(_) => SignatureAlgorithm::SlhDsaShake256s,
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake256f(_) => SignatureAlgorithm::SlhDsaShake256f,
+        }
+    }
+
+    fn to_seed(&self) -> Result<SecretBytes, Error> {
+        with_signing_key!(
+            self,
+            ml_dsa | key | {
+                key.to_seed()
+                    .map(|seed| SecretBytes::copy_from(&seed[..]))
+                    .ok_or(Error::SeedUnavailable)
+            },
+            slh_dsa | key | Ok(SecretBytes::copy_from(&key.to_seed()[..]))
+        )
+    }
+
+    fn to_expanded_bytes(&self) -> Result<SecretBytes, Error> {
+        with_signing_key!(self, |key| Ok(SecretBytes::copy_from(
+            &key.to_expanded_bytes()[..]
+        )))
+    }
+
+    fn verifying_key(&self) -> VerifyingInner {
+        match self {
+            Self::MlDsa44(key) => VerifyingInner::MlDsa44(Box::new(key.verifying_key())),
+            Self::MlDsa65(key) => VerifyingInner::MlDsa65(Box::new(key.verifying_key())),
+            Self::MlDsa87(key) => VerifyingInner::MlDsa87(Box::new(key.verifying_key())),
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake128s(key) => {
+                VerifyingInner::SlhDsaShake128s(Box::new(key.verifying_key()))
+            }
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake128f(key) => {
+                VerifyingInner::SlhDsaShake128f(Box::new(key.verifying_key()))
+            }
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake192s(key) => {
+                VerifyingInner::SlhDsaShake192s(Box::new(key.verifying_key()))
+            }
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake192f(key) => {
+                VerifyingInner::SlhDsaShake192f(Box::new(key.verifying_key()))
+            }
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake256s(key) => {
+                VerifyingInner::SlhDsaShake256s(Box::new(key.verifying_key()))
+            }
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake256f(key) => {
+                VerifyingInner::SlhDsaShake256f(Box::new(key.verifying_key()))
+            }
+        }
+    }
+
+    fn sign(&self, message: &[u8], context: &[u8]) -> Result<Vec<u8>, Error> {
+        self.sign_with_rng(&mut SystemRandom, message, context)
+    }
+
+    fn sign_with_rng<R: SecureRandom + ?Sized>(
+        &self,
+        rng: &mut R,
+        message: &[u8],
+        context: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        with_signing_key!(self, |key| Ok(key.sign(rng, message, context)?.to_vec()))
+    }
+
+    fn sign_prehashed(
+        &self,
+        prehash: PreHash,
+        digest: &[u8],
+        context: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        self.sign_prehashed_with_rng(&mut SystemRandom, prehash, digest, context)
+    }
+
+    /// `prehash` is strong enough and `digest` has its length (checked by
+    /// the caller).
+    fn sign_prehashed_with_rng<R: SecureRandom + ?Sized>(
+        &self,
+        rng: &mut R,
+        prehash: PreHash,
+        digest: &[u8],
+        context: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        with_signing_key!(
+            self,
+            ml_dsa | key | Ok(key.sign_prehashed(rng, prehash, digest, context)?.to_vec()),
+            slh_dsa
+                | key
+                | Ok(key
+                    .sign_prehashed(rng, slh_prehash(prehash)?, digest, context)?
+                    .to_vec())
+        )
+    }
+
+    fn sign_mu(&self, mu: &[u8; 64]) -> Result<Vec<u8>, Error> {
+        self.sign_mu_with_rng(&mut SystemRandom, mu)
+    }
+
+    fn sign_mu_with_rng<R: SecureRandom + ?Sized>(
+        &self,
+        rng: &mut R,
+        mu: &[u8; 64],
+    ) -> Result<Vec<u8>, Error> {
+        with_signing_key!(
+            self,
+            ml_dsa | key | Ok(key.sign_mu(rng, mu)?.to_vec()),
+            slh_dsa | _key | no_external_mu(self.algorithm())
+        )
+    }
+}
+
+#[cfg(not(feature = "aws-lc"))]
+impl VerifyingInner {
+    /// `bytes` has the length of `algorithm` (checked by the caller).
+    fn from_bytes(algorithm: SignatureAlgorithm, bytes: &[u8]) -> Result<Self, Error> {
+        Ok(match algorithm {
+            SignatureAlgorithm::MlDsa44 => {
+                Self::MlDsa44(Box::new(mldsa44::VerifyingKey::from_bytes(bytes)?))
+            }
+            SignatureAlgorithm::MlDsa65 => {
+                Self::MlDsa65(Box::new(mldsa65::VerifyingKey::from_bytes(bytes)?))
+            }
+            SignatureAlgorithm::MlDsa87 => {
+                Self::MlDsa87(Box::new(mldsa87::VerifyingKey::from_bytes(bytes)?))
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake128s => {
+                Self::SlhDsaShake128s(Box::new(shake128s::VerifyingKey::from_bytes(bytes)?))
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake128f => {
+                Self::SlhDsaShake128f(Box::new(shake128f::VerifyingKey::from_bytes(bytes)?))
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake192s => {
+                Self::SlhDsaShake192s(Box::new(shake192s::VerifyingKey::from_bytes(bytes)?))
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake192f => {
+                Self::SlhDsaShake192f(Box::new(shake192f::VerifyingKey::from_bytes(bytes)?))
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake256s => {
+                Self::SlhDsaShake256s(Box::new(shake256s::VerifyingKey::from_bytes(bytes)?))
+            }
+            #[cfg(feature = "slh-dsa")]
+            SignatureAlgorithm::SlhDsaShake256f => {
+                Self::SlhDsaShake256f(Box::new(shake256f::VerifyingKey::from_bytes(bytes)?))
+            }
+        })
+    }
+
+    fn algorithm(&self) -> SignatureAlgorithm {
+        match self {
+            Self::MlDsa44(_) => SignatureAlgorithm::MlDsa44,
+            Self::MlDsa65(_) => SignatureAlgorithm::MlDsa65,
+            Self::MlDsa87(_) => SignatureAlgorithm::MlDsa87,
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake128s(_) => SignatureAlgorithm::SlhDsaShake128s,
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake128f(_) => SignatureAlgorithm::SlhDsaShake128f,
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake192s(_) => SignatureAlgorithm::SlhDsaShake192s,
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake192f(_) => SignatureAlgorithm::SlhDsaShake192f,
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake256s(_) => SignatureAlgorithm::SlhDsaShake256s,
+            #[cfg(feature = "slh-dsa")]
+            Self::SlhDsaShake256f(_) => SignatureAlgorithm::SlhDsaShake256f,
+        }
+    }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        with_verifying_key!(self, |key| key.to_bytes().to_vec())
+    }
+
+    fn verify(&self, message: &[u8], context: &[u8], signature: &[u8]) -> Result<(), Error> {
+        with_verifying_key!(self, |key| key
+            .verify(message, context, signature)
+            .map_err(|_| Error::InvalidSignature))
+    }
+
+    fn verify_prehashed(
+        &self,
+        prehash: PreHash,
+        digest: &[u8],
+        context: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Error> {
+        with_verifying_key!(
+            self,
+            ml_dsa
+                | key
+                | key
+                    .verify_prehashed(prehash, digest, context, signature)
+                    .map_err(|_| Error::InvalidSignature),
+            slh_dsa
+                | key
+                | key
+                    .verify_prehashed(slh_prehash(prehash)?, digest, context, signature)
+                    .map_err(|_| Error::InvalidSignature)
+        )
+    }
+
+    fn verify_mu(&self, mu: &[u8; 64], signature: &[u8]) -> Result<(), Error> {
+        with_verifying_key!(
+            self,
+            ml_dsa
+                | key
+                | key
+                    .verify_mu(mu, signature)
+                    .map_err(|_| Error::InvalidSignature),
+            slh_dsa | _key | no_external_mu(self.algorithm())
+        )
+    }
+
+    fn mu_hasher(&self, context: &[u8]) -> Result<MuHasher, Error> {
+        with_verifying_key!(
+            self,
+            ml_dsa | key | Ok(key.mu_hasher(context)?),
+            slh_dsa | _key | no_external_mu(self.algorithm())
+        )
+    }
 }
 
 /// A signing (private) key of a parameter set chosen at run time: ML-DSA,
@@ -535,6 +1006,13 @@ fn no_external_mu<T>(algorithm: SignatureAlgorithm) -> Result<T, Error> {
 /// ([`SigningKey::to_seed`]: 32 bytes for ML-DSA, 3n for SLH-DSA); store the
 /// algorithm with it, because the same seed gives an unrelated key under
 /// another parameter set.
+///
+/// With the `aws-lc` feature the key lives in AWS-LC (decision record
+/// 0016): the seed is the same, so is the verifying key it gives, and the
+/// signatures verify under either backend. What AWS-LC cannot do exactly as
+/// documented here is refused with [`Error::NotSupportedByBackend`]: a
+/// non-empty context, HashML-DSA, external μ, caller-supplied signing
+/// randomness, and SLH-DSA.
 pub struct SigningKey {
     inner: SigningInner,
 }
@@ -545,12 +1023,19 @@ impl SigningKey {
     /// pairwise-consistency test (for SLH-DSA the minimal one FIPS 140-3
     /// IG 10.3.A permits, which detects memory faults only).
     ///
+    /// With the `aws-lc` feature, AWS-LC generates the key pair with its
+    /// own random generator, and the seed is read back from it.
+    ///
     /// # Errors
     ///
     /// [`Error::RandomSource`] if the operating system's generator fails,
-    /// [`Error::PairwiseConsistency`] if the new key fails its self-test.
+    /// [`Error::PairwiseConsistency`] if the new key fails its self-test;
+    /// with the `aws-lc` feature, [`Error::NotSupportedByBackend`] for
+    /// SLH-DSA.
     pub fn generate(algorithm: SignatureAlgorithm) -> Result<Self, Error> {
-        Self::generate_with_rng(algorithm, &mut SystemRandom)
+        Ok(Self {
+            inner: SigningInner::generate(algorithm)?,
+        })
     }
 
     /// Like [`SigningKey::generate`], with randomness from `rng`.
@@ -561,6 +1046,10 @@ impl SigningKey {
     /// (128, 192 or 256 for SLH-DSA). A predictable `rng` gives a
     /// predictable key.
     ///
+    /// With the `aws-lc` feature, the 32-byte seed ξ is drawn from `rng` and
+    /// AWS-LC derives the key pair from it (FIPS 204, Algorithm 6), so the
+    /// same `rng` output gives the same key under either backend.
+    ///
     /// # Errors
     ///
     /// As [`SigningKey::generate`].
@@ -568,66 +1057,9 @@ impl SigningKey {
         algorithm: SignatureAlgorithm,
         rng: &mut R,
     ) -> Result<Self, Error> {
-        let inner = match algorithm {
-            SignatureAlgorithm::MlDsa44 => {
-                SigningInner::MlDsa44(boxed::<_, { key_scrub_words::<mldsa44::SigningKey>() }>(
-                    || Ok(mldsa44::SigningKey::generate(rng)?),
-                )?)
-            }
-            SignatureAlgorithm::MlDsa65 => {
-                SigningInner::MlDsa65(boxed::<_, { key_scrub_words::<mldsa65::SigningKey>() }>(
-                    || Ok(mldsa65::SigningKey::generate(rng)?),
-                )?)
-            }
-            SignatureAlgorithm::MlDsa87 => {
-                SigningInner::MlDsa87(boxed::<_, { key_scrub_words::<mldsa87::SigningKey>() }>(
-                    || Ok(mldsa87::SigningKey::generate(rng)?),
-                )?)
-            }
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake128s => SigningInner::SlhDsaShake128s(boxed::<
-                _,
-                { key_scrub_words::<shake128s::SigningKey>() },
-            >(
-                || Ok(shake128s::SigningKey::generate(rng)?),
-            )?),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake128f => SigningInner::SlhDsaShake128f(boxed::<
-                _,
-                { key_scrub_words::<shake128f::SigningKey>() },
-            >(
-                || Ok(shake128f::SigningKey::generate(rng)?),
-            )?),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake192s => SigningInner::SlhDsaShake192s(boxed::<
-                _,
-                { key_scrub_words::<shake192s::SigningKey>() },
-            >(
-                || Ok(shake192s::SigningKey::generate(rng)?),
-            )?),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake192f => SigningInner::SlhDsaShake192f(boxed::<
-                _,
-                { key_scrub_words::<shake192f::SigningKey>() },
-            >(
-                || Ok(shake192f::SigningKey::generate(rng)?),
-            )?),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake256s => SigningInner::SlhDsaShake256s(boxed::<
-                _,
-                { key_scrub_words::<shake256s::SigningKey>() },
-            >(
-                || Ok(shake256s::SigningKey::generate(rng)?),
-            )?),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake256f => SigningInner::SlhDsaShake256f(boxed::<
-                _,
-                { key_scrub_words::<shake256f::SigningKey>() },
-            >(
-                || Ok(shake256f::SigningKey::generate(rng)?),
-            )?),
-        };
-        Ok(Self { inner })
+        Ok(Self {
+            inner: SigningInner::generate_with_rng(algorithm, rng)?,
+        })
     }
 
     /// Re-creates a key pair from its seed, as stored by
@@ -642,7 +1074,8 @@ impl SigningKey {
     /// # Errors
     ///
     /// [`Error::InvalidLength`] unless `seed` is exactly
-    /// [`SignatureAlgorithm::seed_len`] bytes.
+    /// [`SignatureAlgorithm::seed_len`] bytes; with the `aws-lc` feature,
+    /// [`Error::NotSupportedByBackend`] for SLH-DSA.
     pub fn from_seed(algorithm: SignatureAlgorithm, seed: &[u8]) -> Result<Self, Error> {
         if seed.len() != algorithm.seed_len() {
             return Err(Error::InvalidLength {
@@ -655,111 +1088,9 @@ impl SigningKey {
                 actual: seed.len(),
             });
         }
-        #[cfg(feature = "slh-dsa")]
-        if algorithm.is_slh_dsa() {
-            return Self::from_slh_dsa_seed(algorithm, seed);
-        }
-        let seed: &[u8; latticegate_mldsa::SEED_LEN] =
-            seed.try_into().map_err(|_| Error::InvalidLength {
-                what: "ML-DSA seed",
-                expected: latticegate_mldsa::SEED_LEN,
-                actual: seed.len(),
-            })?;
-        let inner = match algorithm {
-            SignatureAlgorithm::MlDsa44 => {
-                SigningInner::MlDsa44(boxed::<_, { key_scrub_words::<mldsa44::SigningKey>() }>(
-                    || Ok(mldsa44::SigningKey::from_seed(seed)),
-                )?)
-            }
-            SignatureAlgorithm::MlDsa65 => {
-                SigningInner::MlDsa65(boxed::<_, { key_scrub_words::<mldsa65::SigningKey>() }>(
-                    || Ok(mldsa65::SigningKey::from_seed(seed)),
-                )?)
-            }
-            SignatureAlgorithm::MlDsa87 => {
-                SigningInner::MlDsa87(boxed::<_, { key_scrub_words::<mldsa87::SigningKey>() }>(
-                    || Ok(mldsa87::SigningKey::from_seed(seed)),
-                )?)
-            }
-            #[cfg(feature = "slh-dsa")]
-            _ => unreachable!("SLH-DSA seeds are handled above"),
-        };
-        Ok(Self { inner })
-    }
-
-    /// [`SigningKey::from_seed`] for an SLH-DSA parameter set; `seed` has
-    /// the length of the set.
-    #[cfg(feature = "slh-dsa")]
-    fn from_slh_dsa_seed(algorithm: SignatureAlgorithm, seed: &[u8]) -> Result<Self, Error> {
-        let length = |_| Error::InvalidLength {
-            what: "SLH-DSA seed",
-            expected: algorithm.seed_len(),
-            actual: seed.len(),
-        };
-        let inner = match algorithm {
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake128s => {
-                let seed: &[u8; shake128s::SEED_LEN] = seed.try_into().map_err(length)?;
-                SigningInner::SlhDsaShake128s(boxed::<
-                    _,
-                    { key_scrub_words::<shake128s::SigningKey>() },
-                >(|| {
-                    Ok(shake128s::SigningKey::from_seed(seed))
-                })?)
-            }
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake128f => {
-                let seed: &[u8; shake128f::SEED_LEN] = seed.try_into().map_err(length)?;
-                SigningInner::SlhDsaShake128f(boxed::<
-                    _,
-                    { key_scrub_words::<shake128f::SigningKey>() },
-                >(|| {
-                    Ok(shake128f::SigningKey::from_seed(seed))
-                })?)
-            }
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake192s => {
-                let seed: &[u8; shake192s::SEED_LEN] = seed.try_into().map_err(length)?;
-                SigningInner::SlhDsaShake192s(boxed::<
-                    _,
-                    { key_scrub_words::<shake192s::SigningKey>() },
-                >(|| {
-                    Ok(shake192s::SigningKey::from_seed(seed))
-                })?)
-            }
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake192f => {
-                let seed: &[u8; shake192f::SEED_LEN] = seed.try_into().map_err(length)?;
-                SigningInner::SlhDsaShake192f(boxed::<
-                    _,
-                    { key_scrub_words::<shake192f::SigningKey>() },
-                >(|| {
-                    Ok(shake192f::SigningKey::from_seed(seed))
-                })?)
-            }
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake256s => {
-                let seed: &[u8; shake256s::SEED_LEN] = seed.try_into().map_err(length)?;
-                SigningInner::SlhDsaShake256s(boxed::<
-                    _,
-                    { key_scrub_words::<shake256s::SigningKey>() },
-                >(|| {
-                    Ok(shake256s::SigningKey::from_seed(seed))
-                })?)
-            }
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake256f => {
-                let seed: &[u8; shake256f::SEED_LEN] = seed.try_into().map_err(length)?;
-                SigningInner::SlhDsaShake256f(boxed::<
-                    _,
-                    { key_scrub_words::<shake256f::SigningKey>() },
-                >(|| {
-                    Ok(shake256f::SigningKey::from_seed(seed))
-                })?)
-            }
-            _ => unreachable!("ML-DSA seeds are handled by from_seed"),
-        };
-        Ok(Self { inner })
+        Ok(Self {
+            inner: SigningInner::from_seed(algorithm, seed)?,
+        })
     }
 
     /// Imports a private key in its expanded encoding, for
@@ -771,7 +1102,7 @@ impl SigningKey {
     /// both inconsistent keys of RFC 9881, Appendix C.4). A key imported
     /// this way has no seed: [`SigningKey::to_seed`] and the PKCS#8 export
     /// fail for it. The signing seed K inside the encoding cannot be
-    /// checked.
+    /// checked. With the `aws-lc` feature AWS-LC makes the same checks.
     ///
     /// SLH-DSA (the 4n-byte private key of FIPS 205, Section 9.1): the
     /// import recomputes PK.root from SK.seed and PK.seed and refuses a key
@@ -783,7 +1114,8 @@ impl SigningKey {
     /// # Errors
     ///
     /// [`Error::InvalidLength`] for a wrong length, [`Error::InvalidPrivateKey`]
-    /// if validation fails.
+    /// if validation fails; with the `aws-lc` feature,
+    /// [`Error::NotSupportedByBackend`] for SLH-DSA.
     pub fn from_expanded_bytes(algorithm: SignatureAlgorithm, bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() != algorithm.expanded_signing_key_len() {
             return Err(Error::InvalidLength {
@@ -796,88 +1128,15 @@ impl SigningKey {
                 actual: bytes.len(),
             });
         }
-        let inner = match algorithm {
-            SignatureAlgorithm::MlDsa44 => {
-                SigningInner::MlDsa44(boxed::<_, { key_scrub_words::<mldsa44::SigningKey>() }>(
-                    || Ok(mldsa44::SigningKey::from_expanded_bytes(bytes)?),
-                )?)
-            }
-            SignatureAlgorithm::MlDsa65 => {
-                SigningInner::MlDsa65(boxed::<_, { key_scrub_words::<mldsa65::SigningKey>() }>(
-                    || Ok(mldsa65::SigningKey::from_expanded_bytes(bytes)?),
-                )?)
-            }
-            SignatureAlgorithm::MlDsa87 => {
-                SigningInner::MlDsa87(boxed::<_, { key_scrub_words::<mldsa87::SigningKey>() }>(
-                    || Ok(mldsa87::SigningKey::from_expanded_bytes(bytes)?),
-                )?)
-            }
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake128s => SigningInner::SlhDsaShake128s(boxed::<
-                _,
-                { key_scrub_words::<shake128s::SigningKey>() },
-            >(
-                || Ok(shake128s::SigningKey::from_expanded_bytes(bytes)?),
-            )?),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake128f => SigningInner::SlhDsaShake128f(boxed::<
-                _,
-                { key_scrub_words::<shake128f::SigningKey>() },
-            >(
-                || Ok(shake128f::SigningKey::from_expanded_bytes(bytes)?),
-            )?),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake192s => SigningInner::SlhDsaShake192s(boxed::<
-                _,
-                { key_scrub_words::<shake192s::SigningKey>() },
-            >(
-                || Ok(shake192s::SigningKey::from_expanded_bytes(bytes)?),
-            )?),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake192f => SigningInner::SlhDsaShake192f(boxed::<
-                _,
-                { key_scrub_words::<shake192f::SigningKey>() },
-            >(
-                || Ok(shake192f::SigningKey::from_expanded_bytes(bytes)?),
-            )?),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake256s => SigningInner::SlhDsaShake256s(boxed::<
-                _,
-                { key_scrub_words::<shake256s::SigningKey>() },
-            >(
-                || Ok(shake256s::SigningKey::from_expanded_bytes(bytes)?),
-            )?),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake256f => SigningInner::SlhDsaShake256f(boxed::<
-                _,
-                { key_scrub_words::<shake256f::SigningKey>() },
-            >(
-                || Ok(shake256f::SigningKey::from_expanded_bytes(bytes)?),
-            )?),
-        };
-        Ok(Self { inner })
+        Ok(Self {
+            inner: SigningInner::from_expanded_bytes(algorithm, bytes)?,
+        })
     }
 
     /// The algorithm of this key.
     #[must_use]
     pub fn algorithm(&self) -> SignatureAlgorithm {
-        match self.inner {
-            SigningInner::MlDsa44(_) => SignatureAlgorithm::MlDsa44,
-            SigningInner::MlDsa65(_) => SignatureAlgorithm::MlDsa65,
-            SigningInner::MlDsa87(_) => SignatureAlgorithm::MlDsa87,
-            #[cfg(feature = "slh-dsa")]
-            SigningInner::SlhDsaShake128s(_) => SignatureAlgorithm::SlhDsaShake128s,
-            #[cfg(feature = "slh-dsa")]
-            SigningInner::SlhDsaShake128f(_) => SignatureAlgorithm::SlhDsaShake128f,
-            #[cfg(feature = "slh-dsa")]
-            SigningInner::SlhDsaShake192s(_) => SignatureAlgorithm::SlhDsaShake192s,
-            #[cfg(feature = "slh-dsa")]
-            SigningInner::SlhDsaShake192f(_) => SignatureAlgorithm::SlhDsaShake192f,
-            #[cfg(feature = "slh-dsa")]
-            SigningInner::SlhDsaShake256s(_) => SignatureAlgorithm::SlhDsaShake256s,
-            #[cfg(feature = "slh-dsa")]
-            SigningInner::SlhDsaShake256f(_) => SignatureAlgorithm::SlhDsaShake256f,
-        }
+        self.inner.algorithm()
     }
 
     /// The seed: the canonical, recommended form of the private key, 32
@@ -889,66 +1148,31 @@ impl SigningKey {
     /// [`Error::SeedUnavailable`] if an ML-DSA key was imported in expanded
     /// form. An SLH-DSA key always has its seed.
     pub fn to_seed(&self) -> Result<SecretBytes, Error> {
-        with_signing_key!(
-            &self.inner,
-            ml_dsa | key | {
-                key.to_seed()
-                    .map(|seed| SecretBytes::copy_from(&seed[..]))
-                    .ok_or(Error::SeedUnavailable)
-            },
-            slh_dsa | key | Ok(SecretBytes::copy_from(&key.to_seed()[..]))
-        )
+        self.inner.to_seed()
     }
 
     /// The expanded private-key encoding: FIPS 204, Algorithm 24, for the
     /// "both" consistency check of RFC 9881 (crate-internal: ML-DSA keys are
     /// exported as seeds only); the 4n-byte FIPS 205 private key, which
     /// RFC 9909 puts in PKCS#8.
-    pub(crate) fn to_expanded_bytes(&self) -> SecretBytes {
-        with_signing_key!(&self.inner, |key| {
-            SecretBytes::copy_from(&key.to_expanded_bytes()[..])
-        })
+    pub(crate) fn to_expanded_bytes(&self) -> Result<SecretBytes, Error> {
+        self.inner.to_expanded_bytes()
     }
 
     /// The matching verifying (public) key.
     #[must_use]
     pub fn verifying_key(&self) -> VerifyingKey {
-        let inner = match &self.inner {
-            SigningInner::MlDsa44(key) => VerifyingInner::MlDsa44(Box::new(key.verifying_key())),
-            SigningInner::MlDsa65(key) => VerifyingInner::MlDsa65(Box::new(key.verifying_key())),
-            SigningInner::MlDsa87(key) => VerifyingInner::MlDsa87(Box::new(key.verifying_key())),
-            #[cfg(feature = "slh-dsa")]
-            SigningInner::SlhDsaShake128s(key) => {
-                VerifyingInner::SlhDsaShake128s(Box::new(key.verifying_key()))
-            }
-            #[cfg(feature = "slh-dsa")]
-            SigningInner::SlhDsaShake128f(key) => {
-                VerifyingInner::SlhDsaShake128f(Box::new(key.verifying_key()))
-            }
-            #[cfg(feature = "slh-dsa")]
-            SigningInner::SlhDsaShake192s(key) => {
-                VerifyingInner::SlhDsaShake192s(Box::new(key.verifying_key()))
-            }
-            #[cfg(feature = "slh-dsa")]
-            SigningInner::SlhDsaShake192f(key) => {
-                VerifyingInner::SlhDsaShake192f(Box::new(key.verifying_key()))
-            }
-            #[cfg(feature = "slh-dsa")]
-            SigningInner::SlhDsaShake256s(key) => {
-                VerifyingInner::SlhDsaShake256s(Box::new(key.verifying_key()))
-            }
-            #[cfg(feature = "slh-dsa")]
-            SigningInner::SlhDsaShake256f(key) => {
-                VerifyingInner::SlhDsaShake256f(Box::new(key.verifying_key()))
-            }
-        };
-        VerifyingKey { inner }
+        VerifyingKey {
+            inner: self.inner.verifying_key(),
+        }
     }
 
     /// Signs `message` with pure ML-DSA (FIPS 204, Algorithm 2) or pure
     /// SLH-DSA (FIPS 205, Algorithm 22), hedged: fresh randomness from the
     /// operating system goes into every signature, so signing the same
-    /// message twice gives two different, equally valid signatures.
+    /// message twice gives two different, equally valid signatures. With
+    /// the `aws-lc` feature AWS-LC signs, hedged, with randomness from its
+    /// own generator.
     ///
     /// `context` is the context string of FIPS 204 and FIPS 205, at most 255
     /// bytes. Pass `b""` unless your protocol defines one: JOSE (RFC 9964),
@@ -962,9 +1186,10 @@ impl SigningKey {
     ///
     /// # Errors
     ///
-    /// [`Error::ContextTooLong`], [`Error::RandomSource`].
+    /// [`Error::ContextTooLong`], [`Error::RandomSource`]; with the `aws-lc`
+    /// feature, [`Error::NotSupportedByBackend`] for a non-empty `context`.
     pub fn sign(&self, message: &[u8], context: &[u8]) -> Result<Vec<u8>, Error> {
-        self.sign_with_rng(&mut SystemRandom, message, context)
+        self.inner.sign(message, context)
     }
 
     /// Like [`SigningKey::sign`], with the per-signature randomness drawn
@@ -973,16 +1198,17 @@ impl SigningKey {
     ///
     /// # Errors
     ///
-    /// As [`SigningKey::sign`].
+    /// As [`SigningKey::sign`]. With the `aws-lc` feature always
+    /// [`Error::NotSupportedByBackend`]: AWS-LC draws the per-signature
+    /// randomness itself and cannot take it from `rng`; use
+    /// [`SigningKey::sign`].
     pub fn sign_with_rng<R: SecureRandom + ?Sized>(
         &self,
         rng: &mut R,
         message: &[u8],
         context: &[u8],
     ) -> Result<Vec<u8>, Error> {
-        with_signing_key!(&self.inner, |key| {
-            Ok(key.sign(rng, message, context)?.to_vec())
-        })
+        self.inner.sign_with_rng(rng, message, context)
     }
 
     /// Signs a digest computed by the caller: HashML-DSA (FIPS 204,
@@ -1005,14 +1231,16 @@ impl SigningKey {
     ///
     /// [`Error::WeakPreHash`], [`Error::InvalidLength`] if `digest` has the
     /// wrong length for `prehash`, [`Error::ContextTooLong`],
-    /// [`Error::RandomSource`].
+    /// [`Error::RandomSource`]; with the `aws-lc` feature,
+    /// [`Error::NotSupportedByBackend`] (aws-lc-rs has no HashML-DSA).
     pub fn sign_prehashed(
         &self,
         prehash: PreHash,
         digest: &[u8],
         context: &[u8],
     ) -> Result<Vec<u8>, Error> {
-        self.sign_prehashed_with_rng(&mut SystemRandom, prehash, digest, context)
+        self.check_prehashed(prehash, digest)?;
+        self.inner.sign_prehashed(prehash, digest, context)
     }
 
     /// Like [`SigningKey::sign_prehashed`], with randomness from `rng`.
@@ -1027,6 +1255,14 @@ impl SigningKey {
         digest: &[u8],
         context: &[u8],
     ) -> Result<Vec<u8>, Error> {
+        self.check_prehashed(prehash, digest)?;
+        self.inner
+            .sign_prehashed_with_rng(rng, prehash, digest, context)
+    }
+
+    /// The checks of [`SigningKey::sign_prehashed`] that come before any
+    /// signing: the strength of `prehash` and the length of `digest`.
+    fn check_prehashed(&self, prehash: PreHash, digest: &[u8]) -> Result<(), Error> {
         self.algorithm().check_prehash(prehash)?;
         if digest.len() != prehash.digest_len() {
             return Err(Error::InvalidLength {
@@ -1035,15 +1271,7 @@ impl SigningKey {
                 actual: digest.len(),
             });
         }
-        with_signing_key!(
-            &self.inner,
-            ml_dsa | key | Ok(key.sign_prehashed(rng, prehash, digest, context)?.to_vec()),
-            slh_dsa
-                | key
-                | Ok(key
-                    .sign_prehashed(rng, slh_prehash(prehash)?, digest, context)?
-                    .to_vec())
-        )
+        Ok(())
     }
 
     /// Signs an externally computed message representative μ (FIPS 204,
@@ -1059,9 +1287,11 @@ impl SigningKey {
     /// # Errors
     ///
     /// [`Error::OperationNotSupported`] for an SLH-DSA key,
-    /// [`Error::RandomSource`].
+    /// [`Error::RandomSource`]; with the `aws-lc` feature,
+    /// [`Error::NotSupportedByBackend`] (aws-lc-rs has no external-μ
+    /// signing).
     pub fn sign_mu(&self, mu: &[u8; 64]) -> Result<Vec<u8>, Error> {
-        self.sign_mu_with_rng(&mut SystemRandom, mu)
+        self.inner.sign_mu(mu)
     }
 
     /// Like [`SigningKey::sign_mu`], with randomness from `rng`.
@@ -1074,11 +1304,7 @@ impl SigningKey {
         rng: &mut R,
         mu: &[u8; 64],
     ) -> Result<Vec<u8>, Error> {
-        with_signing_key!(
-            &self.inner,
-            ml_dsa | key | Ok(key.sign_mu(rng, mu)?.to_vec()),
-            slh_dsa | _key | no_external_mu(self.algorithm())
-        )
+        self.inner.sign_mu_with_rng(rng, mu)
     }
 }
 
@@ -1106,7 +1332,8 @@ impl VerifyingKey {
     /// # Errors
     ///
     /// [`Error::InvalidLength`] unless `bytes` has exactly
-    /// [`SignatureAlgorithm::verifying_key_len`] bytes.
+    /// [`SignatureAlgorithm::verifying_key_len`] bytes; with the `aws-lc`
+    /// feature, [`Error::NotSupportedByBackend`] for SLH-DSA.
     pub fn from_bytes(algorithm: SignatureAlgorithm, bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() != algorithm.verifying_key_len() {
             return Err(Error::InvalidLength {
@@ -1119,64 +1346,15 @@ impl VerifyingKey {
                 actual: bytes.len(),
             });
         }
-        let inner = match algorithm {
-            SignatureAlgorithm::MlDsa44 => {
-                VerifyingInner::MlDsa44(Box::new(mldsa44::VerifyingKey::from_bytes(bytes)?))
-            }
-            SignatureAlgorithm::MlDsa65 => {
-                VerifyingInner::MlDsa65(Box::new(mldsa65::VerifyingKey::from_bytes(bytes)?))
-            }
-            SignatureAlgorithm::MlDsa87 => {
-                VerifyingInner::MlDsa87(Box::new(mldsa87::VerifyingKey::from_bytes(bytes)?))
-            }
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake128s => VerifyingInner::SlhDsaShake128s(Box::new(
-                shake128s::VerifyingKey::from_bytes(bytes)?,
-            )),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake128f => VerifyingInner::SlhDsaShake128f(Box::new(
-                shake128f::VerifyingKey::from_bytes(bytes)?,
-            )),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake192s => VerifyingInner::SlhDsaShake192s(Box::new(
-                shake192s::VerifyingKey::from_bytes(bytes)?,
-            )),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake192f => VerifyingInner::SlhDsaShake192f(Box::new(
-                shake192f::VerifyingKey::from_bytes(bytes)?,
-            )),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake256s => VerifyingInner::SlhDsaShake256s(Box::new(
-                shake256s::VerifyingKey::from_bytes(bytes)?,
-            )),
-            #[cfg(feature = "slh-dsa")]
-            SignatureAlgorithm::SlhDsaShake256f => VerifyingInner::SlhDsaShake256f(Box::new(
-                shake256f::VerifyingKey::from_bytes(bytes)?,
-            )),
-        };
-        Ok(Self { inner })
+        Ok(Self {
+            inner: VerifyingInner::from_bytes(algorithm, bytes)?,
+        })
     }
 
     /// The algorithm of this key.
     #[must_use]
     pub fn algorithm(&self) -> SignatureAlgorithm {
-        match self.inner {
-            VerifyingInner::MlDsa44(_) => SignatureAlgorithm::MlDsa44,
-            VerifyingInner::MlDsa65(_) => SignatureAlgorithm::MlDsa65,
-            VerifyingInner::MlDsa87(_) => SignatureAlgorithm::MlDsa87,
-            #[cfg(feature = "slh-dsa")]
-            VerifyingInner::SlhDsaShake128s(_) => SignatureAlgorithm::SlhDsaShake128s,
-            #[cfg(feature = "slh-dsa")]
-            VerifyingInner::SlhDsaShake128f(_) => SignatureAlgorithm::SlhDsaShake128f,
-            #[cfg(feature = "slh-dsa")]
-            VerifyingInner::SlhDsaShake192s(_) => SignatureAlgorithm::SlhDsaShake192s,
-            #[cfg(feature = "slh-dsa")]
-            VerifyingInner::SlhDsaShake192f(_) => SignatureAlgorithm::SlhDsaShake192f,
-            #[cfg(feature = "slh-dsa")]
-            VerifyingInner::SlhDsaShake256s(_) => SignatureAlgorithm::SlhDsaShake256s,
-            #[cfg(feature = "slh-dsa")]
-            VerifyingInner::SlhDsaShake256f(_) => SignatureAlgorithm::SlhDsaShake256f,
-        }
+        self.inner.algorithm()
     }
 
     /// The encoded public key (FIPS 204, Algorithm 22; FIPS 205, PK.seed ‖
@@ -1184,7 +1362,7 @@ impl VerifyingKey {
     /// ML-DSA, a JWK `pub` member.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        with_verifying_key!(&self.inner, |key| key.to_bytes().to_vec())
+        self.inner.to_bytes()
     }
 
     /// Verifies a pure ML-DSA signature (FIPS 204, Algorithm 3) or a pure
@@ -1195,11 +1373,11 @@ impl VerifyingKey {
     ///
     /// [`Error::InvalidSignature`] for every failure: a wrong signature, a
     /// signature of the wrong length or encoding, or a context longer than
-    /// 255 bytes.
+    /// 255 bytes. With the `aws-lc` feature, [`Error::NotSupportedByBackend`]
+    /// for a non-empty `context` of at most 255 bytes: aws-lc-rs verifies
+    /// with the empty context only.
     pub fn verify(&self, message: &[u8], context: &[u8], signature: &[u8]) -> Result<(), Error> {
-        with_verifying_key!(&self.inner, |key| key
-            .verify(message, context, signature)
-            .map_err(|_| Error::InvalidSignature))
+        self.inner.verify(message, context, signature)
     }
 
     /// Verifies a HashML-DSA signature (FIPS 204, Algorithm 5) or a
@@ -1210,7 +1388,8 @@ impl VerifyingKey {
     ///
     /// [`Error::WeakPreHash`] if `prehash` is weaker than the parameter set
     /// requires (see [`SigningKey::sign_prehashed`]); otherwise
-    /// [`Error::InvalidSignature`] for every failure.
+    /// [`Error::InvalidSignature`] for every failure. With the `aws-lc`
+    /// feature, [`Error::NotSupportedByBackend`].
     pub fn verify_prehashed(
         &self,
         prehash: PreHash,
@@ -1219,19 +1398,8 @@ impl VerifyingKey {
         signature: &[u8],
     ) -> Result<(), Error> {
         self.algorithm().check_prehash(prehash)?;
-        with_verifying_key!(
-            &self.inner,
-            ml_dsa
-                | key
-                | key
-                    .verify_prehashed(prehash, digest, context, signature)
-                    .map_err(|_| Error::InvalidSignature),
-            slh_dsa
-                | key
-                | key
-                    .verify_prehashed(slh_prehash(prehash)?, digest, context, signature)
-                    .map_err(|_| Error::InvalidSignature)
-        )
+        self.inner
+            .verify_prehashed(prehash, digest, context, signature)
     }
 
     /// Verifies a signature against an externally computed message
@@ -1240,17 +1408,10 @@ impl VerifyingKey {
     /// # Errors
     ///
     /// [`Error::OperationNotSupported`] for an SLH-DSA key;
-    /// [`Error::InvalidSignature`] for every other failure.
+    /// [`Error::InvalidSignature`] for every other failure. With the
+    /// `aws-lc` feature, [`Error::NotSupportedByBackend`].
     pub fn verify_mu(&self, mu: &[u8; 64], signature: &[u8]) -> Result<(), Error> {
-        with_verifying_key!(
-            &self.inner,
-            ml_dsa
-                | key
-                | key
-                    .verify_mu(mu, signature)
-                    .map_err(|_| Error::InvalidSignature),
-            slh_dsa | _key | no_external_mu(self.algorithm())
-        )
+        self.inner.verify_mu(mu, signature)
     }
 
     /// Starts a streaming computation of μ for pure ML-DSA under this key
@@ -1258,16 +1419,16 @@ impl VerifyingKey {
     /// to [`SigningKey::sign_mu`] or [`VerifyingKey::verify_mu`]. ML-DSA
     /// only.
     ///
+    /// μ is a hash of public values (FIPS 204, Algorithm 7, line 6), so it
+    /// is computed by `latticegate-mldsa` under either backend, for a
+    /// signer that accepts μ (decision record 0016).
+    ///
     /// # Errors
     ///
     /// [`Error::ContextTooLong`]; [`Error::OperationNotSupported`] for an
     /// SLH-DSA key.
     pub fn mu_hasher(&self, context: &[u8]) -> Result<MuHasher, Error> {
-        with_verifying_key!(
-            &self.inner,
-            ml_dsa | key | Ok(key.mu_hasher(context)?),
-            slh_dsa | _key | no_external_mu(self.algorithm())
-        )
+        self.inner.mu_hasher(context)
     }
 }
 

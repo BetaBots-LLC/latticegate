@@ -5,6 +5,7 @@
 //! implementations count as independent, and how to run everything.
 
 pub mod accumulated;
+pub mod backend;
 pub mod exchange;
 pub mod mldsa;
 pub mod mlkem;

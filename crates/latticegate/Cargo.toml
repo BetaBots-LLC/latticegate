@@ -29,6 +29,13 @@ dit = ["latticegate-mlkem/dit", "latticegate-mldsa/dit", "latticegate-slhdsa?/di
 # firmware, documents). Off by default: signatures of 7,856 to 49,856 bytes,
 # signing up to a second, and no JOSE form. Decision record 0012.
 slh-dsa = ["dep:latticegate-slhdsa"]
+# The AWS-LC backend (decision record 0016): ML-DSA and ML-KEM run in AWS-LC
+# through aws-lc-rs instead of the first-party crates. Off by default; not in
+# the released binaries or the WebAssembly build. Needs a C compiler (and on
+# Windows x86-64, NASM or AWS_LC_SYS_PREBUILT_NASM=1). What AWS-LC cannot do
+# exactly as this API defines it is refused with Error::NotSupportedByBackend,
+# never done by the first-party code instead: the table is in README.md.
+aws-lc = ["dep:aws-lc-rs"]
 
 [dependencies]
 latticegate-mlkem = { path = "../mlkem", version = "0.1.1", default-features = false }
@@ -48,12 +55,21 @@ base64ct = { version = "1.8", default-features = false, features = ["alloc"] }
 # zeroized on drop (`zeroize`); randomness is drawn by this crate through
 # `SecureRandom`, so x25519-dalek's own `getrandom` feature stays off.
 x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize", "precomputed-tables"], optional = true }
+# The AWS-LC backend, behind `aws-lc`. The non-FIPS aws-lc-sys build (no
+# CMake, no Go, pre-generated bindings); the version latticegate-tower's
+# `fetch` feature already brings in through rustls, so one copy is linked.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"], optional = true }
 
 [dev-dependencies]
 # Independent implementations used only as test oracles.
 ml-kem = { version = "0.3", default-features = false, features = ["hazmat"] }
 x-wing = { version = "0.1", default-features = false }
 x25519-dalek = { version = "3", default-features = false, features = ["static_secrets"] }
+# tests/acvp.rs and tests/wycheproof.rs read the vendored vector files, and
+# compute HashML-DSA pre-hashes with SHA-2 (SHA-3 comes from
+# latticegate-keccak), under either backend.
+serde_json = { workspace = true }
+sha2 = { version = "0.10", default-features = false }
 
 [[example]]
 name = "hybrid_key_exchange"

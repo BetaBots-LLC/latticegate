@@ -31,6 +31,8 @@ testing = ["latticegate-tower/testing"]
 telemetry = ["latticegate-tower/telemetry"]
 # Data-independent timing on AArch64 around signing (ADR 0007).
 dit = ["latticegate-tower/dit"]
+# The AWS-LC backend for every ML-DSA operation (decision record 0016).
+aws-lc = ["latticegate-tower/aws-lc"]
 
 [dependencies]
 # The core: the header reading, the verification, the answers, the error

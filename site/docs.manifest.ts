@@ -146,6 +146,7 @@ export const docsManifest: DocsGroup[] = [
       decision("0013-actix-web-and-tonic"),
       decision("0014-runtime-cryptography-in-javascript"),
       decision("0015-go-module"),
+      decision("0016-a-second-backend-aws-lc"),
     ],
   },
 ];

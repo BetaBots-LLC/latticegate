@@ -88,10 +88,18 @@ macro_rules! parameter_set {
                 let through_mu = key.verify_mu(&hasher.finalize(), signature).is_ok();
                 let wrapped = latticegate::VerifyingKey::from_bytes(ALGORITHM, public)
                     .expect("the primitive accepted this key")
-                    .verify(message, context, signature)
-                    .is_ok();
+                    .verify(message, context, signature);
                 assert_eq!(direct, through_mu, "verify and verify_mu disagree");
-                assert_eq!(direct, wrapped, "the two APIs disagree");
+                // The AWS-LC backend verifies with the empty context only and
+                // refuses any other (decision record 0016).
+                if cfg!(feature = "aws-lc") && !context.is_empty() {
+                    assert!(
+                        matches!(wrapped, Err(latticegate::Error::NotSupportedByBackend { .. })),
+                        "a non-empty context was not refused"
+                    );
+                    return;
+                }
+                assert_eq!(direct, wrapped.is_ok(), "the two APIs disagree");
             }
 
             fn changed_signature(changes: &[u8]) {

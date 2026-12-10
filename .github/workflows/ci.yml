@@ -173,7 +173,8 @@ jobs:
       - shell: bash
         run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       # AWS-LC (aws-lc-sys, under rustls in latticegate-tower's `fetch`
-      # feature and its tests) is assembled with NASM on Windows x86-64, and
+      # feature and its tests, and the `aws-lc` backend of latticegate that
+      # --all-features selects, decision record 0016) is assembled with NASM on Windows x86-64, and
       # the runner image has none. This uses the objects aws-lc-sys ships
       # prebuilt, inside the crates.io package whose checksum Cargo.lock
       # pins; a NASM on the PATH would be used instead.
@@ -199,6 +200,15 @@ jobs:
       # name or key file must name the `slh-dsa` feature (decision 0012).
       - name: latticegate and the command line without optional features
         run: cargo test -p latticegate -p latticegate-cli --locked --no-fail-fast
+      # --all-features above selects the AWS-LC backend (decision record
+      # 0016): the first-party backend runs the same suites here, with every
+      # other feature.
+      - name: The first-party backend, with every feature but aws-lc
+        shell: bash
+        run: >-
+          cargo test --locked --no-fail-fast
+          -p latticegate -p latticegate-jose -p latticegate-tower -p latticegate-actix -p latticegate-cli
+          --features latticegate/hybrid,latticegate/slh-dsa,latticegate/dit,latticegate-jose/classical,latticegate-jose/dit,latticegate-jose/hazmat-external-signature,latticegate-tower/fetch,latticegate-tower/axum,latticegate-tower/testing,latticegate-tower/dit,latticegate-tower/exchange,latticegate-tower/telemetry,latticegate-tower/tonic,latticegate-actix/fetch,latticegate-actix/testing,latticegate-actix/telemetry,latticegate-actix/dit,latticegate-cli/hybrid,latticegate-cli/slh-dsa,latticegate-cli/classical,latticegate-cli/dit
       # Measurements, printed for every platform: the smallest thread stack
       # on which each ML-DSA operation completes, under the test profile and
       # in an unoptimised build. They run even when a test above failed, so
@@ -239,6 +249,7 @@ jobs:
           cargo "+$MSRV" check -p latticegate -p latticegate-cli --lib --bins --locked --features slh-dsa
           cargo "+$MSRV" check -p latticegate-mlkem -p latticegate-mldsa -p latticegate-slhdsa --lib --locked --features hazmat,dit
           cargo "+$MSRV" check -p latticegate-tower --lib --locked --features fetch,axum,testing,telemetry,tonic
+          cargo "+$MSRV" check -p latticegate -p latticegate-tower -p latticegate-cli --lib --bins --locked --features latticegate/aws-lc,latticegate-tower/aws-lc,latticegate-cli/aws-lc
       - name: All features, `classical` included, build with its own MSRV
         run: cargo "+$MSRV_CLASSICAL" check --workspace --exclude latticegate-actix --lib --bins --locked --all-features
       - name: latticegate-actix, with every feature, builds with its own MSRV
@@ -408,6 +419,13 @@ jobs:
         env:
           # Tokens across the kits need the npm package's build: job go / interop.
           LATTICEGATE_INTEROP_SKIP: tokens
+      # The `backend` step again, with the AWS-LC backend of latticegate as
+      # the implementation under test (decision record 0016).
+      - name: Differential tests with the AWS-LC backend under test
+        run: scripts/interop.sh
+        env:
+          LATTICEGATE_INTEROP_BACKEND: aws-lc
+          LATTICEGATE_INTEROP_SKIP: tokens
 
   # Long known-answer runs, named one by one. A blanket `-- --ignored` would
   # also start the three 60-million-iteration ML-DSA runs (several core-hours
@@ -472,6 +490,22 @@ jobs:
         run: |
           read -ra targets <<<"$TARGETS"
           fuzz/run.sh --seconds "$SECONDS_EACH" --jobs 4 "${targets[@]}"
+      # The targets that drive latticegate's run-time API, again with its
+      # AWS-LC backend, which they then compare with the first-party
+      # primitives (decision record 0016).
+      - name: Fuzz the run-time API with the AWS-LC backend (the same times)
+        env:
+          TARGETS: ${{ needs.changes.outputs.fuzz_targets }}
+          SECONDS_EACH: ${{ github.event_name == 'pull_request' && '60' || '600' }}
+        run: |
+          read -ra selected <<<"$TARGETS"
+          targets=()
+          for target in "${selected[@]}"; do
+            case " pkix mldsa mlkem jws " in *" $target "*) targets+=("$target") ;; esac
+          done
+          if [ "${#targets[@]}" -gt 0 ]; then
+            FUZZ_FEATURES=aws-lc fuzz/run.sh --seconds "$SECONDS_EACH" --jobs 4 "${targets[@]}"
+          fi
       - name: Inputs a target failed on
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -863,6 +897,13 @@ jobs:
       - name: Tokens and JWKs cross between Go, Rust and TypeScript in every direction
         env:
           LATTICEGATE_INTEROP_ONLY: tokens
+        run: scripts/interop.sh
+      # Again with latticegate-jose on its AWS-LC backend (decision record
+      # 0016): the Rust side then signs and verifies in AWS-LC.
+      - name: The same, with the AWS-LC backend on the Rust side
+        env:
+          LATTICEGATE_INTEROP_ONLY: tokens
+          LATTICEGATE_INTEROP_BACKEND: aws-lc
         run: scripts/interop.sh
 
   # ------------------------------------------------------------------ gate

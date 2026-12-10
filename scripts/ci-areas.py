@@ -52,6 +52,9 @@ RULES = {
         r"^crates/(keccak|ct|ct-grind|dit|rng|mlkem|mldsa|slhdsa)/",
         r"^vectors/",
         r"^interop/",
+        # The interop job's `backend` step tests the API of this crate with
+        # each backend (decision record 0016).
+        r"^crates/latticegate/(src/|Cargo\.toml$)",
         r"^tools/ct-valgrind/",
         r"^scripts/(ct-valgrind|check-no-division|fetch-vectors|interop|deep-vectors)\.sh$",
         r"^Cargo\.(toml|lock)$",
@@ -101,6 +104,9 @@ RULES = {
         r"^interop/(go-tokens/|node/tokens\.mjs$|src/tokens\.rs$)",
         r"^scripts/interop\.sh$",
         r"^crates/(jose|mldsa)/src/",
+        # go / interop runs the token step again with latticegate-jose on the
+        # AWS-LC backend of latticegate (decision record 0016).
+        r"^crates/latticegate/src/(aws_lc|sig)\.rs$",
         r"^docs/profiles\.md$",
     ],
 }

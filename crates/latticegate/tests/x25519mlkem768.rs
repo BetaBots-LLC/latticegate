@@ -8,7 +8,9 @@
 //! has no test-vector appendix, and a search on 2026-12-04 found none
 //! published elsewhere. The recomputation below is the substitute.
 
-#![cfg(feature = "hybrid")]
+// With the `aws-lc` backend the hybrids are refused; tests/aws_lc.rs
+// asserts it (decision record 0016).
+#![cfg(all(feature = "hybrid", not(feature = "aws-lc")))]
 #![allow(missing_docs)]
 
 mod common;

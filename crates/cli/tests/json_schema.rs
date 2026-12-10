@@ -226,10 +226,16 @@ fn every_command_matches_its_documented_schema() {
 
     assert_schema(run(&["info"]).expect(0), "info");
     assert_schema(run(&["keygen", "--out", "k.jwk"]).expect(0), "keygen");
-    assert_schema(
-        run(&["keygen", "--alg", "ML-KEM-768", "--out", "r.pem"]).expect(0),
-        "keygen",
-    );
+    if common::AWS_LC {
+        // No ML-KEM key generation with the AWS-LC backend: an imported
+        // expanded key instead (and the refusal has the error shape).
+        common::kem_keygen(&dir, "ML-KEM-768", "r.pem");
+    } else {
+        assert_schema(
+            run(&["keygen", "--alg", "ML-KEM-768", "--out", "r.pem"]).expect(0),
+            "keygen",
+        );
+    }
     assert_schema(
         run(&["sign", "--key", "k.jwk", "--out", "m.sig", "m"]).expect(0),
         "sign",

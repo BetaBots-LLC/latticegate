@@ -8,7 +8,7 @@
 
 mod common;
 
-use common::{next_u64, random_bytes};
+use common::{AWS_LC, data, fresh_kem_key, next_u64, pem_to_der, random_bytes};
 use latticegate::{
     DecapsulationKey, EncapsulationKey, KemAlgorithm, SignatureAlgorithm, SigningKey, VerifyingKey,
 };
@@ -128,7 +128,7 @@ fn mutations_of_valid_encodings() {
     let mut state = 0x5eed_0002u64;
     // (encoding, length of the key material at its end, algorithm name)
     let mut valid: Vec<(Vec<u8>, usize, &'static str)> = Vec::new();
-    for &algorithm in SignatureAlgorithm::ALL {
+    for &algorithm in latticegate::backend::active().signature_algorithms() {
         let key = SigningKey::from_seed(algorithm, &vec![1u8; algorithm.seed_len()]).unwrap();
         // ML-DSA keys are stored as the 32-byte seed; SLH-DSA keys as the
         // 4n-byte FIPS 205 key (RFC 9909).
@@ -149,10 +149,31 @@ fn mutations_of_valid_encodings() {
             algorithm.name(),
         ));
     }
-    for &algorithm in KemAlgorithm::ALL {
+    for &algorithm in latticegate::backend::active().kem_algorithms() {
         let Some(seed_len) = algorithm.seed_len() else {
             continue;
         };
+        if AWS_LC {
+            // No ML-KEM seeds under `aws-lc`: the RFC 9935 expanded-form
+            // example keys instead.
+            let section = match algorithm {
+                KemAlgorithm::MlKem512 => "1_1",
+                KemAlgorithm::MlKem768 => "1_2",
+                _ => "1_3",
+            };
+            let pem = data(&format!("rfc9935/rfc9935-C_{section}_2-1-private-key.pem"));
+            let der = pem_to_der(&pem);
+            let key = DecapsulationKey::from_pkcs8_der(algorithm, &der).unwrap();
+            let material = algorithm.encapsulation_key_len() * 2 - 32 + 64;
+            valid.push((der, material, algorithm.name()));
+            let public = key.encapsulation_key();
+            valid.push((
+                public.to_public_key_der().unwrap(),
+                public.to_bytes().len(),
+                algorithm.name(),
+            ));
+            continue;
+        }
         let key = DecapsulationKey::from_seed(algorithm, &vec![1u8; seed_len]).unwrap();
         valid.push((
             key.to_pkcs8_der().unwrap().as_bytes().to_vec(),
@@ -198,7 +219,7 @@ fn mutations_of_valid_encodings() {
 #[test]
 fn random_bytes_into_every_raw_parser() {
     let mut state = 0x5eed_0003u64;
-    for &algorithm in SignatureAlgorithm::ALL {
+    for &algorithm in latticegate::backend::active().signature_algorithms() {
         let signer = SigningKey::from_seed(algorithm, &vec![2u8; algorithm.seed_len()]).unwrap();
         let verifier = signer.verifying_key();
         for _ in 0..200 {
@@ -222,8 +243,8 @@ fn random_bytes_into_every_raw_parser() {
             assert!(SigningKey::from_expanded_bytes(algorithm, &expanded).is_err());
         }
     }
-    for &algorithm in KemAlgorithm::ALL {
-        let receiver = DecapsulationKey::generate(algorithm).unwrap();
+    for &algorithm in latticegate::backend::active().kem_algorithms() {
+        let receiver = fresh_kem_key(algorithm);
         for _ in 0..200 {
             let len = usize::try_from(next_u64(&mut state) % 4000).unwrap();
             let bytes = random_bytes(&mut state, len);

@@ -539,6 +539,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "latticegate"
+version = "0.1.1"
+dependencies = [
+ "aws-lc-rs",
+ "base64ct",
+ "latticegate-keccak",
+ "latticegate-mldsa",
+ "latticegate-mlkem",
+ "latticegate-rng",
+ "zeroize",
+]
+
+[[package]]
 name = "latticegate-ct"
 version = "0.1.1"
 
@@ -551,6 +564,7 @@ dependencies = [
  "fips204",
  "fips205",
  "hex",
+ "latticegate",
  "latticegate-jose",
  "latticegate-mldsa",
  "latticegate-mlkem",
@@ -573,6 +587,7 @@ name = "latticegate-jose"
 version = "0.1.1"
 dependencies = [
  "base64ct",
+ "latticegate",
  "latticegate-mldsa",
  "latticegate-rng",
  "serde",

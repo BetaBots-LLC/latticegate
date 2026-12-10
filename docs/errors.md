@@ -1334,6 +1334,14 @@ there is no direct equivalent.
 | [`ERR_PAIRWISE_CONSISTENCY`](#err_pairwise_consistency) | internal | — | `PairwiseConsistency` | 5 (`random-source`) | no |
 | [`ERR_INTERNAL`](#err_internal) | internal | — | — | 5 (`internal`) | no |
 
+`latticegate::Error::NotSupportedByBackend` exists only in Rust builds with
+the `aws-lc` feature ([ADR 0016](decisions/0016-a-second-backend-aws-lc.md)):
+an operation the AWS-LC backend cannot perform (a non-empty context,
+HashML-DSA, external μ, caller-supplied randomness, ML-KEM seeds, SLH-DSA,
+the hybrids). It has no npm or Go code; the CLI reports it with exit status 2 and
+`error.code` `not-supported-by-backend`, and `latticegate-jose` as
+`Configuration`. Build without `aws-lc` to use the operation.
+
 The token exchange of `latticegate-tower` (feature `exchange`) returns an
 `ExchangeError` whose `code()` is an `ErrorCode` with the npm code as
 `as_str()` (`ERR_JWT_*`, `ERR_JWKS_*`, `ERR_EXCHANGE_*`, `ERR_CONFIGURATION`,

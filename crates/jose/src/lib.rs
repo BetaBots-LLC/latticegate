@@ -97,6 +97,9 @@ mod jwk;
 pub mod jws;
 mod jwt;
 pub mod profile;
+// Stack scrubbing after building a first-party key; AWS-LC keys live in
+// AWS-LC (the `aws-lc` feature).
+#[cfg(not(feature = "aws-lc"))]
 mod scrub;
 pub mod size;
 mod verifier;

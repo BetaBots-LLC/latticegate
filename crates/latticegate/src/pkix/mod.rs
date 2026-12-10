@@ -419,6 +419,31 @@ fn decode_choice(
     }
 }
 
+/// The seed of an ML-DSA PKCS#8 document in the seed or `both` form: how
+/// the AWS-LC backend reads back the seed of a key that AWS-LC generated,
+/// since aws-lc-rs 1.19 exports the seed only inside the PKCS#8 that
+/// `PqdsaKeyPair::to_pkcs8v1` writes (decision record 0016).
+#[cfg(feature = "aws-lc")]
+pub(crate) fn ml_dsa_seed_from_pkcs8(
+    algorithm: SignatureAlgorithm,
+    der: &[u8],
+) -> Result<SecretBytes, Error> {
+    let key = decode_pkcs8(der)?;
+    if key.algorithm != KeyAlgorithm::Signature(algorithm) {
+        return Err(Error::SeedUnavailable);
+    }
+    match decode_choice(
+        key.private_key,
+        algorithm.seed_len(),
+        algorithm.expanded_signing_key_len(),
+    )? {
+        PrivateKeyChoice::Seed(seed) | PrivateKeyChoice::Both { seed, .. } => {
+            Ok(SecretBytes::copy_from(seed))
+        }
+        PrivateKeyChoice::Expanded(_) => Err(Error::SeedUnavailable),
+    }
+}
+
 /// Fails with [`Error::UnexpectedAlgorithm`] when the caller named an
 /// algorithm and the key carries a different one. Runs before any key
 /// material is expanded or validated.
@@ -461,7 +486,7 @@ impl SigningKey {
             // raw octet string encoding of the private key".
             return encode_pkcs8(
                 KeyAlgorithm::Signature(self.algorithm()),
-                self.to_expanded_bytes().as_bytes(),
+                self.to_expanded_bytes()?.as_bytes(),
             );
         }
         let seed = self.to_seed()?;
@@ -546,7 +571,7 @@ impl SigningKey {
             PrivateKeyChoice::Expanded(expanded) => Self::from_expanded_bytes(algorithm, expanded)?,
             PrivateKeyChoice::Both { seed, expanded } => {
                 let signing_key = Self::from_seed(algorithm, seed)?;
-                if !ct_eq(signing_key.to_expanded_bytes().as_bytes(), expanded) {
+                if !ct_eq(signing_key.to_expanded_bytes()?.as_bytes(), expanded) {
                     return Err(Error::InconsistentPrivateKey);
                 }
                 signing_key

@@ -309,3 +309,25 @@ WebAssembly signing time measured and stated, or when SLH-DSA gets a JOSE
 identifier. Until then, an SLH-DSA name passed to the npm package (for
 example `"SLH-DSA-SHAKE-128s"` to `mldsa.generate`) is refused with
 `ERR_ALGORITHM_NOT_ENABLED`, as the hybrid KEMs are.
+
+## The AWS-LC backend: the `aws-lc` feature
+
+Rust only. With the `aws-lc` feature of `latticegate` (and of
+`latticegate-jose`, `latticegate-tower`, `latticegate-actix` and
+`latticegate-cli`, which pass it on), ML-DSA and ML-KEM run in AWS-LC
+through `aws-lc-rs` ([ADR 0016](decisions/0016-a-second-backend-aws-lc.md)).
+Tokens do not change: an issuer on either backend signs pure ML-DSA with the
+empty context, as RFC 9964 requires, and its tokens verify on the other
+backend, in the npm package and in the Go module, in every direction
+(`crates/jose/tests/backend.rs`; `LATTICEGATE_INTEROP_BACKEND=aws-lc
+scripts/interop.sh` runs the token step with latticegate-jose on AWS-LC,
+and the harness's `backend` step compares the two backends with the
+independent implementations). Keys do not change either: the private JWK is
+the seed under both backends. What differs is the Rust API under
+`aws-lc`: the `*_with_rng` signing functions return `Error::Configuration`,
+since AWS-LC draws the signing randomness itself, and `latticegate` refuses
+contexts, HashML-DSA, external μ, ML-KEM seeds, SLH-DSA and the hybrids
+(the table is in ADR 0016). The npm package has no such backend: its
+WebAssembly module is always the first-party code, and its runtime path
+(ADR 0014) is a different mechanism. Nor has the Go module: it is always
+Go's `crypto/mldsa`.

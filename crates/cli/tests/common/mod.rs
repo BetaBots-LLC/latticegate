@@ -152,3 +152,41 @@ impl Rng {
         (0..len).map(|_| self.next().to_le_bytes()[0]).collect()
     }
 }
+
+/// Whether the tool under test is built with the AWS-LC backend (the
+/// `aws-lc` feature, decision record 0016).
+pub const AWS_LC: bool = cfg!(feature = "aws-lc");
+
+/// Writes an ML-KEM private key `name` (PEM) and its public key
+/// (`<stem>.pub.pem`) into `dir`: with `keygen` under the first-party
+/// backend. Under `aws-lc`, which cannot generate ML-KEM keys, it checks
+/// that `keygen` refuses with `not-supported-by-backend`, and writes the
+/// RFC 9935 (Appendix C) example key of `alg` in expanded form instead,
+/// which the AWS-LC backend imports.
+pub fn kem_keygen(dir: &Dir, alg: &str, name: &str) {
+    if !AWS_LC {
+        dir.run(&["keygen", "--alg", alg, "--out", name]).expect(0);
+        return;
+    }
+    let run = dir.run(&["--json", "keygen", "--alg", alg, "--out", name]);
+    run.expect(2);
+    assert_eq!(run.json()["error"]["code"], "not-supported-by-backend");
+    let index = match alg {
+        "ML-KEM-512" => 1,
+        "ML-KEM-768" => 2,
+        "ML-KEM-1024" => 3,
+        other => panic!("{other}"),
+    };
+    let data = crates_dir().join("latticegate/tests/data/rfc9935");
+    let private =
+        std::fs::read(data.join(format!("rfc9935-C_1_{index}_2-1-private-key.pem"))).unwrap();
+    let public = std::fs::read(data.join(format!("rfc9935-C_2-{index}-public-key.pem"))).unwrap();
+    dir.write(name, private);
+    let stem = name.strip_suffix(".pem").expect("a .pem name");
+    dir.write(&format!("{stem}.pub.pem"), public);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir.path(name), std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}

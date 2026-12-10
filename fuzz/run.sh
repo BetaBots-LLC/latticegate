@@ -13,7 +13,8 @@
 # found in that time.
 #
 # Needs cargo-fuzz on the PATH and a nightly toolchain: FUZZ_TOOLCHAIN
-# (default `nightly`; CI pins a dated one).
+# (default `nightly`; CI pins a dated one). FUZZ_FEATURES=aws-lc builds the
+# targets with the AWS-LC backend of `latticegate` (decision record 0016).
 #
 # Uses fuzz/dicts/<target>.dict, where there is one, as libFuzzer's
 # dictionary. Writes: fuzz/corpus/<target>/ (seeds, and what the fuzzer adds),
@@ -74,7 +75,9 @@ if ! cargo "+$toolchain" test --quiet --release --locked --manifest-path fuzz/Ca
   echo "the tests of fuzz/fixtures fail (above): the targets would fuzz without the fixtures they need" >&2
   exit 2
 fi
-if ! cargo "+$toolchain" fuzz build -O --debug-assertions >&2; then
+features=()
+[ -z "${FUZZ_FEATURES:-}" ] || features=(--features "$FUZZ_FEATURES")
+if ! cargo "+$toolchain" fuzz build -O --debug-assertions ${features[@]+"${features[@]}"} >&2; then
   echo "the fuzz targets do not build" >&2
   exit 2
 fi

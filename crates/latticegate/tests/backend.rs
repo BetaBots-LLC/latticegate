@@ -5,6 +5,7 @@
 use latticegate::backend::{self, BackendId, Maturity};
 use latticegate::{KemAlgorithm, SignatureAlgorithm};
 
+#[cfg(not(feature = "aws-lc"))]
 #[test]
 fn reports_the_native_experimental_backend() {
     let backend = backend::active();
@@ -35,9 +36,83 @@ fn reports_the_native_experimental_backend() {
         .collect();
     assert!(first_party.contains(&"latticegate-mldsa"));
     assert!(first_party.contains(&"latticegate-mlkem"));
+    assert_eq!(backend.version(), env!("CARGO_PKG_VERSION"));
+    assert!(backend.refused().is_empty());
+    assert!(!report.contains("refused by"));
 }
 
-#[cfg(feature = "hybrid")]
+/// With the `aws-lc` feature (decision record 0016) the report names
+/// AWS-LC, its version, the repository's label for someone else's code,
+/// and what this backend refuses; it claims neither an audit nor a
+/// validation.
+#[cfg(feature = "aws-lc")]
+#[test]
+fn reports_the_aws_lc_backend() {
+    let backend = backend::active();
+    assert_eq!(backend.id(), BackendId::AwsLc);
+    assert_eq!(backend.name(), "aws-lc");
+    assert_eq!(backend.maturity(), Maturity::ThirdParty);
+    assert_eq!(
+        backend.maturity().label(),
+        "third-party — not reviewed by this project"
+    );
+    assert!(!backend.maturity().is_audited());
+    assert!(!backend.maturity().is_validated());
+    assert_eq!(backend.crate_version(), env!("CARGO_PKG_VERSION"));
+    // The version of AWS-LC that aws-lc-rs reports: digits and dots.
+    let version = backend.version();
+    assert!(
+        !version.is_empty() && version.chars().all(|c| c.is_ascii_digit() || c == '.'),
+        "{version:?}"
+    );
+    assert_eq!(
+        backend.signature_algorithms(),
+        [
+            SignatureAlgorithm::MlDsa44,
+            SignatureAlgorithm::MlDsa65,
+            SignatureAlgorithm::MlDsa87
+        ]
+    );
+    assert_eq!(
+        backend.kem_algorithms(),
+        [
+            KemAlgorithm::MlKem512,
+            KemAlgorithm::MlKem768,
+            KemAlgorithm::MlKem1024
+        ]
+    );
+    assert_eq!(backend.refused().len(), 10);
+
+    let report = backend.to_string();
+    assert!(report.contains("backend: aws-lc (third-party — not reviewed by this project)"));
+    assert!(report.contains(&format!(
+        "backend version: AWS-LC {version} (through aws-lc-rs)"
+    )));
+    assert!(report.contains("FIPS 140-3 validated: no claim"));
+    assert!(report.contains("refused by the aws-lc backend:"));
+    assert!(report.contains("HashML-DSA"));
+    assert!(report.contains("ML-KEM key generation"));
+    for word in [
+        "validated: yes",
+        "certified",
+        "compliant",
+        "quantum-proof",
+        "FIPS mode",
+        "approved",
+    ] {
+        assert!(!report.contains(word), "report must not claim {word:?}");
+    }
+    let third_party: Vec<_> = backend
+        .components()
+        .iter()
+        .filter(|c| !c.first_party)
+        .map(|c| c.name)
+        .collect();
+    assert!(third_party.contains(&"aws-lc-rs"));
+    assert!(third_party.contains(&"aws-lc-sys"));
+}
+
+#[cfg(all(feature = "hybrid", not(feature = "aws-lc")))]
 #[test]
 fn hybrid_build_reports_the_feature_and_the_draft_pin() {
     let backend = backend::active();
@@ -46,6 +121,20 @@ fn hybrid_build_reports_the_feature_and_the_draft_pin() {
     assert!(report.contains("X25519MLKEM768"));
     assert!(report.contains("X-Wing [draft-pinned: draft-connolly-cfrg-xwing-kem-11]"));
     assert!(report.contains("x25519-dalek (third-party)"));
+}
+
+/// The `aws-lc` backend refuses the hybrids: they are not listed, and the
+/// report says why.
+#[cfg(all(feature = "hybrid", feature = "aws-lc"))]
+#[test]
+fn aws_lc_build_lists_the_hybrids_as_refused() {
+    let backend = backend::active();
+    assert!(backend.enabled_features().contains(&"hybrid"));
+    assert!(backend.kem_algorithms().iter().all(|a| !a.is_hybrid()));
+    let report = backend.to_string();
+    assert!(!report.contains("X-Wing ["));
+    assert!(report.contains("X-Wing (its private key is a seed"));
+    assert!(report.contains("X25519MLKEM768 (not built on AWS-LC"));
 }
 
 #[cfg(not(feature = "hybrid"))]
@@ -83,6 +172,7 @@ fn manifest_dependencies() -> Vec<String> {
             "x25519-dalek" => cfg!(feature = "hybrid"),
             "latticegate-dit" => cfg!(feature = "dit"),
             "latticegate-slhdsa" => cfg!(feature = "slh-dsa"),
+            "aws-lc-rs" => cfg!(feature = "aws-lc"),
             other => panic!("{other} is optional: say here which feature enables it"),
         };
         if enabled {
@@ -124,9 +214,15 @@ fn every_runtime_dependency_is_a_listed_component() {
             .find(|c| c.name == name)
             .unwrap()
     };
-    // Keccak runs inside both primitives, not only in the hybrids.
+    // Keccak runs inside both primitives, not only in the hybrids; with the
+    // AWS-LC backend only in the external-μ hash.
     let keccak = component("latticegate-keccak");
-    assert!(keccak.provides.contains("ML-KEM and ML-DSA"), "{keccak:?}");
+    if cfg!(feature = "aws-lc") {
+        assert!(keccak.provides.contains("external-μ"), "{keccak:?}");
+        assert!(!component("aws-lc-sys").first_party);
+    } else {
+        assert!(keccak.provides.contains("ML-KEM and ML-DSA"), "{keccak:?}");
+    }
     assert!(keccak.first_party);
     for third_party in ["getrandom", "zeroize", "base64ct"] {
         assert!(!component(third_party).first_party, "{third_party}");
@@ -141,6 +237,9 @@ fn every_runtime_dependency_is_a_listed_component() {
 #[test]
 fn reports_exactly_the_enabled_features() {
     let mut expected: Vec<&str> = Vec::new();
+    if cfg!(feature = "aws-lc") {
+        expected.push("aws-lc");
+    }
     if cfg!(feature = "dit") {
         expected.push("dit");
     }
@@ -166,8 +265,9 @@ fn slh_dsa_is_reported_exactly_when_built_in() {
         .collect();
     let report = backend.to_string();
     let components: Vec<&str> = backend.components().iter().map(|c| c.name).collect();
-    assert_eq!(backend.slh_dsa_built_in(), cfg!(feature = "slh-dsa"));
-    if cfg!(feature = "slh-dsa") {
+    let built_in = cfg!(feature = "slh-dsa") && !cfg!(feature = "aws-lc");
+    assert_eq!(backend.slh_dsa_built_in(), built_in);
+    if built_in {
         assert_eq!(
             names,
             [
@@ -185,6 +285,12 @@ fn slh_dsa_is_reported_exactly_when_built_in() {
         assert!(components.contains(&"latticegate-slhdsa"));
         assert!(report.contains("SLH-DSA-SHAKE-256f"));
         assert!(!report.contains("not built in: the `slh-dsa` feature"));
+    } else if cfg!(feature = "slh-dsa") {
+        // Linked, but refused by the `aws-lc` backend.
+        assert_eq!(names, ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
+        assert!(components.contains(&"latticegate-slhdsa"));
+        assert!(report.contains("SLH-DSA is refused by the aws-lc backend"));
+        assert!(!report.contains("SLH-DSA-SHAKE"));
     } else {
         assert_eq!(names, ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
         assert!(!components.contains(&"latticegate-slhdsa"));

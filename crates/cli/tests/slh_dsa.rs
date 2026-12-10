@@ -45,7 +45,28 @@ fn without_the_feature_slh_dsa_names_the_feature() {
     );
 }
 
-#[cfg(feature = "slh-dsa")]
+/// With the `aws-lc` backend, which has no SLH-DSA (decision record 0016),
+/// the names are known and every SLH-DSA key is refused with
+/// `not-supported-by-backend`; `info` says so.
+#[cfg(all(feature = "slh-dsa", feature = "aws-lc"))]
+#[test]
+fn with_the_aws_lc_backend_slh_dsa_is_refused() {
+    let dir = Dir::new();
+    for alg in ["SLH-DSA-SHAKE-128f", "SLH-DSA-SHAKE-256s"] {
+        let run = dir.run(&["--json", "keygen", "--alg", alg, "--out", "k.pem"]);
+        run.expect(2);
+        assert_eq!(run.json()["error"]["code"], "not-supported-by-backend");
+        assert!(!dir.path("k.pem").exists());
+    }
+    let info = dir.run(&["info"]);
+    info.expect(0);
+    assert!(
+        info.out()
+            .contains("SLH-DSA:    refused by the aws-lc backend")
+    );
+}
+
+#[cfg(all(feature = "slh-dsa", not(feature = "aws-lc")))]
 mod with_the_feature {
     use super::*;
     use latticegate::SignatureAlgorithm;

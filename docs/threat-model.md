@@ -131,6 +131,24 @@ and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-c
 >   a seed: `crypto/mldsa` holds it, and the garbage collector may have
 >   copied it; the module only keeps it out of `fmt`, `log/slog` and
 >   `encoding/json`.
+> - **The `aws-lc` backend.** With the `aws-lc` feature of the Rust crates
+>   ([ADR 0016](decisions/0016-a-second-backend-aws-lc.md)), ML-DSA and
+>   ML-KEM key handling, signing, verification, encapsulation, decapsulation
+>   and their randomness run in AWS-LC (AWS's code: its ML-KEM imported from
+>   mlkem-native, its ML-DSA from mldsa-native), compiled from source by
+>   `aws-lc-sys` (on Windows x86-64, possibly from the prebuilt NASM objects
+>   that crate ships). This project has not reviewed that code, and its own
+>   timing checks (`scripts/ct-valgrind.sh`, `scripts/check-no-division.sh`)
+>   cover only the first-party primitives. AWS's documentation read for ADR
+>   0016 makes no statement about the timing of ML-KEM or ML-DSA in AWS-LC;
+>   this project makes none either. What this project checks is the answers:
+>   the NIST ACVP and Wycheproof vectors through its API, agreement with the
+>   first-party backend (keys, signatures and encapsulations crossing in both
+>   directions), the interop harness and the fuzz targets. A secret key in
+>   AWS-LC lives in AWS-LC's memory, which it wipes when it frees the key;
+>   the copy of the ML-DSA seed this crate keeps for export is zeroized as
+>   before. Nothing falls back to the first-party code: an operation AWS-LC
+>   cannot do is refused.
 > - **Speculative execution** is not addressed.
 
 > [!warning] Physical attacks are out of scope

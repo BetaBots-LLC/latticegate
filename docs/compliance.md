@@ -44,8 +44,41 @@ package manager gives you is often not that build:
 [research/G2](research/G2-fips-boundary-of-chosen-backends.md) works through
 what each certificate actually covers. This project's
 toolkit is designed to run on top of such a module through its backend
-interface ([ADR 0002](decisions/0002-first-party-primitives-with-a-backend-seam.md));
-that backend is planned, not yet implemented.
+interface ([ADR 0002](decisions/0002-first-party-primitives-with-a-backend-seam.md)).
+The first such backend, AWS-LC through `aws-lc-rs` (the `aws-lc` feature),
+exists; it does not make any build validated (next section).
+
+## The `aws-lc` backend
+
+With the `aws-lc` feature of `latticegate`
+([ADR 0016](decisions/0016-a-second-backend-aws-lc.md)), ML-DSA and ML-KEM
+run in AWS-LC, through `aws-lc-rs`. That code belongs to AWS. The wording
+that holds for it:
+
+- "ML-DSA and ML-KEM run in AWS-LC, through aws-lc-rs: another project's
+  code, which this project has not reviewed." The maturity label is
+  "third-party — not reviewed by this project"; `is_audited()` and
+  `is_validated()` are `false`, meaning that this project makes neither
+  claim.
+- "Tested by this project through its own API": the NIST ACVP vectors where
+  the API can express them (the counts are in `crates/latticegate/tests/acvp.rs`),
+  the Wycheproof vectors, and the cross-checks against the first-party
+  backend (`crates/latticegate/tests/aws_lc.rs`, `scripts/interop.sh`).
+- What AWS states, attributed and linked, for example: AWS-LC's
+  [FIPS.md](https://github.com/aws/aws-lc/blob/main/crypto/fipsmodule/FIPS.md)
+  says "NIST has awarded the FIPS module of AWS-LC the following validation
+  certificates", including "AWS-LC-FIPS v4.0 (dynamic library): certificate
+  #5595" and "(static library): certificate #5596". The `aws-lc` feature
+  builds the non-FIPS `aws-lc-sys`, which is not one of those modules, and
+  whether ML-KEM and ML-DSA are inside a certificate's boundary is recorded
+  in ADR 0016 as AWS and NIST state it, not as this project's claim.
+
+Not: "FIPS validated", "FIPS compliant", "uses a FIPS module", "audited" or
+"constant-time" about a build with this backend, and nothing that suggests
+this project vouches for AWS-LC's code. A deployment that needs a validated
+module must build and run the exact module a certificate names, in the
+operating environments it lists ([research/G2](research/G2-fips-boundary-of-chosen-backends.md)),
+and confirm that with its own assessor.
 
 ## The npm package and the runtime's own implementation
 

@@ -79,7 +79,16 @@ fuzz/run.sh --seconds 300                 # every target, 5 minutes each, 4 at a
 fuzz/run.sh --seconds 60 jws bearer       # some targets
 fuzz/planted-panics.sh                    # each target finds a panic planted in its parser
 cargo +nightly-2026-12-01 fuzz run jws fuzz/artifacts/jws/<file>   # replay an input a target failed on
+FUZZ_FEATURES=aws-lc fuzz/run.sh --seconds 60 pkix mldsa mlkem jws   # latticegate's AWS-LC backend (ADR 0016)
 ```
+
+With `FUZZ_FEATURES=aws-lc` the targets are built with the AWS-LC backend
+of `latticegate` behind its run-time API
+([ADR 0016](decisions/0016-a-second-backend-aws-lc.md)), so `mldsa` and
+`mlkem` compare AWS-LC with the first-party primitives (with the empty
+context only, and allowing the one documented difference: AWS-LC's ML-KEM
+import does not make the first-party range check on ŝ). CI runs `pkix`,
+`mldsa`, `mlkem` and `jws` this way too, for as long as the first run.
 
 `fuzz/run.sh` runs the fixtures' tests (exit status 2 if one fails:
 nothing is fuzzed), builds the targets, writes the seed corpora into
@@ -196,6 +205,21 @@ features reached, from the seed corpus at the start.
 > their tests check. A one-minute run of every target and the planted-panic
 > run were made again after the fix (below); the five-minute run was not,
 > and its record is of the earlier tree.
+
+### 2026-12-09, `pkix`, `mldsa`, `mlkem`, `jws` with `FUZZ_FEATURES=aws-lc`, one minute
+
+Tree: the AWS-LC backend (issue 39), uncommitted; aarch64-apple-darwin
+(Apple M2 Ultra), `nightly-2026-12-01`, cargo-fuzz 0.13.2, AWS-LC 5.12.0
+through aws-lc-rs 1.19.0. `FUZZ_TOOLCHAIN=nightly-2026-12-01
+FUZZ_FEATURES=aws-lc fuzz/run.sh --seconds 60 pkix mldsa mlkem jws`:
+
+```text
+target       seconds   executions     cov      ft    corpus  result
+pkix              62      3396267    1191    2432       490  nothing found
+mldsa             62       238299    3943    5785       327  nothing found
+mlkem             63       523680    2139    3286       100  nothing found
+jws               63       385186    6162   11943      1201  nothing found
+```
 
 ### 2026-12-08, `slhdsa`, one minute
 

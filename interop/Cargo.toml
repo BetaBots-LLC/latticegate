@@ -39,6 +39,11 @@ latticegate-mldsa = { path = "../crates/mldsa", features = ["hazmat"] }
 latticegate-slhdsa = { path = "../crates/slhdsa", features = ["hazmat"] }
 # The token interop (src/tokens.rs): latticegate-jose against the Go module and the npm package.
 latticegate-jose = { path = "../crates/jose" }
+# The public API of the core crate with the backend it is built with
+# (decision record 0016): the `backend` step (src/backend.rs). The
+# `backend-aws-lc` feature below selects AWS-LC;
+# `LATTICEGATE_INTEROP_BACKEND=aws-lc scripts/interop.sh` turns it on.
+latticegate = { path = "../crates/latticegate" }
 
 # Oracles. Exact versions: a silent upgrade would change what was compared.
 ml-kem = { version = "=0.3.4", features = ["hazmat"] }
@@ -67,6 +72,12 @@ sha2 = "=0.10.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hex = "0.4"
+
+[features]
+# The `backend` step tests the AWS-LC backend of `latticegate` instead of the
+# first-party one, and the Rust side of the token step (latticegate-jose)
+# signs and verifies with it.
+backend-aws-lc = ["latticegate/aws-lc", "latticegate-jose/aws-lc"]
 
 [profile.dev]
 opt-level = 2

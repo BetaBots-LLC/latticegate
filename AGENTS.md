@@ -52,6 +52,7 @@ task with the same API shape in Rust, the CLI and TypeScript.
 | `crates/dit` | Guard that sets the AArch64 `DIT` bit around operations on secret data; the only other crate with `unsafe`, linked only with the `dit` feature (ADR 0007) |
 | `crates/mlkem`, `crates/mldsa`, `crates/slhdsa` | The primitives (FIPS 203, FIPS 204, FIPS 205 with the SHAKE parameter sets), `no_std` |
 | `crates/latticegate` | Run-time algorithm choice, PKIX keys, hybrids behind `hybrid` |
+| `crates/latticegate/src/aws_lc.rs` | The AWS-LC backend behind the `aws-lc` feature (ADR 0016): ML-DSA and ML-KEM through `aws-lc-rs`, a dependency of `crates/latticegate` only, never of a primitive; what AWS-LC cannot do is refused, never done by the primitives |
 | `crates/jose` | RFC 9964 JWS/JWT/JWK and the migration verifier |
 | `crates/tower` | Tower and axum bearer-token layer, its gRPC forms (feature `tonic`), and the core every adapter uses (`AuthLayer::authenticate_values`, `Rejection`); remote JWK Set cache; with `crates/actix`, the only crates with an async runtime, HTTP and TLS (ADR 0005, ADR 0013) |
 | `crates/actix` | `latticegate-actix`: actix-web middleware and extractor over `crates/tower`'s core; actix-web's HTTP stack stays here; needs Rust 1.89 (ADR 0013). The request cases every Rust adapter runs are `crates/tower/tests/adapter_cases/` |
@@ -82,11 +83,14 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
+# --all-features selects the AWS-LC backend (ADR 0016); the first-party one with every other feature:
+cargo test -p latticegate -p latticegate-jose -p latticegate-tower -p latticegate-cli --features latticegate/hybrid,latticegate/slh-dsa,latticegate-cli/hybrid,latticegate-cli/slh-dsa
 python3 scripts/check-links.py            # relative links in every Markdown file
 scripts/fetch-vectors.sh                  # vendored vectors match the pinned upstream commits
 scripts/ct-valgrind.sh                    # Valgrind taint checks; needs Docker
 scripts/check-no-division.sh              # no division instructions in the primitives
 scripts/interop.sh                        # agreement with other implementations; needs Go and Node.js 26
+LATTICEGATE_INTEROP_BACKEND=aws-lc scripts/interop.sh   # the token and `backend` steps with the AWS-LC backend under test (ADR 0016); needs the npm build
 scripts/publish-crates.sh --dry-run       # packaging rehearsal; never run --execute unless asked to release
 FUZZ_TOOLCHAIN=nightly-2026-12-01 fuzz/run.sh [--seconds N] [target ...]   # fuzz targets; needs cargo-fuzz
 FUZZ_TOOLCHAIN=nightly-2026-12-01 fuzz/planted-panics.sh                   # each target finds a planted panic

@@ -1,21 +1,30 @@
 //! The runtime key-encapsulation API: round trips for every algorithm in
 //! the build, agreement with the typed `latticegate-mlkem` keys on the same
 //! seeds and randomness, and every rejection path.
+//!
+//! These run under either backend. The `aws-lc` backend cannot make an
+//! ML-KEM key from a seed (decision record 0016): there the keys are the
+//! first-party primitive's expanded keys, imported, and the tests assert
+//! the refusals; `tests/aws_lc.rs` compares the two backends.
 
 #![allow(missing_docs)]
 
 mod common;
 
-use common::{Failing, Scripted};
-use latticegate::{DecapsulationKey, EncapsulationKey, Error, KemAlgorithm};
-use latticegate_mlkem::{mlkem512, mlkem768, mlkem1024};
+#[cfg(not(feature = "aws-lc"))]
+use common::Scripted;
+use common::{AWS_LC, Failing, assert_refused, fresh_kem_key, mlkem_key};
+use latticegate::{DecapsulationKey, EncapsulationKey, Error, KemAlgorithm, backend};
+use latticegate_mlkem::mlkem768;
+#[cfg(not(feature = "aws-lc"))]
+use latticegate_mlkem::{mlkem512, mlkem1024};
 
 const SEED: [u8; 64] = [3u8; 64];
 
 #[test]
 fn round_trip_every_algorithm() {
-    for &algorithm in KemAlgorithm::ALL {
-        let receiver = DecapsulationKey::generate(algorithm).unwrap();
+    for &algorithm in backend::active().kem_algorithms() {
+        let receiver = fresh_kem_key(algorithm);
         assert_eq!(receiver.algorithm(), algorithm);
         let public = receiver.encapsulation_key().to_bytes();
         assert_eq!(public.len(), algorithm.encapsulation_key_len());
@@ -34,7 +43,14 @@ fn round_trip_every_algorithm() {
         assert_ne!(ciphertext2, ciphertext);
         assert!(!sent2.ct_eq(&sent));
 
-        // Seed round trip where the algorithm defines a seed.
+        // Seed round trip where the algorithm defines a seed (and the
+        // backend keeps one).
+        if AWS_LC {
+            assert_eq!(receiver.to_seed().unwrap_err(), Error::SeedUnavailable);
+            assert_refused(DecapsulationKey::generate(algorithm));
+            assert_refused(DecapsulationKey::from_seed(algorithm, &[0u8; 64]));
+            continue;
+        }
         match algorithm.seed_len() {
             Some(len) => {
                 let seed = receiver.to_seed().unwrap();
@@ -58,7 +74,9 @@ fn round_trip_every_algorithm() {
 }
 
 /// The runtime API produces exactly what the typed primitive produces for
-/// the same seed and the same encapsulation randomness.
+/// the same seed and the same encapsulation randomness. (Under `aws-lc`,
+/// which takes neither, see `tests/aws_lc.rs`.)
+#[cfg(not(feature = "aws-lc"))]
 #[test]
 fn agrees_with_the_typed_primitives() {
     let m = [0x42u8; 32];
@@ -141,15 +159,17 @@ fn expanded_import() {
         Error::InvalidPrivateKey
     );
     // The consistency test needs randomness; failure is reported as such.
-    assert_eq!(
-        DecapsulationKey::from_expanded_bytes_with_rng(
-            KemAlgorithm::MlKem768,
-            &expanded[..],
-            &mut Failing
-        )
-        .unwrap_err(),
-        Error::RandomSource
+    // AWS-LC draws it itself and takes none from the caller.
+    let with_failing = DecapsulationKey::from_expanded_bytes_with_rng(
+        KemAlgorithm::MlKem768,
+        &expanded[..],
+        &mut Failing,
     );
+    if AWS_LC {
+        assert_refused(with_failing);
+    } else {
+        assert_eq!(with_failing.unwrap_err(), Error::RandomSource);
+    }
     // Wrong length.
     assert!(matches!(
         DecapsulationKey::from_expanded_bytes(KemAlgorithm::MlKem768, &expanded[1..]),
@@ -159,8 +179,8 @@ fn expanded_import() {
 
 #[test]
 fn rejection_paths() {
-    for &algorithm in KemAlgorithm::ALL {
-        let receiver = DecapsulationKey::generate(algorithm).unwrap();
+    for &algorithm in backend::active().kem_algorithms() {
+        let receiver = fresh_kem_key(algorithm);
         let public = receiver.encapsulation_key().to_bytes();
         // Encapsulation keys and ciphertexts of every other length.
         for len in [0, 1, public.len() - 1, public.len() + 1] {
@@ -178,6 +198,14 @@ fn rejection_paths() {
                 Err(Error::InvalidLength { .. })
             ));
         }
+        let key = EncapsulationKey::from_bytes(algorithm, &public).unwrap();
+        if AWS_LC {
+            // No seeds and no caller randomness: refused whatever the input.
+            assert_refused(DecapsulationKey::from_seed(algorithm, &[0u8; 1]));
+            assert_refused(DecapsulationKey::generate_with_rng(algorithm, &mut Failing));
+            assert_refused(key.encapsulate_with_rng(&mut Failing));
+            continue;
+        }
         // Seeds of the wrong length.
         if let Some(seed_len) = algorithm.seed_len() {
             for len in [0, seed_len - 1, seed_len + 1] {
@@ -192,7 +220,6 @@ fn rejection_paths() {
             DecapsulationKey::generate_with_rng(algorithm, &mut Failing).unwrap_err(),
             Error::RandomSource
         );
-        let key = EncapsulationKey::from_bytes(algorithm, &public).unwrap();
         assert_eq!(
             key.encapsulate_with_rng(&mut Failing).unwrap_err(),
             Error::RandomSource
@@ -205,10 +232,7 @@ fn rejection_paths() {
         KemAlgorithm::MlKem768,
         KemAlgorithm::MlKem1024,
     ] {
-        let mut public = DecapsulationKey::generate(algorithm)
-            .unwrap()
-            .encapsulation_key()
-            .to_bytes();
+        let mut public = fresh_kem_key(algorithm).encapsulation_key().to_bytes();
         // First coefficient := 3329 = 0xD01 (12 bits, little-endian packing).
         public[0] = 0x01;
         public[1] = (public[1] & 0xf0) | 0x0d;
@@ -317,7 +341,7 @@ fn names_and_sizes() {
 
 #[test]
 fn shared_secrets_and_keys_do_not_print_secrets() {
-    let receiver = DecapsulationKey::from_seed(KemAlgorithm::MlKem768, &SEED).unwrap();
+    let receiver = mlkem_key(KemAlgorithm::MlKem768, &SEED);
     assert_eq!(
         format!("{receiver:?}"),
         "DecapsulationKey { algorithm: ML-KEM-768, .. }"

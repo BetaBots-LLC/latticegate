@@ -60,6 +60,13 @@ classical = ["latticegate-jose/classical"]
 # Data-independent timing on AArch64 (the `DIT` bit) around every operation
 # on a private key; decision record 0007.
 dit = ["latticegate/dit", "latticegate-jose/dit"]
+# The AWS-LC backend (decision record 0016): ML-DSA and ML-KEM run in AWS-LC
+# through aws-lc-rs. What AWS-LC cannot do is refused, with the exit status
+# and code of a usage error (`not-supported-by-backend`): a non-empty
+# --context, ML-KEM key generation and seeds, SLH-DSA, the hybrids. `sign`
+# and `verify` then read the message into memory (no external μ). Off by
+# default and not in the released binaries. Needs a C compiler.
+aws-lc = ["latticegate/aws-lc", "latticegate-jose/aws-lc"]
 
 [dependencies]
 latticegate = { path = "../latticegate", version = "0.1.1" }

@@ -111,6 +111,15 @@ pub(crate) fn from_core(error: &latticegate::Error, what: &str) -> CliError {
             "rebuild the tool with the `{feature}` Cargo feature: cargo build --release -p \
              latticegate-cli --features {feature}"
         )),
+        E::NotSupportedByBackend { backend, .. } => CliError::new(
+            Exit::Usage,
+            "not-supported-by-backend",
+            format!("{what}: {error}"),
+        )
+        .hint(format!(
+            "rebuild the tool without the `{backend}` Cargo feature (the first-party backend): \
+             cargo build --release -p latticegate-cli"
+        )),
         _ => CliError::input("invalid-input", format!("{what}: {error}")),
     }
 }

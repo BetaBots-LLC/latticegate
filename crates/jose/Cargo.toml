@@ -24,7 +24,15 @@ classical = ["dep:p256", "dep:ed25519-dalek", "dep:curve25519-dalek", "dep:rsa"]
 # Data-independent timing on AArch64 around signing and key handling (the
 # `DIT` bit; decision record 0007). Off by default; does nothing on other
 # architectures.
-dit = ["latticegate-mldsa/dit", "dep:latticegate-dit"]
+dit = ["latticegate-mldsa/dit", "dep:latticegate-dit", "latticegate?/dit"]
+
+# The AWS-LC backend of `latticegate` (decision record 0016): signing keys,
+# key generation, signing and verification run in AWS-LC, through
+# latticegate's `aws-lc` feature, instead of latticegate-mldsa. The public
+# API is unchanged; `jws::sign_with_rng` and the `*_with_rng` signing
+# functions return Error::Configuration, because AWS-LC draws the signing
+# randomness itself. Off by default.
+aws-lc = ["dep:latticegate", "latticegate/aws-lc"]
 
 # Hazardous, and not for applications: for language bindings that run the
 # ML-DSA operation in another implementation (the npm package uses the
@@ -40,6 +48,8 @@ hazmat-external-signature = []
 
 [dependencies]
 latticegate-mldsa = { path = "../mldsa", version = "0.1.1" }
+# Behind `aws-lc` only: the backend-selecting core, for its AWS-LC keys.
+latticegate = { path = "../latticegate", version = "0.1.1", optional = true, default-features = false }
 latticegate-rng = { workspace = true, features = ["getrandom"] }
 # Only to switch on run-time detection of the processor feature for `dit`.
 latticegate-dit = { workspace = true, optional = true, features = ["std"] }

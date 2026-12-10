@@ -54,8 +54,18 @@ macro_rules! parameter_set {
             static FIXED: LazyLock<Fixed> = LazyLock::new(|| {
                 let seed = kem_seed($index);
                 let key = DecapsulationKey::from_seed(&seed);
-                let wrapped = latticegate::DecapsulationKey::from_seed(ALGORITHM, &seed)
-                    .expect("a 64-byte seed");
+                // The AWS-LC backend cannot make a key from a seed (decision
+                // record 0016): it imports the primitive's expanded key.
+                let wrapped = if cfg!(feature = "aws-lc") {
+                    latticegate::DecapsulationKey::from_expanded_bytes(
+                        ALGORITHM,
+                        &key.to_expanded_bytes()[..],
+                    )
+                    .expect("the primitive's expanded key")
+                } else {
+                    latticegate::DecapsulationKey::from_seed(ALGORITHM, &seed)
+                        .expect("a 64-byte seed")
+                };
                 let (ciphertext, secret) = key
                     .encapsulation_key()
                     .encapsulate(&mut FixedRandom::new(3))
@@ -96,7 +106,11 @@ macro_rules! parameter_set {
             fn decapsulation_key(bytes: &[u8]) {
                 let primitive = DecapsulationKey::from_expanded_bytes(bytes);
                 let wrapped = latticegate::DecapsulationKey::from_expanded_bytes(ALGORITHM, bytes);
-                if wrapped.is_ok() {
+                // AWS-LC makes the checks of FIPS 203, Section 7.3 and a
+                // pairwise-consistency test, but not the primitive's stricter
+                // range check on ŝ (a documented difference, interop/README.md):
+                // with the `aws-lc` feature it may accept such a key.
+                if wrapped.is_ok() && !cfg!(feature = "aws-lc") {
                     assert!(
                         primitive.is_ok(),
                         "latticegate accepted a key the primitive refuses"

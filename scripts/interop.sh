@@ -22,6 +22,12 @@
 #      and public AKP JWKs, a JWK Set) and, per key, a valid access token and
 #      19 mutations of it with the error code a verifier must give; each of
 #      the other two imports the keys and verifies every token.
+#   5. The public API of the `latticegate` crate with its backend as the
+#      implementation under test (the `backend` step, src/backend.rs): the
+#      first-party backend by default. With LATTICEGATE_INTEROP_BACKEND=aws-lc
+#      the AWS-LC backend (decision record 0016), and then only steps 4 and 5
+#      run, the Rust side of step 4 signing and verifying in AWS-LC; steps 1
+#      to 3 test the first-party primitives, which no backend changes.
 #
 # Case counts at LATTICEGATE_INTEROP_SCALE=1, per parameter set:
 #   Rust oracles        ML-KEM 5000, ML-DSA 1000, SLH-DSA 40 per "f" set and
@@ -36,6 +42,7 @@
 #   LATTICEGATE_INTEROP_ACCUMULATED_MILLION=1  also run the 1 000 000-iteration digests
 #   LATTICEGATE_INTEROP_SKIP="go node"      skip a toolchain that is not installed; "tokens" skips step 4
 #   LATTICEGATE_INTEROP_ONLY=tokens         run step 4 only (CI job go / interop)
+#   LATTICEGATE_INTEROP_BACKEND=aws-lc      the backend of latticegate in steps 4 and 5: native (default) or aws-lc
 #   CARGO_TARGET_DIR                        default: target/interop
 #
 # Exit status: 0 if every comparison agreed, 1 on any disagreement, 2 if a
@@ -107,7 +114,16 @@ skipped() {
   case " $SKIP " in *" $1 "*) return 0 ;; *) return 1 ;; esac
 }
 
-must build cargo build --release --locked --manifest-path "$ROOT/interop/Cargo.toml"
+BACKEND="${LATTICEGATE_INTEROP_BACKEND:-native}"
+features=()
+case "$BACKEND" in
+  native) ;;
+  # The AWS-LC backend of latticegate (and of latticegate-jose, for step 4).
+  aws-lc) features=(--features backend-aws-lc) ;;
+  *) echo "LATTICEGATE_INTEROP_BACKEND must be native or aws-lc" >&2; exit 2 ;;
+esac
+
+must build cargo build --release --locked --manifest-path "$ROOT/interop/Cargo.toml" ${features[@]+"${features[@]}"}
 
 # Step 4: tokens and JWKs across latticegate-jose, the Go module and the npm package.
 tokens_step() {
@@ -155,11 +171,29 @@ token_matrix() {
 if [ "$ONLY" = tokens ]; then
   tokens_step
   token_matrix
-  echo "Case files and per-step results: $RESULTS" >&2
+  echo "Backend of latticegate: $BACKEND. Case files and per-step results: $RESULTS" >&2
+  exit "$status"
+fi
+
+if [ "$BACKEND" = aws-lc ]; then
+  # Steps 4 and 5 only, with the AWS-LC backend (decision record 0016).
+  tokens_step
+  compare backend "$RESULTS/backend-check.json" "$BIN" backend --out "$RESULTS/backend-check.json"
+  echo >&2
+  rc=0
+  "$BIN" matrix "$RESULTS/backend-check.json" || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    status=1
+  elif [ "$rc" -ne 0 ]; then
+    exit 2
+  fi
+  token_matrix
+  echo "Backend of latticegate: aws-lc. Case files and per-step results: $RESULTS" >&2
   exit "$status"
 fi
 
 compare rust "$RESULTS/rust.json" "$BIN" rust --out "$RESULTS/rust.json"
+compare backend "$RESULTS/backend-check.json" "$BIN" backend --out "$RESULTS/backend-check.json"
 must emit "$BIN" emit --out "$RESULTS/latticegate-cases.json"
 
 if skipped go; then

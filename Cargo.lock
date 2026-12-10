@@ -1214,6 +1214,7 @@ checksum = "d4345964bb142484797b161f473a503a434de77149dd8c7427788c6e13379388"
 name = "latticegate"
 version = "0.1.1"
 dependencies = [
+ "aws-lc-rs",
  "base64ct",
  "latticegate-dit",
  "latticegate-keccak",
@@ -1222,6 +1223,8 @@ dependencies = [
  "latticegate-rng",
  "latticegate-slhdsa",
  "ml-kem",
+ "serde_json",
+ "sha2 0.10.9",
  "x-wing",
  "x25519-dalek",
  "zeroize",
@@ -1291,6 +1294,7 @@ dependencies = [
  "curve25519-dalek",
  "ed25519-dalek",
  "hex",
+ "latticegate",
  "latticegate-dit",
  "latticegate-mldsa",
  "latticegate-rng",

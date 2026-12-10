@@ -344,7 +344,7 @@ happens; warnings still go to standard error as text. Schema version 1:
 
 | Command | Members |
 | --- | --- |
-| `info` | `version`, `backend` (`name`, `maturity`, `audited`, `fips_140_3_validated`, `core_version`, `core_features`, `data_independent_timing`, `components`), `features`, `algorithms`, `profiles`, `statement` |
+| `info` | `version`, `backend` (`name`, `maturity`, `audited`, `fips_140_3_validated`, `core_version`, `version` (the backend's code: AWS-LC's version with `aws-lc`), `refused` (what the backend refuses; empty for `native`), `core_features`, `data_independent_timing`, `components`), `features`, `algorithms`, `profiles`, `statement` |
 | `keygen` | `algorithm`, `kind`, `format`, `private_key` (path), `public_key` (path), `public_key_text`, `kid`, `profile` |
 | `sign` | `algorithm`, `message`, `message_bytes`, `context_bytes`, `signature_bytes`, `signature_base64`, `signature_file`, `hedged` |
 | `verify` | `valid`, `algorithm`, `message`, `message_bytes`, `context_bytes` |
@@ -377,6 +377,7 @@ $ latticegate verify --json --key issuer.pub.jwk --signature notes.sig notes.txt
 | `classical` | off | Verification-only ES256, Ed25519, EdDSA, RS256 and PS256 for `jwt verify --accept-classical`, so a verifier can accept existing tokens during a migration. Every one is quantum-vulnerable and is reported as such on every token. Needs Rust 1.87 (see [latticegate-jose](https://github.com/BetaBots-LLC/latticegate/tree/main/crates/jose)). |
 
 | `slh-dsa` | off | SLH-DSA (FIPS 205), the six SHAKE parameter sets `SLH-DSA-SHAKE-128s` to `-256f`, for `keygen` (PEM, hex), `sign` and `verify`: detached signatures only. `jwk` and `jwt` refuse SLH-DSA keys (no JOSE identifier is registered). `doctor` and `policy check` explain its sizes and what each profile permits. |
+| `aws-lc` | off | ML-DSA and ML-KEM in [AWS-LC](https://github.com/aws/aws-lc), through `aws-lc-rs`, instead of the first-party code ([ADR 0016](https://latticegate.dev/docs/project/decisions/0016-a-second-backend-aws-lc)). Needs a C compiler (on Windows x86-64 also NASM, or `AWS_LC_SYS_PREBUILT_NASM=1`). ML-DSA keys and tokens are unchanged. What AWS-LC cannot do here is refused with exit status 2 and `error.code` `not-supported-by-backend`: a `--context` or `--context-hex`, ML-KEM key generation and ML-KEM seed keys (expanded PEM keys work), SLH-DSA, X-Wing. `sign` and `verify` read the message into memory (up to 1 GiB) instead of streaming it. `latticegate info` names the backend and lists the refusals. Not in the prebuilt binaries. |
 | `dit` | off | On AArch64 processors that have it, sets the `DIT` bit (data-independent timing) around every operation on a private key and restores it afterwards. Does nothing on other architectures. `latticegate info` says whether it is on. It is one hardening measure, not a claim that the code is constant-time ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Since 0.1.1. |
 
 ```sh
@@ -386,7 +387,83 @@ cargo install latticegate-cli --locked --features classical   # or --features hy
 The prebuilt binaries on GitHub Releases are built with `hybrid`,
 `classical` and `slh-dsa`; each stays off until a command asks for it
 (`--accept-classical`, `--alg X-Wing`, `--alg SLH-DSA-SHAKE-128s` or an
-SLH-DSA key). They are not built with `dit` yet.
+SLH-DSA key). They are not built with `dit` or `aws-lc` yet.
+
+`latticegate info` names the backend. Without features (a run on
+2026-12-09, aarch64-apple-darwin):
+
+```console
+$ latticegate info
+latticegate 0.1.1 (command-line tool)
+backend:    native (experimental — unaudited)
+audited:    no   FIPS 140-3 validated: no
+
+The cryptography in this build is unaudited and is not FIPS 140-3 validated. It implements FIPS 203 and FIPS 204 and is tested against the NIST ACVP, Wycheproof and C2SP CCTV vectors. Do not rely on it to protect production secrets yet.
+
+features:   none   (available: hybrid, classical, dit, slh-dsa, aws-lc)
+timing:     AArch64 data-independent timing (DIT) is not built in (the `dit` feature)
+signatures: ML-DSA-44, ML-DSA-65 (default), ML-DSA-87
+SLH-DSA:    not built in (the `slh-dsa` feature)
+KEMs:       ML-KEM-512, ML-KEM-768 (default), ML-KEM-1024
+JWT:        ML-DSA-44, ML-DSA-65, ML-DSA-87 (RFC 9964)
+classical:  none (build with the `classical` feature to verify existing tokens during a migration)
+profiles:   cnsa2-strict, cnsa2-transitional, nist-default, eu-hybrid, pq-web, compat
+
+components:
+  latticegate-mldsa (first-party): ML-DSA (FIPS 204)
+  latticegate-mlkem (first-party): ML-KEM (FIPS 203)
+  latticegate-keccak (first-party): SHA-3 and SHAKE (FIPS 202) inside ML-KEM and ML-DSA
+  latticegate-ct (first-party): constant-time selection and comparison inside ML-KEM and ML-DSA
+  latticegate-rng (first-party): the SecureRandom interface and SystemRandom, the source of every key and of hedged-signing randomness
+  getrandom (third-party): the operating-system random source behind SystemRandom
+  zeroize (third-party): wiping of secret values on drop
+  base64ct (third-party): constant-time Base64 for PEM key files
+```
+
+Built with `--features aws-lc` (same day and machine):
+
+```console
+$ latticegate info
+latticegate 0.1.1 (command-line tool)
+backend:    aws-lc (third-party — not reviewed by this project)
+version:    AWS-LC 5.12.0 (through aws-lc-rs)
+audited:    no claim   FIPS 140-3 validated: no claim (this project makes neither claim for any build)
+
+ML-DSA and ML-KEM in this build run in AWS-LC, through aws-lc-rs: another project's code, which this project has not reviewed. This project makes no audit or FIPS 140-3 validation claim for this build; what AWS states about AWS-LC is quoted, with its source, in docs/compliance.md. What AWS-LC cannot do here is refused, not done by this project's own code (the `refused` list).
+
+features:   aws-lc   (available: hybrid, classical, dit, slh-dsa, aws-lc)
+timing:     AArch64 data-independent timing (DIT) is not built in (the `dit` feature)
+signatures: ML-DSA-44, ML-DSA-65 (default), ML-DSA-87
+SLH-DSA:    not built in (the `slh-dsa` feature)
+KEMs:       ML-KEM-512, ML-KEM-768 (default), ML-KEM-1024
+JWT:        ML-DSA-44, ML-DSA-65, ML-DSA-87 (RFC 9964)
+classical:  none (build with the `classical` feature to verify existing tokens during a migration)
+profiles:   cnsa2-strict, cnsa2-transitional, nist-default, eu-hybrid, pq-web, compat
+
+refused by the aws-lc backend:
+  ML-DSA with a non-empty context string (aws-lc-rs 1.19 signs and verifies pure ML-DSA with the empty context only)
+  HashML-DSA, signing or verifying a pre-hashed message (aws-lc-rs 1.19 has no pre-hash ML-DSA)
+  signing or verifying an external message representative μ (aws-lc-rs 1.19 has no external-μ API)
+  ML-DSA signing with randomness from the caller (AWS-LC draws the per-signature randomness itself; `sign` signs, hedged, with it)
+  ML-KEM key generation and ML-KEM keys from or to a seed (aws-lc-rs 1.19 can neither create an ML-KEM key from its 64-byte seed nor export the seed, and decision record 0004 keeps private keys as seeds; expanded keys import)
+  ML-KEM encapsulation with randomness from the caller (AWS-LC draws it itself; `encapsulate` uses it)
+  the pairwise-consistency test of an expanded ML-KEM key with randomness from the caller (AWS-LC draws it itself; `from_expanded_bytes` runs the test)
+  SLH-DSA (aws-lc-rs 1.19 has no SLH-DSA)
+  X-Wing (its private key is a seed that expands into an ML-KEM-768 key pair, which aws-lc-rs 1.19 cannot create from a seed)
+  X25519MLKEM768 (not built on AWS-LC: its X25519 half would have to come from AWS-LC as well, so that one algorithm does not mix two backends)
+
+components:
+  aws-lc-rs (third-party): ML-DSA (FIPS 204) and ML-KEM (FIPS 203): the Rust interface to AWS-LC, which generates, signs, verifies, encapsulates, decapsulates and checks keys
+  aws-lc-sys (third-party): AWS-LC itself (C and assembly, compiled from source by the crate; its ML-KEM is mlkem-native and its ML-DSA mldsa-native), and AWS-LC's random generator
+  latticegate-mldsa (first-party): the external-μ hash of public values (`VerifyingKey::mu_hasher`) and the ML-DSA sizes; no key generation, signing or verification
+  latticegate-mlkem (first-party): the ML-KEM sizes; no key generation, encapsulation or decapsulation
+  latticegate-keccak (first-party): SHAKE256 for the external-μ hash; AWS-LC has its own SHA-3 for ML-DSA and ML-KEM
+  latticegate-ct (first-party): linked through latticegate-mldsa and latticegate-mlkem; no operation of this backend uses it
+  latticegate-rng (first-party): the SecureRandom interface: the seed of `SigningKey::generate_with_rng`; AWS-LC draws every other random value itself
+  getrandom (third-party): the operating-system random source behind SystemRandom, for callers that pass it to `generate_with_rng`
+  zeroize (third-party): wiping of secret values on drop (AWS-LC wipes its own keys when it frees them)
+  base64ct (third-party): constant-time Base64 for PEM key files
+```
 
 ## Security notes
 
@@ -464,9 +541,14 @@ for `/`, and another case of the name).
 ## Testing
 
 ```sh
-CARGO_TARGET_DIR=target/cli cargo test -p latticegate-cli --all-features
+CARGO_TARGET_DIR=target/cli cargo test -p latticegate-cli --all-features   # the aws-lc backend
+CARGO_TARGET_DIR=target/cli cargo test -p latticegate-cli --features classical,hybrid,slh-dsa,dit
 CARGO_TARGET_DIR=target/cli cargo test -p latticegate-cli            # without classical/hybrid
 ```
+
+`--all-features` includes `aws-lc`: the suites then run against the AWS-LC
+backend and assert its refusals (`not-supported-by-backend`), with the
+RFC 9935 example keys in expanded form wherever a test needs an ML-KEM key.
 
 The integration tests run the built binary end to end.
 

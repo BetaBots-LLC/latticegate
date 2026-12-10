@@ -2,7 +2,9 @@
 //! vectors (Appendix C) and X.509 example (Appendix D), plus a differential
 //! test against the independent RustCrypto `x-wing` crate.
 
-#![cfg(feature = "hybrid")]
+// With the `aws-lc` backend the hybrids are refused; tests/aws_lc.rs
+// asserts it (decision record 0016).
+#![cfg(all(feature = "hybrid", not(feature = "aws-lc")))]
 #![allow(missing_docs)]
 
 mod common;

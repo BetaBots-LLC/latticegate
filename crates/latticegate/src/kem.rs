@@ -3,6 +3,8 @@
 //!
 //! ```
 //! use latticegate::{DecapsulationKey, EncapsulationKey, KemAlgorithm};
+//! # // The `aws-lc` backend cannot generate ML-KEM keys (decision record 0016).
+//! # if cfg!(feature = "aws-lc") { return Ok(()); }
 //!
 //! // Receiver: generate a key pair and publish the encapsulation key.
 //! let algorithm = KemAlgorithm::MlKem768;
@@ -23,13 +25,19 @@ use core::fmt;
 use core::str::FromStr;
 
 use latticegate_mlkem::{mlkem512, mlkem768, mlkem1024};
-use latticegate_rng::{SecureRandom, SystemRandom};
+use latticegate_rng::SecureRandom;
+#[cfg(not(feature = "aws-lc"))]
+use latticegate_rng::SystemRandom;
 
 use crate::Error;
 #[cfg(feature = "hybrid")]
-use crate::hybrid::{self, HybridDecapsulationKey, HybridEncapsulationKey, HybridSpec};
+use crate::hybrid::{self, HybridSpec};
+#[cfg(all(feature = "hybrid", not(feature = "aws-lc")))]
+use crate::hybrid::{HybridDecapsulationKey, HybridEncapsulationKey};
 use crate::names::{self, Known};
-use crate::secret::{SecretBytes, boxed, key_scrub_words};
+use crate::secret::SecretBytes;
+#[cfg(not(feature = "aws-lc"))]
+use crate::secret::{boxed, key_scrub_words};
 
 /// A key-encapsulation algorithm.
 ///
@@ -348,7 +356,18 @@ impl fmt::Debug for SharedSecret {
     }
 }
 
+// ---- The keys of the backend this build uses -------------------------------
+//
+// As in `sig.rs`: the public key types hold the key of the backend this
+// build selected, the typed first-party keys below or, with the `aws-lc`
+// feature, the AWS-LC keys of `crate::aws_lc`, which refuse what AWS-LC
+// cannot do (ML-KEM seeds, caller-supplied randomness, the hybrids).
+
+#[cfg(feature = "aws-lc")]
+use crate::aws_lc::{DecapsulationInner, EncapsulationInner};
+
 /// The typed key behind a [`DecapsulationKey`] (4 to 12 KB, boxed).
+#[cfg(not(feature = "aws-lc"))]
 enum DecapsulationInner {
     MlKem512(Box<mlkem512::DecapsulationKey>),
     MlKem768(Box<mlkem768::DecapsulationKey>),
@@ -358,6 +377,7 @@ enum DecapsulationInner {
 }
 
 /// The typed key behind an [`EncapsulationKey`] (3 to 10 KB, boxed).
+#[cfg(not(feature = "aws-lc"))]
 #[derive(Clone)]
 enum EncapsulationInner {
     MlKem512(Box<mlkem512::EncapsulationKey>),
@@ -379,11 +399,275 @@ fn require_mlkem(algorithm: KemAlgorithm, encoding: &'static str) -> Result<(), 
     }
 }
 
+#[cfg(not(feature = "aws-lc"))]
+impl DecapsulationInner {
+    fn generate(algorithm: KemAlgorithm) -> Result<Self, Error> {
+        Self::generate_with_rng(algorithm, &mut SystemRandom)
+    }
+
+    fn generate_with_rng<R: SecureRandom + ?Sized>(
+        algorithm: KemAlgorithm,
+        rng: &mut R,
+    ) -> Result<Self, Error> {
+        Ok(match algorithm {
+            KemAlgorithm::MlKem512 => Self::MlKem512(boxed::<
+                _,
+                { key_scrub_words::<mlkem512::DecapsulationKey>() },
+            >(|| {
+                Ok(mlkem512::DecapsulationKey::generate(rng)?)
+            })?),
+            KemAlgorithm::MlKem768 => Self::MlKem768(boxed::<
+                _,
+                { key_scrub_words::<mlkem768::DecapsulationKey>() },
+            >(|| {
+                Ok(mlkem768::DecapsulationKey::generate(rng)?)
+            })?),
+            KemAlgorithm::MlKem1024 => Self::MlKem1024(boxed::<
+                _,
+                { key_scrub_words::<mlkem1024::DecapsulationKey>() },
+            >(|| {
+                Ok(mlkem1024::DecapsulationKey::generate(rng)?)
+            })?),
+            #[cfg(feature = "hybrid")]
+            KemAlgorithm::X25519MlKem768 | KemAlgorithm::XWing => {
+                let spec = algorithm.hybrid().ok_or(Error::InvalidPrivateKey)?;
+                Self::Hybrid(Box::new(HybridDecapsulationKey::generate(spec, rng)?))
+            }
+        })
+    }
+
+    fn from_seed(algorithm: KemAlgorithm, seed: &[u8]) -> Result<Self, Error> {
+        let length_error = || Error::InvalidLength {
+            what: "ML-KEM seed (d‖z)",
+            expected: latticegate_mlkem::SEED_LEN,
+            actual: seed.len(),
+        };
+        Ok(match algorithm {
+            KemAlgorithm::MlKem512 => Self::MlKem512(boxed::<
+                _,
+                { key_scrub_words::<mlkem512::DecapsulationKey>() },
+            >(|| {
+                mlkem512::DecapsulationKey::from_seed_slice(seed).map_err(|_| length_error())
+            })?),
+            KemAlgorithm::MlKem768 => Self::MlKem768(boxed::<
+                _,
+                { key_scrub_words::<mlkem768::DecapsulationKey>() },
+            >(|| {
+                mlkem768::DecapsulationKey::from_seed_slice(seed).map_err(|_| length_error())
+            })?),
+            KemAlgorithm::MlKem1024 => Self::MlKem1024(boxed::<
+                _,
+                { key_scrub_words::<mlkem1024::DecapsulationKey>() },
+            >(|| {
+                mlkem1024::DecapsulationKey::from_seed_slice(seed).map_err(|_| length_error())
+            })?),
+            #[cfg(feature = "hybrid")]
+            KemAlgorithm::X25519MlKem768 | KemAlgorithm::XWing => {
+                let spec = algorithm.hybrid().ok_or(Error::InvalidPrivateKey)?;
+                Self::Hybrid(Box::new(HybridDecapsulationKey::from_seed(spec, seed)?))
+            }
+        })
+    }
+
+    fn from_expanded_bytes(algorithm: KemAlgorithm, bytes: &[u8]) -> Result<Self, Error> {
+        Self::from_expanded_bytes_with_rng(algorithm, bytes, &mut SystemRandom)
+    }
+
+    /// `algorithm` is ML-KEM and `bytes` has its expanded length (checked
+    /// by the caller).
+    fn from_expanded_bytes_with_rng<R: SecureRandom + ?Sized>(
+        algorithm: KemAlgorithm,
+        bytes: &[u8],
+        rng: &mut R,
+    ) -> Result<Self, Error> {
+        let key = match algorithm {
+            KemAlgorithm::MlKem512 => Self::MlKem512(boxed::<
+                _,
+                { key_scrub_words::<mlkem512::DecapsulationKey>() },
+            >(|| {
+                Ok(mlkem512::DecapsulationKey::from_expanded_bytes(bytes)?)
+            })?),
+            KemAlgorithm::MlKem768 => Self::MlKem768(boxed::<
+                _,
+                { key_scrub_words::<mlkem768::DecapsulationKey>() },
+            >(|| {
+                Ok(mlkem768::DecapsulationKey::from_expanded_bytes(bytes)?)
+            })?),
+            KemAlgorithm::MlKem1024 => Self::MlKem1024(boxed::<
+                _,
+                { key_scrub_words::<mlkem1024::DecapsulationKey>() },
+            >(|| {
+                Ok(mlkem1024::DecapsulationKey::from_expanded_bytes(bytes)?)
+            })?),
+            #[cfg(feature = "hybrid")]
+            _ => return Err(Error::InvalidPrivateKey),
+        };
+        let check = match &key {
+            Self::MlKem512(k) => k.check_key_pair(rng),
+            Self::MlKem768(k) => k.check_key_pair(rng),
+            Self::MlKem1024(k) => k.check_key_pair(rng),
+            #[cfg(feature = "hybrid")]
+            Self::Hybrid(_) => Ok(()),
+        };
+        match check {
+            Ok(()) => Ok(key),
+            Err(latticegate_mlkem::Error::RandomSource) => Err(Error::RandomSource),
+            Err(_) => Err(Error::InvalidPrivateKey),
+        }
+    }
+
+    fn algorithm(&self) -> KemAlgorithm {
+        match self {
+            Self::MlKem512(_) => KemAlgorithm::MlKem512,
+            Self::MlKem768(_) => KemAlgorithm::MlKem768,
+            Self::MlKem1024(_) => KemAlgorithm::MlKem1024,
+            #[cfg(feature = "hybrid")]
+            Self::Hybrid(key) => hybrid_algorithm(key.spec()),
+        }
+    }
+
+    fn to_seed(&self) -> Result<SecretBytes, Error> {
+        let seed = match self {
+            Self::MlKem512(key) => key.to_seed(),
+            Self::MlKem768(key) => key.to_seed(),
+            Self::MlKem1024(key) => key.to_seed(),
+            #[cfg(feature = "hybrid")]
+            Self::Hybrid(key) => return key.to_seed(),
+        };
+        seed.map(|seed| SecretBytes::copy_from(&seed[..]))
+            .ok_or(Error::SeedUnavailable)
+    }
+
+    fn to_expanded_bytes(&self) -> Option<SecretBytes> {
+        match self {
+            Self::MlKem512(key) => Some(SecretBytes::copy_from(&key.to_expanded_bytes()[..])),
+            Self::MlKem768(key) => Some(SecretBytes::copy_from(&key.to_expanded_bytes()[..])),
+            Self::MlKem1024(key) => Some(SecretBytes::copy_from(&key.to_expanded_bytes()[..])),
+            #[cfg(feature = "hybrid")]
+            Self::Hybrid(_) => None,
+        }
+    }
+
+    fn encapsulation_key(&self) -> EncapsulationInner {
+        match self {
+            Self::MlKem512(key) => EncapsulationInner::MlKem512(Box::new(key.encapsulation_key())),
+            Self::MlKem768(key) => EncapsulationInner::MlKem768(Box::new(key.encapsulation_key())),
+            Self::MlKem1024(key) => {
+                EncapsulationInner::MlKem1024(Box::new(key.encapsulation_key()))
+            }
+            #[cfg(feature = "hybrid")]
+            Self::Hybrid(key) => EncapsulationInner::Hybrid(Box::new(key.encapsulation_key())),
+        }
+    }
+
+    /// `ciphertext` has the algorithm's length (checked by the caller).
+    fn decapsulate(&self, ciphertext: &[u8]) -> Result<SecretBytes, Error> {
+        let algorithm = self.algorithm();
+        let length_error = || Error::InvalidLength {
+            what: "KEM ciphertext",
+            expected: algorithm.ciphertext_len(),
+            actual: ciphertext.len(),
+        };
+        Ok(match self {
+            Self::MlKem512(key) => key
+                .decapsulate_slice(ciphertext)
+                .map(|ss| SecretBytes::copy_from(ss.as_bytes()))
+                .map_err(|_| length_error())?,
+            Self::MlKem768(key) => key
+                .decapsulate_slice(ciphertext)
+                .map(|ss| SecretBytes::copy_from(ss.as_bytes()))
+                .map_err(|_| length_error())?,
+            Self::MlKem1024(key) => key
+                .decapsulate_slice(ciphertext)
+                .map(|ss| SecretBytes::copy_from(ss.as_bytes()))
+                .map_err(|_| length_error())?,
+            #[cfg(feature = "hybrid")]
+            Self::Hybrid(key) => key.decapsulate(ciphertext)?,
+        })
+    }
+}
+
+#[cfg(not(feature = "aws-lc"))]
+impl EncapsulationInner {
+    /// `bytes` has the algorithm's length (checked by the caller).
+    fn from_bytes(algorithm: KemAlgorithm, bytes: &[u8]) -> Result<Self, Error> {
+        let invalid = |_| Error::InvalidEncapsulationKey;
+        Ok(match algorithm {
+            KemAlgorithm::MlKem512 => Self::MlKem512(Box::new(
+                mlkem512::EncapsulationKey::from_bytes(bytes).map_err(invalid)?,
+            )),
+            KemAlgorithm::MlKem768 => Self::MlKem768(Box::new(
+                mlkem768::EncapsulationKey::from_bytes(bytes).map_err(invalid)?,
+            )),
+            KemAlgorithm::MlKem1024 => Self::MlKem1024(Box::new(
+                mlkem1024::EncapsulationKey::from_bytes(bytes).map_err(invalid)?,
+            )),
+            #[cfg(feature = "hybrid")]
+            KemAlgorithm::X25519MlKem768 | KemAlgorithm::XWing => {
+                let spec = algorithm.hybrid().ok_or(Error::InvalidEncapsulationKey)?;
+                Self::Hybrid(Box::new(HybridEncapsulationKey::from_bytes(spec, bytes)?))
+            }
+        })
+    }
+
+    fn algorithm(&self) -> KemAlgorithm {
+        match self {
+            Self::MlKem512(_) => KemAlgorithm::MlKem512,
+            Self::MlKem768(_) => KemAlgorithm::MlKem768,
+            Self::MlKem1024(_) => KemAlgorithm::MlKem1024,
+            #[cfg(feature = "hybrid")]
+            Self::Hybrid(key) => hybrid_algorithm(key.spec()),
+        }
+    }
+
+    fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::MlKem512(key) => key.to_bytes().to_vec(),
+            Self::MlKem768(key) => key.to_bytes().to_vec(),
+            Self::MlKem1024(key) => key.to_bytes().to_vec(),
+            #[cfg(feature = "hybrid")]
+            Self::Hybrid(key) => key.to_bytes(),
+        }
+    }
+
+    fn encapsulate(&self) -> Result<(Vec<u8>, SecretBytes), Error> {
+        self.encapsulate_with_rng(&mut SystemRandom)
+    }
+
+    fn encapsulate_with_rng<R: SecureRandom + ?Sized>(
+        &self,
+        rng: &mut R,
+    ) -> Result<(Vec<u8>, SecretBytes), Error> {
+        Ok(match self {
+            Self::MlKem512(key) => {
+                let (ct, ss) = key.encapsulate(rng)?;
+                (ct.to_vec(), SecretBytes::copy_from(ss.as_bytes()))
+            }
+            Self::MlKem768(key) => {
+                let (ct, ss) = key.encapsulate(rng)?;
+                (ct.to_vec(), SecretBytes::copy_from(ss.as_bytes()))
+            }
+            Self::MlKem1024(key) => {
+                let (ct, ss) = key.encapsulate(rng)?;
+                (ct.to_vec(), SecretBytes::copy_from(ss.as_bytes()))
+            }
+            #[cfg(feature = "hybrid")]
+            Self::Hybrid(key) => key.encapsulate(rng)?,
+        })
+    }
+}
+
 /// A decapsulation (private) key of an algorithm chosen at run time. For
 /// X25519MLKEM768 it is the TLS client's ephemeral key-share secret.
 ///
 /// Secret: zeroized on drop; no `Clone`, no `PartialEq`, and `Debug` shows
 /// only the algorithm.
+///
+/// With the `aws-lc` feature (decision record 0016) an ML-KEM key lives in
+/// AWS-LC and can only be imported in expanded form: aws-lc-rs 1.19 can
+/// neither create an ML-KEM key from its seed nor export the seed, so key
+/// generation, seeds and the hybrids are refused with
+/// [`Error::NotSupportedByBackend`].
 pub struct DecapsulationKey {
     inner: DecapsulationInner,
 }
@@ -399,9 +683,15 @@ impl DecapsulationKey {
     ///
     /// # Errors
     ///
-    /// [`Error::RandomSource`], [`Error::PairwiseConsistency`].
+    /// [`Error::RandomSource`], [`Error::PairwiseConsistency`]; with the
+    /// `aws-lc` feature, [`Error::NotSupportedByBackend`]: the key could not
+    /// be kept as its seed (decision record 0004).
     pub fn generate(algorithm: KemAlgorithm) -> Result<Self, Error> {
-        Self::generate_with_rng(algorithm, &mut SystemRandom)
+        #[cfg(feature = "dit")]
+        let _dit = latticegate_dit::Guard::enable();
+        Ok(Self {
+            inner: DecapsulationInner::generate(algorithm)?,
+        })
     }
 
     /// Like [`DecapsulationKey::generate`], with randomness from `rng`.
@@ -415,32 +705,9 @@ impl DecapsulationKey {
     ) -> Result<Self, Error> {
         #[cfg(feature = "dit")]
         let _dit = latticegate_dit::Guard::enable();
-        let inner = match algorithm {
-            KemAlgorithm::MlKem512 => DecapsulationInner::MlKem512(boxed::<
-                _,
-                { key_scrub_words::<mlkem512::DecapsulationKey>() },
-            >(|| {
-                Ok(mlkem512::DecapsulationKey::generate(rng)?)
-            })?),
-            KemAlgorithm::MlKem768 => DecapsulationInner::MlKem768(boxed::<
-                _,
-                { key_scrub_words::<mlkem768::DecapsulationKey>() },
-            >(|| {
-                Ok(mlkem768::DecapsulationKey::generate(rng)?)
-            })?),
-            KemAlgorithm::MlKem1024 => DecapsulationInner::MlKem1024(boxed::<
-                _,
-                { key_scrub_words::<mlkem1024::DecapsulationKey>() },
-            >(|| {
-                Ok(mlkem1024::DecapsulationKey::generate(rng)?)
-            })?),
-            #[cfg(feature = "hybrid")]
-            KemAlgorithm::X25519MlKem768 | KemAlgorithm::XWing => {
-                let spec = algorithm.hybrid().ok_or(Error::InvalidPrivateKey)?;
-                DecapsulationInner::Hybrid(Box::new(HybridDecapsulationKey::generate(spec, rng)?))
-            }
-        };
-        Ok(Self { inner })
+        Ok(Self {
+            inner: DecapsulationInner::generate_with_rng(algorithm, rng)?,
+        })
     }
 
     /// Re-creates a key from its stored seed: 64 bytes `d‖z` for ML-KEM
@@ -454,41 +721,14 @@ impl DecapsulationKey {
     /// # Errors
     ///
     /// [`Error::InvalidLength`] for a seed of the wrong length,
-    /// [`Error::SeedNotDefined`] for X25519MLKEM768.
+    /// [`Error::SeedNotDefined`] for X25519MLKEM768; with the `aws-lc`
+    /// feature, [`Error::NotSupportedByBackend`].
     pub fn from_seed(algorithm: KemAlgorithm, seed: &[u8]) -> Result<Self, Error> {
         #[cfg(feature = "dit")]
         let _dit = latticegate_dit::Guard::enable();
-        let length_error = || Error::InvalidLength {
-            what: "ML-KEM seed (d‖z)",
-            expected: latticegate_mlkem::SEED_LEN,
-            actual: seed.len(),
-        };
-        let inner = match algorithm {
-            KemAlgorithm::MlKem512 => DecapsulationInner::MlKem512(boxed::<
-                _,
-                { key_scrub_words::<mlkem512::DecapsulationKey>() },
-            >(|| {
-                mlkem512::DecapsulationKey::from_seed_slice(seed).map_err(|_| length_error())
-            })?),
-            KemAlgorithm::MlKem768 => DecapsulationInner::MlKem768(boxed::<
-                _,
-                { key_scrub_words::<mlkem768::DecapsulationKey>() },
-            >(|| {
-                mlkem768::DecapsulationKey::from_seed_slice(seed).map_err(|_| length_error())
-            })?),
-            KemAlgorithm::MlKem1024 => DecapsulationInner::MlKem1024(boxed::<
-                _,
-                { key_scrub_words::<mlkem1024::DecapsulationKey>() },
-            >(|| {
-                mlkem1024::DecapsulationKey::from_seed_slice(seed).map_err(|_| length_error())
-            })?),
-            #[cfg(feature = "hybrid")]
-            KemAlgorithm::X25519MlKem768 | KemAlgorithm::XWing => {
-                let spec = algorithm.hybrid().ok_or(Error::InvalidPrivateKey)?;
-                DecapsulationInner::Hybrid(Box::new(HybridDecapsulationKey::from_seed(spec, seed)?))
-            }
-        };
-        Ok(Self { inner })
+        Ok(Self {
+            inner: DecapsulationInner::from_seed(algorithm, seed)?,
+        })
     }
 
     /// Imports an ML-KEM decapsulation key in the expanded encoding of
@@ -502,12 +742,24 @@ impl DecapsulationKey {
     /// that does not belong to the public part (RFC 9935, Appendix C.4,
     /// second example). A key imported this way has no seed.
     ///
+    /// With the `aws-lc` feature AWS-LC makes the checks: the Section 7.2
+    /// check of the embedded encapsulation key, the Section 7.3 hash check
+    /// (in decapsulation) and the pairwise-consistency test, with AWS-LC's
+    /// own randomness. It does not make the stricter range check on `ŝ`, so
+    /// it accepts the keys with a coefficient of `ŝ` at or above q that
+    /// Section 7.3 accepts.
+    ///
     /// # Errors
     ///
     /// [`Error::InvalidLength`], [`Error::InvalidPrivateKey`],
     /// [`Error::RandomSource`], [`Error::NoEncoding`] for a hybrid.
     pub fn from_expanded_bytes(algorithm: KemAlgorithm, bytes: &[u8]) -> Result<Self, Error> {
-        Self::from_expanded_bytes_with_rng(algorithm, bytes, &mut SystemRandom)
+        #[cfg(feature = "dit")]
+        let _dit = latticegate_dit::Guard::enable();
+        Self::check_expanded_len(algorithm, bytes)?;
+        Ok(Self {
+            inner: DecapsulationInner::from_expanded_bytes(algorithm, bytes)?,
+        })
     }
 
     /// Like [`DecapsulationKey::from_expanded_bytes`], with the randomness
@@ -515,7 +767,10 @@ impl DecapsulationKey {
     ///
     /// # Errors
     ///
-    /// As [`DecapsulationKey::from_expanded_bytes`].
+    /// As [`DecapsulationKey::from_expanded_bytes`]. With the `aws-lc`
+    /// feature, [`Error::NotSupportedByBackend`] for a valid key: AWS-LC
+    /// draws the test's randomness itself; use
+    /// [`DecapsulationKey::from_expanded_bytes`].
     pub fn from_expanded_bytes_with_rng<R: SecureRandom + ?Sized>(
         algorithm: KemAlgorithm,
         bytes: &[u8],
@@ -523,6 +778,15 @@ impl DecapsulationKey {
     ) -> Result<Self, Error> {
         #[cfg(feature = "dit")]
         let _dit = latticegate_dit::Guard::enable();
+        Self::check_expanded_len(algorithm, bytes)?;
+        Ok(Self {
+            inner: DecapsulationInner::from_expanded_bytes_with_rng(algorithm, bytes, rng)?,
+        })
+    }
+
+    /// The checks before an expanded import: an ML-KEM algorithm, and the
+    /// length of its expanded key.
+    fn check_expanded_len(algorithm: KemAlgorithm, bytes: &[u8]) -> Result<(), Error> {
         require_mlkem(algorithm, "expanded private key")?;
         let expected = algorithm.expanded_decapsulation_key_len().unwrap_or(0);
         if bytes.len() != expected {
@@ -532,52 +796,13 @@ impl DecapsulationKey {
                 actual: bytes.len(),
             });
         }
-        let key = match algorithm {
-            KemAlgorithm::MlKem512 => DecapsulationInner::MlKem512(boxed::<
-                _,
-                { key_scrub_words::<mlkem512::DecapsulationKey>() },
-            >(|| {
-                Ok(mlkem512::DecapsulationKey::from_expanded_bytes(bytes)?)
-            })?),
-            KemAlgorithm::MlKem768 => DecapsulationInner::MlKem768(boxed::<
-                _,
-                { key_scrub_words::<mlkem768::DecapsulationKey>() },
-            >(|| {
-                Ok(mlkem768::DecapsulationKey::from_expanded_bytes(bytes)?)
-            })?),
-            KemAlgorithm::MlKem1024 => DecapsulationInner::MlKem1024(boxed::<
-                _,
-                { key_scrub_words::<mlkem1024::DecapsulationKey>() },
-            >(|| {
-                Ok(mlkem1024::DecapsulationKey::from_expanded_bytes(bytes)?)
-            })?),
-            #[cfg(feature = "hybrid")]
-            _ => return Err(Error::InvalidPrivateKey),
-        };
-        let check = match &key {
-            DecapsulationInner::MlKem512(k) => k.check_key_pair(rng),
-            DecapsulationInner::MlKem768(k) => k.check_key_pair(rng),
-            DecapsulationInner::MlKem1024(k) => k.check_key_pair(rng),
-            #[cfg(feature = "hybrid")]
-            DecapsulationInner::Hybrid(_) => Ok(()),
-        };
-        match check {
-            Ok(()) => Ok(Self { inner: key }),
-            Err(latticegate_mlkem::Error::RandomSource) => Err(Error::RandomSource),
-            Err(_) => Err(Error::InvalidPrivateKey),
-        }
+        Ok(())
     }
 
     /// The algorithm of this key.
     #[must_use]
     pub fn algorithm(&self) -> KemAlgorithm {
-        match &self.inner {
-            DecapsulationInner::MlKem512(_) => KemAlgorithm::MlKem512,
-            DecapsulationInner::MlKem768(_) => KemAlgorithm::MlKem768,
-            DecapsulationInner::MlKem1024(_) => KemAlgorithm::MlKem1024,
-            #[cfg(feature = "hybrid")]
-            DecapsulationInner::Hybrid(key) => hybrid_algorithm(key.spec()),
-        }
+        self.inner.algorithm()
     }
 
     /// The seed: the canonical, recommended form of the private key (64
@@ -591,55 +816,22 @@ impl DecapsulationKey {
     pub fn to_seed(&self) -> Result<SecretBytes, Error> {
         #[cfg(feature = "dit")]
         let _dit = latticegate_dit::Guard::enable();
-        let seed = match &self.inner {
-            DecapsulationInner::MlKem512(key) => key.to_seed(),
-            DecapsulationInner::MlKem768(key) => key.to_seed(),
-            DecapsulationInner::MlKem1024(key) => key.to_seed(),
-            #[cfg(feature = "hybrid")]
-            DecapsulationInner::Hybrid(key) => return key.to_seed(),
-        };
-        seed.map(|seed| SecretBytes::copy_from(&seed[..]))
-            .ok_or(Error::SeedUnavailable)
+        self.inner.to_seed()
     }
 
     /// The expanded FIPS 203 encoding, for the PKCS#8 "both" consistency
     /// check. Crate-internal: this crate exports seeds only.
     pub(crate) fn to_expanded_bytes(&self) -> Option<SecretBytes> {
-        match &self.inner {
-            DecapsulationInner::MlKem512(key) => {
-                Some(SecretBytes::copy_from(&key.to_expanded_bytes()[..]))
-            }
-            DecapsulationInner::MlKem768(key) => {
-                Some(SecretBytes::copy_from(&key.to_expanded_bytes()[..]))
-            }
-            DecapsulationInner::MlKem1024(key) => {
-                Some(SecretBytes::copy_from(&key.to_expanded_bytes()[..]))
-            }
-            #[cfg(feature = "hybrid")]
-            DecapsulationInner::Hybrid(_) => None,
-        }
+        self.inner.to_expanded_bytes()
     }
 
     /// The matching encapsulation (public) key; for X25519MLKEM768, the
     /// client key share to send in the ClientHello.
     #[must_use]
     pub fn encapsulation_key(&self) -> EncapsulationKey {
-        let inner = match &self.inner {
-            DecapsulationInner::MlKem512(key) => {
-                EncapsulationInner::MlKem512(Box::new(key.encapsulation_key()))
-            }
-            DecapsulationInner::MlKem768(key) => {
-                EncapsulationInner::MlKem768(Box::new(key.encapsulation_key()))
-            }
-            DecapsulationInner::MlKem1024(key) => {
-                EncapsulationInner::MlKem1024(Box::new(key.encapsulation_key()))
-            }
-            #[cfg(feature = "hybrid")]
-            DecapsulationInner::Hybrid(key) => {
-                EncapsulationInner::Hybrid(Box::new(key.encapsulation_key()))
-            }
-        };
-        EncapsulationKey { inner }
+        EncapsulationKey {
+            inner: self.inner.encapsulation_key(),
+        }
     }
 
     /// Decapsulates `ciphertext` (for X25519MLKEM768: processes the server
@@ -666,28 +858,10 @@ impl DecapsulationKey {
                 actual: ciphertext.len(),
             });
         }
-        let length_error = || Error::InvalidLength {
-            what: "KEM ciphertext",
-            expected: algorithm.ciphertext_len(),
-            actual: ciphertext.len(),
-        };
-        let bytes = match &self.inner {
-            DecapsulationInner::MlKem512(key) => key
-                .decapsulate_slice(ciphertext)
-                .map(|ss| SecretBytes::copy_from(ss.as_bytes()))
-                .map_err(|_| length_error())?,
-            DecapsulationInner::MlKem768(key) => key
-                .decapsulate_slice(ciphertext)
-                .map(|ss| SecretBytes::copy_from(ss.as_bytes()))
-                .map_err(|_| length_error())?,
-            DecapsulationInner::MlKem1024(key) => key
-                .decapsulate_slice(ciphertext)
-                .map(|ss| SecretBytes::copy_from(ss.as_bytes()))
-                .map_err(|_| length_error())?,
-            #[cfg(feature = "hybrid")]
-            DecapsulationInner::Hybrid(key) => key.decapsulate(ciphertext)?,
-        };
-        Ok(SharedSecret { bytes, algorithm })
+        Ok(SharedSecret {
+            bytes: self.inner.decapsulate(ciphertext)?,
+            algorithm,
+        })
     }
 }
 
@@ -702,7 +876,7 @@ impl fmt::Debug for DecapsulationKey {
 }
 
 /// The algorithm for a hybrid registry entry.
-#[cfg(feature = "hybrid")]
+#[cfg(all(feature = "hybrid", not(feature = "aws-lc")))]
 fn hybrid_algorithm(spec: &'static HybridSpec) -> KemAlgorithm {
     if core::ptr::eq(spec, &hybrid::XWING) {
         KemAlgorithm::XWing
@@ -727,9 +901,14 @@ impl EncapsulationKey {
     /// the ML-KEM part (for X25519MLKEM768 this is the server's check of
     /// the client share, RFC 10024 Section 4.2).
     ///
+    /// With the `aws-lc` feature AWS-LC makes the Section 7.2 check, which
+    /// it runs when it encapsulates: the import encapsulates once to the
+    /// key and discards the result.
+    ///
     /// # Errors
     ///
-    /// [`Error::InvalidLength`], [`Error::InvalidEncapsulationKey`].
+    /// [`Error::InvalidLength`], [`Error::InvalidEncapsulationKey`]; with
+    /// the `aws-lc` feature, [`Error::NotSupportedByBackend`] for a hybrid.
     pub fn from_bytes(algorithm: KemAlgorithm, bytes: &[u8]) -> Result<Self, Error> {
         if bytes.len() != algorithm.encapsulation_key_len() {
             return Err(Error::InvalidLength {
@@ -738,56 +917,28 @@ impl EncapsulationKey {
                 actual: bytes.len(),
             });
         }
-        let invalid = |_| Error::InvalidEncapsulationKey;
-        let inner = match algorithm {
-            KemAlgorithm::MlKem512 => EncapsulationInner::MlKem512(Box::new(
-                mlkem512::EncapsulationKey::from_bytes(bytes).map_err(invalid)?,
-            )),
-            KemAlgorithm::MlKem768 => EncapsulationInner::MlKem768(Box::new(
-                mlkem768::EncapsulationKey::from_bytes(bytes).map_err(invalid)?,
-            )),
-            KemAlgorithm::MlKem1024 => EncapsulationInner::MlKem1024(Box::new(
-                mlkem1024::EncapsulationKey::from_bytes(bytes).map_err(invalid)?,
-            )),
-            #[cfg(feature = "hybrid")]
-            KemAlgorithm::X25519MlKem768 | KemAlgorithm::XWing => {
-                let spec = algorithm.hybrid().ok_or(Error::InvalidEncapsulationKey)?;
-                EncapsulationInner::Hybrid(Box::new(HybridEncapsulationKey::from_bytes(
-                    spec, bytes,
-                )?))
-            }
-        };
-        Ok(Self { inner })
+        Ok(Self {
+            inner: EncapsulationInner::from_bytes(algorithm, bytes)?,
+        })
     }
 
     /// The algorithm of this key.
     #[must_use]
     pub fn algorithm(&self) -> KemAlgorithm {
-        match &self.inner {
-            EncapsulationInner::MlKem512(_) => KemAlgorithm::MlKem512,
-            EncapsulationInner::MlKem768(_) => KemAlgorithm::MlKem768,
-            EncapsulationInner::MlKem1024(_) => KemAlgorithm::MlKem1024,
-            #[cfg(feature = "hybrid")]
-            EncapsulationInner::Hybrid(key) => hybrid_algorithm(key.spec()),
-        }
+        self.inner.algorithm()
     }
 
     /// The encoded key (for X25519MLKEM768: the client key share, ML-KEM
     /// part first as RFC 10024 specifies).
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
-        match &self.inner {
-            EncapsulationInner::MlKem512(key) => key.to_bytes().to_vec(),
-            EncapsulationInner::MlKem768(key) => key.to_bytes().to_vec(),
-            EncapsulationInner::MlKem1024(key) => key.to_bytes().to_vec(),
-            #[cfg(feature = "hybrid")]
-            EncapsulationInner::Hybrid(key) => key.to_bytes(),
-        }
+        self.inner.to_bytes()
     }
 
     /// Encapsulates a fresh shared secret with randomness from the operating
-    /// system. Returns the ciphertext to send (for X25519MLKEM768: the
-    /// server key share) and the secret.
+    /// system (with the `aws-lc` feature, from AWS-LC's generator). Returns
+    /// the ciphertext to send (for X25519MLKEM768: the server key share) and
+    /// the secret.
     ///
     /// # Errors
     ///
@@ -795,7 +946,16 @@ impl EncapsulationKey {
     /// [`Error::NonContributoryX25519`] if the client's X25519 share yields
     /// the all-zero secret.
     pub fn encapsulate(&self) -> Result<(Vec<u8>, SharedSecret), Error> {
-        self.encapsulate_with_rng(&mut SystemRandom)
+        #[cfg(feature = "dit")]
+        let _dit = latticegate_dit::Guard::enable();
+        let (ciphertext, bytes) = self.inner.encapsulate()?;
+        Ok((
+            ciphertext,
+            SharedSecret {
+                bytes,
+                algorithm: self.algorithm(),
+            },
+        ))
     }
 
     /// Like [`EncapsulationKey::encapsulate`], with randomness from `rng`.
@@ -808,31 +968,24 @@ impl EncapsulationKey {
     ///
     /// # Errors
     ///
-    /// As [`EncapsulationKey::encapsulate`].
+    /// As [`EncapsulationKey::encapsulate`]. With the `aws-lc` feature
+    /// always [`Error::NotSupportedByBackend`]: AWS-LC draws the
+    /// encapsulation randomness itself; use
+    /// [`EncapsulationKey::encapsulate`].
     pub fn encapsulate_with_rng<R: SecureRandom + ?Sized>(
         &self,
         rng: &mut R,
     ) -> Result<(Vec<u8>, SharedSecret), Error> {
         #[cfg(feature = "dit")]
         let _dit = latticegate_dit::Guard::enable();
-        let algorithm = self.algorithm();
-        let (ciphertext, bytes) = match &self.inner {
-            EncapsulationInner::MlKem512(key) => {
-                let (ct, ss) = key.encapsulate(rng)?;
-                (ct.to_vec(), SecretBytes::copy_from(ss.as_bytes()))
-            }
-            EncapsulationInner::MlKem768(key) => {
-                let (ct, ss) = key.encapsulate(rng)?;
-                (ct.to_vec(), SecretBytes::copy_from(ss.as_bytes()))
-            }
-            EncapsulationInner::MlKem1024(key) => {
-                let (ct, ss) = key.encapsulate(rng)?;
-                (ct.to_vec(), SecretBytes::copy_from(ss.as_bytes()))
-            }
-            #[cfg(feature = "hybrid")]
-            EncapsulationInner::Hybrid(key) => key.encapsulate(rng)?,
-        };
-        Ok((ciphertext, SharedSecret { bytes, algorithm }))
+        let (ciphertext, bytes) = self.inner.encapsulate_with_rng(rng)?;
+        Ok((
+            ciphertext,
+            SharedSecret {
+                bytes,
+                algorithm: self.algorithm(),
+            },
+        ))
     }
 }
 

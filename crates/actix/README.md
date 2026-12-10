@@ -263,6 +263,7 @@ into the closure: the workers then share one cache and one fetch.
 | `testing` | off | `TestIssuer`, for testing protected routes. No dependency; for `[dev-dependencies]` only. |
 | `telemetry` | off | Metrics and spans of every verification and JWK Set fetch, the same as `AuthLayer` records ([telemetry reference](https://latticegate.dev/docs/reference/telemetry)). |
 | `dit` | off | Data-independent timing on AArch64 around signing (`latticegate-jose`'s `dit`). |
+| `aws-lc` | off | Verification (and the signing of `testing`) in AWS-LC, through the `aws-lc` backend of `latticegate` ([ADR 0016](https://latticegate.dev/docs/project/decisions/0016-a-second-backend-aws-lc)); needs a C compiler. |
 
 Always present: `latticegate-tower` without its features (its core:
 `latticegate-jose`, `http` 1, `tower-layer` and `tower-service`, which are

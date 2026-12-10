@@ -80,9 +80,17 @@ fn valid_inputs() -> Vec<Vec<u8>> {
         key: latticegate::SigningKey::generate(SignatureAlgorithm::MlDsa44).unwrap(),
         kid: None,
     });
-    let kem = keys::PrivateKey::Kem(
-        latticegate::DecapsulationKey::generate(KemAlgorithm::MlKem512).unwrap(),
-    );
+    // The AWS-LC backend cannot generate ML-KEM keys (decision record
+    // 0016): there, the RFC 9935 example key in expanded form.
+    let kem = keys::PrivateKey::Kem(if cfg!(feature = "aws-lc") {
+        latticegate::DecapsulationKey::from_pkcs8_pem(
+            KemAlgorithm::MlKem512,
+            include_str!("../../latticegate/tests/data/rfc9935/rfc9935-C_1_1_2-1-private-key.pem"),
+        )
+        .unwrap()
+    } else {
+        latticegate::DecapsulationKey::generate(KemAlgorithm::MlKem512).unwrap()
+    });
     let mut inputs = Vec::new();
     for format in [
         keys::KeyFormat::Jwk,
