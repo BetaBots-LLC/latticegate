@@ -184,10 +184,19 @@ impl Wire {
     }
 }
 
+/// A socket that no longer takes a timeout is a socket whose peer is gone:
+/// macOS answers `EINVAL` to the option once the endpoint has reset the
+/// connection. The duration is never zero here (`remaining` saw to that), so
+/// nothing else makes the call fail. Reported as a closed connection, which
+/// is what happened, not as the option's own error.
+fn gone(error: io::Error) -> io::Error {
+    io::Error::new(io::ErrorKind::ConnectionAborted, error)
+}
+
 impl Read for Wire {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let left = self.remaining()?;
-        self.stream.set_read_timeout(Some(left))?;
+        self.stream.set_read_timeout(Some(left)).map_err(gone)?;
         let n = self.stream.read(buf)?;
         if self.first.len() < 16 {
             let take = (16 - self.first.len()).min(n);
@@ -204,7 +213,7 @@ impl Read for Wire {
 impl Write for Wire {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let left = self.remaining()?;
-        self.stream.set_write_timeout(Some(left))?;
+        self.stream.set_write_timeout(Some(left)).map_err(gone)?;
         self.stream.write(buf)
     }
 
@@ -1510,6 +1519,43 @@ mod tests {
             "[::1",
         ] {
             assert!(parse_target(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// Once the peer has reset the connection, macOS answers `EINVAL` to a
+    /// socket option. That is a closed connection, not a failed one.
+    #[test]
+    fn a_reset_connection_reads_as_closed() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("address");
+        let server = std::thread::spawn(move || drop(listener.accept()));
+        let stream = TcpStream::connect(address).expect("connect");
+        server.join().expect("server");
+        let mut wire = Wire {
+            stream,
+            deadline: Instant::now() + Duration::from_secs(5),
+            received: 0,
+            first: Vec::new(),
+        };
+        // The peer has closed, so it answers this write with a reset.
+        let _ = wire.write(&[0u8; 600]);
+        std::thread::sleep(Duration::from_millis(300));
+        let mut buf = [0u8; 16];
+        match wire.read(&mut buf) {
+            // End of stream: rustls turns it into `UnexpectedEof`.
+            Ok(0) => {}
+            Ok(n) => panic!("read {n} bytes from a closed connection"),
+            Err(e) => {
+                let closed = matches!(
+                    e.kind(),
+                    io::ErrorKind::ConnectionReset
+                        | io::ErrorKind::ConnectionAborted
+                        | io::ErrorKind::BrokenPipe
+                        | io::ErrorKind::UnexpectedEof
+                );
+                assert!(closed, "{e:?}");
+                assert_eq!(failure(&e, &[], 5).code, "connection-closed");
+            }
         }
     }
 }
