@@ -110,6 +110,14 @@ fn refusal(rejection: &Rejection) -> Refusal {
         .and_then(|value| value.to_str().ok().map(str::to_owned));
     let (headers, body) = answer(status, challenge, None);
     let (kind, message) = match rejection {
+        Rejection::InvalidToken(latticegate_jose::Error::TokenTooLarge { len, max }) => (
+            "malformed",
+            // The authenticator has no option for the limit: the issuer is the one to change.
+            format!(
+                "the token is {len} bytes, more than the {max} bytes a verifier accepts; the issuer must \
+                 issue smaller tokens (fewer or shorter claims)"
+            ),
+        ),
         Rejection::InvalidToken(error) => {
             let mapped = BindingError::from(error.clone());
             (jose_kind(error), mapped.message)
@@ -297,7 +305,11 @@ impl Settings {
 /// A key that stands in before the issuer's keys are known, so that the
 /// configuration is checked at once and the header can be read without
 /// them. Every byte string of the right length is a valid encoding
-/// (FIPS 204, Algorithm 23); no token verifies with it.
+/// (FIPS 204, Algorithm 23), the all-zero one included, and a signature that
+/// verifies with it can be constructed: so the probe's verdict on a token is
+/// never used. `precheck` keeps only the refusals of the header itself
+/// (missing, another scheme, malformed), which come before any key is
+/// looked at, and returns no acceptance (tests/test_api.py checks that).
 fn placeholder(allow: &[Algorithm]) -> Vec<VerifyingKey> {
     allow
         .first()

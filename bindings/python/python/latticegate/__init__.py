@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from . import jwk, jwt
 from ._core import __version__
-from .auth import Authenticator, AuthFailure, AuthResult, create_authenticator
+from .auth import Authenticator, AuthFailure, AuthResult, RequestInfo, create_authenticator
 from .errors import ErrorCode, ErrorKind, LatticegateError
 from .info import Info, info
 from .issuer import JWKS_HEADERS, Issuer, create_issuer
@@ -34,6 +34,7 @@ __all__ = [
     "LatticegateError",
     "PrivateJwk",
     "RemoteJwkSet",
+    "RequestInfo",
     "VerifiedJwt",
     "__version__",
     "create_authenticator",

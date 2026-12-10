@@ -6,7 +6,7 @@ The decorator protects one view::
 
     @require_auth(auth)
     def orders(request):
-        return JsonResponse({"user": request.auth.claims["sub"]})
+        return JsonResponse({"user": request.latticegate_auth.claims["sub"]})
 
 The middleware protects every request under the path prefixes you list,
 before URL resolution and before any other middleware's view hook::
@@ -19,9 +19,13 @@ before URL resolution and before any other middleware's view hook::
 is compared with ``request.path_info`` exactly (case-sensitively, as Django
 resolves URLs).
 
-The verified token goes in ``request.auth`` (as Django REST framework names
-a request's token); a value already there is replaced, or never reaches the
-view. Django reads a request body only when a view asks for it, so a refused
+The verified token goes in ``request.latticegate_auth``, an attribute no
+client can set and that nothing else uses (``request.auth`` belongs to
+Django REST framework, which sets it during its own authentication; in a DRF
+view, ``request.latticegate_auth`` reaches the same attribute of the
+underlying request). A value already there is replaced, or never reaches the
+view. ``on_error`` receives a :class:`~latticegate.auth.RequestInfo` (the
+``HttpRequest`` only as its ``request`` attribute). Django reads a request body only when a view asks for it, so a refused
 request's body is never read; the decorator marks its view
 ``csrf_exempt``: the token, which a browser never sends by itself, is what
 protects it, and the CSRF check would read the form body of a request that
@@ -37,21 +41,28 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable
-from inspect import iscoroutinefunction
 from typing import Any, TypeVar, cast
 
-from asgiref.sync import markcoroutinefunction
+from asgiref.sync import iscoroutinefunction, markcoroutinefunction
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 from django.utils.module_loading import import_string
 
 from ._util import latin1
-from .auth import Authenticator, AuthFailure, as_authenticator
+from .auth import Authenticator, AuthFailure, RequestInfo, as_authenticator
 from .errors import configuration_error
 
 __all__ = ["AuthMiddleware", "require_auth"]
 
 V = TypeVar("V", bound=Callable[..., Any])
+
+
+#: The attribute of the request that holds the verified token.
+ATTRIBUTE = "latticegate_auth"
+
+
+def _info(request: HttpRequest) -> RequestInfo:
+    return RequestInfo(str(request.method), request.path, request)
 
 
 def _values(request: HttpRequest) -> list[bytes]:
@@ -70,14 +81,15 @@ def _response(failure: AuthFailure) -> HttpResponse:
 
 
 def _refuse(request: HttpRequest, failure: AuthFailure) -> HttpResponse:
-    if hasattr(request, "auth"):
-        delattr(request, "auth")
+    if hasattr(request, ATTRIBUTE):
+        delattr(request, ATTRIBUTE)
     return _response(failure)
 
 
 def require_auth(auth: Authenticator[Any]) -> Callable[[V], V]:
     """A view decorator: the view runs only for a request with a valid token,
-    which it finds in ``request.auth``."""
+    which it finds in ``request.latticegate_auth``. Async views (functions
+    and class-based views) stay async."""
     auth = as_authenticator(auth, "require_auth")
 
     def decorate(view: V) -> V:
@@ -85,10 +97,10 @@ def require_auth(auth: Authenticator[Any]) -> Callable[[V], V]:
 
             @functools.wraps(view)
             async def async_wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
-                outcome = await auth.check_async(_values(request), request)
+                outcome = await auth.check_async(_values(request), _info(request))
                 if isinstance(outcome, AuthFailure):
                     return _refuse(request, outcome)
-                request.auth = outcome
+                setattr(request, ATTRIBUTE, outcome)
                 return await view(request, *args, **kwargs)
 
             wrapper: Any = async_wrapper
@@ -96,10 +108,10 @@ def require_auth(auth: Authenticator[Any]) -> Callable[[V], V]:
 
             @functools.wraps(view)
             def sync_wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
-                outcome = auth.check(_values(request), request)
+                outcome = auth.check(_values(request), _info(request))
                 if isinstance(outcome, AuthFailure):
                     return _refuse(request, outcome)
-                request.auth = outcome
+                setattr(request, ATTRIBUTE, outcome)
                 return view(request, *args, **kwargs)
 
             wrapper = sync_wrapper
@@ -160,16 +172,16 @@ class AuthMiddleware:
         if self.is_async:
             return self._acall(request)
         if self._protected(request):
-            outcome = self.auth.check(_values(request), request)
+            outcome = self.auth.check(_values(request), _info(request))
             if isinstance(outcome, AuthFailure):
                 return _refuse(request, outcome)
-            request.auth = outcome
+            setattr(request, ATTRIBUTE, outcome)
         return self.get_response(request)
 
     async def _acall(self, request: HttpRequest) -> Any:
         if self._protected(request):
-            outcome = await self.auth.check_async(_values(request), request)
+            outcome = await self.auth.check_async(_values(request), _info(request))
             if isinstance(outcome, AuthFailure):
                 return _refuse(request, outcome)
-            request.auth = outcome
+            setattr(request, ATTRIBUTE, outcome)
         return await self.get_response(request)

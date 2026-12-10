@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from adapter_kit import METHODS, Fixture, load, run_all
+from frameworks import need
 from servers import django_server, uvicorn_server, werkzeug_server
 
 CASES = load()
@@ -49,7 +50,7 @@ def plant_asgi(app: Any, fixture: Fixture) -> Any:
 
 
 def test_fastapi_dependency() -> None:
-    pytest.importorskip("fastapi")
+    need("fastapi")
     from fastapi import Depends, FastAPI
     from fastapi.responses import JSONResponse, PlainTextResponse
 
@@ -59,7 +60,9 @@ def test_fastapi_dependency() -> None:
     app = FastAPI(exception_handlers=exception_handlers)
     protected = require_auth(fixture.authenticator())
 
-    @app.api_route(fixture.path, methods=METHODS)
+    # The recommended form: in the route's dependencies (resolved first), and
+    # again as a parameter for the token (resolved once, then cached).
+    @app.api_route(fixture.path, methods=METHODS, dependencies=[Depends(protected)])
     def orders(token: Any = Depends(protected)) -> Any:
         answer = fixture.saw(token)
         if answer is None:
@@ -71,7 +74,7 @@ def test_fastapi_dependency() -> None:
 
 
 def test_fastapi_middleware() -> None:
-    pytest.importorskip("fastapi")
+    need("fastapi")
     from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse, PlainTextResponse
 
@@ -93,7 +96,7 @@ def test_fastapi_middleware() -> None:
 
 
 def test_starlette_middleware() -> None:
-    pytest.importorskip("starlette")
+    need("starlette")
     from starlette.applications import Starlette
     from starlette.middleware import Middleware
     from starlette.requests import Request
@@ -123,7 +126,7 @@ def test_fastapi_dependency_runs_after_a_declared_body_is_parsed() -> None:
     declares a body, FastAPI parses it before the dependency runs, so JSON
     that does not parse is answered 422 before the token is looked at. The
     middleware refuses first (401)."""
-    pytest.importorskip("fastapi")
+    need("fastapi")
     from fastapi import Body, Depends, FastAPI
 
     from adapter_kit import send
@@ -189,7 +192,7 @@ def django_settings(fixture: Fixture, decorated: bool) -> dict[str, Any]:
 
 @pytest.mark.parametrize("decorated", [False, True], ids=["middleware", "decorator"])
 def test_django(decorated: bool) -> None:
-    pytest.importorskip("django")
+    need("django")
     from django.test.utils import override_settings
 
     fixture = Fixture(CASES)
@@ -200,12 +203,13 @@ def test_django(decorated: bool) -> None:
 # -- Flask (Werkzeug's server) ----------------------------------------------------------
 
 
-@pytest.mark.parametrize("form", ["decorator", "protect"])
+@pytest.mark.parametrize("form", ["middleware", "decorator", "protect"])
 def test_flask(form: str) -> None:
-    pytest.importorskip("flask")
-    from flask import Blueprint, Flask, g
+    need("flask")
+    from flask import Blueprint, Flask, request
 
-    from latticegate.flask import protect, require_auth
+    from latticegate.flask import AuthMiddleware, protect, require_auth
+    from latticegate.wsgi import ENVIRON_KEY
 
     fixture = Fixture(CASES)
     auth = fixture.authenticator()
@@ -214,21 +218,62 @@ def test_flask(form: str) -> None:
     @app.before_request
     def plant() -> None:
         value = fixture.plant_value()
-        if value is not None:
-            g.auth = value
+        if value is not None and form != "middleware":
+            request.environ[ENVIRON_KEY] = value
 
     def orders() -> Any:
-        answer = fixture.saw(g.get("auth"))
+        answer = fixture.saw(request.environ.get(ENVIRON_KEY))
         if answer is None:
             return "the route ran without a verified token", 500
         return answer
 
     if form == "decorator":
         app.add_url_rule(fixture.path, view_func=require_auth(auth)(orders), methods=METHODS)
-    else:
+    elif form == "protect":
         api = Blueprint("api", __name__)
         protect(api, auth)
         api.add_url_rule(fixture.path, view_func=orders, methods=METHODS)
         app.register_blueprint(api)
+    else:
+        app.add_url_rule(fixture.path, view_func=orders, methods=METHODS)
+        inner = AuthMiddleware(app.wsgi_app, auth=auth, paths=["/api/"])
+
+        def planted(environ: Any, start_response: Any) -> Any:
+            value = fixture.plant_value()
+            if value is not None:
+                environ[ENVIRON_KEY] = value
+            return inner(environ, start_response)
+
+        app.wsgi_app = planted  # type: ignore[method-assign]
     with werkzeug_server(app) as port:
         check(fixture, port)
+
+
+def test_fastapi_dependencies_before_it_do_not_run_for_a_refused_request() -> None:
+    """In the recommended form (the route's dependencies), a dependency the
+    route's parameters list before require_auth does not run for an
+    anonymous request: FastAPI resolves dependencies=[...] first."""
+    need("fastapi")
+    from fastapi import Depends, FastAPI
+
+    from adapter_kit import send
+    from latticegate.fastapi import exception_handlers, require_auth
+
+    fixture = Fixture(CASES)
+    ran: list[str] = []
+
+    def side_effect() -> str:
+        ran.append("side effect")
+        return "x"
+
+    app = FastAPI(exception_handlers=exception_handlers)
+    protected = require_auth(fixture.authenticator())
+
+    @app.get(fixture.path, dependencies=[Depends(protected)])
+    def orders(first: str = Depends(side_effect), token: Any = Depends(protected)) -> Any:
+        return {"user": token.claims["sub"]}
+
+    with uvicorn_server(app) as port:
+        answer = send(port, "GET", fixture.path, [], None)
+    assert answer.status == 401
+    assert ran == [], "nothing of the route ran for a refused request"

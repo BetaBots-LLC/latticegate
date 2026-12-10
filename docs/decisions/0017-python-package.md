@@ -80,10 +80,13 @@ What exists today (looked up on 2026-12-09):
    and musllinux_1_2 (x86-64 and ARM64), macOS (ARM64 and x86-64) and
    Windows (x86-64). An sdist is published too; it builds with Rust 1.85 or
    later. Free-threaded builds (3.14t, 3.15t) are not covered by `abi3`:
-   pip builds them from the sdist. `abi3t-py315` wheels can cover 3.15t and
-   later once there is demand; the module already declares
-   free-threading support (every Rust type is `Send + Sync`, and the cache
-   is guarded by locks), but that is not tested yet.
+   pip builds them from the sdist (tried by hand on 3.15t on 2026-12-09:
+   it builds, imports and signs and verifies). Until free-threaded Python
+   is tested in CI the module declares that it needs the GIL
+   (`gil_used = true`), so free-threaded Python re-enables the GIL when it
+   imports it, with a warning; every Rust type is `Send + Sync` and the
+   cache is guarded by locks, so declaring support, and `abi3t-py315`
+   wheels for 3.15t and later, is a later change with tests.
 3. **No second copy of the security logic.** JWS and JWK parsing,
    signature verification and claims validation are `latticegate-jose`'s;
    the reading of the `Authorization` header and the answer to each
@@ -108,18 +111,37 @@ What exists today (looked up on 2026-12-09):
    (feature `testing`, which adds no dependency): the only way the Rust
    layer offers.
 4. **The remote JWK Set cache is Python, on the standard library**
-   (`urllib.request`), with the rules of the other kits: https only (http
-   for loopback hosts, or with `dangerously_allow_http=True`), no redirects
-   unless allowed and then on the same origin, 128 KiB and the time limit
-   enforced while reading (a worker thread is abandoned, and its response
-   closed, at the deadline), 32 keys, a cool-down after a failure, never
-   keys past `max_age`, an early refresh, one fetch at a time however many
-   threads or coroutines wait, a refetch for an unknown `kid` at most once
-   per cool-down. The fetched document is parsed and checked by the Rust
-   core (a set with private key material is refused whole). It is
-   thread-safe; its async form runs the fetch in a worker thread, off the
-   event loop. A `fetch(url, timeout)` function can replace the HTTP client.
-   The clock is monotonic, as in Rust.
+   (`socket`, `ssl`, `http.client`), with the rules of the other kits:
+   https only (http for loopback hosts, or with
+   `dangerously_allow_http=True`), no redirects unless allowed and then on
+   the same origin, 128 KiB counted while reading, 32 keys, a cool-down
+   after a failure, never keys past `max_age`, an early refresh, one fetch
+   at a time however many threads or coroutines wait, a refetch for an
+   unknown `kid` at most once per cool-down. The fetched document is parsed
+   and checked by the Rust core (a set with private key material is
+   refused whole). **One deadline** (`timeout`, 5 s by default) bounds the
+   whole exchange: the fetch runs in a worker thread on a connection of its
+   own; before each blocking step (connect, TLS handshake, request,
+   headers, each read of the body) the socket's timeout is set to the time
+   left, and at the deadline the waiting thread shuts the socket down
+   (through a second descriptor of it, which also wakes a read inside TLS),
+   so the worker ends and the socket is closed. Name resolution cannot be
+   interrupted: a worker stuck in it is left to end by itself, and while any
+   earlier worker of a set is alive no new one starts (that request gets
+   503), so a set never holds more than one thread or socket. **No proxy**
+   is read (`HTTPS_PROXY`, the system's settings): the set is fetched
+   directly, as `latticegate-tower` does; a `fetch(url, timeout)` function
+   replaces the client for a proxy or a client of one's own (the size limit
+   and the deadline apply to what it returns; it cannot be interrupted, so
+   it must end by its timeout, and the cap of one worker applies to it).
+   **TLS**: a context each set creates and holds
+   (`ssl.create_default_context()`, certificate and host name verification,
+   the system's store, TLS 1.3 at least, as `latticegate-tower`'s fetcher),
+   so code that changes the `ssl` module's defaults (a common certificate
+   workaround) changes nothing here. It is thread-safe; its async form runs
+   the fetch in a worker thread, off the event loop, and its waiters are
+   bounded by the same deadline and removed when cancelled. The clock is
+   monotonic, as in Rust.
 5. **The GIL is released** while keys are generated and while signatures
    are made or checked (`jwt.sign`, `jwt.verify`, the issuer, the
    authenticator's check). A `PrivateJwk` holds the seed in Rust memory
@@ -136,45 +158,87 @@ What exists today (looked up on 2026-12-09):
    is not implemented is an `ERR_CONFIGURATION` naming what to use instead
    (and a type error for mypy). `claims=` takes a Pydantic model class
    (Pydantic is optional, imported only then) and returns an instance of
-   it; a model that refuses the claims is `ERR_JWT_CLAIMS_REJECTED` (401).
+   it, validated in strict mode (the issuer decides the types: `"42"` is
+   not `42`); a model that refuses the claims is `ERR_JWT_CLAIMS_REJECTED`
+   (401), whose message names the places (each claim name shown as at most
+   64 printable ASCII characters), never the values. A panic in the Rust
+   core reaches Python as PyO3's `PanicException`, a `BaseException`: every
+   public entry point turns it into `ERR_INTERNAL` (the authenticator
+   answers 500), and panics unwind (`panic = "abort"` is never set), so a
+   bug fails one call, not the process. Caller values out of range (times,
+   lifetimes, tolerances) or that no UTF-8 text can hold are
+   `LatticegateError`s with their code, never `OverflowError` or
+   `UnicodeEncodeError`; a token with characters outside ASCII is
+   `ERR_JWT_MALFORMED`. Private JWK text passed in is wrapped at once in an
+   object whose `repr` hides it, so that the package's own frames show no
+   key to an error reporter.
    The policy profiles (`policy.check`, `policy.token_budget`) are not
    bound yet: their options and answers are a surface of their own (the
    npm binding of them is the size of the token binding), and
    `algorithms=` covers what the authenticator needs from them.
 7. **Frameworks**, as optional extras (`latticegate[fastapi]`,
    `[django]`, `[flask]`), imported only by their modules:
-   `latticegate.fastapi.require_auth` (a dependency) and
-   `latticegate.asgi.AuthMiddleware` (FastAPI, Starlette, any ASGI
-   application); `latticegate.django.require_auth` (a view decorator) and
-   `AuthMiddleware` (path prefixes in settings); `latticegate.flask.require_auth`
-   (a decorator) and `protect(blueprint, auth)` (`before_request`). The
-   verified token goes where each framework's users look: `request.auth`
-   (`scope["auth"]` in ASGI, as Starlette's authentication does; Django
-   REST framework's name in Django), and `g.auth` in Flask. A value planted
-   there by other code is replaced, or never reaches the route. Each
-   refuses before the request body is read, with one documented exception:
-   FastAPI parses a body the route declares before it runs the route's
-   dependencies, so `require_auth` refuses after that parse; the ASGI
-   middleware refuses before routing. ASGI servers keep repeated header
+   `latticegate.fastapi.require_auth` (a dependency, recommended in the
+   route's or router's `dependencies=[...]`, which FastAPI resolves before
+   the route's parameters, so nothing of the route runs for a refused
+   request) and `latticegate.asgi.AuthMiddleware` (FastAPI, Starlette, any
+   ASGI application); `latticegate.django.require_auth` (a view decorator,
+   which keeps async views and async class-based views async) and
+   `AuthMiddleware` (path prefixes in settings); for Flask,
+   `latticegate.wsgi.AuthMiddleware` (`app.wsgi_app = ...`, recommended for
+   APIs: it refuses before Flask, its hooks and its extensions see the
+   request), `require_auth` (a decorator) and `protect(blueprint, auth)`
+   (`before_request`). The verified token is kept per request where no
+   client and no other library puts anything: `scope["auth"]` in ASGI
+   (`request.auth`, as Starlette's authentication does),
+   `request.latticegate_auth` in Django (`request.auth` is Django REST
+   framework's, which overwrites it), and the WSGI environ in Flask, read
+   with `current_auth()` (not `g`, which outlives a request when an
+   application context is pushed by hand). A value planted there by other
+   code is replaced, or never reaches the route. `on_error` receives a
+   `RequestInfo` (method and path, without the query string; the
+   framework's request object only as an attribute left out of `repr`),
+   so that logging it shows no credential. The documented limits: FastAPI
+   parses a body the route declares before it resolves any dependency, so
+   `require_auth` refuses after that parse (the ASGI middleware refuses
+   before routing); Flask's `require_auth` and `protect` run after the
+   application's own `before_request` hooks (the WSGI middleware before
+   all of them). ASGI servers keep repeated header
    lines apart; WSGI servers (and Django's ASGI handler) join them with a
    comma: both "two `Authorization` headers" and "two credentials in one
    line" reach the core and are refused.
 8. **Test helpers**: `latticegate.testing.create_test_issuer` signs real
    tokens with a key that exists only in the test process, marked with
    `latticegate_test_token`, with the faults of the npm package (expired,
-   wrong audience, wrong issuer, tampered, classical); it runs only in a
-   test run (pytest, `python -m unittest`, Django's test runner) unless
-   `dangerously_allow_outside_tests=True`; `authenticator_options()` gives
-   the one key source whose verifiers accept its tokens.
-9. **Building and publishing.** CI (`py /` jobs) runs ruff, `mypy
-   --strict`, rustfmt, clippy and cargo-deny, tests the built wheel on
-   Linux, macOS and Windows with 3.11 and 3.15, and tests the Linux wheels
-   and the sdist in clean containers without Rust. The release workflow
-   builds seven wheels and the sdist with `PyO3/maturin-action` in jobs
-   without credentials, installs and tests every wheel where it runs, then
-   publishes them from a job in the `release` environment with
-   `pypa/gh-action-pypi-publish`: trusted publishing and PEP 740
-   attestations, no token. A rehearsal (`workflow_dispatch`) builds and
+   wrong audience, wrong issuer, tampered, classical); it runs only while a
+   test runner runs tests in the process, decided from the runner's own
+   state, never from environment variables or leftovers a deployment can
+   have (pytest's `wrap_session`, `unittest`'s `runTests` or a running
+   `TestCase` on a thread's stack, or Django's test environment set up and
+   not torn down), unless `dangerously_allow_outside_tests=True`;
+   `authenticator_options()` gives the one key source whose verifiers
+   accept its tokens.
+9. **Building and publishing.** The test requirements are pinned with
+   hashes (`requirements-dev.txt`, from `uv pip compile --generate-hashes`)
+   and installed with `--require-hashes` everywhere the tests run; there a
+   framework test that would be skipped fails (`LATTICEGATE_NO_SKIP=1`).
+   CI (`py /` jobs) runs ruff, `mypy --strict`, rustfmt, clippy and
+   cargo-deny, the panic test on a build with the `test-hooks` feature
+   (never published), tests the built wheel on Linux, macOS and Windows
+   with 3.11 and 3.15, and tests the Linux wheels, and a wheel built from
+   the sdist, in clean containers without Rust. The release workflow builds
+   seven wheels and the sdist with `PyO3/maturin-action` in jobs without
+   credentials, each uploaded as an artifact of a fixed name; a checksum
+   job, before any test job, checks that there are exactly the eight
+   expected files (names and version) and records their SHA-256 sums. The
+   test jobs install and test every wheel where it runs (the Linux ones in
+   clean containers on x86-64 and ARM64, the macOS x86-64 one under Rosetta
+   with an x86-64 Python, Windows on its runner) and build the sdist into a
+   wheel and test it; they upload nothing. The `pypi` job, in the `release`
+   environment, downloads the eight artifacts by name, refuses anything
+   the recorded sums do not list or that does not match them, and
+   publishes exactly those with `pypa/gh-action-pypi-publish`: trusted
+   publishing and PEP 740 attestations, no token. A rehearsal (`workflow_dispatch`) builds and
    tests everything and publishes nothing. The project's trusted publisher
    is configured once on PyPI as a pending publisher, so that the first
    release is published by the workflow too (docs/releasing.md).

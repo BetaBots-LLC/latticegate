@@ -13,8 +13,8 @@ import pytest
 
 import latticegate.jwks
 from adapter_kit import send
+from frameworks import need
 from latticegate import AuthFailure, AuthResult, jwk
-from latticegate.jwks import FetchResponse
 from servers import django_server, uvicorn_server, werkzeug_server
 
 README = Path(__file__).resolve().parents[1] / "README.md"
@@ -32,31 +32,34 @@ def test_every_python_block_is_found() -> None:
 
 @pytest.fixture
 def readme(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    pytest.importorskip("fastapi")
-    pytest.importorskip("django")
-    pytest.importorskip("flask")
-    pytest.importorskip("pydantic")
+    need("fastapi")
+    need("django")
+    need("flask")
+    need("pydantic")
     key = jwk.generate()
     monkeypatch.setenv("ISSUER_PRIVATE_JWK", key.export_private_jwk())
     document = json.dumps(jwk.key_set([jwk.to_public(key)])).encode()
 
-    def fetch(url: str, timeout: float) -> FetchResponse:
-        assert url == JWKS_URI
-        return FetchResponse(200, {"content-type": "application/json"}, document)
+    def direct_get(
+        self: Any, parts: Any, deadline: float, exchange: Any
+    ) -> tuple[int, dict[str, str], bytes]:
+        assert parts.geturl() == JWKS_URI
+        return 200, {"content-type": "application/json"}, document
 
-    monkeypatch.setattr(latticegate.jwks, "urllib_fetch", fetch)
+    # The README's issuer is not on the network: its JWK Set comes from here.
+    monkeypatch.setattr(latticegate.jwks.RemoteJwkSet, "_direct_get", direct_get)
     namespace: dict[str, Any] = {"__name__": "readme"}
     captured: dict[str, Any] = {}
     for source in blocks():
         exec(compile(source, str(README), "exec"), namespace)
-        if "from latticegate.fastapi import exception_handlers, require_auth\n\napp" in source:
-            captured["fastapi"] = namespace["app"]
-        elif "AuthMiddleware" in source:
-            captured["fastapi_middleware"] = namespace["api"]
+        if "latticegate.flask" in source:
+            captured["flask"] = namespace["app"]
         elif "latticegate.django" in source:
             captured["django_view"] = namespace["orders"]
-        elif "latticegate.flask" in source:
-            captured["flask"] = namespace["app"]
+        elif "from latticegate.fastapi import AuthMiddleware" in source:
+            captured["fastapi_middleware"] = namespace["api"]
+        elif "from latticegate.fastapi import exception_handlers, require_auth\n\napp" in source:
+            captured["fastapi"] = namespace["app"]
     namespace["captured"] = captured
     return namespace
 

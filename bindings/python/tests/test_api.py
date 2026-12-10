@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from frameworks import need
 from latticegate import (
     AuthFailure,
     AuthResult,
@@ -243,7 +244,7 @@ def test_the_authenticator_reads_the_header_as_the_core_does() -> None:
 
 
 def test_claims_models_require_and_narrow_never_change() -> None:
-    pytest.importorskip("pydantic")
+    need("pydantic")
     from pydantic import BaseModel
 
     class Claims(BaseModel):

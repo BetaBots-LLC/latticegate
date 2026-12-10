@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ._util import shown as printable
 from .errors import LatticegateError, configuration_error
 
 #: The claims the token decides: a model may require and narrow them, never
@@ -56,17 +57,25 @@ def claims_model(model: object, name: str) -> Any:
 
 
 def apply_model(model: Any, claims: dict[str, Any]) -> Any:
-    """The verified ``claims`` validated by ``model``: an instance of it.
+    """The verified ``claims`` validated by ``model`` in strict mode: an
+    instance of it.
     Claims it refuses are ``ERR_JWT_CLAIMS_REJECTED`` (the message names the
     places, never the values); a model that supplies or changes a claim the
     token decides is ``ERR_CONFIGURATION``."""
     import pydantic  # noqa: PLC0415 - checked by claims_model
 
     try:
-        instance = model.model_validate(claims)
+        # Strict: a claim must already have the model's type ("yes" is not
+        # True, "42" is not 42); the token's issuer decides the types.
+        instance = model.model_validate(claims, strict=True)
     except pydantic.ValidationError as error:
+        # Claim names are chosen by whoever holds a signing key: each shown
+        # as at most 64 printable ASCII characters, as the core shows them.
         places = sorted(
-            {".".join(str(part) for part in issue["loc"]) or "(the claims)" for issue in error.errors()}
+            {
+                ".".join(printable(str(part)) for part in issue["loc"])[:200] or "(the claims)"
+                for issue in error.errors()
+            }
         )
         shown = ", ".join(places[:5]) + (f" and {len(places) - 5} more" if len(places) > 5 else "")
         raise LatticegateError(

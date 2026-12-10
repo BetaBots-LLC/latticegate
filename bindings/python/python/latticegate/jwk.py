@@ -23,7 +23,7 @@ from typing import Any
 
 from . import _core
 from ._core import PrivateJwk
-from ._util import jwk_text
+from ._util import core_guard, jwk_text, private_text, text_option
 from .errors import LatticegateError
 
 __all__ = ["PrivateJwk", "generate", "key_set", "load_private", "thumbprint", "to_public"]
@@ -32,7 +32,9 @@ __all__ = ["PrivateJwk", "generate", "key_set", "load_private", "thumbprint", "t
 def generate(algorithm: str = "ML-DSA-65") -> PrivateJwk:
     """A new ML-DSA key: ``"ML-DSA-44"``, ``"ML-DSA-65"`` (the default) or
     ``"ML-DSA-87"``. Its ``kid`` is its RFC 9964 thumbprint."""
-    return PrivateJwk.generate(algorithm)
+    text_option(algorithm, "algorithm", "ERR_INVALID_ARGUMENT")
+    with core_guard():
+        return PrivateJwk.generate(algorithm)
 
 
 def load_private(private_jwk: str | Mapping[str, Any] | PrivateJwk) -> PrivateJwk:
@@ -42,7 +44,12 @@ def load_private(private_jwk: str | Mapping[str, Any] | PrivateJwk) -> PrivateJw
     of its seed."""
     if isinstance(private_jwk, PrivateJwk):
         return private_jwk
-    return PrivateJwk.load(jwk_text(private_jwk, "the private JWK"))
+    # Wrapped at once, and the argument dropped: a frame that an error
+    # reporter prints shows neither.
+    secret = private_text(private_jwk, "the private JWK")
+    private_jwk = None  # type: ignore[assignment]
+    with core_guard():
+        return PrivateJwk.load(secret.reveal())
 
 
 def to_public(key: str | Mapping[str, Any] | PrivateJwk) -> dict[str, Any]:
@@ -50,20 +57,25 @@ def to_public(key: str | Mapping[str, Any] | PrivateJwk) -> dict[str, Any]:
     normalised)."""
     if isinstance(key, PrivateJwk):
         return dict(json.loads(key.public_jwk()))
-    text = jwk_text(key, "the JWK")
-    try:
-        return dict(json.loads(PrivateJwk.load(text).public_jwk()))
-    except LatticegateError as error:
-        if "public JWK" not in error.message:
-            raise
-    return dict(json.loads(_core.public_jwk(text)[0]))
+    secret = private_text(key, "the JWK")
+    key = None  # type: ignore[assignment]
+    with core_guard():
+        try:
+            return dict(json.loads(PrivateJwk.load(secret.reveal()).public_jwk()))
+        except LatticegateError as error:
+            if "public JWK" not in error.message:
+                raise
+        return dict(json.loads(_core.public_jwk(secret.reveal())[0]))
 
 
 def thumbprint(key: str | Mapping[str, Any] | PrivateJwk) -> str:
     """The RFC 9964 thumbprint of a key (over ``alg``, ``kty`` and ``pub``)."""
     if isinstance(key, PrivateJwk):
         return key.thumbprint()
-    return _core.thumbprint(jwk_text(key, "the JWK"))
+    secret = private_text(key, "the JWK")
+    key = None  # type: ignore[assignment]
+    with core_guard():
+        return _core.thumbprint(secret.reveal())
 
 
 def key_set(public_jwks: Iterable[str | Mapping[str, Any]]) -> dict[str, Any]:
@@ -71,4 +83,5 @@ def key_set(public_jwks: Iterable[str | Mapping[str, Any]]) -> dict[str, Any]:
     Each key is checked; private keys and two keys with one ``kid`` are
     refused."""
     texts = [jwk_text(key, f"keys[{index}]") for index, key in enumerate(public_jwks)]
-    return dict(json.loads(_core.key_set(texts)))
+    with core_guard():
+        return dict(json.loads(_core.key_set(texts)))

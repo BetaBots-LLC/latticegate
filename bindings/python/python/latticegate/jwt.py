@@ -25,7 +25,17 @@ from typing import Any, Generic, Never, TypeVar, overload
 from . import _core
 from ._claims import apply_model, claims_model
 from ._core import PrivateJwk
-from ._util import accepts_test_tokens, epoch_seconds, keys_text, reject_unknown, to_json
+from ._util import (
+    accepts_test_tokens,
+    core_guard,
+    epoch_seconds,
+    int_option,
+    keys_text,
+    private_text,
+    reject_unknown,
+    text_option,
+    to_json,
+)
 from .errors import LatticegateError, argument_error, configuration_error
 from .jwks import RemoteJwkSet
 
@@ -97,26 +107,25 @@ def sign(
     (``typ`` from ``type``, for example ``"at+jwt"``). Include ``iss`` and
     ``aud``: verifiers require both. For access tokens, prefer
     :func:`latticegate.create_issuer`, which owns those claims."""
+    if isinstance(private_key, PrivateJwk):
+        key = private_key
+    else:
+        # The key text, wrapped at once: a frame that an error reporter
+        # prints shows neither the argument nor the text.
+        secret = private_text(private_key, "private_key")
+        private_key = None  # type: ignore[assignment]
+        with core_guard():
+            key = PrivateJwk.load(secret.reveal())
     reject_unknown(unknown, _SIGN_HINTS, "jwt.sign", "ERR_INVALID_ARGUMENT")
     if not isinstance(claims, Mapping):
         raise argument_error("claims must be a dict, for example {'iss': ..., 'sub': ..., 'aud': ...}")
-    key = private_key if isinstance(private_key, PrivateJwk) else _load(private_key)
-    if expires_in is not None and (isinstance(expires_in, bool) or not isinstance(expires_in, int)):
-        raise argument_error("expires_in must be whole seconds (an int)")
-    if type is not None and not isinstance(type, str):
-        raise argument_error('type must be a string, for example "at+jwt"')
+    if expires_in is not None:
+        int_option(expires_in, "expires_in (seconds)", 1, 86_400)
+    if type is not None:
+        text_option(type, "type", "ERR_INVALID_ARGUMENT")
     now = epoch_seconds(current_time, "current_time")
-    return _core.jwt_sign(key, to_json(dict(claims), "claims"), now, expires_in, type)
-
-
-def _load(value: str | Mapping[str, Any]) -> PrivateJwk:
-    if isinstance(value, str):
-        return PrivateJwk.load(value)
-    if isinstance(value, Mapping):
-        return PrivateJwk.load(to_json(dict(value), "the private JWK"))
-    raise argument_error(
-        "private_key must be a PrivateJwk from jwk.generate(), or a private JWK (dict or JSON text)"
-    )
+    with core_guard():
+        return _core.jwt_sign(key, to_json(dict(claims), "claims"), now, expires_in, type)
 
 
 @dataclass(frozen=True)
@@ -154,6 +163,14 @@ def _options(
         raise argument_error("token must be a str (the compact JWT, without a 'Bearer ' prefix)")
     if token.startswith(("Bearer ", "bearer ")):
         raise argument_error("token starts with 'Bearer '; pass only the token after the scheme")
+    if not token.isascii():
+        # Not a compact JWS (base64url and dots): refused as the core refuses it.
+        raise LatticegateError(
+            "ERR_JWT_MALFORMED",
+            "the token contains characters outside ASCII, so it is not a compact JWS; the client must send "
+            "the token exactly as issued",
+            "malformed",
+        )
     if (
         isinstance(algorithms, str)
         or not isinstance(algorithms, Sequence)
@@ -162,6 +179,9 @@ def _options(
         raise configuration_error('algorithms must be a list of algorithm names, for example ["ML-DSA-65"]')
     if not isinstance(issuer, str):
         raise configuration_error('issuer must be the iss of your tokens, such as "https://id.example.com"')
+    text_option(issuer, "issuer")
+    for name in algorithms:
+        text_option(name, "algorithms")
     if audience is None:
         names: list[str] = []
     elif isinstance(audience, str):
@@ -170,13 +190,15 @@ def _options(
         names = list(audience)
     else:
         raise configuration_error("audience must be a string or a list of strings")
+    for name in names:
+        text_option(name, "audience")
     if not isinstance(any_audience, bool):
         raise configuration_error("any_audience must be True or False")
-    for name, value in (("clock_tolerance", clock_tolerance), ("max_token_length", max_token_length)):
-        if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
-            raise configuration_error(f"{name} must be an int")
-    if typ is not None and not isinstance(typ, str):
-        raise configuration_error('typ must be a string, for example "at+jwt"')
+    if clock_tolerance is not None:
+        int_option(clock_tolerance, "clock_tolerance (seconds)", 0, 600, "ERR_CONFIGURATION")
+    if max_token_length is not None:
+        int_option(max_token_length, "max_token_length (bytes)", 1, 1 << 31, "ERR_CONFIGURATION")
+    checked_typ = None if typ is None else text_option(typ, "typ")
     model = claims_model(claims, "claims")
     remote = keys if isinstance(keys, RemoteJwkSet) else None
     return _Options(
@@ -188,7 +210,7 @@ def _options(
         any_audience=any_audience,
         clock_tolerance=clock_tolerance,  # type: ignore[arg-type]
         max_token_length=max_token_length,  # type: ignore[arg-type]
-        typ=typ,
+        typ=checked_typ,
         now=epoch_seconds(current_time, "current_time"),
         accept_test_tokens=accepts_test_tokens(keys),
         model=model,
@@ -196,6 +218,11 @@ def _options(
 
 
 def _verify_with(token: str, keys_json: str, o: _Options) -> VerifiedJwt[Any]:
+    with core_guard():
+        return _verify_in_core(token, keys_json, o)
+
+
+def _verify_in_core(token: str, keys_json: str, o: _Options) -> VerifiedJwt[Any]:
     claims, header, algorithm, post_quantum, issuer, key_id = _core.jwt_verify(
         token,
         keys_json,

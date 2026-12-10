@@ -26,7 +26,16 @@ from typing import Any, Never
 
 from . import _core
 from ._core import PrivateJwk
-from ._util import epoch_seconds, jwk_text, reject_unknown, to_json
+from ._util import (
+    core_guard,
+    epoch_seconds,
+    int_option,
+    jwk_text,
+    private_text,
+    reject_unknown,
+    text_option,
+    to_json,
+)
 from .errors import LatticegateError, argument_error, configuration_error
 
 __all__ = ["JWKS_HEADERS", "Issuer", "create_issuer"]
@@ -119,10 +128,11 @@ class Issuer:
         )
         if not isinstance(claims, Mapping):
             raise argument_error("claims must be a dict, such as {'sub': 'user-123'}")
-        if expires_in is not None and (isinstance(expires_in, bool) or not isinstance(expires_in, int)):
-            raise argument_error("expires_in must be whole seconds from 1 to 86400 (an int)")
+        if expires_in is not None:
+            int_option(expires_in, "expires_in (seconds)", 1, 86_400)
         issued_at = None if current_time is None else epoch_seconds(current_time, "current_time")
-        return self._core.sign(to_json(dict(claims), "claims"), expires_in, issued_at)
+        with core_guard():
+            return self._core.sign(to_json(dict(claims), "claims"), expires_in, issued_at)
 
     def jwks(self) -> dict[str, Any]:
         """The public JWK Set to serve at ``/.well-known/jwks.json`` (with
@@ -178,11 +188,23 @@ def create_issuer(
     start-up. Rotation: publish the next key with ``next_keys`` before
     signing with it, and keep the old one in ``previous_keys`` until its last
     token has expired."""
+    # The key text first, wrapped, and the argument dropped: a frame that an
+    # error reporter prints shows neither.
+    if key is None or key == "":
+        raise configuration_error(_MISSING_KEY)
+    if isinstance(key, PrivateJwk):
+        private: PrivateJwk | None = key
+        secret = None
+    else:
+        private = None
+        try:
+            secret = private_text(key, "key")
+        finally:
+            key = None
     reject_unknown(unknown, _HINTS, "create_issuer")
     if not isinstance(issuer, str) or not issuer:
         raise configuration_error('issuer must be the iss of your tokens, such as "https://id.example.com"')
-    if key is None or key == "":
-        raise configuration_error(_MISSING_KEY)
+    text_option(issuer, "issuer")
     if not isinstance(audience, str) or not audience:
         raise configuration_error(
             'audience is required: the aud of the tokens, the API they are for, such as "orders-api". To issue '
@@ -192,16 +214,25 @@ def create_issuer(
         isinstance(expires_in, bool) or not isinstance(expires_in, int) or not 1 <= expires_in <= 86_400
     ):
         raise configuration_error(f"expires_in must be whole seconds between 1 and 86400, got {expires_in!r}")
-    try:
-        private = key if isinstance(key, PrivateJwk) else PrivateJwk.load(jwk_text(key, "key"))
-    except LatticegateError as error:
-        raise configuration_error(f"key is not a usable private JWK: {error.message}") from None
-    core = _core.CoreIssuer(
-        issuer,
-        audience,
-        private,
-        _published(next_keys, "next_keys"),
-        _published(previous_keys, "previous_keys"),
-        expires_in,
-    )
+    text_option(audience, "audience")
+    if private is None:
+        assert secret is not None
+        failure: LatticegateError | None = None
+        try:
+            with core_guard():
+                private = PrivateJwk.load(secret.reveal())
+        except LatticegateError as error:
+            failure = error
+        if failure is not None:
+            raise configuration_error(f"key is not a usable private JWK: {failure.message}")
+    assert private is not None
+    with core_guard():
+        core = _core.CoreIssuer(
+            issuer,
+            audience,
+            private,
+            _published(next_keys, "next_keys"),
+            _published(previous_keys, "previous_keys"),
+            expires_in,
+        )
     return Issuer(core)

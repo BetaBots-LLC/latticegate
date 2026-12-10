@@ -44,11 +44,20 @@ from typing import Any, Generic, Never, TypeVar, overload
 
 from . import _core
 from ._claims import apply_model, claims_model
-from ._util import ALGORITHMS, accepts_test_tokens, keys_text, latin1, reject_unknown, whole_seconds
+from ._util import (
+    ALGORITHMS,
+    accepts_test_tokens,
+    core_guard,
+    keys_text,
+    latin1,
+    reject_unknown,
+    text_option,
+    whole_seconds,
+)
 from .errors import LatticegateError, configuration_error
 from .jwks import RemoteJwkSet, create_remote_jwk_set
 
-__all__ = ["AuthFailure", "AuthResult", "Authenticator", "create_authenticator"]
+__all__ = ["AuthFailure", "AuthResult", "Authenticator", "RequestInfo", "create_authenticator"]
 
 C = TypeVar("C")
 M = TypeVar("M")
@@ -104,6 +113,20 @@ class AuthResult(Generic[C]):
 
 
 @dataclass(frozen=True)
+class RequestInfo:
+    """What the framework adapters pass to ``on_error`` as ``request``: the
+    method and the path (without the query string, which may carry a
+    token). ``request`` is the framework's own request object (the ASGI scope,
+    Django's ``HttpRequest``, Flask's ``request``, the WSGI environ), left out
+    of ``repr`` because it holds the ``Authorization`` header: log the fields
+    you need from it, never the object."""
+
+    method: str
+    path: str
+    request: Any = field(default=None, repr=False, compare=False)
+
+
+@dataclass(frozen=True)
 class AuthFailure:
     """How to answer a refused request. The body never says why; ``code``
     (and the error passed to ``on_error``) does, for your logs."""
@@ -140,6 +163,20 @@ def _failure(refusal: _core.Refusal) -> AuthFailure:
     )
     error._latticegate_failure = failure  # type: ignore[attr-defined]
     return failure
+
+
+def _internal(error: Exception) -> _core.Refusal:
+    """The 500 answer to anything but a refusal: the error's own code for a
+    ``LatticegateError`` (a configuration found broken at request time, a
+    panic in the core), ``ERR_INTERNAL`` with what to do for anything else."""
+    if isinstance(error, LatticegateError):
+        return _core.AuthCore.internal(error.code, error.kind, error.message)
+    return _core.AuthCore.internal(
+        "ERR_INTERNAL",
+        "internal",
+        f"authentication failed unexpectedly ({type(error).__name__}); this is a bug: please report it at "
+        "https://github.com/BetaBots-LLC/latticegate/issues (never with a key or a token)",
+    )
 
 
 def _values(authorization: Sequence[bytes | str] | bytes | str | None) -> list[bytes]:
@@ -183,17 +220,16 @@ class Authenticator(Generic[C]):
         the verified token, or the answer to send. ``request`` is passed to
         ``on_error``. Blocks while the JWK Set is fetched; in async code use
         :meth:`check_async`."""
-        values = _values(authorization)
         try:
-            if self._remote is None:
-                outcome = self._core.authenticate(values)
-            else:
-                outcome = self._core.precheck(values) or self._with_remote(values)
-            return self._finish(outcome, request)
-        except LatticegateError as error:
-            return self._report(
-                _failure(_core.AuthCore.internal(error.code, error.kind, error.message)), request
-            )
+            with core_guard():
+                values = _values(authorization)
+                if self._remote is None:
+                    outcome = self._core.authenticate(values)
+                else:
+                    outcome = self._core.precheck(values) or self._with_remote(values)
+                return self._finish(outcome, request)
+        except Exception as error:  # noqa: BLE001 - every failure is an answer (500 for a bug)
+            return self._report(_failure(_internal(error)), request)
 
     async def check_async(
         self, authorization: Sequence[bytes | str] | bytes | str | None, request: Any = None
@@ -201,17 +237,16 @@ class Authenticator(Generic[C]):
         """:meth:`check` for async code: the JWK Set is fetched in a worker
         thread, off the event loop; verification itself takes well under a
         millisecond and runs on the loop, without the GIL."""
-        values = _values(authorization)
         try:
-            if self._remote is None:
-                outcome = self._core.authenticate(values)
-            else:
-                outcome = self._core.precheck(values) or await self._with_remote_async(values)
-            return self._finish(outcome, request)
-        except LatticegateError as error:
-            return self._report(
-                _failure(_core.AuthCore.internal(error.code, error.kind, error.message)), request
-            )
+            with core_guard():
+                values = _values(authorization)
+                if self._remote is None:
+                    outcome = self._core.authenticate(values)
+                else:
+                    outcome = self._core.precheck(values) or await self._with_remote_async(values)
+                return self._finish(outcome, request)
+        except Exception as error:  # noqa: BLE001 - every failure is an answer (500 for a bug)
+            return self._report(_failure(_internal(error)), request)
 
     def authenticate(
         self, authorization: Sequence[bytes | str] | bytes | str | None, request: Any = None
@@ -379,6 +414,9 @@ def create_authenticator(
         raise configuration_error(
             'audience must be this API\'s name (a non-empty string or list), such as "orders-api"'
         )
+    text_option(issuer, "issuer")
+    for name in audiences:
+        text_option(name, "audience")
     if any_audience and audiences:
         raise configuration_error("audience and any_audience=True exclude each other; name the audience")
     if not any_audience and not audiences:
@@ -404,6 +442,7 @@ def create_authenticator(
         allowed = list(algorithms)
     if not isinstance(typ, str) or not typ:
         raise configuration_error('typ must be a non-empty string such as "at+jwt"')
+    text_option(typ, "typ")
     if clock_tolerance is not None:
         whole_seconds(clock_tolerance, "clock_tolerance", 0, 600)
     if (
@@ -432,16 +471,17 @@ def create_authenticator(
         )
     else:
         keys_json = keys_text(keys, "keys")
-    core = _core.AuthCore(
-        issuer,
-        audiences,
-        any_audience,
-        allowed,
-        typ,
-        clock_tolerance,
-        list(scopes),
-        accepts_test_tokens(remote),
-        keys_json,
-    )
+    with core_guard():
+        core = _core.AuthCore(
+            issuer,
+            audiences,
+            any_audience,
+            allowed,
+            typ,
+            clock_tolerance,
+            list(scopes),
+            accepts_test_tokens(remote),
+            keys_json,
+        )
     description = f"issuer={issuer!r}, audience={audiences or 'any'}, algorithms={allowed}"
     return Authenticator(core, remote, on_error, model, description)

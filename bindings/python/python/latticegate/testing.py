@@ -10,9 +10,10 @@ authenticator under test.
 >>> token = issuer.token_for({"sub": "user-123", "scope": "orders:read"})
 >>> expired = issuer.token_for({"sub": "user-123"}, expired=True)
 
-What keeps it out of production, as in the other kits: it runs only in a
-test run (pytest, ``python -m unittest`` or Django's test runner), and
-refuses otherwise unless ``dangerously_allow_outside_tests=True``; its key
+What keeps it out of production, as in the other kits: it runs only while
+a test runner is running tests (pytest, ``unittest``, Django's test runner:
+see :func:`test_run` for exactly what is checked), and refuses otherwise
+unless ``dangerously_allow_outside_tests=True``; its key
 exists only in the memory of the process that made it; and every token it
 makes carries ``latticegate_test_token: true``, which every verifier refuses
 (``ERR_JWT_TEST_TOKEN``) unless it was built from this issuer's
@@ -23,17 +24,17 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import secrets
 import sys
 import time
+import types
 import urllib.parse
 from collections.abc import Mapping
 from typing import Any, Never
 
 from . import _core
 from ._core import PrivateJwk
-from ._util import ALGORITHMS, epoch_seconds, mark_test_keys, reject_unknown, to_json
+from ._util import ALGORITHMS, core_guard, epoch_seconds, int_option, mark_test_keys, reject_unknown, to_json
 from .auth import Authenticator, create_authenticator
 from .errors import argument_error, configuration_error
 from .issuer import JWKS_HEADERS
@@ -47,21 +48,40 @@ _MARKER = _core.TEST_TOKEN_CLAIM
 _FAULTS = ("expired", "wrong_audience", "wrong_issuer", "tampered", "classical")
 
 
+#: The functions of the test runners that are on a thread's stack for as
+#: long as they run tests: (the end of the file's path, the function's name).
+_RUNNER_FRAMES: tuple[tuple[str, str], ...] = (
+    ("/_pytest/main.py", "wrap_session"),  # pytest's session, collection included
+    ("/unittest/main.py", "runTests"),  # python -m unittest, unittest.main()
+    ("/unittest/case.py", "run"),  # a TestCase running (any runner built on unittest)
+)
+
+
 def test_run() -> str | None:
-    """What shows that this is a test run, or ``None``: pytest
-    (``PYTEST_VERSION``, ``PYTEST_CURRENT_TEST``), ``python -m unittest``, or
-    Django's test runner (``django.core.mail.outbox``, which only its test
-    environment creates)."""
-    for name in ("PYTEST_VERSION", "PYTEST_CURRENT_TEST"):
-        if os.environ.get(name):
-            return name
-    main = sys.modules.get("__main__")
-    main_file = str(getattr(main, "__file__", "") or "")
-    if main_file.replace("\\", "/").endswith(("unittest/__main__.py", "pytest/__main__.py")):
-        return "unittest"
-    mail = sys.modules.get("django.core.mail")
-    if mail is not None and hasattr(mail, "outbox"):
-        return "Django's test runner"
+    """What shows that this process is running tests, or ``None``. Only the
+    test runner's own state counts, never an environment variable (a
+    deployment can inherit ``PYTEST_VERSION``) or a leftover (Django's
+    ``mail.outbox`` exists wherever the locmem e-mail backend was used):
+
+    - a thread of the process is inside pytest's session
+      (``_pytest.main.wrap_session`` on its stack: collection and every test);
+    - a thread is inside ``unittest.main`` (``TestProgram.runTests``) or a
+      running ``unittest.TestCase``, which covers Django's test runner too;
+    - Django's ``setup_test_environment()`` has run and its teardown has not
+      (``django.test.utils._TestState.saved_data`` exists).
+    """
+    for top in sys._current_frames().values():
+        frame: types.FrameType | None = top
+        while frame is not None:
+            code = frame.f_code
+            path = code.co_filename.replace("\\", "/")
+            for ending, name in _RUNNER_FRAMES:
+                if code.co_name == name and path.endswith(ending):
+                    return name
+            frame = frame.f_back
+    utils = sys.modules.get("django.test.utils")
+    if utils is not None and hasattr(getattr(utils, "_TestState", None), "saved_data"):
+        return "Django's test environment"
     return None
 
 
@@ -73,8 +93,8 @@ def _refuse_outside_tests(allow: object) -> None:
         raise configuration_error("dangerously_allow_outside_tests must be True or False")
     if not allow and test_run() is None:
         raise configuration_error(
-            "latticegate.testing runs only in a test run, and this does not look like one: no pytest, "
-            "python -m unittest or Django test runner was detected. Anything that trusts a test issuer "
+            "latticegate.testing runs only in a test run, and this does not look like one: no pytest "
+            "session, unittest run or Django test environment was found running in this process. Anything that trusts a test issuer "
             "accepts tokens that whoever runs this code can mint. Run it under your test runner; for a real "
             "issuer, use latticegate.create_issuer. Only if you really mean to run the test issuer outside "
             "tests, as an end-to-end test of a production build does, pass dangerously_allow_outside_tests=True"
@@ -156,6 +176,8 @@ class TestIssuer:
         if not isinstance(claims, Mapping):
             raise argument_error("claims must be a dict, such as {'sub': 'user-123'}")
         text = to_json(dict(claims), "claims")
+        if expires_in is not None:
+            int_option(expires_in, "expires_in (seconds)", 1, 86_400)
         issued_at = None if current_time is None else epoch_seconds(current_time, "current_time")
         if expired:
             lifetime = expires_in or 300
@@ -163,7 +185,8 @@ class TestIssuer:
         signer = (
             self._other_audience if wrong_audience else self._other_issuer if wrong_issuer else self._base
         )
-        token = signer.sign_test_token(text, expires_in, issued_at)
+        with core_guard():
+            token = signer.sign_test_token(text, expires_in, issued_at)
         if tampered:
             header, payload, signature = _payload(token)
             sub = payload.get("sub") if isinstance(payload.get("sub"), str) else ""

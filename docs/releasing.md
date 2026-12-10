@@ -300,15 +300,24 @@ for later releases. Its version is the workspace version
 
 What a release does for it: `python-wheels` builds the seven wheels with
 `PyO3/maturin-action` and `python-sdist` the source distribution, in jobs
-without credentials; `python-test` checks that all eight are there and
-that PyPI will render their metadata (`twine check`), installs each wheel
-where it runs (the Linux ones in clean `python:3.11-slim`,
-`python:3.15-slim` and `python:3.15-alpine` containers without Rust, on
-x86-64 and ARM64; the others on macOS and Windows runners) and runs the
-package's tests, the 48 adapter cases among them, against the installed
-wheel; then `pypi`, in the `release` environment, waits for approval and
-publishes. A rehearsal builds and tests everything and stops before
+without credentials, each uploaded as an artifact of a fixed name.
+`python-checksums`, before any test runs, checks that these are exactly the
+eight expected files (names and version) and records their SHA-256 sums.
+`python-test` checks that PyPI will render their metadata (`twine check`),
+installs each wheel where it runs (the Linux ones in clean
+`python:3.11-slim`, `python:3.15-slim` and `python:3.15-alpine` containers
+without Rust, on x86-64 and ARM64; macOS on arm64 and, for the x86-64
+wheel, under Rosetta with an x86-64 Python; Windows), builds the sdist into a
+wheel in one container and tests it in another, and runs the package's
+tests, the 48 adapter cases among them, against the installed wheel, with
+the test requirements pinned by hash (`bindings/python/requirements-dev.txt`)
+and no framework test skipped. Then `pypi`, in the `release` environment,
+waits for approval, downloads the eight artifacts by name, refuses any file
+the recorded sums do not list or that does not match them, and publishes
+exactly those. A rehearsal builds and tests everything and stops before
 `pypi`. A re-run after a partial upload publishes only what is missing.
+Before a release, refresh the pinned test requirements with the command at
+the top of `[dependency-groups]` in `bindings/python/pyproject.toml`.
 
 Check after the release: `pip install latticegate==x.y.z` in a clean
 environment, `python -c "import latticegate; print(latticegate.info())"`,

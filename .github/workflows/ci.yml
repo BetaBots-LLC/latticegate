@@ -934,8 +934,8 @@ jobs:
         with:
           enable-cache: false
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy && rustup default "$RUST_VERSION"
-      - name: The development tools, on Python 3.11 (the lowest supported)
-        run: uv venv --python 3.11 && uv pip install --group dev
+      - name: The development tools, on Python 3.11 (the lowest supported), pinned by hash
+        run: uv venv --python 3.11 && uv pip install --require-hashes -r requirements-dev.txt
       - name: ruff
         run: uv run --no-project ruff check . && uv run --no-project ruff format --check .
       - name: mypy --strict
@@ -944,6 +944,12 @@ jobs:
         run: |
           cargo fmt --check
           PYO3_PYTHON="$PWD/.venv/bin/python" cargo clippy --locked --all-targets -- -D warnings
+      - name: A panic in the core is an internal error (a build with the test hooks, never published)
+        env:
+          LATTICEGATE_REQUIRE_TEST_HOOKS: "1"
+        run: |
+          VIRTUAL_ENV="$PWD/.venv" uvx maturin@1.16.0 develop --uv --features test-hooks
+          uv run --no-project python -m pytest -q -W error tests/test_hardening.py
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           manifest-path: bindings/python/Cargo.toml
@@ -979,11 +985,14 @@ jobs:
         run: |
           uv venv --python "${{ matrix.python }}"
           uvx maturin@1.16.0 build --release --locked --out dist -i "$(uv python find "${{ matrix.python }}")"
-          uv pip install --group dev dist/*.whl
+          uv pip install --require-hashes -r requirements-dev.txt
+          uv pip install --no-deps dist/*.whl
       - name: The tests against the installed wheel (the 48 adapter cases on each framework, the README, the JWK Set cache)
         env:
           LATTICEGATE_EXPECT_INSTALLED: "1"
-        run: uv run --no-project python -m pytest -q
+          # A framework test that would be skipped fails instead.
+          LATTICEGATE_NO_SKIP: "1"
+        run: uv run --no-project python -m pytest -q -W error
 
   # The Linux wheels (manylinux and musllinux) and the source distribution, as
   # the release workflow builds them, each installed and tested in a clean
@@ -1026,6 +1035,12 @@ jobs:
             echo "== $image"
             docker run --rm -v "$PWD:/repo:ro" "$image" sh /repo/bindings/python/scripts/test-wheel.sh /repo /repo/bindings/python/dist
           done
+      - name: The sdist builds (with Rust, in one container) and its wheel passes (without, in another)
+        run: |
+          mkdir -p from-sdist
+          docker run --rm -v "$PWD:/repo:ro" -v "$PWD/from-sdist:/out" python:3.11 \
+            sh /repo/bindings/python/scripts/wheel-from-sdist.sh /repo/bindings/python/dist /out
+          docker run --rm -v "$PWD:/repo:ro" python:3.11-slim sh /repo/bindings/python/scripts/test-wheel.sh /repo /repo/from-sdist
 
   # ------------------------------------------------------------------ gate
 

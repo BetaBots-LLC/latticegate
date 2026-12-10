@@ -3,7 +3,7 @@
 
 use latticegate_jose::{Algorithm, JwkSet, SigningKey, VerifyingKey};
 use pyo3::prelude::*;
-use pyo3::types::PyAny;
+use pyo3::types::{PyAny, PyString};
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
@@ -176,9 +176,12 @@ impl PrivateJwk {
         self.key.verifying_key().thumbprint()
     }
 
-    /// The private JWK as JSON text: it holds the seed.
-    fn export_private_jwk(&self) -> String {
-        self.key.to_jwk().as_str().to_owned()
+    /// The private JWK as JSON text: it holds the seed. The Python string is
+    /// made straight from the zeroizing buffer, which is wiped when this
+    /// returns; the string itself is Python's and cannot be wiped.
+    fn export_private_jwk<'py>(&self, py: Python<'py>) -> Bound<'py, PyString> {
+        let jwk = self.key.to_jwk();
+        PyString::new(py, jwk.as_str())
     }
 
     fn __repr__(&self) -> String {
@@ -230,8 +233,9 @@ pub(crate) fn public_jwk(text: &str) -> PyResult<(String, &'static str, String, 
 #[pyfunction]
 pub(crate) fn thumbprint(text: &str) -> PyResult<String> {
     let map = jwk_map(text)?;
-    if map.contains_key("priv") {
-        scrub(map);
+    let private = map.contains_key("priv");
+    scrub(map);
+    if private {
         Ok(signing_key(text)?.verifying_key().thumbprint())
     } else {
         Ok(verifying_key(text)?.thumbprint())
@@ -298,7 +302,12 @@ pub(crate) fn trusted_keys(text: &str) -> Result<Vec<VerifyingKey>, BindingError
             }
             Ok(keys)
         }
-        Value::Object(map) => Ok(vec![verifying_key(&Value::Object(map).to_string())?]),
+        Value::Object(map) => {
+            // The text again, in a buffer that is wiped: the map may hold a
+            // private member, which verifying_key refuses.
+            let text = Zeroizing::new(Value::Object(map).to_string());
+            Ok(vec![verifying_key(&text)?])
+        }
         Value::Array(entries) => {
             if entries.is_empty() {
                 return Err(BindingError::configuration(

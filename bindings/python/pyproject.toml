@@ -59,6 +59,10 @@ compatibility = "pypi"
 locked = true
 strip = true
 
+# The development and test requirements. requirements-dev.txt pins them,
+# with hashes, for CI and the release run:
+#   uv pip compile pyproject.toml --group dev --universal --generate-hashes \
+#     --python-version 3.11 --no-header -o requirements-dev.txt
 [dependency-groups]
 dev = [
     "pytest>=9",
@@ -69,7 +73,11 @@ dev = [
     "uvicorn>=0.35",
     "django>=5.2",
     "flask>=3.1",
-    "httpx2",
+    # starlette.testclient (FastAPI's TestClient, which the README's test
+    # example uses) imports httpx2: Starlette 1.10 lists "httpx2>=2.0.0" in its
+    # "full" extra and warns that httpx is deprecated for it. httpx2 is
+    # published from github.com/pydantic/httpx2.
+    "httpx2>=2",
 ]
 
 [tool.pytest.ini_options]

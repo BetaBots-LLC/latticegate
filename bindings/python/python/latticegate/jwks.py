@@ -7,7 +7,7 @@ cached, and fetched again when the issuer rotates its key.
 
 The rules are those of the npm package's ``createRemoteJwkSet`` and of
 ``latticegate-tower``'s ``RemoteJwks``, on the standard library
-(``urllib.request``):
+(``socket``, ``ssl`` and ``http.client``, no proxy):
 
 - **https only.** ``http`` for exactly ``localhost``, ``127.0.0.0/8`` and
   ``[::1]``, and otherwise only with ``dangerously_allow_http=True``. No
@@ -21,8 +21,21 @@ The rules are those of the npm package's ``createRemoteJwkSet`` and of
 - **Rotation.** A token whose key is not in the set makes it be fetched
   again, at most once per ``cooldown`` (default 30 s); failed fetches count
   toward the cool-down too.
-- **Fail closed.** A fetch that fails, takes longer than ``timeout`` (default
-  5 s, connection, redirects and body together), answers anything but 200,
+- **One deadline.** ``timeout`` (default 5 s) bounds the whole exchange:
+  connection, TLS handshake, request, headers, redirects and body. Before
+  each blocking step the socket's timeout is set to the time left, and at
+  the deadline the waiting thread shuts the socket down, which ends the
+  worker thread that was reading it. Name resolution (DNS) cannot be
+  interrupted: a worker stuck there is left to end on its own, and while
+  any earlier worker of the set is still alive no new fetch starts (the
+  request is answered 503), so a set never holds more than one thread or
+  one socket.
+- **Direct connections.** The key set is fetched from the issuer directly:
+  no proxy setting is read (``HTTPS_PROXY``, the system's). TLS 1.3 at
+  least, the system's certificate store, the host name checked, with a TLS
+  context this set holds: code that changes the module defaults of ``ssl``
+  changes nothing here.
+- **Fail closed.** A fetch that fails, does not end by its deadline, answers anything but 200,
   sends more than 128 KiB (counted while reading) or more than 32 keys, is
   not a JSON object with a ``keys`` array, holds private or symmetric key
   material, or two keys with one ``kid``, leaves verification with
@@ -31,23 +44,27 @@ The rules are those of the npm package's ``createRemoteJwkSet`` and of
   checked by the Rust core.
 - **No background work.** Nothing runs between requests.
 
-``fetch`` replaces the HTTP client (for tests, or your own client): a
-function ``fetch(url, timeout) -> FetchResponse`` that does not follow
-redirects; the size and time limits still apply to what it returns.
+``fetch`` replaces the HTTP client (for tests, a proxy, or your own client):
+a function ``fetch(url, timeout) -> FetchResponse`` that does not follow
+redirects and must itself end within ``timeout`` seconds. The size limit and
+the deadline apply to what it returns; at the deadline the cache stops
+waiting for it (it cannot be interrupted), and starts no new fetch while it
+still runs.
 """
 
 from __future__ import annotations
 
 import asyncio
+import http.client
 import ipaddress
 import json
 import math
+import socket
+import ssl
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -61,7 +78,6 @@ __all__ = [
     "FetchResponse",
     "RemoteJwkSet",
     "create_remote_jwk_set",
-    "urllib_fetch",
 ]
 
 #: The largest JWK Set accepted, in bytes: 32 ML-DSA-87 keys with room to spare.
@@ -88,44 +104,61 @@ class FetchResponse:
 Fetch = Callable[[str, float], FetchResponse]
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Every redirect is handed back as it is, to be checked here."""
-
-    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
-        return None
+_ACCEPT = "application/jwk-set+json, application/json"
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect())
+class _Abandoned(Exception):
+    """The waiting side gave up on this exchange at its deadline."""
 
 
-def _chunks(response: Any) -> Iterator[bytes]:
-    try:
-        while chunk := response.read(16_384):
-            yield bytes(chunk)
-    finally:
-        response.close()
+class _Exchange:
+    """The sockets of one fetch, so that the waiting thread can shut them
+    down at the deadline, which ends the worker blocked on them."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sockets: list[socket.socket] = []
+        self.abandoned = False
+
+    def register(self, sock: socket.socket) -> None:
+        with self._lock:
+            if self.abandoned:
+                sock.close()
+                raise _Abandoned
+            self._sockets.append(sock)
+
+    def check(self) -> None:
+        if self.abandoned:
+            raise _Abandoned
+
+    def abort(self) -> None:
+        with self._lock:
+            self.abandoned = True
+            sockets, self._sockets = self._sockets, []
+        for sock in sockets:
+            # shutdown() wakes a thread blocked in recv on this socket (or on
+            # another descriptor of it); close() alone would not.
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            sock.close()
+
+    def release(self) -> None:
+        with self._lock:
+            sockets, self._sockets = self._sockets, []
+        for sock in sockets:
+            sock.close()
 
 
-def urllib_fetch(url: str, timeout: float) -> FetchResponse:
-    """The default ``fetch``: ``urllib.request`` with the system's
-    certificate store, no redirects followed, and ``Accept`` for JWK Sets.
-    The proxy settings of the environment (``HTTPS_PROXY``) apply."""
-    request = urllib.request.Request(  # noqa: S310 - the scheme is checked when the set is created
-        url,
-        headers={
-            "Accept": "application/jwk-set+json, application/json",
-            "User-Agent": f"latticegate-python/{_core.__version__}",
-        },
-    )
-    try:
-        response = _OPENER.open(request, timeout=timeout)
-    except urllib.error.HTTPError as error:
-        status = error.code
-        headers = {name.lower(): value for name, value in error.headers.items()}
-        error.close()
-        return FetchResponse(status, headers, b"")
-    headers = {name.lower(): value for name, value in response.headers.items()}
-    return FetchResponse(response.status, headers, _chunks(response))
+def _tls_context() -> ssl.SSLContext:
+    """The TLS context of one key set: the system's certificate store, the
+    host name checked, TLS 1.3 at least (as latticegate-tower's fetcher)."""
+    context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    return context
 
 
 @dataclass(frozen=True)
@@ -143,6 +176,14 @@ class _Attempt:
     snapshot: _Snapshot | None = None
     error: LatticegateError | None = None
     callbacks: list[Callable[[], None]] = field(default_factory=list)
+
+
+def _left(deadline: float) -> float:
+    """Seconds left before ``deadline``; past it, the exchange is over."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _Abandoned
+    return remaining
 
 
 def _unavailable(message: str) -> LatticegateError:
@@ -167,7 +208,15 @@ def _check_url(url: object, allow_http: bool, what: str) -> urllib.parse.SplitRe
         raise configuration_error(
             f'{what} must be a string such as "https://id.example.com/.well-known/jwks.json"'
         )
+    if not url.isascii():
+        raise configuration_error(
+            f"{what} must be written in ASCII: a host name in its xn-- form, a path percent-encoded"
+        )
     parts = urllib.parse.urlsplit(url)
+    try:
+        parts.port  # noqa: B018 - raises ValueError for a port out of range
+    except ValueError:
+        raise configuration_error(f"{what} has a port that is not a number from 0 to 65535") from None
     if parts.scheme not in ("https", "http") or not parts.hostname:
         raise configuration_error(
             f"{what} {_display(parts)!r} is not an absolute https URL; write it in full, such as "
@@ -262,7 +311,12 @@ class RemoteJwkSet:
             raise configuration_error("now must be a function that returns seconds, like time.monotonic")
         if on_error is not None and not callable(on_error):
             raise configuration_error("on_error must be a function")
-        self._fetch: Fetch = fetch or urllib_fetch
+        self._fetch: Fetch | None = fetch
+        self._tls = _tls_context()
+        self._worker: threading.Thread | None = None
+        # Set by the worker when it has finished with its sockets: a thread
+        # can still be alive for a moment after that.
+        self._worker_done: threading.Event | None = None
         self._clock: Callable[[], float] = now or time.monotonic
         self._on_error = on_error
         self._refresh_after = self.max_age - min(2 * self.cooldown, self.max_age / 2)
@@ -359,7 +413,7 @@ class RemoteJwkSet:
 
     def _refresh(self, seen: _Snapshot) -> _Snapshot:
         """A token named a key that ``seen`` lacks: a newer snapshot within
-        the rate limits, or ``seen``. Never raises."""
+        the rate limits, or ``seen`` (also when that refetch fails)."""
         with self._lock:
             snapshot, attempt, owner = self._plan_refresh(seen)
         if snapshot is not None:
@@ -368,7 +422,10 @@ class RemoteJwkSet:
         if owner:
             self._run(attempt)
         else:
-            self._join(attempt)
+            try:
+                self._join(attempt)
+            except LatticegateError:
+                return seen
         return attempt.snapshot or seen
 
     async def _refresh_async(self, seen: _Snapshot) -> _Snapshot:
@@ -380,7 +437,10 @@ class RemoteJwkSet:
         if owner:
             await asyncio.to_thread(self._run, attempt)
         else:
-            await self._join_async(attempt)
+            try:
+                await self._join_async(attempt)
+            except LatticegateError:
+                return seen
         return attempt.snapshot or seen
 
     def _retry_after(self) -> int:
@@ -425,7 +485,12 @@ class RemoteJwkSet:
                 callbacks = list(attempt.callbacks)
                 attempt.done.set()
             for callback in callbacks:
-                callback()
+                # One waiter whose event loop is gone must not keep the others
+                # waiting, nor reach the thread that ran the fetch.
+                try:
+                    callback()
+                except Exception:  # noqa: BLE001, S110
+                    pass
 
     def _failed(self, attempt: _Attempt, error: LatticegateError) -> None:
         with self._lock:
@@ -454,38 +519,58 @@ class RemoteJwkSet:
                 future.set_result(None)
 
         def wake() -> None:
-            loop.call_soon_threadsafe(resolve)
+            try:
+                loop.call_soon_threadsafe(resolve)
+            except RuntimeError:  # the waiter's event loop is closed
+                pass
 
         with self._lock:
             if attempt.done.is_set():
                 return
             attempt.callbacks.append(wake)
-        await future
+        try:
+            await asyncio.wait_for(future, self.timeout + 5)
+        except TimeoutError:
+            raise _unavailable(
+                f"the JWK Set at {self._shown} did not arrive within {self.timeout:g} s"
+            ) from None
+        finally:
+            with self._lock:
+                if wake in attempt.callbacks:
+                    attempt.callbacks.remove(wake)
 
     def _download(self) -> str:
-        """Fetches, bounds and checks the set within ``timeout``, in a worker
-        thread that is abandoned (and its response closed) at the deadline."""
+        """Fetches, bounds and checks the set by one deadline, in a worker
+        thread. At the deadline the waiting thread shuts the worker's socket
+        down; while an earlier worker of this set is alive (one abandoned in
+        name resolution, or a ``fetch`` function that does not end), no new
+        one starts."""
         box: dict[str, Any] = {}
         finished = threading.Event()
+        exchange = _Exchange()
+        deadline = time.monotonic() + self.timeout
 
         def work() -> None:
             try:
-                box["text"] = self._fetch_and_parse(box)
+                box["text"] = self._fetch_and_parse(deadline, exchange)
             except BaseException as error:  # noqa: BLE001 - handed to the waiting thread
                 box["error"] = error
             finally:
+                exchange.release()
                 finished.set()
 
-        worker = threading.Thread(target=work, name="latticegate-jwks-fetch", daemon=True)
+        with self._lock:
+            if self._worker_done is not None and not self._worker_done.is_set():
+                raise _unavailable(
+                    f"an earlier fetch of the JWK Set at {self._shown} has not ended yet (it did not finish by "
+                    "its deadline and is waiting on the network); no other fetch starts until it does. Check "
+                    "that the issuer, and its DNS, are reachable from this server"
+                )
+            worker = threading.Thread(target=work, name="latticegate-jwks-fetch", daemon=True)
+            self._worker, self._worker_done = worker, finished
         worker.start()
-        if not finished.wait(self.timeout):
-            box["abandoned"] = True
-            closer = box.get("close")
-            if callable(closer):
-                try:
-                    closer()
-                except Exception:  # noqa: BLE001, S110 - best effort: the answer is already decided
-                    pass
+        if not finished.wait(max(0.0, deadline - time.monotonic())):
+            exchange.abort()
             raise _unavailable(
                 f"the JWK Set at {self._shown} did not arrive within {self.timeout:g} s; check that the "
                 "issuer is reachable from this server"
@@ -494,27 +579,29 @@ class RemoteJwkSet:
             error = box["error"]
             if isinstance(error, LatticegateError):
                 raise error
+            if isinstance(error, _Abandoned | TimeoutError | socket.timeout):
+                raise _unavailable(
+                    f"the JWK Set at {self._shown} did not arrive within {self.timeout:g} s; check that the "
+                    "issuer is reachable from this server"
+                )
             raise _unavailable(
                 f"GET {self._shown} failed ({type(error).__name__}: {_redact(str(error))}); check that the "
                 "issuer is reachable from this server"
             )
         return str(box["text"])
 
-    def _fetch_and_parse(self, box: dict[str, Any]) -> str:
+    def _fetch_and_parse(self, deadline: float, exchange: _Exchange) -> str:
         parts = self._parts
-        deadline = time.monotonic() + self.timeout
         for hop in range(MAX_REDIRECTS + 1):
-            remaining = max(0.001, deadline - time.monotonic())
-            response = self._fetch(parts.geturl(), remaining)
-            body = response.body
-            closer = getattr(body, "close", None)
-            if closer is not None:
-                box["close"] = closer
-            status = int(response.status)
-            headers = {str(name).lower(): str(value) for name, value in dict(response.headers).items()}
+            body: bytes | Iterable[bytes]
+            if self._fetch is None:
+                status, headers, body = self._direct_get(parts, deadline, exchange)
+            else:
+                response = self._fetch(parts.geturl(), _left(deadline))
+                status = int(response.status)
+                headers = {str(name).lower(): str(value) for name, value in dict(response.headers).items()}
+                body = response.body
             if status in (301, 302, 303, 307, 308):
-                if callable(closer):
-                    closer()
                 if not self._allow_redirects:
                     raise _unavailable(
                         f"GET {_display(parts)} answered with a redirect; configure the final URL of the JWK "
@@ -526,38 +613,107 @@ class RemoteJwkSet:
                 parts = self._redirect_target(parts, headers.get("location"))
                 continue
             if status != 200:
-                if callable(closer):
-                    closer()
                 raise _unavailable(
                     f"GET {_display(parts)} answered {status} instead of 200; check the URL and the issuer"
                 )
             length = headers.get("content-length")
             if length is not None and length.isdigit() and int(length) > MAX_JWKS_BYTES:
-                if callable(closer):
-                    closer()
                 raise _invalid(f"the JWK Set at {self._shown} is larger than {MAX_JWKS_BYTES} bytes")
-            data = self._read(body, deadline, box)
+            data = self._read(body, deadline, exchange)
             return _core.parse_jwk_set(data, MAX_JWKS_KEYS, self._shown)
         raise _unavailable(f"GET {self._shown} redirected more than {MAX_REDIRECTS} times")
 
-    def _read(self, body: bytes | Iterable[bytes], deadline: float, box: Mapping[str, Any]) -> bytes:
+    def _too_large(self) -> LatticegateError:
+        return _invalid(
+            f"the JWK Set at {self._shown} is larger than {MAX_JWKS_BYTES} bytes; check that the URL is the "
+            "issuer's jwks_uri and that the issuer publishes only its current keys"
+        )
+
+    def _read(self, body: bytes | Iterable[bytes], deadline: float, exchange: _Exchange) -> bytes:
         if isinstance(body, bytes | bytearray):
             if len(body) > MAX_JWKS_BYTES:
-                raise _invalid(f"the JWK Set at {self._shown} is larger than {MAX_JWKS_BYTES} bytes")
+                raise self._too_large()
             return bytes(body)
         collected = bytearray()
         for chunk in body:
-            if box.get("abandoned"):
-                break
+            exchange.check()
+            _left(deadline)
             collected += chunk
             if len(collected) > MAX_JWKS_BYTES:
-                raise _invalid(
-                    f"the JWK Set at {self._shown} is larger than {MAX_JWKS_BYTES} bytes; check that the URL "
-                    "is the issuer's jwks_uri and that the issuer publishes only its current keys"
-                )
-            if time.monotonic() > deadline:
-                raise _unavailable(f"the JWK Set at {self._shown} did not arrive within {self.timeout:g} s")
+                raise self._too_large()
         return bytes(collected)
+
+    def _direct_get(
+        self, parts: urllib.parse.SplitResult, deadline: float, exchange: _Exchange
+    ) -> tuple[int, dict[str, str], bytes]:
+        """One GET on a connection of its own: no proxy, no redirect
+        followed, the socket's timeout set to the time left before each
+        blocking step, and every socket registered with ``exchange``."""
+        host = parts.hostname or ""
+        tls = parts.scheme == "https"
+        port = parts.port or (443 if tls else 80)
+        # Name resolution cannot be interrupted; see _download.
+        addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        exchange.check()
+        raw: socket.socket | None = None
+        failure: OSError | None = None
+        for family, kind, proto, _name, address in addresses:
+            candidate = socket.socket(family, kind, proto)
+            exchange.register(candidate)
+            try:
+                candidate.settimeout(_left(deadline))
+                candidate.connect(address)
+            except OSError as error:
+                failure = error
+                continue
+            raw = candidate
+            break
+        if raw is None:
+            raise failure or OSError(f"no address for {host}")
+        # A second descriptor of the same socket: shutting it down at the
+        # deadline also wakes a read through the TLS layer.
+        exchange.register(raw.dup())
+        connection: socket.socket = raw
+        if tls:
+            raw.settimeout(_left(deadline))
+            connection = self._tls.wrap_socket(raw, server_hostname=host)
+            exchange.register(connection)
+        client = http.client.HTTPConnection(host, port)
+        client.sock = connection  # used as it is: HTTPConnection never connects by itself here
+        response: http.client.HTTPResponse | None = None
+        try:
+            target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+            connection.settimeout(_left(deadline))
+            client.putrequest("GET", target, skip_accept_encoding=True)
+            client.putheader("Accept", _ACCEPT)
+            client.putheader("User-Agent", f"latticegate-python/{_core.__version__}")
+            client.endheaders()
+            connection.settimeout(_left(deadline))
+            # Read here rather than through getresponse(), which may close the
+            # socket whose timeout each read below sets.
+            response = http.client.HTTPResponse(connection, method="GET")
+            response.begin()
+            status = response.status
+            headers = {name.lower(): value for name, value in response.getheaders()}
+            if status != 200:
+                return status, headers, b""
+            length = headers.get("content-length")
+            if length is not None and length.isdigit() and int(length) > MAX_JWKS_BYTES:
+                raise self._too_large()
+            collected = bytearray()
+            while True:
+                connection.settimeout(_left(deadline))
+                chunk = response.read(16_384)
+                if not chunk:
+                    break
+                collected += chunk
+                if len(collected) > MAX_JWKS_BYTES:
+                    raise self._too_large()
+            return status, headers, bytes(collected)
+        finally:
+            if response is not None:
+                response.close()
+            client.close()
 
     def _redirect_target(
         self, current: urllib.parse.SplitResult, location: str | None

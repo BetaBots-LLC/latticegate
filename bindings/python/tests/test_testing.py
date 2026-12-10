@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from frameworks import need
 from latticegate import AuthFailure, AuthResult, LatticegateError, create_authenticator, jwt
 from latticegate.testing import create_test_issuer, test_run
 
@@ -57,19 +58,47 @@ def test_a_test_token_is_refused_by_every_other_verifier() -> None:
 
 
 def test_it_refuses_to_run_outside_a_test_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert test_run() is not None
-    monkeypatch.delenv("PYTEST_VERSION", raising=False)
-    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    monkeypatch.setitem(sys.modules, "__main__", type(sys)("__main__"))
-    mail = sys.modules.get("django.core.mail")
-    if mail is not None and hasattr(mail, "outbox"):
-        monkeypatch.delattr(mail, "outbox")
+    import latticegate.testing
+
+    assert test_run() == "wrap_session", "pytest's session is on the main thread's stack"
+    # As in a deployment: no test runner running. What a deployment can have
+    # by accident does not count: pytest's variables inherited from the
+    # environment, and Django's locmem outbox.
+    monkeypatch.setattr(latticegate.testing, "_RUNNER_FRAMES", ())
+    monkeypatch.setenv("PYTEST_VERSION", "9.2.0")
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", "tests/test_x.py::test_y (call)")
+    mail = type(sys)("django.core.mail")
+    mail.outbox = []  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "django.core.mail", mail)
     assert test_run() is None
     with pytest.raises(LatticegateError) as caught:
         create_test_issuer(audience="orders-api")
     assert caught.value.code == "ERR_CONFIGURATION"
     assert "dangerously_allow_outside_tests" in str(caught.value)
     create_test_issuer(audience="orders-api", dangerously_allow_outside_tests=True)
+    # Django's test environment, set up and not torn down, counts.
+    utils = type(sys)("django.test.utils")
+    utils._TestState = type("_TestState", (), {"saved_data": object()})  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "django.test.utils", utils)
+    assert test_run() == "Django's test environment"
+
+
+def test_a_unittest_run_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import unittest
+
+    import latticegate.testing
+
+    # Without pytest's frame: a TestCase that runs is enough.
+    monkeypatch.setattr(latticegate.testing, "_RUNNER_FRAMES", latticegate.testing._RUNNER_FRAMES[1:])
+    seen: list[str | None] = []
+
+    class Case(unittest.TestCase):
+        def test_it(self) -> None:
+            seen.append(test_run())
+
+    unittest.TextTestRunner(stream=io.StringIO()).run(unittest.defaultTestLoader.loadTestsFromTestCase(Case))
+    assert seen == ["run"]
 
 
 def test_its_fetch_serves_only_its_jwks() -> None:
@@ -105,7 +134,7 @@ def test_how_each_server_hands_over_two_authorization_lines() -> None:
     with werkzeug_server(wsgi) as port:
         send(port, "GET", "/", lines, None)
     assert seen["wsgi"] == "Bearer one,Bearer two"
-    pytest.importorskip("django")
+    need("django")
     from django.http import HttpResponse
     from django.test.utils import override_settings
     from django.urls import path

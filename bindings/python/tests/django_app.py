@@ -14,14 +14,14 @@ STATE: dict[str, Any] = {}
 
 
 def route(request: HttpRequest) -> HttpResponse:
-    answer = STATE["fixture"].saw(getattr(request, "auth", None))
+    answer = STATE["fixture"].saw(getattr(request, "latticegate_auth", None))
     if answer is None:
         return HttpResponse("the route ran without a verified token", status=500)
     return JsonResponse(answer)
 
 
 class PlantMiddleware:
-    """Puts the case's planted value in request.auth before the adapter runs."""
+    """Puts the case's planted value in request.latticegate_auth before the adapter runs."""
 
     def __init__(self, get_response: Any) -> None:
         self.get_response = get_response
@@ -29,7 +29,7 @@ class PlantMiddleware:
     def __call__(self, request: HttpRequest) -> Any:
         planted = STATE["fixture"].plant_value()
         if planted is not None:
-            request.auth = planted
+            request.latticegate_auth = planted
         return self.get_response(request)
 
 

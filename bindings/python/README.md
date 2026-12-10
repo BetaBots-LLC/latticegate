@@ -50,22 +50,29 @@ auth = create_authenticator(
 )
 ```
 
-**FastAPI**: `require_auth` is a dependency.
+**FastAPI**: `require_auth` is a dependency. Put it in the route's (or the
+router's) `dependencies=[...]`, which FastAPI resolves before the route's
+own parameters, so nothing of the route runs for a refused request; declare
+the same object again as a parameter to receive the token (FastAPI resolves
+it once per request).
 
 ```python
 from fastapi import Depends, FastAPI
 from latticegate.fastapi import exception_handlers, require_auth
 
 app = FastAPI(exception_handlers=exception_handlers)
+protected = require_auth(auth)
 
 
-@app.get("/api/orders")
-def orders(token=Depends(require_auth(auth))):
+@app.get("/api/orders", dependencies=[Depends(protected)])
+def orders(token=Depends(protected)):
     return {"user": token.claims["sub"]}
 ```
 
-FastAPI parses a body the route declares *before* it runs the route's
-dependencies. To refuse a request before any body is read, protect the
+A dependency that a route's parameters list *before* `Depends(protected)`
+would run first, which is why the form above lists it in `dependencies`.
+FastAPI also parses a body the route declares before it resolves any
+dependency. To refuse a request before any body is read, protect the
 application (or a mounted sub-application) with the middleware, which runs
 before routing; it also serves Starlette and any other ASGI application:
 
@@ -82,7 +89,9 @@ def create_order(order: dict, request: Request):
     return {"user": request.auth.claims["sub"], "order": order}
 ```
 
-**Django**: a view decorator; the verified token is `request.auth`.
+**Django**: a view decorator; the verified token is
+`request.latticegate_auth` (`request.auth` is Django REST framework's,
+which sets it during its own authentication).
 
 ```python
 from django.http import JsonResponse
@@ -91,7 +100,7 @@ from latticegate.django import require_auth
 
 @require_auth(auth)
 def orders(request):
-    return JsonResponse({"user": request.auth.claims["sub"]})
+    return JsonResponse({"user": request.latticegate_auth.claims["sub"]})
 ```
 
 Or the middleware, for every request under the paths you list, before URL
@@ -103,21 +112,26 @@ MIDDLEWARE = ["latticegate.django.AuthMiddleware", ...]  # before CsrfViewMiddle
 LATTICEGATE = {"AUTHENTICATOR": "orders.auth.auth", "PATHS": ["/api/"]}
 ```
 
-**Flask**: a view decorator; the verified token is `g.auth`.
-`protect(blueprint, auth)` checks every route of a blueprint.
+**Flask**: the WSGI middleware refuses before Flask sees the request (no
+`before_request` hook, extension or view runs, and no body is read); the
+verified token is `current_auth()`.
 
 ```python
-from flask import Flask, g
-from latticegate.flask import require_auth
+from flask import Flask
+from latticegate.flask import AuthMiddleware, current_auth
 
 app = Flask(__name__)
+app.wsgi_app = AuthMiddleware(app.wsgi_app, auth=auth, paths=["/api/"])
 
 
 @app.get("/api/orders")
-@require_auth(auth)
 def orders():
-    return {"user": g.auth.claims["sub"]}
+    return {"user": current_auth().claims["sub"]}
 ```
+
+`@require_auth(auth)` on a view and `protect(blueprint, auth)` check inside
+Flask instead, after the application's own `before_request` hooks (which,
+as Flask-WTF's CSRF protection does, may read the body first).
 
 Without a framework, `auth.check(authorization_lines)` returns the verified
 token (an `AuthResult`) or the answer to send (an `AuthFailure`: `status`,
@@ -196,13 +210,20 @@ stable `code` (`ERR_JWT_EXPIRED`, `ERR_JWT_SIGNATURE_INVALID`, ...; the
 [error reference](https://latticegate.dev/docs/reference/errors) says what
 each means and what to change). `jwt.verify` also takes a remote JWK Set
 (`create_remote_jwk_set(url)`); `jwt.verify_async` fetches it off the
-event loop.
+event loop. The set is fetched directly from the issuer, over TLS 1.3 with
+the system's certificates and a TLS context of its own, within one deadline
+for the whole exchange (5 s by default); no proxy setting is read: for a
+proxy, pass your own client as `fetch=`.
 
 A `PrivateJwk` holds secret material: it never shows it (`repr`, `str`),
 and refuses pickling and copying; `key.export_private_jwk()` is the one way
 out, for a secret manager. The Rust memory holding the seed is wiped when
 the key is collected, but Python cannot wipe the strings a key came from or
-was exported to.
+was exported to. When a call that takes a private JWK fails, its own frames
+hold the key text only in an object whose `repr` hides it, so error
+reporters that print local variables do not show it; your own variables
+(the string you read from the environment, for example) are yours to keep
+out of such reports.
 
 ## Typed claims
 
@@ -227,16 +248,19 @@ typed_auth = create_authenticator(
 )
 ```
 
-A model may require and narrow the claims the token decides (`sub`, `aud`,
-`exp`, `scope`, ...), never supply or change them.
+The model validates in strict mode (`"42"` is not `42`, `"yes"` is not
+`True`): the issuer decides the types. A model may require and narrow the
+claims the token decides (`sub`, `aud`, `exp`, `scope`, ...), never supply or
+change them.
 
 ## Test your routes
 
 `latticegate.testing` makes a test issuer with a key that exists only in
 the test process, the tokens your tests need (valid ones, and expired,
 wrong audience, wrong issuer, tampered and classical ones), and the options
-of the authenticator under test. It refuses to run outside a test run
-(pytest, `python -m unittest`, Django's test runner), and its tokens carry
+of the authenticator under test. It refuses to run unless a test runner is
+running tests in the process (a pytest session, a `unittest` run, Django's
+test environment; environment variables do not count), and its tokens carry
 `latticegate_test_token: true`, which every other verifier refuses.
 
 ```python
@@ -249,8 +273,10 @@ from latticegate.testing import create_test_issuer
 def create_app(auth):
     app = FastAPI(exception_handlers=exception_handlers)
 
-    @app.get("/api/orders")
-    def orders(token=Depends(require_auth(auth))):
+    protected = require_auth(auth)
+
+    @app.get("/api/orders", dependencies=[Depends(protected)])
+    def orders(token=Depends(protected)):
         return {"user": token.claims["sub"]}
 
     return app
@@ -306,7 +332,8 @@ maturin develop --uv && uv run --no-project pytest
 
 Free-threaded CPython builds (3.14t, 3.15t) are not covered by the wheels
 (their stable ABI is new in 3.15); pip builds from the source distribution
-there.
+there, and the module asks for the GIL (Python re-enables it on import,
+with a warning) until free-threaded builds are tested in CI.
 
 ## Licence
 

@@ -3,20 +3,31 @@
 >>> from fastapi import Depends, FastAPI
 >>> from latticegate.fastapi import exception_handlers, require_auth
 >>> app = FastAPI(exception_handlers=exception_handlers)
->>> @app.get("/api/orders")
-... def orders(token=Depends(require_auth(auth))):                 # doctest: +SKIP
+>>> protected = require_auth(auth)                                  # doctest: +SKIP
+>>> @app.get("/api/orders", dependencies=[Depends(protected)])
+... def orders(token=Depends(protected)):                          # doctest: +SKIP
 ...     return {"user": token.claims["sub"]}
+
+Put ``Depends(require_auth(auth))`` in the route's (or the router's, or the
+application's) ``dependencies=[...]``: FastAPI resolves those first, before
+the dependencies of the route's own parameters, so nothing of the route
+runs for a request it refuses. A dependency listed in the parameters before
+``Depends(require_auth(auth))``, and its sub-dependencies, would run first.
+To read the token in the route, declare the same dependency object again
+as a parameter: FastAPI resolves it once per request and gives the cached
+result (or read ``request.auth``).
 
 ``require_auth(auth)`` refuses with :class:`AuthRefused`, an
 ``HTTPException`` with the status and headers of the answer; with
 ``exception_handlers`` (or :func:`add_exception_handler`) the body is the
 JSON body every latticegate middleware sends, without it FastAPI's own
-``{"detail": ...}``. The verified token is the dependency's value, and also
-``request.auth``.
+``{"detail": ...}``. ``on_error`` receives a
+:class:`~latticegate.auth.RequestInfo` (the Starlette request as its
+``request`` attribute).
 
-FastAPI reads and parses a body the route declares *before* it runs the
-route's dependencies (``fastapi.routing.get_request_handler``). To refuse a
-request before any body is read, protect the application (or a mounted
+FastAPI reads and parses a body the route declares *before* it resolves any
+dependency (``fastapi.routing.get_request_handler``). To refuse a request
+before any body is read, protect the application (or a mounted
 sub-application) with :class:`AuthMiddleware` instead, which runs before
 routing; the route then reads the token from ``request.auth``.
 
@@ -33,7 +44,7 @@ from fastapi.responses import Response
 
 from ._util import asgi_authorization
 from .asgi import AuthMiddleware
-from .auth import Authenticator, AuthFailure, AuthResult, as_authenticator
+from .auth import Authenticator, AuthFailure, AuthResult, RequestInfo, as_authenticator
 
 __all__ = [
     "AuthMiddleware",
@@ -84,13 +95,16 @@ def add_exception_handler(app: FastAPI) -> None:
 
 def require_auth(auth: Authenticator[C]) -> Callable[[Request], Awaitable[AuthResult[C]]]:
     """A FastAPI dependency that authenticates the request with ``auth`` and
-    returns the verified token (``Depends(require_auth(auth))``), or raises
-    :class:`AuthRefused`. For other scopes on some routes, make another
+    returns the verified token, or raises :class:`AuthRefused`. Use it in
+    ``dependencies=[Depends(...)]`` of the route, router or application (see
+    the module documentation for why), and declare the same object again as
+    a parameter to receive the token. For other scopes on some routes, make another
     authenticator with them (it can share the remote JWK Set: ``keys=``)."""
     checked: Authenticator[C] = as_authenticator(auth, "require_auth")
 
     async def latticegate_auth(request: Request) -> AuthResult[C]:
-        outcome = await checked.check_async(asgi_authorization(request.scope), request)
+        info = RequestInfo(request.method, request.url.path, request)
+        outcome = await checked.check_async(asgi_authorization(request.scope), info)
         if isinstance(outcome, AuthFailure):
             request.scope.pop("auth", None)
             raise AuthRefused(outcome)

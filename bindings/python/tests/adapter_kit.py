@@ -67,6 +67,8 @@ class Fixture:
     now: float = field(default_factory=time.monotonic)
     down: bool = False
     codes: list[str] = field(default_factory=list)
+    #: repr() of everything on_error received: it must show no credential.
+    reported: list[str] = field(default_factory=list)
     planted: dict[str, Any] | None = None
     ran: bool = False
     seen: Any = None
@@ -108,6 +110,7 @@ class Fixture:
     def on_error(self, error: LatticegateError, request: object) -> None:
         with self.lock:
             self.codes.append(error.code)
+            self.reported += [repr(error), str(error), repr(request), str(request)]
 
     def authenticator(self) -> Authenticator[Any]:
         fixture = self.file["fixture"]
@@ -231,6 +234,7 @@ def run_case(fixture: Fixture, port: int, case: dict[str, Any], tokens: dict[str
     outage = fixture.file["fixture"]["outage"]
     with fixture.lock:
         fixture.codes, fixture.ran, fixture.seen, fixture.planted = [], False, None, request.get("plant")
+        fixture.reported = []
         if case.get("outage"):
             # The cached set is past its lifetime, and the endpoint fails.
             fixture.down = True
@@ -243,7 +247,12 @@ def run_case(fixture: Fixture, port: int, case: dict[str, Any], tokens: dict[str
                 fixture.down = False
                 fixture.now += outage["afterSeconds"]
     with fixture.lock:
-        codes, ran, seen = list(fixture.codes), fixture.ran, fixture.seen
+        codes, ran, seen, reported = (
+            list(fixture.codes),
+            fixture.ran,
+            fixture.seen,
+            " ".join(fixture.reported),
+        )
     problems = []
     if answer.status != case["status"]:
         problems.append(f"answered {answer.status}, expected {case['status']} (body {answer.body[:200]!r})")
@@ -274,6 +283,14 @@ def run_case(fixture: Fixture, port: int, case: dict[str, Any], tokens: dict[str
         for value in sent:
             if any(value[i : i + 16].lower() in everything for i in range(0, len(value) - 15, 16)):
                 problems.append("the answer repeats part of the request; a refusal must not echo the request")
+                break
+        # Nor may on_error's arguments show a credential: header values (the
+        # token) and the path's query string, by the same 16-character windows.
+        credentials = [value for name, value in headers if name == "authorization"]
+        credentials += [path.partition("?")[2]] if "?" in path else []
+        for value in credentials:
+            if any(value[i : i + 16] in reported for i in range(0, len(value) - 15, 16)):
+                problems.append(f"repr() of what on_error received shows a credential: {reported[:300]!r}")
                 break
     if request.get("plant") is not None:
         if case["code"] is None and (

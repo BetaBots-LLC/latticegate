@@ -558,3 +558,244 @@ def test_a_header_without_a_token_is_answered_without_the_keys(issuer: Issuer) -
         "ERR_JWKS_UNAVAILABLE",
         "30",
     )
+
+
+# -- the default client: one deadline, sockets shut at it, no proxy, its own TLS ------
+
+
+class RawServer:
+    """A TCP server on loopback that does what ``behave(conn)`` says with each
+    connection, and records when the client closed its end."""
+
+    def __init__(self, behave: Callable[[Any], None]) -> None:
+        import socket
+
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        self.closed_by_client = threading.Event()
+        self.behave = behave
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self) -> None:
+        try:
+            conn, _ = self.listener.accept()
+        except OSError:
+            return
+        with conn:
+            try:
+                self.behave(conn)
+            except OSError:
+                self.closed_by_client.set()
+                return
+            # Wait for the client's side to go away.
+            conn.settimeout(20)
+            try:
+                while conn.recv(1024):
+                    pass
+            except OSError:
+                pass
+            self.closed_by_client.set()
+
+    def close(self) -> None:
+        self.listener.close()
+
+
+def drip(conn: Any) -> None:
+    conn.recv(4096)
+    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+    for _ in range(200):  # one byte every 0.1 s: each read is short, the whole is not
+        conn.sendall(b" ")
+        time.sleep(0.1)
+
+
+def silent_after_request(conn: Any) -> None:
+    conn.recv(4096)  # the request (or a TLS ClientHello), and then nothing
+
+
+def ends_at_the_deadline(keys: Any, server: RawServer, timeout: float) -> None:
+    started = time.monotonic()
+    with pytest.raises(LatticegateError) as caught:
+        keys.current()
+    elapsed = time.monotonic() - started
+    assert caught.value.code == "ERR_JWKS_UNAVAILABLE"
+    assert "did not arrive within" in str(caught.value)
+    assert elapsed < timeout + 0.5, f"{elapsed:.2f} s for a deadline of {timeout} s"
+    keys._worker.join(2)
+    assert not keys._worker.is_alive(), "the worker thread ended at the deadline"
+    assert server.closed_by_client.wait(3), "the socket was closed at the deadline"
+
+
+@pytest.mark.parametrize(
+    ("scheme", "behave"),
+    [("http", drip), ("http", silent_after_request), ("https", silent_after_request)],
+    ids=["a body that drips one byte at a time", "no headers", "a stalled TLS handshake"],
+)
+def test_one_deadline_for_the_whole_exchange(scheme: str, behave: Callable[[Any], None]) -> None:
+    server = RawServer(behave)
+    try:
+        keys = create_remote_jwk_set(f"{scheme}://127.0.0.1:{server.port}/jwks", timeout=1)
+        ends_at_the_deadline(keys, server, 1)
+    finally:
+        server.close()
+
+
+def test_no_new_fetch_while_an_earlier_one_is_still_alive() -> None:
+    release = threading.Event()
+    calls = 0
+    clock = [0.0]
+
+    def stuck(url: str, timeout: float) -> FetchResponse:
+        nonlocal calls
+        calls += 1
+        release.wait(20)  # a fetch function that ignores its timeout
+        return FetchResponse(503, {}, b"")
+
+    keys = create_remote_jwk_set(URL, fetch=stuck, timeout=0.3, cooldown=1, now=lambda: clock[0])
+    assert code_of(keys.current) == "ERR_JWKS_UNAVAILABLE"
+    clock[0] += 2  # past the cool-down
+    with pytest.raises(LatticegateError) as caught:
+        keys.current()
+    assert "has not ended yet" in str(caught.value)
+    assert calls == 1, "no second worker while the first is alive"
+    release.set()
+    assert keys._worker is not None
+    keys._worker.join(5)
+    clock[0] += 2
+    assert code_of(keys.current) == "ERR_JWKS_UNAVAILABLE"  # a new fetch (503 from the stub)
+    assert calls == 2
+
+
+def test_no_proxy_is_read(issuer: Issuer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A proxy named in the environment is not used: the set is fetched
+    directly (the proxy here does not exist)."""
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    document = issuer.document()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(document)))
+            self.end_headers()
+            self.wfile.write(document)
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        keys = create_remote_jwk_set(f"http://localhost:{server.server_port}/jwks")
+        assert keys.current()["keys"][0]["kid"] == issuer.key.kid
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_tls_context_is_the_sets_own(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    """Turning off verification in the ssl module's defaults (a common
+    workaround elsewhere in a process) changes nothing for the key set: a
+    self-signed certificate is still refused."""
+    import shutil
+    import ssl
+    import subprocess
+
+    monkeypatch.setattr(ssl, "_create_default_https_context", ssl._create_unverified_context)
+    keys = create_remote_jwk_set("https://127.0.0.1:1/jwks")
+    assert keys._tls.verify_mode == ssl.CERT_REQUIRED
+    assert keys._tls.check_hostname is True
+    assert keys._tls.minimum_version == ssl.TLSVersion.TLSv1_3
+    openssl = shutil.which("openssl")
+    if openssl is None:
+        pytest.skip(
+            "openssl is not installed: the handshake part of this test needs a self-signed certificate"
+        )
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    subprocess.run(
+        [
+            openssl,
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-days",
+            "1",
+            "-subj",
+            "/CN=127.0.0.1",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    served = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    served.load_cert_chain(cert, key)
+
+    def tls(conn: Any) -> None:
+        with served.wrap_socket(conn, server_side=True) as wrapped:
+            wrapped.recv(4096)
+
+    server = RawServer(tls)
+    try:
+        keys = create_remote_jwk_set(f"https://127.0.0.1:{server.port}/jwks")
+        with pytest.raises(LatticegateError) as caught:
+            keys.current()
+        assert caught.value.code == "ERR_JWKS_UNAVAILABLE"
+        assert "CERTIFICATE_VERIFY_FAILED" in str(caught.value) or "certificate" in str(caught.value).lower()
+    finally:
+        server.close()
+
+
+def test_a_waiter_whose_loop_is_closed_or_cancelled_holds_nobody_up(issuer: Issuer) -> None:
+    keys = issuer.remote()
+    gate = threading.Event()
+
+    def slow(url: str, timeout: float) -> FetchResponse:
+        gate.wait(5)
+        return issuer.fetch(url, timeout)
+
+    keys._fetch = slow
+    owner_result: list[Any] = []
+    owner = threading.Thread(target=lambda: owner_result.append(keys.current()))
+    owner.start()
+    while keys._inflight is None:
+        time.sleep(0.01)
+
+    async def join_then_close() -> None:
+        task = asyncio.ensure_future(keys._snapshot_async())
+        await asyncio.sleep(0.05)
+        task.cancel()  # a cancelled waiter removes its wake-up
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(join_then_close())
+    # A waiter on a loop that is then closed: its wake-up fails, and is ignored.
+    assert keys._inflight.callbacks == [], "the cancelled waiter removed its wake-up"
+    closed = asyncio.new_event_loop()
+    pending = closed.create_task(keys._snapshot_async())
+    closed.run_until_complete(asyncio.sleep(0.05))
+    assert len(keys._inflight.callbacks) == 1
+    closed.close()  # with the waiter still registered
+    later: list[Any] = []
+
+    async def wait_normally() -> None:
+        later.append(await keys._snapshot_async())
+
+    waiter = threading.Thread(target=lambda: asyncio.run(wait_normally()))
+    waiter.start()
+    time.sleep(0.05)
+    gate.set()
+    owner.join(5)
+    waiter.join(5)
+    assert owner_result and owner_result[0]["keys"][0]["kid"] == issuer.key.kid
+    assert later and later[0].text
+    del pending

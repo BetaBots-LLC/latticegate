@@ -22,6 +22,12 @@ readme = "README.md"
 name = "_core"
 crate-type = ["cdylib"]
 
+[features]
+# `_core._test_panic()`, for the test of how a panic reaches Python. Only
+# for test builds (`maturin develop --features test-hooks`); never in a
+# published wheel.
+test-hooks = []
+
 [dependencies]
 # abi3-py311: one wheel per platform for every supported CPython (3.11 and
 # later, GIL builds); see decision record 0017 for the versions and for

@@ -9,7 +9,9 @@ never reaches routing, and no body is read or parsed.
 >>> # in a route: request.auth is the verified AuthResult           # doctest: +SKIP
 
 The verified token goes in ``scope["auth"]``, which Starlette and FastAPI
-hand out as ``request.auth``. A value already there (put by other code
+hand out as ``request.auth``. ``on_error`` receives a
+:class:`~latticegate.auth.RequestInfo` (method and path; the scope, which
+holds the ``Authorization`` header, only as its ``request`` attribute). A value already there (put by other code
 before this middleware) is replaced, or never reaches the application.
 ASGI servers keep repeated header lines apart, so two ``Authorization``
 lines arrive as two values and are refused (``ERR_BEARER_MULTIPLE``).
@@ -21,7 +23,7 @@ from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
 from ._util import asgi_authorization
-from .auth import Authenticator, AuthFailure, as_authenticator
+from .auth import Authenticator, AuthFailure, RequestInfo, as_authenticator
 
 __all__ = ["AuthMiddleware", "send_failure"]
 
@@ -57,7 +59,8 @@ class AuthMiddleware:
         if scope["type"] not in ("http", "websocket"):
             await self.app(scope, receive, send)
             return
-        outcome = await self.auth.check_async(asgi_authorization(scope), scope)
+        info = RequestInfo(str(scope.get("method", "WEBSOCKET")), str(scope.get("path", "")), scope)
+        outcome = await self.auth.check_async(asgi_authorization(scope), info)
         if isinstance(outcome, AuthFailure):
             if scope["type"] == "websocket":
                 # Closing before the handshake is accepted: the server answers 403.

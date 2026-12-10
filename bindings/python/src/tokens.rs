@@ -303,22 +303,22 @@ pub(crate) fn sign_signing_input<'py>(
     use latticegate_mldsa::{SystemRandom, mldsa44, mldsa65, mldsa87};
     let jwk = key.key.to_jwk();
     let map = parse_object(&jwk, "the private JWK")?;
-    let seed = match map.get("priv") {
+    let decoded = match map.get("priv") {
         Some(Value::String(text)) => {
             let text = Zeroizing::new(text.clone());
-            Zeroizing::new(
-                Base64UrlUnpadded::decode_vec(&text)
-                    .map_err(|_| BindingError::key("priv is not base64url"))?,
-            )
+            Base64UrlUnpadded::decode_vec(&text)
+                .map(Zeroizing::new)
+                .ok()
         }
-        _ => return Err(BindingError::key("priv must be a string").into()),
+        _ => None,
     };
+    // Wiped on every path, before any error is returned.
     crate::keys::scrub(map);
-    let seed: Zeroizing<[u8; 32]> = Zeroizing::new(
-        seed.as_slice()
-            .try_into()
-            .map_err(|_| BindingError::key("priv is not 32 bytes"))?,
-    );
+    let seed: Zeroizing<[u8; 32]> =
+        match decoded.as_deref().map(|bytes| bytes.as_slice().try_into()) {
+            Some(Ok(seed)) => Zeroizing::new(seed),
+            _ => return Err(BindingError::key("priv is not 32 bytes of base64url").into()),
+        };
     let algorithm = key.key.algorithm().name();
     let data = data.to_vec();
     let signature = py

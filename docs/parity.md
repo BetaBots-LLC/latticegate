@@ -105,8 +105,9 @@ Deliberate differences of Python:
 | A clock that goes back | as Rust: the cache uses a monotonic clock | Python has one in every runtime |
 | A fetched set whose keys fit none of the accepted algorithms | installed, as TypeScript; each request then gets 503 `ERR_JWKS_INVALID` until it expires | the cache does not know the verifiers' algorithms; the answer is the Rust layer's for a set it cannot use |
 | Duplicate member names in the JWK Set document | refused, as Rust | the Rust core parses it |
-| Refusing before the body is read | the ASGI middleware, Django and Flask: always (both parse a body only when the view asks); the FastAPI dependency: after FastAPI parses a body the route declares | FastAPI solves dependencies after it reads the body |
-| Where the verified token goes | `request.auth` (`scope["auth"]` in ASGI; Django), `g.auth` (Flask) | each framework's place for it |
+| Refusing before the body is read | the ASGI middleware, the WSGI middleware (`latticegate.wsgi.AuthMiddleware`, the recommended form for Flask) and Django: always; the Flask decorator and blueprint forms: after the application's own `before_request` hooks; the FastAPI dependency: after FastAPI parses a body the route declares, and after dependencies listed before it | FastAPI solves dependencies after it reads the body; Flask runs application hooks before a blueprint's |
+| Where the verified token goes | `scope["auth"]` (ASGI), `request.latticegate_auth` (Django; `request.auth` belongs to Django REST framework), `current_auth()` (Flask and WSGI: kept in the WSGI environ, not in `g`) | each framework's place for it, and one that the next request cannot inherit |
+| Proxies named in the environment (`HTTPS_PROXY`, `HTTP_PROXY`, system settings) | not read: the JWK Set is fetched directly, as `latticegate-tower` does; for a proxy, `create_remote_jwk_set(fetch=...)` | a key fetch goes where the configuration says |
 | The issuer's audience | one string per issuer | as one TypeScript audience; Rust's per-token choice among several is not exposed |
 | Durations | `int` seconds; the remote set's options also take `float` | Python's numbers |
 | Keeping the test helper out of production | runs only under pytest, `python -m unittest` or Django's test runner, unless `dangerously_allow_outside_tests=True` | Python's test runners |
@@ -204,6 +205,7 @@ Deliberate differences:
 | A refetch that fails while the cached set is still current | reported to `onError` | reported only for the requests it affects | the TypeScript middleware has one `onError` for everything |
 | A fetched set whose keys fit none of the accepted algorithms | installed; each request then gets 500 | the previous set is kept | the TypeScript cache does not know which algorithms the verifier accepts; the configuration error says what to fix |
 | Duplicate member names in the JWK Set document | parsed once with `JSON.parse` (the last value wins), and exactly what was parsed is used | the document is refused | JavaScript has no duplicate-detecting JSON parser in the platform |
+| Proxies named in the environment (`HTTPS_PROXY`, `HTTP_PROXY`) | the runtime's `fetch` decides; pass `fetch` to choose | never read; a `JwksFetcher` of your own for a proxy | Go and Python read none either (`jwks.Options.Transport`, `fetch=` for a proxy): a key fetch goes where the configuration says |
 
 ## The token exchange: `latticegate/exchange` and the `exchange` feature
 
