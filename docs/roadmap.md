@@ -178,16 +178,21 @@ Four rules hold for every piece, and decide what gets built next:
   [#38](https://github.com/BetaBots-LLC/latticegate/issues/38)).
 - **A second backend.** AWS-LC through `aws-lc-rs` behind the backend
   interface, for deployments that want an independently developed
-  implementation or are working toward a validated module
-  ([ADR 0002](decisions/0002-first-party-primitives-with-a-backend-seam.md),
+  implementation or are working toward a validated module. Done on `main`
+  as the opt-in feature `aws-lc`, for ML-DSA in full and for ML-KEM without
+  key generation, which waits for seed support in `aws-lc-rs`
+  ([ADR 0016](decisions/0016-a-second-backend-aws-lc.md),
+  [ADR 0002](decisions/0002-first-party-primitives-with-a-backend-seam.md),
   [#39](https://github.com/BetaBots-LLC/latticegate/issues/39)).
 
 ### 6. More languages
 
-- **Python**, with FastAPI, Django and Flask middleware
-  ([#40](https://github.com/BetaBots-LLC/latticegate/issues/40)).
+- **Python**, with FastAPI, Django and Flask middleware. Done on `main`
+  ([ADR 0017](decisions/0017-python-package.md),
+  [#40](https://github.com/BetaBots-LLC/latticegate/issues/40)).
 - **A native Go SDK** on Go's standard library, sharing the profiles and
-  vectors ([ADR 0001](decisions/0001-rust-as-the-implementation-language.md),
+  vectors. Done on `main` ([ADR 0015](decisions/0015-go-module.md),
+  [ADR 0001](decisions/0001-rust-as-the-implementation-language.md),
   [#41](https://github.com/BetaBots-LLC/latticegate/issues/41)).
 
 ### 7. Trust, alongside all of it
