@@ -444,11 +444,16 @@ class RemoteJwkSet:
         return attempt.snapshot or seen
 
     def _retry_after(self) -> int:
-        """Whole seconds until the next fetch attempt is allowed, at least 1."""
+        """Whole seconds until the next fetch attempt is allowed: at least 1,
+        and never more than the cool-down."""
+        whole = math.ceil(self.cooldown)
         with self._lock:
             if self._blocked_until == -math.inf:
-                return math.ceil(self.cooldown)
-            return max(1, math.ceil(self._blocked_until - self._now()))
+                return whole
+            # ``(t + cooldown) - t`` can exceed the cool-down by a rounding
+            # error while the clock has not moved (a coarse clock stands still
+            # for milliseconds), and rounding up would then add a second.
+            return max(1, min(whole, math.ceil(self._blocked_until - self._now())))
 
     # -- the fetch -------------------------------------------------------------
 

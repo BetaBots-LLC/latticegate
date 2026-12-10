@@ -45,12 +45,12 @@ func expectedBearer(values []string) (latticegate.Code, string) {
 		}
 	}
 	value = strings.Trim(value, " \t")
-	scheme, rest, _ := strings.Cut(strings.ReplaceAll(value, "\t", " "), " ")
+	scheme, _, _ := strings.Cut(strings.ReplaceAll(value, "\t", " "), " ")
 	if !strings.EqualFold(scheme, "bearer") {
 		return latticegate.CodeBearerMissing, ""
 	}
 	// The separator: one or more spaces, never a tab.
-	rest = value[len(scheme):]
+	rest := value[len(scheme):]
 	token := strings.TrimLeft(rest, " ")
 	if len(token) == len(rest) || !b64token.MatchString(token) {
 		return latticegate.CodeBearerMalformed, ""

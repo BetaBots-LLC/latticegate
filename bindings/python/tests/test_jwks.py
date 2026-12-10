@@ -269,6 +269,19 @@ def test_never_shows_a_query_string_or_user_information() -> None:
     assert "hunter2" not in str(config.value)
 
 
+def test_retry_after_never_exceeds_the_cooldown_on_a_clock_that_stands_still(
+    issuer: Issuer,
+) -> None:
+    # At 1000.4, (t + 30.0) - t is a rounding error above 30 in binary
+    # floating point; rounded up, that would be 31 seconds.
+    issuer.now = 1000.4
+    assert (issuer.now + 30.0) - issuer.now > 30.0
+    issuer.status = 502
+    keys = issuer.remote()
+    assert code_of(keys.current) == "ERR_JWKS_UNAVAILABLE"
+    assert keys._retry_after() == 30
+
+
 def test_a_failing_issuer_gets_one_fetch_then_none_within_the_cooldown(issuer: Issuer) -> None:
     issuer.status = 502
     issuer.delay = 0.1
