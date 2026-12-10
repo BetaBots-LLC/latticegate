@@ -230,8 +230,7 @@ fn keygen_refuses_case_aliases_on_case_insensitive_file_systems() {
 #[test]
 fn refused_encapsulation_leaves_no_secret_behind() {
     let dir = Dir::new();
-    dir.run(&["keygen", "--alg", "ML-KEM-768", "--out", "r.pem"])
-        .expect(0);
+    common::kem_keygen(&dir, "ML-KEM-768", "r.pem");
     dir.write("ct.bin", b"");
     let run = dir.run(&[
         "kem",
@@ -307,8 +306,7 @@ fn failed_writes_leave_no_orphan_files() {
     );
     dir.run(&["keygen", "--out", "a.jwk"]).expect(0);
 
-    dir.run(&["keygen", "--alg", "ML-KEM-768", "--out", "r.pem"])
-        .expect(0);
+    common::kem_keygen(&dir, "ML-KEM-768", "r.pem");
     dir.run(&[
         "kem",
         "encapsulate",

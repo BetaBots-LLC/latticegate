@@ -108,8 +108,7 @@ fn text_inputs_with_crlf_line_endings_are_accepted() {
         )
         .expect(0);
     }
-    dir.run(&["keygen", "--alg", "ML-KEM-768", "--out", "r.pem"])
-        .expect(0);
+    common::kem_keygen(&dir, "ML-KEM-768", "r.pem");
     to_crlf("r.pem");
     to_crlf("r.pub.pem");
     dir.run(&[
@@ -169,7 +168,12 @@ fn text_inputs_with_crlf_line_endings_are_accepted() {
 fn signatures_interoperate_with_the_library() {
     // The CLI streams the message through FIPS 204's external-mu interface;
     // the result must be an ordinary pure ML-DSA signature over the whole
-    // message, in both directions.
+    // message, in both directions. (With the `aws-lc` feature the CLI reads
+    // the message into memory and AWS-LC signs it, with the empty context
+    // only: `aws_lc_refuses_a_context_and_streams_nothing` below.)
+    if common::AWS_LC {
+        return aws_lc_refuses_a_context_and_streams_nothing();
+    }
     let dir = Dir::new();
     let message: Vec<u8> = (0..300_000u32).map(|i| i.to_le_bytes()[0]).collect();
     dir.write("big.bin", &message);
@@ -231,6 +235,124 @@ fn signatures_interoperate_with_the_library() {
             "big.bin",
         ])
         .expect(0);
+    }
+}
+
+/// Under the `aws-lc` backend: signatures over the whole message cross with
+/// the library in both directions (the empty context), and a context is
+/// refused with `not-supported-by-backend` (exit status 2), for signing and
+/// for verifying, before any key is loaded or message read.
+fn aws_lc_refuses_a_context_and_streams_nothing() {
+    let dir = Dir::new();
+    let message: Vec<u8> = (0..300_000u32).map(|i| i.to_le_bytes()[0]).collect();
+    dir.write("big.bin", &message);
+    for alg in ALGS {
+        let algorithm = SignatureAlgorithm::from_name(alg).unwrap();
+        dir.run(&[
+            "keygen", "--alg", alg, "--format", "pem", "--force", "--out", "k.pem",
+        ])
+        .expect(0);
+        dir.run(&[
+            "sign", "--key", "k.pem", "--force", "--out", "big.sig", "big.bin",
+        ])
+        .expect(0);
+        let public =
+            VerifyingKey::from_public_key_pem(algorithm, &dir.read_string("k.pub.pem")).unwrap();
+        public.verify(&message, b"", &dir.read("big.sig")).unwrap();
+        let private = SigningKey::from_pkcs8_pem(algorithm, &dir.read_string("k.pem")).unwrap();
+        dir.write("lib.sig", private.sign(&message, b"").unwrap());
+        dir.run(&[
+            "verify",
+            "--key",
+            "k.pub.pem",
+            "--signature",
+            "lib.sig",
+            "big.bin",
+        ])
+        .expect(0);
+        for args in [
+            &[
+                "--json",
+                "sign",
+                "--key",
+                "k.pem",
+                "--context",
+                "ctx",
+                "--force",
+                "--out",
+                "c.sig",
+                "big.bin",
+            ][..],
+            &[
+                "--json",
+                "verify",
+                "--key",
+                "k.pub.pem",
+                "--signature",
+                "lib.sig",
+                "--context",
+                "ctx",
+                "big.bin",
+            ][..],
+            &[
+                "--json",
+                "verify",
+                "--key",
+                "k.pub.pem",
+                "--signature",
+                "lib.sig",
+                "--context-hex",
+                "637478",
+                "big.bin",
+            ][..],
+        ] {
+            let run = dir.run(args);
+            run.expect(2);
+            let json = run.json();
+            assert_eq!(
+                json["error"]["code"], "not-supported-by-backend",
+                "{args:?}"
+            );
+            assert!(
+                json["error"]["hint"]
+                    .as_str()
+                    .unwrap()
+                    .contains("without the `aws-lc` Cargo feature")
+            );
+        }
+        assert!(!dir.path("c.sig").exists());
+    }
+    // The refusal comes first: no key is loaded and no message is read (a
+    // message of up to 1 GiB would be), so missing files do not matter.
+    for args in [
+        &[
+            "--json",
+            "sign",
+            "--key",
+            "absent.pem",
+            "--context",
+            "ctx",
+            "absent.bin",
+        ][..],
+        &[
+            "--json",
+            "verify",
+            "--key",
+            "absent.pub.pem",
+            "--signature",
+            "absent.sig",
+            "--context",
+            "ctx",
+            "absent.bin",
+        ][..],
+    ] {
+        let run = dir.run(args);
+        run.expect(2);
+        assert_eq!(
+            run.json()["error"]["code"],
+            "not-supported-by-backend",
+            "{args:?}"
+        );
     }
 }
 
@@ -319,8 +441,7 @@ fn verify_rejects_malformed_and_wrong_inputs() {
     dir.run(&["sign", "--key", "k.jwk", "--context", &long, "m"])
         .expect(2);
     // ML-KEM keys cannot sign.
-    dir.run(&["keygen", "--alg", "ML-KEM-512", "--out", "kem.pem"])
-        .expect(0);
+    common::kem_keygen(&dir, "ML-KEM-512", "kem.pem");
     dir.run(&["sign", "--key", "kem.pem", "m"]).expect(3);
 }
 
@@ -331,8 +452,17 @@ fn kem_encapsulate_decapsulate() {
         for format in ["pem", "hex"] {
             let key = format!("{alg}.{format}");
             let public = format!("{alg}.pub.{format}");
-            dir.run(&["keygen", "--alg", alg, "--format", format, "--out", &key])
-                .expect(0);
+            if common::AWS_LC {
+                // ML-KEM keys under `aws-lc`: the expanded PEM only (a hex
+                // key is the seed, refused).
+                if format == "hex" {
+                    continue;
+                }
+                common::kem_keygen(&dir, alg, &key);
+            } else {
+                dir.run(&["keygen", "--alg", alg, "--format", format, "--out", &key])
+                    .expect(0);
+            }
             let alg_flag: Vec<&str> = if format == "hex" {
                 vec!["--alg", alg]
             } else {
@@ -388,8 +518,7 @@ fn kem_encapsulate_decapsulate() {
         }
     }
     // The ciphertext as Base64 on standard output, read back as text.
-    dir.run(&["keygen", "--alg", "ML-KEM-768", "--out", "r.pem"])
-        .expect(0);
+    common::kem_keygen(&dir, "ML-KEM-768", "r.pem");
     let run = dir.run(&[
         "kem",
         "encapsulate",
@@ -485,8 +614,7 @@ fn private_keys_are_never_overwritten_silently() {
     assert_ne!(dir.read("k.jwk"), before);
     assert!(dir.read_string("k.jwk").contains("\"priv\""));
     // The same for a shared secret.
-    dir.run(&["keygen", "--alg", "ML-KEM-768", "--out", "r.pem"])
-        .expect(0);
+    common::kem_keygen(&dir, "ML-KEM-768", "r.pem");
     let encapsulate = |force: bool| {
         let mut args = vec![
             "kem",
@@ -547,8 +675,7 @@ fn private_keys_shared_secrets_and_tokens_are_created_owner_only() {
         assert_eq!(mode(&key), 0o600, "{key}");
         assert_eq!(mode(&format!("k.pub.{format}")) & 0o600, 0o600);
     }
-    dir.run(&["keygen", "--alg", "ML-KEM-768", "--out", "kem.pem"])
-        .expect(0);
+    common::kem_keygen(&dir, "ML-KEM-768", "kem.pem");
     assert_eq!(mode("kem.pem"), 0o600);
 
     // A key file others can read is reported, and --force replaces it with
@@ -726,7 +853,22 @@ fn keygen_follows_profiles() {
     .expect(2);
 }
 
-#[cfg(feature = "hybrid")]
+/// With the `aws-lc` backend the hybrids are refused (decision record
+/// 0016), and `info` does not list them.
+#[cfg(all(feature = "hybrid", feature = "aws-lc"))]
+#[test]
+fn hybrids_are_refused_by_the_aws_lc_backend() {
+    let dir = Dir::new();
+    let run = dir.run(&["--json", "keygen", "--alg", "X-Wing", "--out", "xw.pem"]);
+    run.expect(2);
+    assert_eq!(run.json()["error"]["code"], "not-supported-by-backend");
+    let info = dir.run(&["info"]);
+    info.expect(0);
+    assert!(!info.out().contains("draft-pinned"));
+    assert!(info.out().contains("X-Wing (its private key is a seed"));
+}
+
+#[cfg(all(feature = "hybrid", not(feature = "aws-lc")))]
 #[test]
 fn x_wing_is_available_with_the_hybrid_feature() {
     // X-Wing is draft-pinned (draft-connolly-cfrg-xwing-kem-11); `info`

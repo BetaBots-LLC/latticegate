@@ -244,6 +244,46 @@ maturity label means.
 - `latticegate-jose`: a feature `hazmat-external-signature`, for the
   WebAssembly bindings and not for applications (`Verifier::verify_external`,
   `DetachedSigningKey`, `jws::UnsignedJws`).
+- A Go module, `github.com/BetaBots-LLC/latticegate/go` (Go 1.27, the
+  standard library only, no cgo): RFC 9964 tokens and AKP JWKs, a
+  `Verifier`, an `issuer`, a cached remote JWK Set (`jwks`), `net/http`
+  `middleware` with chi, gin and echo adapters, `latticegatetest`, and the
+  policy profiles, with the checks and `ERR_*` codes of the other kits
+  ([ADR 0015](docs/decisions/0015-go-module.md),
+  [#41](https://github.com/BetaBots-LLC/latticegate/issues/41)).
+- The Python package `latticegate` (`pip install latticegate`; CPython 3.11
+  to 3.15; abi3 wheels for Linux with glibc and musl on x86-64 and arm64,
+  macOS and Windows), built on the Rust core: `jwt.sign` and `jwt.verify`,
+  `jwk`, `create_issuer`, `create_remote_jwk_set`, `create_authenticator`,
+  adapters for FastAPI, any ASGI or WSGI application, Django and Flask,
+  typed claims with Pydantic models, and `latticegate.testing`. The remote
+  JWK Set is fetched directly over TLS 1.3 within one deadline, and no
+  proxy setting is read. Published from the release workflow with PyPI
+  trusted publishing and attestations
+  ([ADR 0017](docs/decisions/0017-python-package.md),
+  [#40](https://github.com/BetaBots-LLC/latticegate/issues/40)).
+- A second backend: the feature `aws-lc` of `latticegate` (passed on by
+  `latticegate-jose`, `-tower`, `-actix` and `-cli`) runs ML-DSA and ML-KEM
+  in AWS-LC through `aws-lc-rs`. The default does not change. Tokens, keys
+  from seeds and signatures cross between the backends. What AWS-LC cannot
+  do as this API promises is refused with `Error::NotSupportedByBackend`
+  (the command-line tool: `not-supported-by-backend`): context strings,
+  pre-hashed signing, external μ, caller-supplied randomness, ML-KEM key
+  generation and seeds, SLH-DSA, the hybrids. A self-test of the linked
+  AWS-LC runs before the first key. `backend::active()` and `latticegate
+  info` name the backend and what is linked; no audit or validation claim
+  is made for it. Needs a C compiler; not in the released binaries or the
+  WebAssembly build
+  ([ADR 0016](docs/decisions/0016-a-second-backend-aws-lc.md),
+  [#39](https://github.com/BetaBots-LLC/latticegate/issues/39)).
+- `Backend::fips_mode()`, `self_test_failures()` and `check_context()`.
+- The adapter kit's request cases as data for other languages,
+  `vectors/adapter-cases/cases.json`: the Go middleware and the Python
+  adapters run all 48. `scripts/interop.sh` exchanges tokens and JWKs
+  between Rust, TypeScript, Go and Python in every direction.
+- The NIST ACVP and Wycheproof vectors also run through `latticegate`'s
+  public API, under either backend, with the cases a backend cannot
+  express counted as not runnable.
 
 ### Changed
 
@@ -275,6 +315,12 @@ maturity label means.
 - `latticegate-jose`: a `VerifyingKey` is expanded at its first verification,
   not at import; import accepts and refuses the same keys with the same
   errors.
+- `latticegate-jose` does every ML-DSA operation through `latticegate`, so
+  that the backend of a build is decided in one crate; its API is
+  unchanged.
+- The documentation of `DecapsulationKey::from_expanded_bytes` says that
+  its consistency check is one probabilistic trial
+  ([#70](https://github.com/BetaBots-LLC/latticegate/issues/70)).
 - `latticegate-jose`: a second `.audience(..)` on the builder of an
   `AccessTokenIssuer` adds an audience instead of being an error; with
   several audiences, `sign` refuses to guess and `sign_with` chooses one.

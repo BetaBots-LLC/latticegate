@@ -93,6 +93,16 @@ fn secrets_stay_out_of_output_by_default() {
             "r.hex",
         ],
     ] {
+        if common::AWS_LC && args.contains(&"--alg") && args.iter().any(|a| a.starts_with("ML-KEM"))
+        {
+            // No ML-KEM key generation with the AWS-LC backend: the RFC
+            // 9935 example key, imported in expanded form, for the PEM key;
+            // the hex key is a seed, which the backend refuses.
+            if args.contains(&"r.pem") {
+                common::kem_keygen(&dir, "ML-KEM-768", "r.pem");
+            }
+            continue;
+        }
         let run = dir.run(args);
         run.expect(0);
         assert_clean(&run, &key_secrets(&dir), &args.join(" "));

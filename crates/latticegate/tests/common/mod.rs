@@ -150,3 +150,82 @@ pub(crate) fn base64_decode(text: &str) -> Vec<u8> {
     }
     out
 }
+
+// ---- Backends (decision record 0016) ---------------------------------------
+
+/// Whether this build uses the AWS-LC backend (the `aws-lc` feature).
+pub(crate) const AWS_LC: bool = cfg!(feature = "aws-lc");
+
+/// Asserts that `result` is the refusal of a capability the backend of
+/// this build lacks, and returns its message.
+#[track_caller]
+pub(crate) fn assert_refused<T: core::fmt::Debug>(result: Result<T, latticegate::Error>) -> String {
+    match result {
+        Err(error @ latticegate::Error::NotSupportedByBackend { backend, .. }) => {
+            assert_eq!(backend, "aws-lc");
+            let message = error.to_string();
+            assert!(
+                message.contains("without the `aws-lc` Cargo feature"),
+                "{message}"
+            );
+            message
+        }
+        other => panic!("expected a NotSupportedByBackend refusal, got {other:?}"),
+    }
+}
+
+/// The expanded FIPS 203 decapsulation key that the first-party primitive
+/// derives from `seed` (`d‖z`).
+pub(crate) fn mlkem_expanded(algorithm: latticegate::KemAlgorithm, seed: &[u8; 64]) -> Vec<u8> {
+    use latticegate::KemAlgorithm;
+    use latticegate_mlkem::{mlkem512, mlkem768, mlkem1024};
+    match algorithm {
+        KemAlgorithm::MlKem512 => mlkem512::DecapsulationKey::from_seed(seed)
+            .to_expanded_bytes()
+            .to_vec(),
+        KemAlgorithm::MlKem768 => mlkem768::DecapsulationKey::from_seed(seed)
+            .to_expanded_bytes()
+            .to_vec(),
+        KemAlgorithm::MlKem1024 => mlkem1024::DecapsulationKey::from_seed(seed)
+            .to_expanded_bytes()
+            .to_vec(),
+        #[allow(unreachable_patterns)]
+        other => panic!("{other} has no expanded FIPS 203 key"),
+    }
+}
+
+/// An ML-KEM decapsulation key under either backend: made from `seed`
+/// under `native`; under `aws-lc`, which cannot make an ML-KEM key from a
+/// seed, the first-party primitive's expanded key for `seed`, imported
+/// (so it has no seed).
+pub(crate) fn mlkem_key(
+    algorithm: latticegate::KemAlgorithm,
+    seed: &[u8; 64],
+) -> latticegate::DecapsulationKey {
+    if AWS_LC {
+        latticegate::DecapsulationKey::from_expanded_bytes(
+            algorithm,
+            &mlkem_expanded(algorithm, seed),
+        )
+        .expect("expanded import")
+    } else {
+        latticegate::DecapsulationKey::from_seed(algorithm, seed).expect("from_seed")
+    }
+}
+
+/// A fresh decapsulation key of `algorithm` under either backend:
+/// generated where the backend can generate one, otherwise
+/// [`mlkem_key`] for a seed from the operating system.
+pub(crate) fn fresh_kem_key(algorithm: latticegate::KemAlgorithm) -> latticegate::DecapsulationKey {
+    if AWS_LC {
+        let mut seed = [0u8; 64];
+        latticegate::SystemRandom.fill(&mut seed).expect("random");
+        mlkem_key(algorithm, &seed)
+    } else {
+        latticegate::DecapsulationKey::generate(algorithm).expect("generate")
+    }
+}
+
+/// The context string for round trips: aws-lc-rs signs and verifies with
+/// the empty context only.
+pub(crate) const CONTEXT: &[u8] = if AWS_LC { b"" } else { b"ctx" };

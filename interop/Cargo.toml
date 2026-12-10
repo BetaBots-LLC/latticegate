@@ -23,7 +23,7 @@ edition = "2024"
 rust-version = "1.85"
 publish = false
 license = "Apache-2.0 OR MIT"
-description = "Differential tests of latticegate-mlkem, latticegate-mldsa and latticegate-slhdsa against independent ML-KEM, ML-DSA and SLH-DSA implementations. Not published."
+description = "Differential tests of latticegate-mlkem, latticegate-mldsa and latticegate-slhdsa against independent ML-KEM, ML-DSA and SLH-DSA implementations, and of latticegate-jose tokens and JWKs against the Go module and the npm package. Not published."
 
 [workspace]
 
@@ -37,6 +37,13 @@ latticegate-mldsa = { path = "../crates/mldsa", features = ["hazmat"] }
 # `hazmat`: deterministic signing and slh_sign_internal / slh_verify_internal
 # (FIPS 205, Section 9), which a byte-exact comparison needs.
 latticegate-slhdsa = { path = "../crates/slhdsa", features = ["hazmat"] }
+# The token interop (src/tokens.rs): latticegate-jose against the Go module and the npm package.
+latticegate-jose = { path = "../crates/jose" }
+# The public API of the core crate with the backend it is built with
+# (decision record 0016): the `backend` step (src/backend.rs). The
+# `backend-aws-lc` feature below selects AWS-LC;
+# `LATTICEGATE_INTEROP_BACKEND=aws-lc scripts/interop.sh` turns it on.
+latticegate = { path = "../crates/latticegate" }
 
 # Oracles. Exact versions: a silent upgrade would change what was compared.
 ml-kem = { version = "=0.3.4", features = ["hazmat"] }
@@ -65,6 +72,12 @@ sha2 = "=0.10.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hex = "0.4"
+
+[features]
+# The `backend` step tests the AWS-LC backend of `latticegate` instead of the
+# first-party one, and the Rust side of the token step (latticegate-jose)
+# signs and verifies with it.
+backend-aws-lc = ["latticegate/aws-lc", "latticegate-jose/aws-lc"]
 
 [profile.dev]
 opt-level = 2

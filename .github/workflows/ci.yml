@@ -13,6 +13,15 @@ name: ci
 #                                            (an app per framework, run end to end) and
 #                                            the examples it makes (examples/<framework>)
 #                          site              the website and the files it is built from
+#                          go / ...          the Go module: lint, tests on Linux, macOS and
+#                                            Windows with Go 1.27.0 and the current release,
+#                                            fuzzing, and tokens across Go, Rust and TypeScript
+#                          py / ...          the Python package: lint and types, tests of the
+#                                            built wheel on Linux, macOS and Windows with the
+#                                            lowest and highest supported CPython (the adapter
+#                                            kit's cases on FastAPI, Starlette, Django and
+#                                            Flask), and the Linux wheels and the sdist tested
+#                                            in clean containers without Rust
 #   Push to main,        everything, including the slow known-answer runs
 #   weekly, by hand      and a longer run of every fuzz target.
 #
@@ -67,6 +76,8 @@ jobs:
       long: ${{ steps.areas.outputs.long }}
       js: ${{ steps.areas.outputs.js }}
       site: ${{ steps.areas.outputs.site }}
+      go: ${{ steps.areas.outputs.go }}
+      py: ${{ steps.areas.outputs.py }}
       fuzz: ${{ steps.areas.outputs.fuzz }}
       fuzz_targets: ${{ steps.areas.outputs.fuzz_targets }}
     steps:
@@ -99,6 +110,7 @@ jobs:
           python3 scripts/check-error-docs.py
           python3 scripts/build-llms.py --check
           python3 scripts/build-exchange-presets.py --check
+          python3 scripts/build-go-policy.py --check
           python3 scripts/check-assistant-rules.py
       - name: Version numbers agree
         run: python3 scripts/check-release-version.py
@@ -168,7 +180,8 @@ jobs:
       - shell: bash
         run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       # AWS-LC (aws-lc-sys, under rustls in latticegate-tower's `fetch`
-      # feature and its tests) is assembled with NASM on Windows x86-64, and
+      # feature and its tests, and the `aws-lc` backend of latticegate that
+      # --all-features selects, decision record 0016) is assembled with NASM on Windows x86-64, and
       # the runner image has none. This uses the objects aws-lc-sys ships
       # prebuilt, inside the crates.io package whose checksum Cargo.lock
       # pins; a NASM on the PATH would be used instead.
@@ -194,6 +207,19 @@ jobs:
       # name or key file must name the `slh-dsa` feature (decision 0012).
       - name: latticegate and the command line without optional features
         run: cargo test -p latticegate -p latticegate-cli --locked --no-fail-fast
+      # --all-features above selects the AWS-LC backend (decision record
+      # 0016): the first-party backend runs the same suites here, with every
+      # other feature.
+      - name: The first-party backend, with every feature but aws-lc
+        shell: bash
+        run: >-
+          cargo test --locked --no-fail-fast
+          -p latticegate -p latticegate-jose -p latticegate-tower -p latticegate-actix -p latticegate-cli
+          --features latticegate/hybrid,latticegate/slh-dsa,latticegate/dit,latticegate-jose/classical,latticegate-jose/dit,latticegate-jose/hazmat-external-signature,latticegate-tower/fetch,latticegate-tower/axum,latticegate-tower/testing,latticegate-tower/dit,latticegate-tower/exchange,latticegate-tower/telemetry,latticegate-tower/tonic,latticegate-actix/fetch,latticegate-actix/testing,latticegate-actix/telemetry,latticegate-actix/dit,latticegate-cli/hybrid,latticegate-cli/slh-dsa,latticegate-cli/classical,latticegate-cli/dit
+      # An application that enables latticegate/aws-lc itself and uses jose
+      # and tower with default features signs and verifies on AWS-LC.
+      - name: One backend per build, whichever crate enables aws-lc
+        run: cargo test --locked --manifest-path tools/backend-unification/Cargo.toml
       # Measurements, printed for every platform: the smallest thread stack
       # on which each ML-DSA operation completes, under the test profile and
       # in an unoptimised build. They run even when a test above failed, so
@@ -234,6 +260,7 @@ jobs:
           cargo "+$MSRV" check -p latticegate -p latticegate-cli --lib --bins --locked --features slh-dsa
           cargo "+$MSRV" check -p latticegate-mlkem -p latticegate-mldsa -p latticegate-slhdsa --lib --locked --features hazmat,dit
           cargo "+$MSRV" check -p latticegate-tower --lib --locked --features fetch,axum,testing,telemetry,tonic
+          cargo "+$MSRV" check -p latticegate -p latticegate-tower -p latticegate-cli --lib --bins --locked --features latticegate/aws-lc,latticegate-tower/aws-lc,latticegate-cli/aws-lc
       - name: All features, `classical` included, build with its own MSRV
         run: cargo "+$MSRV_CLASSICAL" check --workspace --exclude latticegate-actix --lib --bins --locked --all-features
       - name: latticegate-actix, with every feature, builds with its own MSRV
@@ -400,6 +427,16 @@ jobs:
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       - name: Differential tests against independent implementations
         run: scripts/interop.sh
+        env:
+          # Tokens across the kits need the npm package's build: job go / interop.
+          LATTICEGATE_INTEROP_SKIP: tokens
+      # The `backend` step again, with the AWS-LC backend of latticegate as
+      # the implementation under test (decision record 0016).
+      - name: Differential tests with the AWS-LC backend under test
+        run: scripts/interop.sh
+        env:
+          LATTICEGATE_INTEROP_BACKEND: aws-lc
+          LATTICEGATE_INTEROP_SKIP: tokens
 
   # Long known-answer runs, named one by one. A blanket `-- --ignored` would
   # also start the three 60-million-iteration ML-DSA runs (several core-hours
@@ -464,6 +501,22 @@ jobs:
         run: |
           read -ra targets <<<"$TARGETS"
           fuzz/run.sh --seconds "$SECONDS_EACH" --jobs 4 "${targets[@]}"
+      # The targets that drive latticegate's run-time API, again with its
+      # AWS-LC backend, which they then compare with the first-party
+      # primitives (decision record 0016).
+      - name: Fuzz the run-time API with the AWS-LC backend (the same times)
+        env:
+          TARGETS: ${{ needs.changes.outputs.fuzz_targets }}
+          SECONDS_EACH: ${{ github.event_name == 'pull_request' && '60' || '600' }}
+        run: |
+          read -ra selected <<<"$TARGETS"
+          targets=()
+          for target in "${selected[@]}"; do
+            case " pkix mldsa mlkem jws " in *" $target "*) targets+=("$target") ;; esac
+          done
+          if [ "${#targets[@]}" -gt 0 ]; then
+            FUZZ_FEATURES=aws-lc fuzz/run.sh --seconds "$SECONDS_EACH" --jobs 4 "${targets[@]}"
+          fi
       - name: Inputs a target failed on
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -566,6 +619,8 @@ jobs:
           LATTICEGATE_CRYPTO: wasm
       - run: pnpm --filter latticegate typecheck
       - run: pnpm --filter latticegate lint
+      - name: The adapter cases other languages read are the kit's (vectors/adapter-cases)
+        run: node packages/latticegate/scripts/export-adapter-cases.mjs --check
       - name: The packed tarball works by name, on every export
         run: pnpm --filter latticegate test:exports
       # packages/cli is outside the pnpm workspace (it has no dependencies);
@@ -724,6 +779,275 @@ jobs:
       - run: pnpm --filter latticegate-site typecheck
       - run: pnpm --filter latticegate-site lint
 
+  # -------------------------------------------------------------------- go
+
+  # The Go module (go/, ADR 0015): the standard library only, no cgo, Go 1.27
+  # or later. Module downloads are small, so no cache is used.
+  go-lint:
+    name: go / lint
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l go interop/go-tokens)"
+          if [ -n "$unformatted" ]; then echo "run gofmt -w on:"; echo "$unformatted"; exit 1; fi
+      - name: The module requires nothing and builds without cgo
+        working-directory: go
+        run: |
+          if grep -Eq '^require' go.mod; then echo "go/go.mod must require nothing (ADR 0015)"; exit 1; fi
+          CGO_ENABLED=0 go build ./...
+          outside="$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./... | grep -v '^github.com/BetaBots-LLC/latticegate/go' || true)"
+          if [ -n "$outside" ]; then echo "imports outside the standard library: $outside"; exit 1; fi
+      - name: go vet
+        run: |
+          (cd go && go vet ./...)
+          (cd go/examples && go vet ./...)
+          (cd interop/go-tokens && go vet ./...)
+      - name: staticcheck
+        env:
+          STATICCHECK: honnef.co/go/tools/cmd/staticcheck@v0.8.2
+        run: |
+          (cd go && go run "$STATICCHECK" ./...)
+          (cd go/examples && go run "$STATICCHECK" ./...)
+          (cd interop/go-tokens && go run "$STATICCHECK" ./...)
+
+  go-test:
+    name: go / test (${{ matrix.os }}, Go ${{ matrix.go }})
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        # The minimum, the first release with crypto/mldsa, and the current one.
+        go: ["1.27.0", stable]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      # Test the Go that was installed, not a newer one go.mod could fetch.
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - name: Tests with the race detector (the README's examples, the 48 adapter cases on net/http, the policy table)
+        working-directory: go
+        shell: bash
+        run: go test -race ./...
+      - name: chi, gin and echo against the adapter cases
+        if: matrix.os == 'ubuntu-24.04'
+        working-directory: go/examples
+        run: go test -race ./...
+
+  go-fuzz:
+    name: go / fuzz
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Each fuzz target (30 s on a pull request, 120 s on main)
+        working-directory: go
+        env:
+          FUZZTIME: ${{ github.event_name == 'pull_request' && '30s' || '120s' }}
+        run: |
+          go test -run='^$' -fuzz='^FuzzParse$' -fuzztime="$FUZZTIME" ./internal/strictjson
+          go test -run='^$' -fuzz='^FuzzVerify$' -fuzztime="$FUZZTIME" .
+          go test -run='^$' -fuzz='^FuzzParseJWK$' -fuzztime="$FUZZTIME" .
+          go test -run='^$' -fuzz='^FuzzBearerToken$' -fuzztime="$FUZZTIME" ./middleware
+      - name: Inputs a target failed on
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-fuzz-findings
+          path: go/**/testdata/fuzz
+          if-no-files-found: ignore
+
+  # Tokens and JWKs across the Go module, latticegate-jose and the npm
+  # package, in every direction (scripts/interop.sh, step 4). It builds the
+  # npm package itself, so that a change to go/ alone does not start every
+  # js job.
+  go-interop:
+    name: go / interop with Rust and TypeScript
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-js
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal --target wasm32-unknown-unknown && rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: wasm
+          workspaces: bindings/wasm -> ../../target/wasm
+          cache-directories: target/tools
+          save-if: false
+      - run: pnpm --filter latticegate build
+      - name: The adapter cases the Go tests read are the kit's
+        run: node packages/latticegate/scripts/export-adapter-cases.mjs --check
+      - name: Tokens and JWKs cross between Go, Rust and TypeScript in every direction
+        env:
+          LATTICEGATE_INTEROP_ONLY: tokens
+        run: scripts/interop.sh
+      # Again with latticegate-jose on its AWS-LC backend (decision record
+      # 0016): the Rust side then signs and verifies in AWS-LC.
+      - name: The same, with the AWS-LC backend on the Rust side
+        env:
+          LATTICEGATE_INTEROP_ONLY: tokens
+          LATTICEGATE_INTEROP_BACKEND: aws-lc
+        run: scripts/interop.sh
+
+  # ------------------------------------------------------------------ python
+
+  py-lint:
+    name: py / lint and types
+    needs: changes
+    if: needs.changes.outputs.py == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: bindings/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy && rustup default "$RUST_VERSION"
+      - name: The development tools, on Python 3.11 (the lowest supported), pinned by hash
+        run: uv venv --python 3.11 && uv pip install --require-hashes -r requirements-dev.txt
+      - name: ruff
+        run: uv run --no-project ruff check . && uv run --no-project ruff format --check .
+      - name: mypy --strict
+        run: uv run --no-project mypy
+      - name: The binding crate, rustfmt and clippy
+        run: |
+          cargo fmt --check
+          PYO3_PYTHON="$PWD/.venv/bin/python" cargo clippy --locked --all-targets -- -D warnings
+      - name: A panic in the core is an internal error (a build with the test hooks, never published)
+        env:
+          LATTICEGATE_REQUIRE_TEST_HOOKS: "1"
+        run: |
+          VIRTUAL_ENV="$PWD/.venv" uvx maturin@1.16.0 develop --uv --features test-hooks
+          uv run --no-project python -m pytest -q -W error tests/test_hardening.py
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: bindings/python/Cargo.toml
+
+  py-test:
+    name: py / test (${{ matrix.os }}, Python ${{ matrix.python }})
+    needs: changes
+    if: needs.changes.outputs.py == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        # The lowest and the highest CPython that is not past its end of life
+        # (decision record 0017).
+        python: ["3.11", "3.15"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: bindings/python
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: bindings/python -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the wheel, and install it with the test dependencies
+        run: |
+          uv venv --python "${{ matrix.python }}"
+          uvx maturin@1.16.0 build --release --locked --out dist -i "$(uv python find "${{ matrix.python }}")"
+          uv pip install --require-hashes -r requirements-dev.txt
+          uv pip install --no-deps dist/*.whl
+      - name: The tests against the installed wheel (the 48 adapter cases on each framework, the README, the JWK Set cache)
+        env:
+          LATTICEGATE_EXPECT_INSTALLED: "1"
+          # A framework test that would be skipped fails instead.
+          LATTICEGATE_NO_SKIP: "1"
+        run: uv run --no-project python -m pytest -q -W error
+
+  # The Linux wheels (manylinux and musllinux) and the source distribution, as
+  # the release workflow builds them, each installed and tested in a clean
+  # container without Rust.
+  py-build:
+    name: py / Linux wheels and sdist, tested without Rust
+    needs: changes
+    if: needs.changes.outputs.py == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Source distribution
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          command: sdist
+          args: --out dist
+          working-directory: bindings/python
+          maturin-version: v1.16.0
+      - name: manylinux_2_28 wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          # The architecture is named, as in the release workflow: without it
+          # the musllinux step below builds on the runner itself, not in the
+          # musl container, and cannot write the target directory that this
+          # step's container made as root.
+          target: x86_64
+          args: --release --locked --compatibility pypi --out dist
+          manylinux: "2_28"
+          working-directory: bindings/python
+          maturin-version: v1.16.0
+          rust-toolchain: ${{ env.RUST_VERSION }}
+      - name: musllinux_1_2 wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          target: x86_64
+          args: --release --locked --compatibility pypi --out dist
+          manylinux: musllinux_1_2
+          working-directory: bindings/python
+          maturin-version: v1.16.0
+          rust-toolchain: ${{ env.RUST_VERSION }}
+      - name: Each wheel in clean containers (Debian with Python 3.11 and 3.15, Alpine with 3.15)
+        run: |
+          ls -l bindings/python/dist
+          for image in python:3.11-slim python:3.15-slim python:3.15-alpine; do
+            echo "== $image"
+            docker run --rm -v "$PWD:/repo:ro" "$image" sh /repo/bindings/python/scripts/test-wheel.sh /repo /repo/bindings/python/dist
+          done
+      - name: The sdist builds (with Rust, in one container) and its wheel passes (without, in another)
+        run: |
+          mkdir -p from-sdist
+          docker run --rm -v "$PWD:/repo:ro" -v "$PWD/from-sdist:/out" python:3.11 \
+            sh /repo/bindings/python/scripts/wheel-from-sdist.sh /repo/bindings/python/dist /out
+          docker run --rm -v "$PWD:/repo:ro" python:3.11-slim sh /repo/bindings/python/scripts/test-wheel.sh /repo /repo/from-sdist
+
   # ------------------------------------------------------------------ gate
 
   ci:
@@ -755,6 +1079,13 @@ jobs:
       - js-recipes-mcp
       - js-starter
       - site
+      - go-lint
+      - go-test
+      - go-fuzz
+      - go-interop
+      - py-lint
+      - py-test
+      - py-build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

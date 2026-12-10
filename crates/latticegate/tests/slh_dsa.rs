@@ -8,7 +8,9 @@
 
 mod common;
 
-use latticegate::{Error, SignatureAlgorithm, SigningKey, VerifyingKey};
+#[cfg(not(all(feature = "slh-dsa", feature = "aws-lc")))]
+use latticegate::Error;
+use latticegate::{SignatureAlgorithm, SigningKey, VerifyingKey};
 
 // ---- Hand-built DER ---------------------------------------------------------
 
@@ -95,7 +97,63 @@ fn without_the_feature_slh_dsa_names_and_keys_name_the_feature() {
     }
 }
 
-#[cfg(feature = "slh-dsa")]
+/// With the `aws-lc` backend, which has no SLH-DSA, the names parse but
+/// every key is refused (decision record 0016): nothing falls back to the
+/// first-party implementation.
+#[cfg(all(feature = "slh-dsa", feature = "aws-lc"))]
+#[test]
+fn with_the_aws_lc_backend_slh_dsa_is_refused() {
+    let backend = latticegate::backend::active();
+    assert!(!backend.slh_dsa_built_in());
+    assert!(
+        backend
+            .signature_algorithms()
+            .iter()
+            .all(|a| !a.is_slh_dsa())
+    );
+    for (index, last) in (26..=31).enumerate() {
+        let algorithm = SignatureAlgorithm::ALL[3 + index];
+        assert!(algorithm.is_slh_dsa());
+        assert_eq!(
+            SignatureAlgorithm::from_name(algorithm.name()),
+            Ok(algorithm)
+        );
+        common::assert_refused(SigningKey::generate(algorithm));
+        common::assert_refused(SigningKey::generate_with_rng(
+            algorithm,
+            &mut common::Failing,
+        ));
+        common::assert_refused(SigningKey::from_seed(
+            algorithm,
+            &vec![0; algorithm.seed_len()],
+        ));
+        common::assert_refused(SigningKey::from_expanded_bytes(
+            algorithm,
+            &vec![0; algorithm.expanded_signing_key_len()],
+        ));
+        common::assert_refused(VerifyingKey::from_bytes(
+            algorithm,
+            &vec![0; algorithm.verifying_key_len()],
+        ));
+        let oid = slh_oid(last);
+        let public = vec![0; algorithm.verifying_key_len()];
+        common::assert_refused(VerifyingKey::from_public_key_der_any_algorithm(&spki(
+            &oid, &public,
+        )));
+        let private = vec![0; algorithm.expanded_signing_key_len()];
+        common::assert_refused(SigningKey::from_pkcs8_der_any_algorithm(&pkcs8(
+            0,
+            &oid,
+            &private,
+            &[],
+        )));
+    }
+    // The example keys of OpenSSL (tests/data/openssl) are refused too.
+    let pem = common::data("openssl/slh-dsa-shake-128f-private-key.pem");
+    common::assert_refused(SigningKey::from_pkcs8_pem_any_algorithm(&pem));
+}
+
+#[cfg(all(feature = "slh-dsa", not(feature = "aws-lc")))]
 mod with_the_feature {
     use super::*;
     use common::{Scripted, data, pem_to_der};

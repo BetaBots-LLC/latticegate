@@ -163,6 +163,7 @@ name = "latticegate-jose"
 version = "0.1.1"
 dependencies = [
  "base64ct",
+ "latticegate",
  "latticegate-mldsa",
  "latticegate-rng",
  "serde",

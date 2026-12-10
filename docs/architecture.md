@@ -31,7 +31,7 @@ flowchart TB
         CT["latticegate-ct<br/>constant-time helpers"]
         RNG["latticegate-rng<br/>random source trait"]
     end
-    VALIDATED["Validated backends (planned)<br/>AWS-LC · platform providers"]
+    VALIDATED["Third-party backends<br/>AWS-LC (feature aws-lc) · platform providers (planned)"]
 
     GW --> JOSE & POLICY & CORE
     CLI --> JOSE & POLICY & CORE
@@ -88,8 +88,9 @@ per parameter set. The `latticegate` crate provides:
 - **Key encodings**: raw, PKCS#8 and SubjectPublicKeyInfo, PEM.
 - **The backend seam**
   ([ADR 0002](decisions/0002-first-party-primitives-with-a-backend-seam.md)):
-  the first-party primitives today; a validated module and platform providers
-  later, selected by configuration and reported at run time.
+  the first-party primitives by default; AWS-LC through `aws-lc-rs` with the
+  `aws-lc` feature ([ADR 0016](decisions/0016-a-second-backend-aws-lc.md));
+  platform providers later; one per build, reported at run time.
 
 ## Layer 2: the migration toolkit
 

@@ -7,7 +7,9 @@
 //! signature of the whole message in constant memory. SLH-DSA (feature
 //! `slh-dsa`) has no such interface: FIPS 205 hashes the whole message with
 //! SK.prf first, so the message is read into memory, up to
-//! [`MAX_SLH_DSA_MESSAGE`].
+//! [`MAX_SLH_DSA_MESSAGE`]. Neither has the AWS-LC backend (feature
+//! `aws-lc`, decision record 0016), which signs and verifies the message
+//! itself: there too the message is read into memory, up to the same limit.
 
 use std::io::Read;
 
@@ -21,8 +23,30 @@ use crate::files::{self, Location, MAX_SMALL_FILE, Mode, WriteOptions};
 use crate::keys::{self, Alg, PrivateKey, PublicKey};
 use crate::output::Report;
 
-/// The largest message `sign` and `verify` read into memory for SLH-DSA.
+/// The largest message `sign` and `verify` read into memory for SLH-DSA
+/// (and, with the AWS-LC backend, for ML-DSA).
 pub(crate) const MAX_SLH_DSA_MESSAGE: u64 = 1 << 30;
+
+/// Whether the library this tool runs on uses the AWS-LC backend, as it
+/// reports at run time (decision record 0016), whatever this tool's own
+/// Cargo features say.
+fn aws_lc() -> bool {
+    latticegate::backend::active().id() == latticegate::backend::BackendId::AwsLc
+}
+
+/// Whether `algorithm` streams the message through external μ: ML-DSA,
+/// unless the backend has no external μ (AWS-LC).
+fn streams(algorithm: latticegate::SignatureAlgorithm) -> bool {
+    !algorithm.is_slh_dsa() && !aws_lc()
+}
+
+/// The context checks the backend makes, before any key is loaded or
+/// message read: under AWS-LC a non-empty context is refused at once.
+fn check_context(context: &[u8], operation: &'static str) -> Result<(), CliError> {
+    latticegate::backend::active()
+        .check_context(context)
+        .map_err(|e| from_core(&e, operation))
+}
 
 /// The context string, at most 255 bytes (FIPS 204, Section 5.2; FIPS 205,
 /// Section 10.2).
@@ -93,15 +117,25 @@ fn signing_key(loaded: keys::Loaded, location: &Location) -> Result<SigningKey, 
     }
 }
 
-/// The whole message, for SLH-DSA, which cannot stream it.
+/// The whole message, for SLH-DSA (and ML-DSA with the `aws-lc`
+/// backend), which cannot stream it.
 fn read_message(location: &Location) -> Result<(Vec<u8>, u64), CliError> {
     let message = files::read_public("message", location, MAX_SLH_DSA_MESSAGE).map_err(|e| {
         if e.code == "input-too-large" {
-            e.hint(format!(
-                "SLH-DSA signs the whole message in memory, up to {MAX_SLH_DSA_MESSAGE} bytes; \
-                 sign a digest of the file instead (for example its SHA-512 sum), or use ML-DSA, \
-                 which streams"
-            ))
+            e.hint(if aws_lc() {
+                format!(
+                    "this build (the `aws-lc` backend) signs the whole message in memory, up to \
+                     {MAX_SLH_DSA_MESSAGE} bytes; sign a digest of the file instead (for example \
+                     its SHA-512 sum), or use a build without the `aws-lc` feature, which \
+                     streams ML-DSA"
+                )
+            } else {
+                format!(
+                    "SLH-DSA signs the whole message in memory, up to {MAX_SLH_DSA_MESSAGE} \
+                     bytes; sign a digest of the file instead (for example its SHA-512 sum), or \
+                     use ML-DSA, which streams"
+                )
+            })
         } else {
             e
         }
@@ -142,11 +176,12 @@ pub(crate) fn sign(args: &SignArgs, json_mode: bool) -> Result<Report, CliError>
         ));
     }
     let context = context_bytes(&args.context)?;
+    check_context(&context, "signing")?;
     let loaded = keys::load("signing key", &key_location, parse_alg(args.alg.as_ref())?)?;
     let mut warnings = loaded.warnings.clone();
     let key = signing_key(loaded, &key_location)?;
     let algorithm = key.algorithm();
-    let (signature, message_len) = if algorithm.is_slh_dsa() {
+    let (signature, message_len) = if !streams(algorithm) {
         warnings.extend(slh_dsa_notes(algorithm, json_mode));
         let (bytes, message_len) = read_message(&message)?;
         let signature = key
@@ -228,6 +263,7 @@ pub(crate) fn verify(args: &VerifyArgs) -> Result<Report, CliError> {
         ));
     }
     let context = context_bytes(&args.context)?;
+    check_context(&context, "verification")?;
     let loaded = keys::load("public key", &key_location, parse_alg(args.alg.as_ref())?)?;
     let key = match keys::expect_public(loaded, &key_location, "verification")? {
         PublicKey::Sig { key, .. } => key,
@@ -254,9 +290,15 @@ pub(crate) fn verify(args: &VerifyArgs) -> Result<Report, CliError> {
         )
         .hint("check that the signature was made with this key's algorithm")
     })?;
-    let (outcome, message_len) = if key.algorithm().is_slh_dsa() {
+    let (outcome, message_len) = if !streams(key.algorithm()) {
         let (bytes, message_len) = read_message(&message)?;
-        (key.verify(&bytes, &context, &signature), message_len)
+        let outcome = key.verify(&bytes, &context, &signature);
+        if let Err(refused @ latticegate::Error::NotSupportedByBackend { .. }) = &outcome {
+            // A capability the backend lacks is not a verdict on the
+            // signature (a non-empty context was refused above already).
+            return Err(from_core(refused, "verification"));
+        }
+        (outcome, message_len)
     } else {
         let (mu, message_len) = stream_mu(&key, &context, &message)?;
         (key.verify_mu(&mu, &signature), message_len)

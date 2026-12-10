@@ -1,0 +1,1346 @@
+{
+ "generated": "by scripts/build-go-policy.py from crates/policy/profiles/*.toml; do not edit",
+ "schema": 1,
+ "profiles": [
+  {
+   "name": "cnsa2-strict",
+   "title": "CNSA 2.0 algorithms only, as NSA's TLS 1.3 profile draft states them",
+   "status": "provisional",
+   "revised": "2026-12-04",
+   "basis": [
+    {
+     "id": "nsa-cnsa2-tls-draft",
+     "source": "draft-becker-cnsa2-tls-profile-06, CNSA Suite 2.0 Profile for TLS 1.3 (A. Becker, M. Jenkins, NSA; Independent Submission, 2026-10-30)",
+     "url": "https://www.ietf.org/ietf-ftp/internet-drafts/draft-becker-cnsa2-tls-profile-06.html",
+     "note": "§7.2.1: 'ML-KEM-1024 MUST be the first (most preferred) item in named_group_list' and 'Any algorithm other than ML-KEM-1024 offered by the client MUST NOT be accepted'. §8.1: 'Any signature algorithm values offered other than ML-DSA-87 MUST NOT be accepted'. §4: 'HashML-DSA is not permitted.' §5: 'Any connection negotiated to TLS version 1.2 or lower cannot be CNSA compliant.' An Internet-Draft that has not been shown to have IETF consensus; it may change."
+    },
+    {
+     "id": "nsa-cnsa2-faq",
+     "source": "NSA, Commercial National Security Algorithm Suite 2.0 and Quantum Computing FAQ, U/OO/6072712-26, PP-26-3194, Ver. 2.2 (October 2026)",
+     "url": "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0__FAQ_v2.2.PDF",
+     "note": "CNSA 2.0 public-key algorithms are ML-KEM-1024 and ML-DSA-87; HashML-DSA: 'Not at the present time'; SLH-DSA 'is not approved for any use in NSS'; the hash-based signatures CNSA 2.0 has are LMS and XMSS, single tree only ('HSS and XMSSMT are not allowed'); 'NSS systems using PKI should not use novel mechanisms to support multiple algorithms within a single certificate'; NSA 'will not require NSS developers to use hybrid certified products for security purposes'; the guidance 'shall not be used for advertising or product endorsement purposes'. media.defense.gov blocks automated fetches; the text was confirmed by reading the PDF in a browser on 2026-12-04 (research G1); an automated fetch on 2026-12-08 was refused again (HTTP 403)."
+    },
+    {
+     "id": "fips203",
+     "source": "NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard (August 2024)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
+     "note": "Defines ML-KEM-1024 (security category 5), used here for application-layer key establishment."
+    },
+    {
+     "id": "rfc9964",
+     "source": "RFC 9964, ML-DSA for JOSE and COSE (May 2026)",
+     "url": "https://www.rfc-editor.org/rfc/rfc9964",
+     "note": "Registers the JOSE alg value ML-DSA-87 (public key 2592 bytes, signature 4627 bytes) with an empty context; specifies no HashML-DSA algorithms."
+    },
+    {
+     "id": "nist-ir-8587",
+     "source": "NIST IR 8587, Protecting Tokens and Assertions from Forgery, Theft, and Misuse (final, September 2026), §7.7",
+     "url": "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8587.pdf",
+     "note": "Cookies (~4 KB) are 'increasingly unsuitable for storing or conveying PQC-signed JWT access tokens'; HTTP headers are commonly limited to ~8 KB; organizations may need reference tokens or session-state designs."
+    },
+    {
+     "id": "rfc6265",
+     "source": "RFC 6265, HTTP State Management Mechanism, §6.1",
+     "url": "https://www.rfc-editor.org/rfc/rfc6265#section-6.1",
+     "note": "Browsers need only support 'At least 4096 bytes per cookie'. An ML-DSA-87 JWT is about 6.7 KB."
+    }
+   ],
+   "key_establishment": {
+    "allowed": [
+     {
+      "algorithm": "MLKEM1024",
+      "basis": [
+       "nsa-cnsa2-tls-draft",
+       "nsa-cnsa2-faq"
+      ]
+     },
+     {
+      "algorithm": "ML-KEM-1024",
+      "basis": [
+       "nsa-cnsa2-faq",
+       "fips203"
+      ]
+     }
+    ],
+    "transitional": [],
+    "unlisted_basis": [
+     "nsa-cnsa2-tls-draft"
+    ]
+   },
+   "signatures": {
+    "allowed": [
+     {
+      "algorithm": "ML-DSA-87",
+      "basis": [
+       "nsa-cnsa2-faq",
+       "nsa-cnsa2-tls-draft",
+       "rfc9964"
+      ]
+     }
+    ],
+    "default": {
+     "value": "ML-DSA-87",
+     "basis": [
+      "nsa-cnsa2-faq"
+     ]
+    },
+    "prehash": {
+     "value": false,
+     "basis": [
+      "nsa-cnsa2-tls-draft",
+      "nsa-cnsa2-faq"
+     ]
+    },
+    "composite": {
+     "value": false,
+     "basis": [
+      "nsa-cnsa2-faq"
+     ]
+    },
+    "transitional": [],
+    "detached": [
+     {
+      "algorithms": [
+       "SLH-DSA-SHAKE-128s",
+       "SLH-DSA-SHAKE-128f",
+       "SLH-DSA-SHAKE-192s",
+       "SLH-DSA-SHAKE-192f",
+       "SLH-DSA-SHAKE-256s",
+       "SLH-DSA-SHAKE-256f"
+      ],
+      "use": "none",
+      "basis": [
+       "nsa-cnsa2-faq"
+      ]
+     }
+    ],
+    "unlisted_basis": [
+     "nsa-cnsa2-tls-draft"
+    ]
+   },
+   "tokens": {
+    "max_token_bytes": {
+     "value": 8000,
+     "basis": [
+      "nist-ir-8587"
+     ]
+    },
+    "cookie": {
+     "value": "opaque-only",
+     "basis": [
+      "nist-ir-8587",
+      "rfc6265"
+     ]
+    }
+   },
+   "tls": {
+    "min_version": {
+     "value": "1.3",
+     "basis": [
+      "nsa-cnsa2-tls-draft"
+     ]
+    }
+   }
+  },
+  {
+   "name": "cnsa2-transitional",
+   "title": "Interim posture for national-security-system migrations (NSA advisory PP-26-4956)",
+   "status": "provisional",
+   "revised": "2026-12-04",
+   "basis": [
+    {
+     "id": "nsa-advisory-pp-26-4956",
+     "source": "NSA Cybersecurity Advisory, Immediate Actions to Push Toward Post-Quantum, PP-26-4956, December 2026 Ver 1.0",
+     "url": "https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF",
+     "note": "Action 2: 'If needing a hybrid key exchange, configure according to IETF RFC 10024 specifications' and 'Where TLS 1.3 is not possible, ensure use of TLS 1.2 and follow CNSA suite 1.0 guidelines'. Action 1 lists 'elliptic curves other than P-384 or P-521 for ECDH or ECDSA, EdDSA' as not approved in CNSA 2.0 or CNSA 1.0. Action 6: 'An interim solution may be to update to use CNSA 1.0 algorithms.' Appendix: CNSA 1.0 uses P-384 and RSA of at least 3072 bits. media.defense.gov blocks automated fetches; the text was confirmed by reading the PDF in a browser on 2026-12-04."
+    },
+    {
+     "id": "nsa-cnsa2-faq",
+     "source": "NSA, Commercial National Security Algorithm Suite 2.0 and Quantum Computing FAQ, U/OO/6072712-26, PP-26-3194, Ver. 2.2 (October 2026)",
+     "url": "https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0__FAQ_v2.2.PDF",
+     "note": "Program milestones, not algorithm sunsets: new NSS acquisitions must be CNSA 2.0 compliant from 2027-01-01; by 2030-12-31 equipment that cannot support CNSA 2.0 is phased out and encryption is to be 'broadly QR by default'; by 2031-12-31 'CNSA 2.0 algorithms are mandated'. 'Currently, compliant devices should be using either Curve P-384, RSA with at least a 3072-bit modulus, or an NSA-approved alternative.' Where NSA provided public guidance on hybrid use, 'only the hybrid solution identified by NSA would be considered \"CNSA 2.0 compliant.\"' 'NSS systems using PKI should not use novel mechanisms to support multiple algorithms within a single certificate.' HashML-DSA: 'Not at the present time'. SLH-DSA 'is not approved for any use in NSS'; the hash-based signatures CNSA 2.0 has are LMS and XMSS, single tree only ('HSS and XMSSMT are not allowed'). Confirmed by reading the PDF in a browser on 2026-12-04 (research G1; automated fetches are blocked, and one on 2026-12-08 was refused again with HTTP 403)."
+    },
+    {
+     "id": "nsa-cnsa2-tls-draft",
+     "source": "draft-becker-cnsa2-tls-profile-06, CNSA Suite 2.0 Profile for TLS 1.3 (NSA; Independent Submission, 2026-10-30)",
+     "url": "https://www.ietf.org/ietf-ftp/internet-drafts/draft-becker-cnsa2-tls-profile-06.html",
+     "note": "'ML-KEM-1024 MUST be the first (most preferred) item in named_group_list'; 'HashML-DSA is not permitted.' An Internet-Draft; it may change."
+    },
+    {
+     "id": "rfc10024",
+     "source": "RFC 10024, Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3 (August 2026)",
+     "url": "https://www.rfc-editor.org/rfc/rfc10024",
+     "note": "Defines SecP384r1MLKEM1024 (0x11ED): a P-384 ECDHE share combined with ML-KEM-1024, both CNSA-suite algorithms. TLS 1.3 only."
+    },
+    {
+     "id": "fips203",
+     "source": "NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard (August 2024)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
+     "note": "Defines ML-KEM-1024 (security category 5)."
+    },
+    {
+     "id": "rfc9964",
+     "source": "RFC 9964, ML-DSA for JOSE and COSE (May 2026)",
+     "url": "https://www.rfc-editor.org/rfc/rfc9964",
+     "note": "Registers the JOSE alg value ML-DSA-87."
+    },
+    {
+     "id": "rfc7518",
+     "source": "RFC 7518, JSON Web Algorithms (JWA), §3.3–§3.5",
+     "url": "https://www.rfc-editor.org/rfc/rfc7518",
+     "note": "Defines ES384 (ECDSA P-384 with SHA-384), RS384 and PS384 (RSA with SHA-384)."
+    },
+    {
+     "id": "rfc8446",
+     "source": "RFC 8446, The Transport Layer Security (TLS) Protocol Version 1.3, §4.2.7",
+     "url": "https://www.rfc-editor.org/rfc/rfc8446",
+     "note": "Defines the secp384r1 named group."
+    },
+    {
+     "id": "nist-ir-8587",
+     "source": "NIST IR 8587, Protecting Tokens and Assertions from Forgery, Theft, and Misuse (final, September 2026), §7.7",
+     "url": "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8587.pdf",
+     "note": "Cookies (~4 KB) are 'increasingly unsuitable' for PQC-signed JWTs; headers are commonly limited to ~8 KB; reference tokens or session-state designs may be needed."
+    },
+    {
+     "id": "rfc6265",
+     "source": "RFC 6265, HTTP State Management Mechanism, §6.1",
+     "url": "https://www.rfc-editor.org/rfc/rfc6265#section-6.1",
+     "note": "Browsers need only support 'At least 4096 bytes per cookie'. An ML-DSA-87 JWT is about 6.7 KB."
+    }
+   ],
+   "key_establishment": {
+    "allowed": [
+     {
+      "algorithm": "MLKEM1024",
+      "basis": [
+       "nsa-cnsa2-tls-draft",
+       "nsa-cnsa2-faq"
+      ]
+     },
+     {
+      "algorithm": "SecP384r1MLKEM1024",
+      "basis": [
+       "nsa-advisory-pp-26-4956",
+       "rfc10024"
+      ]
+     },
+     {
+      "algorithm": "ML-KEM-1024",
+      "basis": [
+       "nsa-cnsa2-faq",
+       "fips203"
+      ]
+     }
+    ],
+    "transitional": [
+     {
+      "algorithms": [
+       "secp384r1"
+      ],
+      "use": "sign-and-verify",
+      "deprecated_after": "2026-12-31",
+      "disallowed_after": "2030-12-31",
+      "basis": [
+       "nsa-advisory-pp-26-4956",
+       "nsa-cnsa2-faq",
+       "rfc8446"
+      ]
+     }
+    ],
+    "unlisted_basis": [
+     "nsa-advisory-pp-26-4956"
+    ]
+   },
+   "signatures": {
+    "allowed": [
+     {
+      "algorithm": "ML-DSA-87",
+      "basis": [
+       "nsa-cnsa2-faq",
+       "rfc9964"
+      ]
+     }
+    ],
+    "default": {
+     "value": "ML-DSA-87",
+     "basis": [
+      "nsa-cnsa2-faq"
+     ]
+    },
+    "prehash": {
+     "value": false,
+     "basis": [
+      "nsa-cnsa2-tls-draft",
+      "nsa-cnsa2-faq"
+     ]
+    },
+    "composite": {
+     "value": false,
+     "basis": [
+      "nsa-cnsa2-faq"
+     ]
+    },
+    "transitional": [
+     {
+      "algorithms": [
+       "ES384",
+       "RS384",
+       "PS384"
+      ],
+      "use": "sign-and-verify",
+      "deprecated_after": "2026-12-31",
+      "disallowed_after": "2031-12-31",
+      "basis": [
+       "nsa-cnsa2-faq",
+       "nsa-advisory-pp-26-4956",
+       "rfc7518"
+      ]
+     }
+    ],
+    "detached": [
+     {
+      "algorithms": [
+       "SLH-DSA-SHAKE-128s",
+       "SLH-DSA-SHAKE-128f",
+       "SLH-DSA-SHAKE-192s",
+       "SLH-DSA-SHAKE-192f",
+       "SLH-DSA-SHAKE-256s",
+       "SLH-DSA-SHAKE-256f"
+      ],
+      "use": "none",
+      "basis": [
+       "nsa-cnsa2-faq"
+      ]
+     }
+    ],
+    "unlisted_basis": [
+     "nsa-advisory-pp-26-4956"
+    ],
+    "rsa_min_modulus_bits": {
+     "value": 3072,
+     "basis": [
+      "nsa-cnsa2-faq",
+      "nsa-advisory-pp-26-4956"
+     ]
+    }
+   },
+   "tokens": {
+    "max_token_bytes": {
+     "value": 8000,
+     "basis": [
+      "nist-ir-8587"
+     ]
+    },
+    "cookie": {
+     "value": "opaque-only",
+     "basis": [
+      "nist-ir-8587",
+      "rfc6265"
+     ]
+    }
+   },
+   "tls": {
+    "min_version": {
+     "value": "1.2",
+     "basis": [
+      "nsa-advisory-pp-26-4956"
+     ]
+    }
+   }
+  },
+  {
+   "name": "nist-default",
+   "title": "U.S. civilian federal direction: NIST IR 8547 and OMB M-26-15",
+   "status": "provisional",
+   "revised": "2026-12-04",
+   "basis": [
+    {
+     "id": "nist-ir-8547",
+     "source": "NIST IR 8547, Transition to Post-Quantum Cryptography Standards (final, 2026-10-27)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf",
+     "note": "Tables 2 and 4: ECDSA (≥112 bits), EdDSA (≥128 bits), RSA (≥112 bits), ECDH and finite-field DH are 'Deprecated after 2030; Disallowed after 2035'. 'NIST recommends using ML-KEM-768 as the default parameter set.' Hybrid key establishment can be validated when at least one input comes from an approved scheme. Table 3, 'Post-quantum digital signature algorithms', lists SLH-DSA-SHAKE-128[s/f] (category 1), SLH-DSA-SHAKE-192[s/f] (category 3) and SLH-DSA-SHAKE-256[s/f] (category 5) beside ML-DSA, LMS and XMSS; organizations migrate 'to the post-quantum signatures identified in Table 3'. Table 3 read from the PDF on 2026-12-08."
+    },
+    {
+     "id": "nist-statement-2026-12-03",
+     "source": "NIST, Statement on Implications of Recent Research on Cryptographic Security (2026-12-03)",
+     "url": "https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security",
+     "note": "NIST 'will soon release a revised and more aggressive deprecation timeline that emphasizes PQC deployment'. No dates or algorithms named; this is why the classical dates in this profile are provisional."
+    },
+    {
+     "id": "omb-m-26-15",
+     "source": "OMB M-26-15, Execution of the Migration to Post-Quantum Cryptography (2026-06-24)",
+     "url": "https://www.whitehouse.gov/wp-content/uploads/2026/06/M-26-15-Execution-of-the-Migration-to-Post-Quantum-Cryptography.pdf",
+     "note": "Hybrid TLS example: 'a traditional group (e.g., x25519) and a PQC KEM (e.g., FIPS 203 ML-KEM-768)'. Agencies 'must support Transport Layer Security (TLS) protocol version 1.3 or a successor version as soon as practicable, but not later than January 2, 2030'; it sets no TLS minimum. Does not apply to national security systems. Appendix A ('Technical Implementation Guidance'), section 1, 'PQC ALGORITHM SELECTION', lists 'FIPS 205 SLH-DSA (Digital Signature Algorithm)': 'Hash-based approach, robust fallback independent of lattice/code assumptions', with the con 'Larger signatures (tens of KB), slower signing.' Appendix A read from the PDF on 2026-12-08."
+    },
+    {
+     "id": "nist-sp-800-52r2",
+     "source": "NIST SP 800-52 Rev. 2, Guidelines for the Selection, Configuration, and Use of TLS Implementations (August 2019), §3.1",
+     "url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-52r2.pdf",
+     "note": "Servers for government-only applications 'shall be configured to use TLS 1.2 and should be configured to use TLS 1.3 as well'; 'Agencies shall support TLS 1.3 by January 1, 2024'; 'In general, servers that support TLS 1.3 should be configured to use TLS 1.2 as well.' Nothing below TLS 1.2 for government-only servers. Text read from the PDF on 2026-12-04."
+    },
+    {
+     "id": "nist-sp-800-52-revision",
+     "source": "NIST CSRC news, NIST to Revise SP 800-52 Rev. 2 (2026-11-19)",
+     "url": "https://csrc.nist.gov/News/2026/nist-will-revise-tls-guidelines",
+     "note": "The revision 'will recommend that servers \"may\" support, rather than \"should\" support, TLS 1.2', will not generally allow TLS 1.0 or 1.1, and will add post-quantum algorithms. No draft or dates yet. Read on 2026-12-04."
+    },
+    {
+     "id": "rfc10024",
+     "source": "RFC 10024, Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3 (August 2026)",
+     "url": "https://www.rfc-editor.org/rfc/rfc10024",
+     "note": "Defines X25519MLKEM768 (0x11EC, IANA Recommended = Y), SecP256r1MLKEM768 (0x11EB) and SecP384r1MLKEM1024 (0x11ED)."
+    },
+    {
+     "id": "draft-tls-mlkem",
+     "source": "draft-ietf-tls-mlkem-11, ML-KEM Post-Quantum Key Agreement for TLS 1.3 (IESG-approved, RFC Editor queue)",
+     "url": "https://datatracker.ietf.org/doc/draft-ietf-tls-mlkem/",
+     "note": "Defines the pure ML-KEM groups MLKEM768 (0x0201) and MLKEM1024 (0x0202). Not yet an RFC."
+    },
+    {
+     "id": "fips203",
+     "source": "NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard (August 2024)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
+     "note": "Defines ML-KEM-768 (category 3) and ML-KEM-1024 (category 5)."
+    },
+    {
+     "id": "fips204",
+     "source": "NIST FIPS 204, Module-Lattice-Based Digital Signature Standard (August 2024)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf",
+     "note": "Defines ML-DSA-44 (category 2), ML-DSA-65 (category 3) and ML-DSA-87 (category 5). 'In general, the \"pure\" ML-DSA version is preferred' over HashML-DSA. Choosing ML-DSA-65 as the default mirrors NIST's category-3 default for ML-KEM; that choice is this project's."
+    },
+    {
+     "id": "fips205",
+     "source": "NIST FIPS 205, Stateless Hash-Based Digital Signature Standard (August 2024)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
+     "note": "§11: 'This standard approves 12 parameter sets for use with SLH-DSA.' Table 2: SLH-DSA-SHAKE-128s and -128f (category 1; signatures of 7,856 and 17,088 bytes), -192s and -192f (category 3; 16,224 and 35,664 bytes), -256s and -256f (category 5; 29,792 and 49,856 bytes); public keys of 32, 48 and 64 bytes. latticegate implements the six SHAKE sets only. Permitting them for detached signatures only, never tokens, is this project's rule: no JOSE or COSE identifier is registered for SLH-DSA. Read from the PDF on 2026-12-08."
+    },
+    {
+     "id": "rfc9964",
+     "source": "RFC 9964, ML-DSA for JOSE and COSE (May 2026)",
+     "url": "https://www.rfc-editor.org/rfc/rfc9964",
+     "note": "Registers the JOSE alg values ML-DSA-44, ML-DSA-65 and ML-DSA-87; 'does not specify algorithms for use with HashML-DSA'."
+    },
+    {
+     "id": "rfc9881",
+     "source": "RFC 9881, Algorithm Identifiers for ML-DSA in X.509 (October 2025)",
+     "url": "https://www.rfc-editor.org/rfc/rfc9881",
+     "note": "'The HashML-DSA mode defined in Section 5.4 of [FIPS204] MUST NOT be used' in X.509."
+    },
+    {
+     "id": "draft-jose-composite",
+     "source": "draft-ietf-jose-pq-composite-sigs-07, PQ/T composite signatures for JOSE and COSE (JOSE WG document, 2026-11-23)",
+     "url": "https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/",
+     "note": "The JOSE composite ML-DSA identifiers are a working-group draft; IANA has not registered them."
+    },
+    {
+     "id": "rfc7518",
+     "source": "RFC 7518, JSON Web Algorithms (JWA), §3.3–§3.5",
+     "url": "https://www.rfc-editor.org/rfc/rfc7518",
+     "note": "Defines ES256/384/512, RS256/384/512 and PS256/384/512; 'A key of size 2048 bits or larger MUST be used' with the RSA algorithms."
+    },
+    {
+     "id": "rfc9864",
+     "source": "RFC 9864, Fully-Specified Algorithms for JOSE and COSE (October 2025)",
+     "url": "https://www.rfc-editor.org/rfc/rfc9864",
+     "note": "Defines the JOSE alg values Ed25519 and Ed448."
+    },
+    {
+     "id": "rfc8446",
+     "source": "RFC 8446, The Transport Layer Security (TLS) Protocol Version 1.3, §4.2.7",
+     "url": "https://www.rfc-editor.org/rfc/rfc8446",
+     "note": "Defines the secp256r1, secp384r1 and secp521r1 named groups."
+    },
+    {
+     "id": "nist-ir-8587",
+     "source": "NIST IR 8587, Protecting Tokens and Assertions from Forgery, Theft, and Misuse (final, September 2026), §7.7",
+     "url": "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8587.pdf",
+     "note": "Cookies (~4 KB) are 'increasingly unsuitable for storing or conveying PQC-signed JWT access tokens'; headers are commonly limited to ~8 KB; organizations may need reference tokens, introspection or session-state designs."
+    },
+    {
+     "id": "rfc6265",
+     "source": "RFC 6265, HTTP State Management Mechanism, §6.1",
+     "url": "https://www.rfc-editor.org/rfc/rfc6265#section-6.1",
+     "note": "Browsers need only support 'At least 4096 bytes per cookie'. ML-DSA-65 and -87 JWTs exceed it."
+    }
+   ],
+   "key_establishment": {
+    "allowed": [
+     {
+      "algorithm": "X25519MLKEM768",
+      "basis": [
+       "omb-m-26-15",
+       "rfc10024"
+      ]
+     },
+     {
+      "algorithm": "SecP256r1MLKEM768",
+      "basis": [
+       "rfc10024",
+       "nist-ir-8547"
+      ]
+     },
+     {
+      "algorithm": "SecP384r1MLKEM1024",
+      "basis": [
+       "rfc10024",
+       "nist-ir-8547"
+      ]
+     },
+     {
+      "algorithm": "MLKEM768",
+      "basis": [
+       "draft-tls-mlkem",
+       "nist-ir-8547"
+      ]
+     },
+     {
+      "algorithm": "MLKEM1024",
+      "basis": [
+       "draft-tls-mlkem",
+       "fips203"
+      ]
+     },
+     {
+      "algorithm": "ML-KEM-768",
+      "basis": [
+       "fips203",
+       "nist-ir-8547"
+      ]
+     },
+     {
+      "algorithm": "ML-KEM-1024",
+      "basis": [
+       "fips203"
+      ]
+     }
+    ],
+    "transitional": [
+     {
+      "algorithms": [
+       "secp256r1",
+       "secp384r1",
+       "secp521r1"
+      ],
+      "use": "sign-and-verify",
+      "deprecated_after": "2030-12-31",
+      "disallowed_after": "2035-12-31",
+      "basis": [
+       "nist-ir-8547",
+       "nist-statement-2026-12-03",
+       "rfc8446"
+      ]
+     }
+    ],
+    "unlisted_basis": []
+   },
+   "signatures": {
+    "allowed": [
+     {
+      "algorithm": "ML-DSA-65",
+      "basis": [
+       "fips204",
+       "rfc9964"
+      ]
+     },
+     {
+      "algorithm": "ML-DSA-87",
+      "basis": [
+       "fips204",
+       "rfc9964"
+      ]
+     },
+     {
+      "algorithm": "ML-DSA-44",
+      "basis": [
+       "fips204",
+       "rfc9964"
+      ]
+     }
+    ],
+    "default": {
+     "value": "ML-DSA-65",
+     "basis": [
+      "fips204",
+      "nist-ir-8547"
+     ]
+    },
+    "prehash": {
+     "value": false,
+     "basis": [
+      "fips204",
+      "rfc9964",
+      "rfc9881"
+     ]
+    },
+    "composite": {
+     "value": false,
+     "basis": [
+      "draft-jose-composite"
+     ]
+    },
+    "transitional": [
+     {
+      "algorithms": [
+       "ES256",
+       "ES384",
+       "ES512",
+       "Ed25519",
+       "Ed448",
+       "PS256",
+       "PS384",
+       "PS512",
+       "RS256",
+       "RS384",
+       "RS512"
+      ],
+      "use": "sign-and-verify",
+      "deprecated_after": "2030-12-31",
+      "disallowed_after": "2035-12-31",
+      "basis": [
+       "nist-ir-8547",
+       "nist-statement-2026-12-03",
+       "rfc7518",
+       "rfc9864"
+      ]
+     }
+    ],
+    "detached": [
+     {
+      "algorithms": [
+       "SLH-DSA-SHAKE-128s",
+       "SLH-DSA-SHAKE-128f",
+       "SLH-DSA-SHAKE-192s",
+       "SLH-DSA-SHAKE-192f",
+       "SLH-DSA-SHAKE-256s",
+       "SLH-DSA-SHAKE-256f"
+      ],
+      "use": "sign-and-verify",
+      "basis": [
+       "fips205",
+       "nist-ir-8547",
+       "omb-m-26-15"
+      ]
+     }
+    ],
+    "unlisted_basis": [],
+    "rsa_min_modulus_bits": {
+     "value": 2048,
+     "basis": [
+      "rfc7518"
+     ]
+    }
+   },
+   "tokens": {
+    "max_token_bytes": {
+     "value": 8000,
+     "basis": [
+      "nist-ir-8587"
+     ]
+    },
+    "cookie": {
+     "value": "opaque-only",
+     "basis": [
+      "nist-ir-8587",
+      "rfc6265"
+     ]
+    }
+   },
+   "tls": {
+    "min_version": {
+     "value": "1.2",
+     "basis": [
+      "nist-sp-800-52r2",
+      "nist-sp-800-52-revision",
+      "omb-m-26-15"
+     ]
+    }
+   }
+  },
+  {
+   "name": "eu-hybrid",
+   "title": "Hybrid-first posture of BSI, ANSSI and the EU coordinated roadmap",
+   "status": "experimental",
+   "revised": "2026-12-04",
+   "basis": [
+    {
+     "id": "bsi-tr-02102-1",
+     "source": "BSI TR-02102-1, Cryptographic Mechanisms: Recommendations and Key Lengths, Version 2026-01 (2026-01-23)",
+     "url": "https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TG02102/BSI-TR-02102-1.pdf",
+     "note": "§2.1: the quantum-safe mechanisms 'should be used in “hybrid” form, i.e., in a suitable combination with a classical method'; sole use of classical key agreement recommended only until the end of 2031; classical signatures only until the end of 2035. Table 2.7: ML-KEM-768 and ML-KEM-1024. §5.3.4: 'recommends the use of a quantum-safe signature scheme only in combination with a classic signature scheme' and 'Care should be taken here to generate key material for hybrid signatures specifically for this purpose and not to use it for non-hybrid signatures as well.' Table 5.7: ML-DSA-65 and ML-DSA-87 (hedged); Remark 5.10: pure ML-DSA preferred. §5.3.1: RSA modulus 'should be at least 3000 bits', EMSA-PSS padding (Table 5.4). Table B.3 (EC parameters for asymmetric schemes): Brainpool curves only. Text read from the PDF on 2026-12-04. §5.3.4: 'hash-based signatures can, provided that the implementation security of stateful and stateless hash-based mechanisms is carefully considered, in principle also be used alone (i.e. not in hybrid form) and serve as a good method for generating long-term secure signatures.' §5.3.4.1, Table 5.6: 'This Technical Guideline recommends the “hedged”-variant of SLH-DSA and all parameter sets corresponding to NIST Security Strength Categories 3 and 5', i.e. SLH-DSA-{SHA2,SHAKE}-192s/192f/256s/256f; Remark 5.9: 'The “pure”-version of SLH-DSA is preferred'. The category 1 sets (-128s, -128f) are not recommended. §5.3.4 and §5.3.4.1 read from the PDF on 2026-12-08."
+    },
+    {
+     "id": "bsi-tr-02102-2",
+     "source": "BSI TR-02102-2, Cryptographic Mechanisms: Recommendations and Key Lengths, Part 2 – Use of Transport Layer Security (TLS), Version 2026-01 (2026-01-27)",
+     "url": "https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TG02102/BSI-TR-02102-2.pdf",
+     "note": "§3.2: 'TLS 1.3 should be used in preference'; TLS 1.2 'is only recommended until the end of 2031'. §3.4.2 Table 10 (recommended Diffie-Hellman groups for TLS 1.3): secp256r1, secp384r1, secp521r1, brainpoolP256r1tls13, brainpoolP384r1tls13, brainpoolP512r1tls13, ffdhe3072, ffdhe4096; no x25519. Note under Table 10: 'The BSI intends to recommend the quantum-safe hybrid key agreement mechanisms SecP256r1MLKEM768 and SecP384r1MLKEM1024 ... as soon as the corresponding RFC has been adopted.' Tables 11 and 12 recommend ecdsa_secp256r1_sha256, ecdsa_secp384r1_sha384 and ecdsa_secp521r1_sha512 for TLS 1.3. Text read from the PDF on 2026-12-04; this version predates RFC 10024."
+    },
+    {
+     "id": "anssi-pqc-views",
+     "source": "ANSSI, ANSSI views on the Post-Quantum Cryptography transition (published 2022-01-04)",
+     "url": "https://messervices.cyber.gouv.fr/guides/en-anssi-views-post-quantum-cryptography-transition",
+     "note": "Hybridation 'will be mandatory for phases 1 and 2'; phase 2 'should last until at least 2030'; post-quantum security level 'should be as high as possible, preferably NIST level V'."
+    },
+    {
+     "id": "anssi-pqc-followup-2023",
+     "source": "ANSSI, ANSSI views on the Post-Quantum Cryptography transition (2023 follow up), 2023-12-21",
+     "url": "https://messervices.cyber.gouv.fr/documents-guides/follow_up_position_paper_on_post_quantum_cryptography.pdf",
+     "note": "An addendum to the 2022 paper. For ML-KEM: 'We recommend to use the highest NIST security level as possible, preferably level-5 (i.e. equivalent to AES-256) or level-3 (i.e. equivalent to AES-192)'; the same for ML-DSA ('the highest level as possible, preferably level-5 ... or level-3'). For end products, 'any product that includes post-quantum mitigation shall implement hybridation' (hash-based signatures excepted). Signature hybridation by concatenation, valid 'if and only if all of them are valid'. Text read from the PDF on 2026-12-04. On SLH-DSA (§2): 'For contexts where one can afford SPHINCS+, ANSSI considers that this signature is a relevant and conservative option. Hybridation for SPHINCS+ may also be optional'; for end products (§4), hybridation is required 'except if the quantum mitigation only relies on hash-based signatures like XMSS, LMS or SPHINCS+ for which hybridation is optional'. Read from the PDF on 2026-12-08."
+    },
+    {
+     "id": "eu-pqc-roadmap",
+     "source": "NIS Cooperation Group, A Coordinated Implementation Roadmap for the Transition to Post-Quantum Cryptography, v1.1 (2025-06-11)",
+     "url": "https://ec.europa.eu/newsroom/dae/redirection/document/117507",
+     "note": "Recommends 'standardised and tested hybrid solutions, whenever feasible and suitable'; quantum-vulnerable mechanisms 'shall not be used stand-alone after the end of 2030' for high-risk use cases and after 2035 for medium-risk ones. The roadmap names no signature algorithm: SLH-DSA, SPHINCS+ and hash-based signatures are not mentioned (text searched on 2026-12-08)."
+    },
+    {
+     "id": "rfc10024",
+     "source": "RFC 10024, Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3 (August 2026)",
+     "url": "https://www.rfc-editor.org/rfc/rfc10024",
+     "note": "Defines the only standardized hybrid TLS groups: X25519MLKEM768 (the only one IANA marks Recommended = Y), SecP256r1MLKEM768 and SecP384r1MLKEM1024. TLS 1.3 only."
+    },
+    {
+     "id": "rfc9964",
+     "source": "RFC 9964, ML-DSA for JOSE and COSE (May 2026)",
+     "url": "https://www.rfc-editor.org/rfc/rfc9964",
+     "note": "Registers the JOSE alg values ML-DSA-65 and ML-DSA-87; specifies no HashML-DSA algorithms."
+    },
+    {
+     "id": "rfc7518",
+     "source": "RFC 7518, JSON Web Algorithms (JWA), §3.5",
+     "url": "https://www.rfc-editor.org/rfc/rfc7518",
+     "note": "Defines PS256, PS384 and PS512 (RSASSA-PSS)."
+    },
+    {
+     "id": "nist-ir-8587",
+     "source": "NIST IR 8587, Protecting Tokens and Assertions from Forgery, Theft, and Misuse (final, September 2026), §7.7",
+     "url": "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8587.pdf",
+     "note": "A size fact, not EU policy: cookies (~4 KB) are 'increasingly unsuitable' for PQC-signed JWTs and headers are commonly limited to ~8 KB."
+    },
+    {
+     "id": "rfc6265",
+     "source": "RFC 6265, HTTP State Management Mechanism, §6.1",
+     "url": "https://www.rfc-editor.org/rfc/rfc6265#section-6.1",
+     "note": "Browsers need only support 'At least 4096 bytes per cookie'. ML-DSA-65 and -87 JWTs exceed it."
+    }
+   ],
+   "key_establishment": {
+    "allowed": [
+     {
+      "algorithm": "SecP384r1MLKEM1024",
+      "basis": [
+       "bsi-tr-02102-2",
+       "anssi-pqc-followup-2023",
+       "rfc10024"
+      ]
+     },
+     {
+      "algorithm": "SecP256r1MLKEM768",
+      "basis": [
+       "bsi-tr-02102-2",
+       "anssi-pqc-followup-2023",
+       "rfc10024"
+      ]
+     },
+     {
+      "algorithm": "X25519MLKEM768",
+      "basis": [
+       "eu-pqc-roadmap",
+       "rfc10024"
+      ]
+     }
+    ],
+    "transitional": [],
+    "unlisted_basis": [
+     "bsi-tr-02102-1",
+     "anssi-pqc-views",
+     "eu-pqc-roadmap"
+    ]
+   },
+   "signatures": {
+    "allowed": [
+     {
+      "algorithm": "ML-DSA-87",
+      "basis": [
+       "bsi-tr-02102-1",
+       "anssi-pqc-followup-2023",
+       "rfc9964"
+      ]
+     },
+     {
+      "algorithm": "ML-DSA-65",
+      "basis": [
+       "bsi-tr-02102-1",
+       "anssi-pqc-followup-2023",
+       "rfc9964"
+      ]
+     }
+    ],
+    "default": {
+     "value": "ML-DSA-87",
+     "basis": [
+      "anssi-pqc-views",
+      "anssi-pqc-followup-2023",
+      "bsi-tr-02102-1"
+     ]
+    },
+    "prehash": {
+     "value": false,
+     "basis": [
+      "bsi-tr-02102-1",
+      "rfc9964"
+     ]
+    },
+    "composite": {
+     "value": true,
+     "basis": [
+      "bsi-tr-02102-1",
+      "anssi-pqc-views",
+      "anssi-pqc-followup-2023"
+     ]
+    },
+    "transitional": [
+     {
+      "algorithms": [
+       "PS256",
+       "PS384",
+       "PS512"
+      ],
+      "use": "sign-and-verify",
+      "deprecated_after": "2030-12-31",
+      "disallowed_after": "2035-12-31",
+      "basis": [
+       "bsi-tr-02102-1",
+       "eu-pqc-roadmap",
+       "rfc7518"
+      ]
+     }
+    ],
+    "detached": [
+     {
+      "algorithms": [
+       "SLH-DSA-SHAKE-192s",
+       "SLH-DSA-SHAKE-192f",
+       "SLH-DSA-SHAKE-256s",
+       "SLH-DSA-SHAKE-256f"
+      ],
+      "use": "sign-and-verify",
+      "basis": [
+       "bsi-tr-02102-1",
+       "anssi-pqc-followup-2023"
+      ]
+     },
+     {
+      "algorithms": [
+       "SLH-DSA-SHAKE-128s",
+       "SLH-DSA-SHAKE-128f"
+      ],
+      "use": "none",
+      "basis": [
+       "bsi-tr-02102-1",
+       "anssi-pqc-followup-2023"
+      ]
+     }
+    ],
+    "unlisted_basis": [
+     "bsi-tr-02102-1"
+    ],
+    "rsa_min_modulus_bits": {
+     "value": 3000,
+     "basis": [
+      "bsi-tr-02102-1"
+     ]
+    }
+   },
+   "tokens": {
+    "max_token_bytes": {
+     "value": 8000,
+     "basis": [
+      "nist-ir-8587"
+     ]
+    },
+    "cookie": {
+     "value": "opaque-only",
+     "basis": [
+      "rfc6265",
+      "nist-ir-8587"
+     ]
+    }
+   },
+   "tls": {
+    "min_version": {
+     "value": "1.3",
+     "basis": [
+      "rfc10024",
+      "bsi-tr-02102-2"
+     ]
+    }
+   }
+  },
+  {
+   "name": "pq-web",
+   "title": "Post-quantum by default for ordinary web products",
+   "status": "provisional",
+   "revised": "2026-12-04",
+   "basis": [
+    {
+     "id": "rfc10024",
+     "source": "RFC 10024, Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3 (August 2026)",
+     "url": "https://www.rfc-editor.org/rfc/rfc10024",
+     "note": "Defines X25519MLKEM768 (0x11EC, the only group marked IANA Recommended = Y), SecP256r1MLKEM768 and SecP384r1MLKEM1024. TLS 1.3 only."
+    },
+    {
+     "id": "draft-xwing",
+     "source": "draft-connolly-cfrg-xwing-kem-11, X-Wing: general-purpose hybrid post-quantum KEM (Independent Submission stream, 2026-09-23)",
+     "url": "https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/",
+     "note": "Hybrid of ML-KEM-768 and X25519 with a SHA3-256 combiner, for use outside TLS; HPKE KEM 0x647A is registered. Still an Internet-Draft."
+    },
+    {
+     "id": "fips203",
+     "source": "NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard (August 2024)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
+     "note": "Defines ML-KEM-768 (category 3) and ML-KEM-1024 (category 5); NIST recommends ML-KEM-768 as the default parameter set."
+    },
+    {
+     "id": "fips205",
+     "source": "NIST FIPS 205, Stateless Hash-Based Digital Signature Standard (August 2024)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
+     "note": "§11: 'This standard approves 12 parameter sets for use with SLH-DSA.' Table 2: SLH-DSA-SHAKE-128s and -128f (category 1; signatures of 7,856 and 17,088 bytes), -192s and -192f (category 3; 16,224 and 35,664 bytes), -256s and -256f (category 5; 29,792 and 49,856 bytes). latticegate implements the six SHAKE sets only. Read from the PDF on 2026-12-08."
+    },
+    {
+     "id": "fips204",
+     "source": "NIST FIPS 204, Module-Lattice-Based Digital Signature Standard (August 2024)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf",
+     "note": "Defines ML-DSA-44 (category 2) and ML-DSA-65 (category 3). Choosing ML-DSA-65 as the default is this project's choice, not FIPS 204's."
+    },
+    {
+     "id": "rfc9964",
+     "source": "RFC 9964, ML-DSA for JOSE and COSE (May 2026)",
+     "url": "https://www.rfc-editor.org/rfc/rfc9964",
+     "note": "Registers the JOSE alg values ML-DSA-44 and ML-DSA-65; specifies no HashML-DSA algorithms."
+    },
+    {
+     "id": "draft-jose-composite",
+     "source": "draft-ietf-jose-pq-composite-sigs-07, PQ/T composite signatures for JOSE and COSE (JOSE WG document, 2026-11-23)",
+     "url": "https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/",
+     "note": "The JOSE composite ML-DSA identifiers are a working-group draft; IANA has not registered them."
+    },
+    {
+     "id": "nist-ir-8547",
+     "source": "NIST IR 8547, Transition to Post-Quantum Cryptography Standards (final, 2026-10-27)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf",
+     "note": "All quantum-vulnerable signature and key-establishment schemes are deprecated after 2030; once a cryptographically relevant quantum computer exists, 'authentication using these algorithms will need to immediately transition'. §4.1.3: 'all NIST-approved symmetric primitives that provide at least 128 bits of classical security are believed to meet the requirements of at least Category 1 security'. The section lists hash functions, XOFs, block ciphers, KDFs, AEADs and DRBGs and does not name HMAC; treating HMAC sessions with 256-bit keys as quantum-safe is this project's inference from it. Table 3, 'Post-quantum digital signature algorithms', lists SLH-DSA-SHAKE-128[s/f] (category 1), -192[s/f] (category 3) and -256[s/f] (category 5) beside ML-DSA, LMS and XMSS; organizations may keep using quantum-vulnerable signatures 'as they migrate to the post-quantum signatures identified in Table 3'. Table 3 read from the PDF on 2026-12-08."
+    },
+    {
+     "id": "nist-ir-8587",
+     "source": "NIST IR 8587, Protecting Tokens and Assertions from Forgery, Theft, and Misuse (final, September 2026), §7.7",
+     "url": "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8587.pdf",
+     "note": "Cookies (~4 KB) are 'increasingly unsuitable for storing or conveying PQC-signed JWT access tokens'; headers are commonly limited to ~8 KB; organizations may need reference tokens, introspection or session-state designs."
+    },
+    {
+     "id": "rfc6265",
+     "source": "RFC 6265, HTTP State Management Mechanism, §6.1",
+     "url": "https://www.rfc-editor.org/rfc/rfc6265#section-6.1",
+     "note": "Browsers need only support 'At least 4096 bytes per cookie'. An ML-DSA-65 JWT is about 5 KB."
+    }
+   ],
+   "key_establishment": {
+    "allowed": [
+     {
+      "algorithm": "X25519MLKEM768",
+      "basis": [
+       "rfc10024"
+      ]
+     },
+     {
+      "algorithm": "SecP256r1MLKEM768",
+      "basis": [
+       "rfc10024"
+      ]
+     },
+     {
+      "algorithm": "SecP384r1MLKEM1024",
+      "basis": [
+       "rfc10024"
+      ]
+     },
+     {
+      "algorithm": "X-Wing",
+      "basis": [
+       "draft-xwing"
+      ]
+     },
+     {
+      "algorithm": "ML-KEM-768",
+      "basis": [
+       "fips203"
+      ]
+     },
+     {
+      "algorithm": "ML-KEM-1024",
+      "basis": [
+       "fips203"
+      ]
+     }
+    ],
+    "transitional": [],
+    "unlisted_basis": [
+     "nist-ir-8547"
+    ]
+   },
+   "signatures": {
+    "allowed": [
+     {
+      "algorithm": "ML-DSA-65",
+      "basis": [
+       "fips204",
+       "rfc9964"
+      ]
+     },
+     {
+      "algorithm": "ML-DSA-44",
+      "basis": [
+       "fips204",
+       "rfc9964"
+      ]
+     }
+    ],
+    "default": {
+     "value": "ML-DSA-65",
+     "basis": [
+      "fips204"
+     ]
+    },
+    "prehash": {
+     "value": false,
+     "basis": [
+      "rfc9964"
+     ]
+    },
+    "composite": {
+     "value": false,
+     "basis": [
+      "draft-jose-composite"
+     ]
+    },
+    "transitional": [],
+    "detached": [
+     {
+      "algorithms": [
+       "SLH-DSA-SHAKE-128s",
+       "SLH-DSA-SHAKE-128f",
+       "SLH-DSA-SHAKE-192s",
+       "SLH-DSA-SHAKE-192f",
+       "SLH-DSA-SHAKE-256s",
+       "SLH-DSA-SHAKE-256f"
+      ],
+      "use": "sign-and-verify",
+      "basis": [
+       "fips205",
+       "nist-ir-8547"
+      ]
+     }
+    ],
+    "unlisted_basis": [
+     "nist-ir-8547"
+    ]
+   },
+   "tokens": {
+    "max_token_bytes": {
+     "value": 8000,
+     "basis": [
+      "nist-ir-8587"
+     ]
+    },
+    "cookie": {
+     "value": "opaque-only",
+     "basis": [
+      "nist-ir-8587",
+      "rfc6265",
+      "nist-ir-8547"
+     ]
+    }
+   },
+   "tls": {
+    "min_version": {
+     "value": "1.3",
+     "basis": [
+      "rfc10024"
+     ]
+    }
+   }
+  },
+  {
+   "name": "compat",
+   "title": "First migration step: post-quantum alongside what you already run",
+   "status": "provisional",
+   "revised": "2026-12-04",
+   "basis": [
+    {
+     "id": "rfc10024",
+     "source": "RFC 10024, Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3 (August 2026)",
+     "url": "https://www.rfc-editor.org/rfc/rfc10024",
+     "note": "Defines X25519MLKEM768 (0x11EC, IANA Recommended = Y), SecP256r1MLKEM768 and SecP384r1MLKEM1024."
+    },
+    {
+     "id": "draft-xwing",
+     "source": "draft-connolly-cfrg-xwing-kem-11, X-Wing: general-purpose hybrid post-quantum KEM (Independent Submission stream, 2026-09-23)",
+     "url": "https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/",
+     "note": "Hybrid of ML-KEM-768 and X25519 for use outside TLS. Still an Internet-Draft."
+    },
+    {
+     "id": "fips203",
+     "source": "NIST FIPS 203, Module-Lattice-Based Key-Encapsulation Mechanism Standard (August 2024)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
+     "note": "Defines ML-KEM-768 and ML-KEM-1024."
+    },
+    {
+     "id": "fips205",
+     "source": "NIST FIPS 205, Stateless Hash-Based Digital Signature Standard (August 2024)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.205.pdf",
+     "note": "§11: 'This standard approves 12 parameter sets for use with SLH-DSA.' Table 2: SLH-DSA-SHAKE-128s and -128f (category 1; signatures of 7,856 and 17,088 bytes), -192s and -192f (category 3; 16,224 and 35,664 bytes), -256s and -256f (category 5; 29,792 and 49,856 bytes). latticegate implements the six SHAKE sets only. Read from the PDF on 2026-12-08."
+    },
+    {
+     "id": "fips204",
+     "source": "NIST FIPS 204, Module-Lattice-Based Digital Signature Standard (August 2024)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.204.pdf",
+     "note": "Defines ML-DSA-44 and ML-DSA-65. ML-DSA-65 as the default is this project's choice."
+    },
+    {
+     "id": "rfc9964",
+     "source": "RFC 9964, ML-DSA for JOSE and COSE (May 2026)",
+     "url": "https://www.rfc-editor.org/rfc/rfc9964",
+     "note": "Registers the JOSE alg values ML-DSA-44 and ML-DSA-65; specifies no HashML-DSA algorithms."
+    },
+    {
+     "id": "draft-jose-composite",
+     "source": "draft-ietf-jose-pq-composite-sigs-07, PQ/T composite signatures for JOSE and COSE (JOSE WG document, 2026-11-23)",
+     "url": "https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/",
+     "note": "The JOSE composite ML-DSA identifiers are a working-group draft; IANA has not registered them."
+    },
+    {
+     "id": "nist-ir-8547",
+     "source": "NIST IR 8547, Transition to Post-Quantum Cryptography Standards (final, 2026-10-27)",
+     "url": "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf",
+     "note": "Tables 2 and 4: ECDSA, EdDSA, RSA and ECDH are 'Deprecated after 2030; Disallowed after 2035'. Table 3, 'Post-quantum digital signature algorithms', lists SLH-DSA-SHAKE-128[s/f] (category 1), -192[s/f] (category 3) and -256[s/f] (category 5) beside ML-DSA, LMS and XMSS; organizations may keep using quantum-vulnerable signatures 'as they migrate to the post-quantum signatures identified in Table 3'. Table 3 read from the PDF on 2026-12-08."
+    },
+    {
+     "id": "nist-statement-2026-12-03",
+     "source": "NIST, Statement on Implications of Recent Research on Cryptographic Security (2026-12-03)",
+     "url": "https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security",
+     "note": "NIST 'will soon release a revised and more aggressive deprecation timeline that emphasizes PQC deployment'. No dates named."
+    },
+    {
+     "id": "nist-sp-800-52r2",
+     "source": "NIST SP 800-52 Rev. 2, Guidelines for the Selection, Configuration, and Use of TLS Implementations (August 2019), §3.1",
+     "url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-52r2.pdf",
+     "note": "Servers for government-only applications 'shall be configured to use TLS 1.2 and should be configured to use TLS 1.3 as well'; 'Agencies shall support TLS 1.3 by January 1, 2024'; 'In general, servers that support TLS 1.3 should be configured to use TLS 1.2 as well.' Nothing below TLS 1.2 for government-only servers. Text read from the PDF on 2026-12-04."
+    },
+    {
+     "id": "nist-sp-800-52-revision",
+     "source": "NIST CSRC news, NIST to Revise SP 800-52 Rev. 2 (2026-11-19)",
+     "url": "https://csrc.nist.gov/News/2026/nist-will-revise-tls-guidelines",
+     "note": "The revision 'will recommend that servers \"may\" support, rather than \"should\" support, TLS 1.2', will not generally allow TLS 1.0 or 1.1, and will add post-quantum algorithms. No draft or dates yet. Read on 2026-12-04."
+    },
+    {
+     "id": "rfc7518",
+     "source": "RFC 7518, JSON Web Algorithms (JWA), §3.3–§3.5",
+     "url": "https://www.rfc-editor.org/rfc/rfc7518",
+     "note": "Defines ES256/384/512, RS256/384/512 and PS256/384/512; 'A key of size 2048 bits or larger MUST be used' with the RSA algorithms."
+    },
+    {
+     "id": "rfc9864",
+     "source": "RFC 9864, Fully-Specified Algorithms for JOSE and COSE (October 2025)",
+     "url": "https://www.rfc-editor.org/rfc/rfc9864",
+     "note": "Defines the JOSE alg values Ed25519 and Ed448."
+    },
+    {
+     "id": "rfc8446",
+     "source": "RFC 8446, The Transport Layer Security (TLS) Protocol Version 1.3, §4.2.7",
+     "url": "https://www.rfc-editor.org/rfc/rfc8446",
+     "note": "Defines the x25519, secp256r1, secp384r1 and secp521r1 named groups."
+    },
+    {
+     "id": "nist-ir-8587",
+     "source": "NIST IR 8587, Protecting Tokens and Assertions from Forgery, Theft, and Misuse (final, September 2026), §7.7",
+     "url": "https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8587.pdf",
+     "note": "Headers are commonly limited to ~8 KB; cookies (~4 KB) are 'increasingly unsuitable' for PQC-signed JWTs."
+    },
+    {
+     "id": "rfc6265",
+     "source": "RFC 6265, HTTP State Management Mechanism, §6.1",
+     "url": "https://www.rfc-editor.org/rfc/rfc6265#section-6.1",
+     "note": "Browsers need only support 'At least 4096 bytes per cookie'; existing classical tokens usually fit, post-quantum ones mostly do not, which the size checks report."
+    }
+   ],
+   "key_establishment": {
+    "allowed": [
+     {
+      "algorithm": "X25519MLKEM768",
+      "basis": [
+       "rfc10024"
+      ]
+     },
+     {
+      "algorithm": "SecP256r1MLKEM768",
+      "basis": [
+       "rfc10024"
+      ]
+     },
+     {
+      "algorithm": "SecP384r1MLKEM1024",
+      "basis": [
+       "rfc10024"
+      ]
+     },
+     {
+      "algorithm": "X-Wing",
+      "basis": [
+       "draft-xwing"
+      ]
+     },
+     {
+      "algorithm": "ML-KEM-768",
+      "basis": [
+       "fips203"
+      ]
+     },
+     {
+      "algorithm": "ML-KEM-1024",
+      "basis": [
+       "fips203"
+      ]
+     }
+    ],
+    "transitional": [
+     {
+      "algorithms": [
+       "x25519",
+       "secp256r1",
+       "secp384r1",
+       "secp521r1"
+      ],
+      "use": "sign-and-verify",
+      "deprecated_after": "2030-12-31",
+      "disallowed_after": "2035-12-31",
+      "basis": [
+       "nist-ir-8547",
+       "nist-statement-2026-12-03",
+       "rfc8446"
+      ]
+     }
+    ],
+    "unlisted_basis": []
+   },
+   "signatures": {
+    "allowed": [
+     {
+      "algorithm": "ML-DSA-65",
+      "basis": [
+       "fips204",
+       "rfc9964"
+      ]
+     },
+     {
+      "algorithm": "ML-DSA-44",
+      "basis": [
+       "fips204",
+       "rfc9964"
+      ]
+     }
+    ],
+    "default": {
+     "value": "ML-DSA-65",
+     "basis": [
+      "fips204"
+     ]
+    },
+    "prehash": {
+     "value": false,
+     "basis": [
+      "rfc9964"
+     ]
+    },
+    "composite": {
+     "value": false,
+     "basis": [
+      "draft-jose-composite"
+     ]
+    },
+    "transitional": [
+     {
+      "algorithms": [
+       "ES256",
+       "ES384",
+       "ES512",
+       "Ed25519",
+       "Ed448",
+       "PS256",
+       "PS384",
+       "PS512",
+       "RS256",
+       "RS384",
+       "RS512"
+      ],
+      "use": "sign-and-verify",
+      "deprecated_after": "2030-12-31",
+      "disallowed_after": "2035-12-31",
+      "basis": [
+       "nist-ir-8547",
+       "nist-statement-2026-12-03",
+       "rfc7518",
+       "rfc9864"
+      ]
+     }
+    ],
+    "detached": [
+     {
+      "algorithms": [
+       "SLH-DSA-SHAKE-128s",
+       "SLH-DSA-SHAKE-128f",
+       "SLH-DSA-SHAKE-192s",
+       "SLH-DSA-SHAKE-192f",
+       "SLH-DSA-SHAKE-256s",
+       "SLH-DSA-SHAKE-256f"
+      ],
+      "use": "sign-and-verify",
+      "basis": [
+       "fips205",
+       "nist-ir-8547"
+      ]
+     }
+    ],
+    "unlisted_basis": [],
+    "rsa_min_modulus_bits": {
+     "value": 2048,
+     "basis": [
+      "rfc7518"
+     ]
+    }
+   },
+   "tokens": {
+    "max_token_bytes": {
+     "value": 8000,
+     "basis": [
+      "nist-ir-8587"
+     ]
+    },
+    "cookie": {
+     "value": "signed-token-allowed",
+     "basis": [
+      "rfc6265"
+     ]
+    }
+   },
+   "tls": {
+    "min_version": {
+     "value": "1.2",
+     "basis": [
+      "nist-sp-800-52r2",
+      "nist-sp-800-52-revision"
+     ]
+    }
+   }
+  }
+ ]
+}

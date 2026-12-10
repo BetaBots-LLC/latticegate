@@ -1,38 +1,54 @@
 //! The runtime signature API: round trips for every parameter set,
 //! agreement with the typed `latticegate-mldsa` keys on the same seeds and
 //! randomness, every rejection path, and the secret-type properties.
+//!
+//! These run under either backend. Where the `aws-lc` backend refuses a
+//! capability (decision record 0016), the test asserts the refusal;
+//! `tests/aws_lc.rs` compares the two backends.
 
 #![allow(missing_docs)]
 
 mod common;
 
-use common::{Failing, Scripted};
-use latticegate::{Error, PreHash, SignatureAlgorithm, SigningKey, VerifyingKey};
-use latticegate_mldsa::{mldsa44, mldsa65, mldsa87};
+#[cfg(not(feature = "aws-lc"))]
+use common::Scripted;
+use common::{AWS_LC, CONTEXT, Failing, assert_refused};
+use latticegate::{
+    Error, PreHash, SignatureAlgorithm, SigningKey, SystemRandom, VerifyingKey, backend,
+};
+use latticegate_mldsa::mldsa65;
+#[cfg(not(feature = "aws-lc"))]
+use latticegate_mldsa::{mldsa44, mldsa87};
 
 const SEED: [u8; 32] = [7u8; 32];
 
 #[test]
 fn round_trip_every_algorithm() {
-    for &algorithm in SignatureAlgorithm::ALL {
+    for &algorithm in backend::active().signature_algorithms() {
         let key = SigningKey::generate(algorithm).unwrap();
         assert_eq!(key.algorithm(), algorithm);
-        let signature = key.sign(b"message", b"ctx").unwrap();
+        let signature = key.sign(b"message", CONTEXT).unwrap();
         assert_eq!(signature.len(), algorithm.signature_len());
 
         let public = key.verifying_key().to_bytes();
         assert_eq!(public.len(), algorithm.verifying_key_len());
         let verifier = VerifyingKey::from_bytes(algorithm, &public).unwrap();
         assert_eq!(verifier.algorithm(), algorithm);
-        verifier.verify(b"message", b"ctx", &signature).unwrap();
+        verifier.verify(b"message", CONTEXT, &signature).unwrap();
         assert_eq!(
-            verifier.verify(b"messagE", b"ctx", &signature),
+            verifier.verify(b"messagE", CONTEXT, &signature),
             Err(Error::InvalidSignature)
         );
-        assert_eq!(
-            verifier.verify(b"message", b"", &signature),
-            Err(Error::InvalidSignature)
-        );
+        if AWS_LC {
+            // Another context: refused, never verified as if empty.
+            assert_refused(verifier.verify(b"message", b"ctx", &signature));
+            assert_refused(key.sign(b"message", b"ctx"));
+        } else {
+            assert_eq!(
+                verifier.verify(b"message", b"", &signature),
+                Err(Error::InvalidSignature)
+            );
+        }
 
         // Seed round trip.
         let seed = key.to_seed().unwrap();
@@ -41,14 +57,17 @@ fn round_trip_every_algorithm() {
         assert_eq!(restored.verifying_key(), key.verifying_key());
 
         // Hedged: two signatures of one message differ, and both verify.
-        let again = key.sign(b"message", b"ctx").unwrap();
+        let again = key.sign(b"message", CONTEXT).unwrap();
         assert_ne!(again, signature);
-        verifier.verify(b"message", b"ctx", &again).unwrap();
+        verifier.verify(b"message", CONTEXT, &again).unwrap();
     }
 }
 
 /// The runtime API produces exactly what the typed primitive produces for
-/// the same seed and the same signing randomness.
+/// the same seed and the same signing randomness. (Under `aws-lc`, which
+/// takes no signing randomness, contexts, pre-hashes or μ, see
+/// `tests/aws_lc.rs`.)
+#[cfg(not(feature = "aws-lc"))]
 #[test]
 fn agrees_with_the_typed_primitives() {
     let rnd = [0x5au8; 32];
@@ -116,6 +135,8 @@ fn agrees_with_the_typed_primitives() {
     check!(SignatureAlgorithm::MlDsa87, mldsa87);
 }
 
+/// Under `aws-lc`: `tests/aws_lc.rs` asserts the refusals.
+#[cfg(not(feature = "aws-lc"))]
 #[test]
 fn prehash_and_mu_round_trips() {
     // External μ is ML-DSA only; tests/slh_dsa.rs covers SLH-DSA.
@@ -161,10 +182,17 @@ fn weak_prehash_is_refused_for_the_parameter_set() {
     let key65 = SigningKey::from_seed(SignatureAlgorithm::MlDsa65, &SEED).unwrap();
     let key87 = SigningKey::from_seed(SignatureAlgorithm::MlDsa87, &SEED).unwrap();
     let key44 = SigningKey::from_seed(SignatureAlgorithm::MlDsa44, &SEED).unwrap();
+    // An adequate pre-hash signs, or is refused by a backend without
+    // HashML-DSA; a weak one is refused first, under either backend.
+    let adequate = |result: Result<Vec<u8>, Error>| {
+        if AWS_LC {
+            assert_refused(result);
+        } else {
+            result.unwrap();
+        }
+    };
     // SHA-256 (128 bits) is enough for ML-DSA-44 only.
-    key44
-        .sign_prehashed(PreHash::Sha2_256, &[0u8; 32], b"")
-        .unwrap();
+    adequate(key44.sign_prehashed(PreHash::Sha2_256, &[0u8; 32], b""));
     assert_eq!(
         key65.sign_prehashed(PreHash::Sha2_256, &[0u8; 32], b""),
         Err(Error::WeakPreHash {
@@ -173,17 +201,14 @@ fn weak_prehash_is_refused_for_the_parameter_set() {
         })
     );
     // SHA-384 (192 bits) is enough for ML-DSA-65, not for ML-DSA-87.
-    key65
-        .sign_prehashed(PreHash::Sha2_384, &[0u8; 48], b"")
-        .unwrap();
+    adequate(key65.sign_prehashed(PreHash::Sha2_384, &[0u8; 48], b""));
     assert!(matches!(
         key87.sign_prehashed(PreHash::Sha2_384, &[0u8; 48], b""),
         Err(Error::WeakPreHash { .. })
     ));
-    // Verification refuses the same functions.
-    let signature = key44
-        .sign_prehashed(PreHash::Sha2_256, &[0u8; 32], b"")
-        .unwrap();
+    // Verification refuses the same functions, before looking at the
+    // signature.
+    let signature = key44.sign(b"m", b"").unwrap();
     assert!(matches!(
         key65
             .verifying_key()
@@ -206,14 +231,47 @@ fn rejection_paths() {
     let key = SigningKey::from_seed(SignatureAlgorithm::MlDsa65, &SEED).unwrap();
     let verifier = key.verifying_key();
 
-    // Context longer than 255 bytes.
+    // Context longer than 255 bytes: the same errors under either backend.
     assert_eq!(key.sign(b"m", &[0u8; 256]), Err(Error::ContextTooLong));
-    let signature = key.sign(b"m", &[0u8; 255]).unwrap();
-    verifier.verify(b"m", &[0u8; 255], &signature).unwrap();
+    let context: &[u8] = if AWS_LC {
+        // A 255-byte context is refused by aws-lc (empty context only).
+        assert_refused(key.sign(b"m", &[0u8; 255]));
+        b""
+    } else {
+        &[0u8; 255]
+    };
+    let signature = key.sign(b"m", context).unwrap();
+    verifier.verify(b"m", context, &signature).unwrap();
     assert_eq!(
         verifier.verify(b"m", &[0u8; 256], &signature),
         Err(Error::InvalidSignature)
     );
+    // The same for HashML-DSA, which the aws-lc backend refuses: the length
+    // check comes first (decision record 0016, "a context over 255 bytes").
+    let digest = [0u8; 64];
+    assert_eq!(
+        key.sign_prehashed(PreHash::Sha2_512, &digest, &[0u8; 256]),
+        Err(Error::ContextTooLong)
+    );
+    assert_eq!(
+        key.sign_prehashed_with_rng(&mut SystemRandom, PreHash::Sha2_512, &digest, &[0u8; 256]),
+        Err(Error::ContextTooLong)
+    );
+    assert_eq!(
+        verifier.verify_prehashed(PreHash::Sha2_512, &digest, &[0u8; 256], &signature),
+        Err(Error::InvalidSignature)
+    );
+    // ... and the check a caller can make before any work.
+    assert_eq!(
+        backend::active().check_context(&[0u8; 256]),
+        Err(Error::ContextTooLong)
+    );
+    assert_eq!(backend::active().check_context(b""), Ok(()));
+    if AWS_LC {
+        assert_refused(backend::active().check_context(b"ctx"));
+    } else {
+        assert_eq!(backend::active().check_context(&[0u8; 255]), Ok(()));
+    }
 
     // Signatures of every wrong length, and every byte flipped at a few
     // positions.
@@ -221,7 +279,7 @@ fn rejection_paths() {
         let mut wrong = signature.clone();
         wrong.resize(len, 0);
         assert_eq!(
-            verifier.verify(b"m", &[0u8; 255], &wrong),
+            verifier.verify(b"m", context, &wrong),
             Err(Error::InvalidSignature)
         );
     }
@@ -229,7 +287,7 @@ fn rejection_paths() {
         let mut wrong = signature.clone();
         wrong[position] ^= 0x01;
         assert_eq!(
-            verifier.verify(b"m", &[0u8; 255], &wrong),
+            verifier.verify(b"m", context, &wrong),
             Err(Error::InvalidSignature)
         );
     }
@@ -245,7 +303,7 @@ fn rejection_paths() {
             }
         );
     }
-    for &algorithm in SignatureAlgorithm::ALL {
+    for &algorithm in backend::active().signature_algorithms() {
         for &other in SignatureAlgorithm::ALL {
             let bytes = vec![0u8; other.verifying_key_len()];
             let result = VerifyingKey::from_bytes(algorithm, &bytes);
@@ -276,10 +334,15 @@ fn rejection_paths() {
         SigningKey::generate_with_rng(SignatureAlgorithm::MlDsa65, &mut Failing).unwrap_err(),
         Error::RandomSource
     );
-    assert_eq!(
-        key.sign_with_rng(&mut Failing, b"m", b""),
-        Err(Error::RandomSource)
-    );
+    if AWS_LC {
+        // AWS-LC takes no signing randomness from the caller.
+        assert_refused(key.sign_with_rng(&mut Failing, b"m", b""));
+    } else {
+        assert_eq!(
+            key.sign_with_rng(&mut Failing, b"m", b""),
+            Err(Error::RandomSource)
+        );
+    }
 }
 
 #[test]
@@ -397,4 +460,28 @@ fn secret_types_do_not_print_key_material() {
     assert!(!format!("{seed:?}").contains("ab"));
     let pem = key.to_pkcs8_pem().unwrap();
     assert!(!format!("{pem:?}").contains("BEGIN"));
+}
+
+/// Every byte string of the right length is a public key (FIPS 204,
+/// Algorithm 23), under either backend: also one whose first bytes are a
+/// complete SubjectPublicKeyInfo of a smaller parameter set (aws-lc-rs's
+/// parser tries that form first and accepts trailing data, so the aws-lc
+/// backend hands raw keys over in its own SubjectPublicKeyInfo).
+#[test]
+fn a_raw_key_that_begins_with_another_sets_spki_is_a_raw_key() {
+    let small = SigningKey::from_seed(SignatureAlgorithm::MlDsa44, &SEED).unwrap();
+    let spki = small.verifying_key().to_public_key_der();
+    for algorithm in [SignatureAlgorithm::MlDsa65, SignatureAlgorithm::MlDsa87] {
+        let mut raw = spki.clone();
+        raw.resize(algorithm.verifying_key_len(), 0x5a);
+        let key = VerifyingKey::from_bytes(algorithm, &raw).unwrap();
+        assert_eq!(key.algorithm(), algorithm);
+        assert_eq!(key.to_bytes(), raw);
+        // It verifies nothing the real key signed, and refuses cleanly.
+        let signature = small.sign(b"m", b"").unwrap();
+        assert_eq!(
+            key.verify(b"m", b"", &signature),
+            Err(Error::InvalidSignature)
+        );
+    }
 }

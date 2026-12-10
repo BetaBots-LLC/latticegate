@@ -336,8 +336,7 @@ fn keys_in_every_form() {
         "token.jwt",
     ])
     .expect(3);
-    dir.run(&["keygen", "--alg", "ML-KEM-768", "--out", "kem.pem"])
-        .expect(0);
+    common::kem_keygen(&dir, "ML-KEM-768", "kem.pem");
     dir.run(&["jwt", "sign", "--key", "kem.pem", "--claims", "claims.json"])
         .expect(3);
     // A custom kid is carried into the token and must match.

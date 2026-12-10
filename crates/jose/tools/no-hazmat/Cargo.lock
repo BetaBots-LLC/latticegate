@@ -78,6 +78,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "latticegate"
+version = "0.1.1"
+dependencies = [
+ "base64ct",
+ "latticegate-keccak",
+ "latticegate-mldsa",
+ "latticegate-mlkem",
+ "latticegate-rng",
+ "zeroize",
+]
+
+[[package]]
 name = "latticegate-ct"
 version = "0.1.1"
 
@@ -86,6 +98,7 @@ name = "latticegate-jose"
 version = "0.1.1"
 dependencies = [
  "base64ct",
+ "latticegate",
  "latticegate-mldsa",
  "latticegate-rng",
  "serde",
@@ -110,6 +123,16 @@ dependencies = [
 
 [[package]]
 name = "latticegate-mldsa"
+version = "0.1.1"
+dependencies = [
+ "latticegate-ct",
+ "latticegate-keccak",
+ "latticegate-rng",
+ "zeroize",
+]
+
+[[package]]
+name = "latticegate-mlkem"
 version = "0.1.1"
 dependencies = [
  "latticegate-ct",

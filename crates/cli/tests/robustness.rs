@@ -64,8 +64,7 @@ fn random_and_mutated_inputs_never_panic() {
     dir.run(&["keygen", "--out", "k.jwk"]).expect(0);
     dir.run(&["keygen", "--format", "pem", "--out", "k.pem"])
         .expect(0);
-    dir.run(&["keygen", "--alg", "ML-KEM-768", "--out", "r.pem"])
-        .expect(0);
+    common::kem_keygen(&dir, "ML-KEM-768", "r.pem");
     dir.run(&["sign", "--key", "k.jwk", "--out", "m.sig", "m"])
         .expect(0);
     dir.run(&[

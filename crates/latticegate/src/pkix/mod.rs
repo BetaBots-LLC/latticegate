@@ -419,6 +419,17 @@ fn decode_choice(
     }
 }
 
+/// The SubjectPublicKeyInfo (RFC 9881) of a raw ML-DSA public key: how the
+/// AWS-LC backend hands a raw key to aws-lc-rs, whose parser would try the
+/// raw bytes as a SubjectPublicKeyInfo first (decision record 0016).
+#[cfg(feature = "aws-lc")]
+pub(crate) fn ml_dsa_spki(
+    algorithm: SignatureAlgorithm,
+    public_key: &[u8],
+) -> Result<Vec<u8>, Error> {
+    encode_spki(KeyAlgorithm::Signature(algorithm), public_key)
+}
+
 /// Fails with [`Error::UnexpectedAlgorithm`] when the caller named an
 /// algorithm and the key carries a different one. Runs before any key
 /// material is expanded or validated.
@@ -461,7 +472,7 @@ impl SigningKey {
             // raw octet string encoding of the private key".
             return encode_pkcs8(
                 KeyAlgorithm::Signature(self.algorithm()),
-                self.to_expanded_bytes().as_bytes(),
+                self.to_expanded_bytes()?.as_bytes(),
             );
         }
         let seed = self.to_seed()?;
@@ -546,7 +557,7 @@ impl SigningKey {
             PrivateKeyChoice::Expanded(expanded) => Self::from_expanded_bytes(algorithm, expanded)?,
             PrivateKeyChoice::Both { seed, expanded } => {
                 let signing_key = Self::from_seed(algorithm, seed)?;
-                if !ct_eq(signing_key.to_expanded_bytes().as_bytes(), expanded) {
+                if !ct_eq(signing_key.to_expanded_bytes()?.as_bytes(), expanded) {
                     return Err(Error::InconsistentPrivateKey);
                 }
                 signing_key

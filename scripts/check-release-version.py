@@ -6,7 +6,9 @@
 
 All crates and all npm packages share one version (CHANGELOG.md). The
 places that state it: the workspace Cargo.toml, the intra-workspace
-dependency entries there, bindings/wasm/Cargo.toml, the package.json files
+dependency entries there, bindings/wasm/Cargo.toml, bindings/python/Cargo.toml
+(the version of the Python package, which its pyproject.toml takes from it,
+and of the crates it binds), the package.json files
 of packages/latticegate, packages/mcp, packages/create-latticegate and
 packages/cli (with the versions of the platform packages that packages/cli
 lists as optional dependencies; scripts/assemble-npm-cli.py gives them the
@@ -45,6 +47,14 @@ def main() -> int:
 
     wasm = read("bindings/wasm/Cargo.toml").split("[package]", 1)[1]
     found["bindings/wasm/Cargo.toml"] = re.search(r'^version = "([^"]+)"', wasm, re.M).group(1)
+
+    python = read("bindings/python/Cargo.toml")
+    package = python.split("[package]", 1)[1]
+    found["bindings/python/Cargo.toml (the PyPI package latticegate)"] = re.search(
+        r'^version = "([^"]+)"', package, re.M
+    ).group(1)
+    for name, version in re.findall(r'^(latticegate[\w-]*) = \{[^}]*path = [^}]*version = "([^"]+)"', python, re.M):
+        found[f"bindings/python/Cargo.toml dependency {name}"] = version
 
     for path in (
         "packages/latticegate/package.json",

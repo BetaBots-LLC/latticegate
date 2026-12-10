@@ -73,10 +73,25 @@
 //!   sets, as [`SignatureAlgorithm`] values. Adds `latticegate-slhdsa`.
 //! - `dit` (off by default): sets the AArch64 `DIT` bit around operations
 //!   on secret data (decision record 0007).
+//! - `aws-lc` (off by default): ML-DSA and ML-KEM run in AWS-LC, through
+//!   `aws-lc-rs`, instead of the first-party crates (decision record 0016).
+//!   Needs a C compiler. What AWS-LC cannot do exactly as this API defines
+//!   it is refused with [`Error::NotSupportedByBackend`] (a non-empty
+//!   context, HashML-DSA, external μ, caller-supplied randomness, ML-KEM
+//!   seeds and key generation, SLH-DSA, the hybrids);
+//!   [`backend::Backend::refused`] lists it. ML-DSA keys and signatures
+//!   are the same under either backend. This project makes no audit or
+//!   validation claim for a build with this feature.
 
+#[cfg(feature = "aws-lc")]
+mod aws_lc;
 pub mod backend;
 mod error;
+// With the `aws-lc` feature the hybrids are refused (decision record 0016):
+// their registry still gives the algorithms' sizes, and their key code is
+// compiled but never reached.
 #[cfg(feature = "hybrid")]
+#[cfg_attr(feature = "aws-lc", allow(dead_code))]
 mod hybrid;
 mod kem;
 mod names;
@@ -93,7 +108,12 @@ pub use sig::{SignatureAlgorithm, SigningKey, VerifyingKey};
 
 /// Compiles and runs the README examples as doctests (they include the
 /// hybrid and SLH-DSA examples, so only with the `hybrid` and `slh-dsa`
-/// features).
-#[cfg(all(doctest, feature = "hybrid", feature = "slh-dsa"))]
+/// features, and with the first-party backend, which has both).
+#[cfg(all(
+    doctest,
+    feature = "hybrid",
+    feature = "slh-dsa",
+    not(feature = "aws-lc")
+))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;

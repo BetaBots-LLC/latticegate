@@ -331,15 +331,22 @@ fn failing_random_source_is_an_error() {
         Err(Error::Random)
     );
     let key = common::key(Algorithm::MlDsa44, 9);
-    assert_eq!(
-        latticegate_jose::jws::sign_with_rng(
-            &key,
-            &latticegate_jose::jws::Header::new(),
-            b"x",
-            &mut Failing
-        ),
-        Err(Error::Random)
+    let signed = latticegate_jose::jws::sign_with_rng(
+        &key,
+        &latticegate_jose::jws::Header::new(),
+        b"x",
+        &mut Failing,
     );
+    if common::aws_lc() {
+        // AWS-LC takes no signing randomness from the caller (decision
+        // record 0016): refused, whatever the source.
+        match signed {
+            Err(Error::Configuration(message)) => assert!(message.contains("aws-lc"), "{message}"),
+            other => panic!("{other:?}"),
+        }
+    } else {
+        assert_eq!(signed, Err(Error::Random));
+    }
 }
 
 #[test]

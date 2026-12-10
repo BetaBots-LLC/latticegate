@@ -15,6 +15,7 @@ updates:
       - /
       - /interop
       - /bindings/wasm
+      - /bindings/python # PyO3 and the crates the Python package binds (its own lockfile)
       - /tools/ct-valgrind/harness
       - /crates/mldsa/tools/ct-valgrind
       - /fuzz # the fuzz targets' own lockfile (libfuzzer-sys, outside the workspace)
@@ -22,6 +23,29 @@ updates:
       interval: weekly
     groups:
       rust:
+        patterns: ["*"]
+
+  # The Go module has no dependencies (ADR 0015); this keeps its go.mod's
+  # toolchain current and the examples' chi, gin and echo up to date.
+  - package-ecosystem: gomod
+    directories:
+      - /go
+      - /go/examples
+      - /interop/go-tokens
+    schedule:
+      interval: weekly
+    groups:
+      go:
+        patterns: ["*"]
+
+  # The Python package's build requirement (maturin) and its optional and
+  # development dependencies (bindings/python/pyproject.toml).
+  - package-ecosystem: pip
+    directory: /bindings/python
+    schedule:
+      interval: weekly
+    groups:
+      python:
         patterns: ["*"]
 
   - package-ecosystem: npm

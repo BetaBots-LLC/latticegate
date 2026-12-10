@@ -64,6 +64,8 @@ fn rfc9964_appendix_a1_keys_thumbprints_and_signatures() {
         );
         dir.run(&["verify", "--key", "pub.jwk", "--signature", "sig", "input"])
             .expect(0);
+        // With the AWS-LC backend a context is refused (exit status 2),
+        // not judged.
         dir.run(&[
             "verify",
             "--key",
@@ -74,7 +76,7 @@ fn rfc9964_appendix_a1_keys_thumbprints_and_signatures() {
             "x",
             "input",
         ])
-        .expect(1);
+        .expect(if common::AWS_LC { 2 } else { 1 });
         let mut altered = message.clone();
         altered[0] ^= 1;
         dir.write("altered", &altered);

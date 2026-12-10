@@ -97,7 +97,6 @@ mod jwk;
 pub mod jws;
 mod jwt;
 pub mod profile;
-mod scrub;
 pub mod size;
 mod verifier;
 

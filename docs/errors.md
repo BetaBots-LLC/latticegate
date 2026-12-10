@@ -1238,6 +1238,64 @@ argument type in every position to keep this from happening.
 call that caused it (never include keys or tokens). Treat the operation as
 failed.
 
+## In Go
+
+> [!note] Not in 0.1.1
+> The Go module ([guide](../go/README.md)) is published with the next
+> release.
+
+The Go module returns a `*latticegate.Error` (possibly wrapped) whose
+`Code` is the code of this page and whose `Kind` is its kind;
+`latticegate.CodeOf(err)` reads the code through wrapping, and
+`Error.Docs()` is the URL of the code's section here. Match on the code,
+never on the message. These are the codes it returns, and where:
+
+| Code | Returned by (Go) |
+| --- | --- |
+| `ERR_INVALID_ARGUMENT` | `Sign` (claims that are not an object, of the wrong types, or in milliseconds; a lifetime outside 1 s to 24 h), `issuer.Issuer.Sign` (claims the issuer sets, an empty subject, a scope that is not scope tokens), `policy.Check` (a use that is not one), `DecodeBase64URL` |
+| `ERR_INVALID_LENGTH` | `NewPublicKey`, `NewPrivateKeyFromSeed` (an expanded private key, or a key of another parameter set) |
+| `ERR_UNKNOWN_ALGORITHM` | `ParseAlgorithm`, `policy.Check` (with the closest registered name as a suggestion) |
+| `ERR_ALGORITHM_NOT_ENABLED` | `ParseAlgorithm` for a classical name: the Go module signs and verifies ML-DSA only |
+| `ERR_CONFIGURATION` | `NewVerifier`, `middleware.New`, `issuer.New`, `jwks.New` (at start-up); at request time, keys that fit no allowed algorithm, or `crypto/mldsa` unavailable (`GOFIPS140=v1.0.0`) |
+| `ERR_UNKNOWN_PROFILE` | `policy.Check`, `middleware.New` with a `Profile` that is not built in |
+| `ERR_JWK_INVALID` | `ParsePrivateJWK`, `ParsePublicJWK`, `ParseJWKSet` |
+| `ERR_JWT_*` (every code of kinds `malformed`, `policy` and `signature` above, `ERR_JWT_CLAIMS_REJECTED` aside) | `Verifier.Verify`, `VerifyJWS`, and the middleware; `ERR_JWT_TOO_LARGE` also for an `Authorization` value over 16,448 characters |
+| `ERR_BEARER_MISSING`, `ERR_BEARER_MULTIPLE`, `ERR_BEARER_MALFORMED`, `ERR_INSUFFICIENT_SCOPE` | `middleware.BearerToken`, `middleware.Authenticator.Authenticate` |
+| `ERR_JWKS_UNAVAILABLE`, `ERR_JWKS_INVALID` | `jwks.RemoteSet`, and a `Verifier` or middleware that uses one |
+| `ERR_RANDOM_SOURCE` | `GenerateKey`, signing |
+| `ERR_INTERNAL` | a bug: please report it |
+
+The middleware answers each code as the npm package's does (400, 401, 403,
+503 with `Retry-After`, 500 for the rest), with the same JSON bodies.
+
+## In Python
+
+> [!note] Not in 0.1.1
+> The Python package ([guide](../bindings/python/README.md)) is published
+> on PyPI with the next release.
+
+The Python package raises `latticegate.LatticegateError`, whose `code` is
+the code of this page, `kind` its kind, `message` what to do next (never a
+key or a token) and `docs` the URL of the code's section here. Match on the
+code, never on the message. The codes come from the Rust core it is built
+on; these are the codes it raises, and where:
+
+| Code | Raised by (Python) |
+| --- | --- |
+| `ERR_INVALID_ARGUMENT` | `jwt.sign` (claims that are not a dict, of the wrong types, or in milliseconds; a lifetime outside 1 s to 24 h), `Issuer.sign` (claims the issuer sets, an empty `sub`, a scope that is not scope tokens, a token over 16 KiB), pickling or copying a private key or an issuer |
+| `ERR_UNKNOWN_ALGORITHM`, `ERR_ALGORITHM_NOT_ENABLED` | `jwk.generate`, `jwt.verify` (a name that is not ML-DSA; classical names are refused) |
+| `ERR_CONFIGURATION` | `jwt.verify`, `create_authenticator`, `create_issuer`, `create_remote_jwk_set`, `latticegate.testing` outside a test run, and every option that is not implemented (with what to use instead); at request time, a claims model that changes a claim the token decides (answered 500) |
+| `ERR_JWK_INVALID` | `jwk.load_private`, `jwk.to_public`, `jwk.thumbprint`, `jwk.key_set`, `jwt.sign` with a public key |
+| `ERR_JWT_*` (every code of kinds `malformed`, `policy` and `signature` above) | `jwt.verify` and the authenticator (`check`, `authenticate`, the framework adapters); `ERR_JWT_CLAIMS_REJECTED` for a `claims=` Pydantic model that refuses the claims; `ERR_JWT_TOO_LARGE` also for an `Authorization` value over 16,448 characters |
+| `ERR_BEARER_MISSING`, `ERR_BEARER_MULTIPLE`, `ERR_BEARER_MALFORMED`, `ERR_INSUFFICIENT_SCOPE` | the authenticator and the adapters (`on_error=`) |
+| `ERR_JWKS_UNAVAILABLE`, `ERR_JWKS_INVALID` | `RemoteJwkSet.current`, and `jwt.verify` or an authenticator that uses one |
+| `ERR_RANDOM_SOURCE` | `jwk.generate`, signing |
+| `ERR_INTERNAL` | a bug: please report it |
+
+The adapters (FastAPI, Starlette and any ASGI application, Django, Flask)
+answer each code as the npm package's middleware does, with the same JSON
+bodies.
+
 ## Rust and CLI equivalents
 
 The Rust crates return the same conditions as typed errors. The CLI
@@ -1303,6 +1361,16 @@ there is no direct equivalent.
 | [`ERR_WASM_LOAD`](#err_wasm_load) | runtime | — | — | — (npm package only) | no |
 | [`ERR_PAIRWISE_CONSISTENCY`](#err_pairwise_consistency) | internal | — | `PairwiseConsistency` | 5 (`random-source`) | no |
 | [`ERR_INTERNAL`](#err_internal) | internal | — | — | 5 (`internal`) | no |
+
+`latticegate::Error::NotSupportedByBackend` exists only in Rust builds with
+the `aws-lc` feature ([ADR 0016](decisions/0016-a-second-backend-aws-lc.md)):
+an operation the AWS-LC backend cannot perform (a non-empty context,
+HashML-DSA, external μ, caller-supplied randomness, ML-KEM seeds, SLH-DSA,
+the hybrids), or every operation of a family whose self-test the linked
+AWS-LC failed (the message names the check; `backend::active().self_test_failures()`
+lists them). It has no npm, Go or Python code; the CLI reports it with exit status 2 and
+`error.code` `not-supported-by-backend`, and `latticegate-jose` as
+`Configuration`. Build without `aws-lc` to use the operation.
 
 The token exchange of `latticegate-tower` (feature `exchange`) returns an
 `ExchangeError` whose `code()` is an `ErrorCode` with the npm code as

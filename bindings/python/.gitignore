@@ -1,0 +1,11 @@
+# Build output and local environments (scripts/check-no-token-fixtures.py
+# scans every file that is not ignored).
+/target/
+/dist/
+/.venv/
+__pycache__/
+*.so
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

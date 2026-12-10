@@ -329,7 +329,13 @@ impl AccessTokenIssuer {
     /// [`sign_with`](Self::sign_with)); [`Error::Random`] if the random
     /// source fails. Nothing is signed in any of these cases.
     pub fn sign(&self, claims: &AccessClaims) -> Result<String, Error> {
-        self.sign_with_rng(claims, &mut SystemRandom)
+        self.sign_inner(
+            claims,
+            &mut SystemRandom,
+            false,
+            false,
+            &IssueOptions::new(),
+        )
     }
 
     /// As [`sign`](Self::sign), with a caller-supplied random source for
@@ -338,13 +344,15 @@ impl AccessTokenIssuer {
     ///
     /// # Errors
     ///
-    /// As [`sign`](Self::sign).
+    /// As [`sign`](Self::sign). With the `aws-lc` feature,
+    /// [`Error::Configuration`]: AWS-LC draws the signing randomness itself
+    /// (decision record 0016); use [`sign`](Self::sign).
     pub fn sign_with_rng<R: SecureRandom + ?Sized>(
         &self,
         claims: &AccessClaims,
         rng: &mut R,
     ) -> Result<String, Error> {
-        self.sign_inner(claims, rng, false, &IssueOptions::new())
+        self.sign_inner(claims, rng, true, false, &IssueOptions::new())
     }
 
     /// Signs a token marked as a test token: as [`sign`](Self::sign), plus
@@ -356,7 +364,7 @@ impl AccessTokenIssuer {
     ///
     /// As [`sign`](Self::sign).
     pub fn sign_test_token(&self, claims: &AccessClaims) -> Result<String, Error> {
-        self.sign_inner(claims, &mut SystemRandom, true, &IssueOptions::new())
+        self.sign_inner(claims, &mut SystemRandom, false, true, &IssueOptions::new())
     }
 
     /// As [`sign`](Self::sign), with an audience, a lifetime or a time of
@@ -398,13 +406,17 @@ impl AccessTokenIssuer {
         claims: &AccessClaims,
         options: &IssueOptions,
     ) -> Result<String, Error> {
-        self.sign_inner(claims, &mut SystemRandom, false, options)
+        self.sign_inner(claims, &mut SystemRandom, false, false, options)
     }
 
+    /// Signs `claims`, drawing the `jti` from `rng`, and the signature's
+    /// randomness from `rng` too when `rng_signs` (the `*_with_rng`
+    /// functions), otherwise from the backend's own source (`jws::sign`).
     fn sign_inner<R: SecureRandom + ?Sized>(
         &self,
         claims: &AccessClaims,
         rng: &mut R,
+        rng_signs: bool,
         test_token: bool,
         options: &IssueOptions,
     ) -> Result<String, Error> {
@@ -425,7 +437,11 @@ impl AccessTokenIssuer {
         let payload = crate::jwt::serialize_claims(&claims)?;
         let header = Header::new().with_type(ACCESS_TOKEN_TYPE);
         self.check_size(&header, &payload, &claims)?;
-        jws::sign_with_rng(&self.key, &header, &payload, rng)
+        if rng_signs {
+            jws::sign_with_rng(&self.key, &header, &payload, rng)
+        } else {
+            jws::sign(&self.key, &header, &payload)
+        }
     }
 
     /// The `aud` of one token: the audience `options` names, which must be

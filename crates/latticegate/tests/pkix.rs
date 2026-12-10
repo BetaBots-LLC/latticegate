@@ -2,12 +2,16 @@
 //! (ML-DSA, Appendix C) and RFC 9935 (ML-KEM, Appendix C), including the
 //! deliberately inconsistent keys of Appendix C.4, plus structural negative
 //! cases built by hand.
+//!
+//! These run under either backend. The `aws-lc` backend refuses ML-KEM keys
+//! in seed form (and so the `both` form, whose check expands the seed) and
+//! the hybrids (decision record 0016): there the tests assert the refusal.
 
 #![allow(missing_docs)]
 
 mod common;
 
-use common::{data, pem_to_der};
+use common::{AWS_LC, assert_refused, data, fresh_kem_key, mlkem_key, pem_to_der};
 use latticegate::{
     DecapsulationKey, EncapsulationKey, Error, KemAlgorithm, SignatureAlgorithm, SigningKey,
     VerifyingKey,
@@ -97,6 +101,10 @@ fn rfc_9881_appendix_c4_inconsistent_keys_are_rejected() {
 fn rfc_9935_appendix_c_ml_kem_examples() {
     for (index, (algorithm, section)) in ML_KEM.iter().enumerate() {
         let seed = example_seed(64);
+        if AWS_LC {
+            aws_lc_rfc_9935_example(*algorithm, index, section, &seed);
+            continue;
+        }
         let expected = DecapsulationKey::from_seed(*algorithm, &seed).unwrap();
         let public_pem = data(&format!("rfc9935/rfc9935-C_2-{}-public-key.pem", index + 1));
         let public = EncapsulationKey::from_public_key_pem(*algorithm, &public_pem).unwrap();
@@ -133,14 +141,43 @@ fn rfc_9935_appendix_c_ml_kem_examples() {
     }
 }
 
+/// RFC 9935, Appendix C, under the `aws-lc` backend: the public key and the
+/// expanded form import (and agree with the first-party primitive's key for
+/// the example seed); the seed and `both` forms are refused.
+fn aws_lc_rfc_9935_example(algorithm: KemAlgorithm, index: usize, section: &str, seed: &[u8]) {
+    let public_pem = data(&format!("rfc9935/rfc9935-C_2-{}-public-key.pem", index + 1));
+    let public = EncapsulationKey::from_public_key_pem(algorithm, &public_pem).unwrap();
+    assert_eq!(public.to_public_key_pem().unwrap(), public_pem);
+    let first_party = mlkem_key(algorithm, &seed.try_into().unwrap());
+    assert_eq!(first_party.encapsulation_key(), public, "C.2, {algorithm}");
+
+    let seed_pem = data(&format!("rfc9935/rfc9935-C_{section}_1-1-private-key.pem"));
+    assert_refused(DecapsulationKey::from_pkcs8_pem(algorithm, &seed_pem));
+    let both_pem = data(&format!("rfc9935/rfc9935-C_{section}_3-1-private-key.pem"));
+    assert_refused(DecapsulationKey::from_pkcs8_pem(algorithm, &both_pem));
+
+    let expanded_pem = data(&format!("rfc9935/rfc9935-C_{section}_2-1-private-key.pem"));
+    let key = DecapsulationKey::from_pkcs8_pem(algorithm, &expanded_pem).unwrap();
+    assert_eq!(key.encapsulation_key(), public);
+    assert_eq!(key.to_seed().unwrap_err(), Error::SeedUnavailable);
+    assert_eq!(key.to_pkcs8_pem().unwrap_err(), Error::SeedUnavailable);
+    let (ct, ss) = public.encapsulate().unwrap();
+    assert!(key.decapsulate(&ct).unwrap().ct_eq(&ss));
+}
+
 #[test]
 fn rfc_9935_appendix_c41_inconsistent_keys_are_rejected() {
-    // 1: both, seed and expandedKey disagree.
+    // 1: both, seed and expandedKey disagree. (The `aws-lc` backend refuses
+    // every `both` key: checking it means expanding the seed.)
     let pem = data("rfc9935/rfc9935-C_4_1-1-private-key.pem");
-    assert_eq!(
-        DecapsulationKey::from_pkcs8_pem_any_algorithm(&pem).unwrap_err(),
-        Error::InconsistentPrivateKey
-    );
+    if AWS_LC {
+        assert_refused(DecapsulationKey::from_pkcs8_pem_any_algorithm(&pem));
+    } else {
+        assert_eq!(
+            DecapsulationKey::from_pkcs8_pem_any_algorithm(&pem).unwrap_err(),
+            Error::InconsistentPrivateKey
+        );
+    }
     // 2: expandedKey with a mutated s_0 and a valid H(ek): passes FIPS 203
     // Section 7.3, caught by the pairwise-consistency test on import.
     let pem = data("rfc9935/rfc9935-C_4_1-2-private-key.pem");
@@ -156,10 +193,14 @@ fn rfc_9935_appendix_c41_inconsistent_keys_are_rejected() {
     );
     // 4: both, differing only in z: the byte comparison catches it.
     let pem = data("rfc9935/rfc9935-C_4_1-4-private-key.pem");
-    assert_eq!(
-        DecapsulationKey::from_pkcs8_pem_any_algorithm(&pem).unwrap_err(),
-        Error::InconsistentPrivateKey
-    );
+    if AWS_LC {
+        assert_refused(DecapsulationKey::from_pkcs8_pem_any_algorithm(&pem));
+    } else {
+        assert_eq!(
+            DecapsulationKey::from_pkcs8_pem_any_algorithm(&pem).unwrap_err(),
+            Error::InconsistentPrivateKey
+        );
+    }
 }
 
 // ---- Hand-built structures -------------------------------------------------
@@ -310,7 +351,14 @@ fn hand_built_pkcs8_cases() {
             expected: "signature"
         }
     );
-    DecapsulationKey::from_pkcs8_der(KemAlgorithm::MlKem768, &kem).unwrap();
+    if AWS_LC {
+        assert_refused(DecapsulationKey::from_pkcs8_der(
+            KemAlgorithm::MlKem768,
+            &kem,
+        ));
+    } else {
+        DecapsulationKey::from_pkcs8_der(KemAlgorithm::MlKem768, &kem).unwrap();
+    }
     assert!(matches!(
         DecapsulationKey::from_pkcs8_der(KemAlgorithm::MlKem768, &good),
         Err(Error::WrongAlgorithmKind { .. })
@@ -326,7 +374,10 @@ fn hand_built_pkcs8_cases() {
 
 #[test]
 fn hand_built_spki_cases() {
-    let reference = DecapsulationKey::from_seed(KemAlgorithm::MlKem768, &example_seed(64)).unwrap();
+    let reference = mlkem_key(
+        KemAlgorithm::MlKem768,
+        &example_seed(64).try_into().unwrap(),
+    );
     let key = reference.encapsulation_key().to_bytes();
     let bits = [&[0u8][..], &key].concat();
     let good = spki(OID_ML_KEM_768, None, &bits);
@@ -391,16 +442,16 @@ fn hand_built_spki_cases() {
         DecapsulationKey::from_pkcs8_pem(KemAlgorithm::MlKem768, &public_pem),
         Err(Error::InvalidEncoding { .. })
     ));
-    let private_pem = reference.to_pkcs8_pem().unwrap();
+    let private_pem = data("rfc9935/rfc9935-C_1_2_1-1-private-key.pem");
     assert!(matches!(
-        EncapsulationKey::from_public_key_pem(KemAlgorithm::MlKem768, private_pem.as_str()),
+        EncapsulationKey::from_public_key_pem(KemAlgorithm::MlKem768, &private_pem),
         Err(Error::InvalidEncoding { .. })
     ));
 }
 
 #[test]
 fn generated_keys_round_trip() {
-    for &algorithm in SignatureAlgorithm::ALL {
+    for &algorithm in latticegate::backend::active().signature_algorithms() {
         let key = SigningKey::generate(algorithm).unwrap();
         let restored =
             SigningKey::from_pkcs8_pem(algorithm, key.to_pkcs8_pem().unwrap().as_str()).unwrap();
@@ -410,8 +461,19 @@ fn generated_keys_round_trip() {
                 .unwrap();
         assert_eq!(public, key.verifying_key());
     }
-    for &algorithm in KemAlgorithm::ALL {
-        let key = DecapsulationKey::generate(algorithm).unwrap();
+    for &algorithm in latticegate::backend::active().kem_algorithms() {
+        let key = fresh_kem_key(algorithm);
+        if AWS_LC {
+            // An imported expanded key has no seed, so no PKCS#8 export;
+            // the public key round-trips.
+            assert_eq!(key.to_pkcs8_pem().unwrap_err(), Error::SeedUnavailable);
+            let public_pem = key.encapsulation_key().to_public_key_pem().unwrap();
+            assert_eq!(
+                EncapsulationKey::from_public_key_pem(algorithm, &public_pem).unwrap(),
+                key.encapsulation_key()
+            );
+            continue;
+        }
         match key.to_pkcs8_pem() {
             Ok(pem) => {
                 let restored = DecapsulationKey::from_pkcs8_pem(algorithm, pem.as_str()).unwrap();
@@ -433,7 +495,8 @@ fn generated_keys_round_trip() {
     }
 }
 
-#[cfg(feature = "hybrid")]
+/// Under `aws-lc` X-Wing is refused (`tests/aws_lc.rs`).
+#[cfg(all(feature = "hybrid", not(feature = "aws-lc")))]
 #[test]
 fn xwing_pkcs8_rules() {
     // draft-connolly-cfrg-xwing-kem-11, Section 5.8.2: raw 32-byte key,
@@ -599,20 +662,30 @@ fn import_refuses_a_key_of_another_parameter_set() {
     let any = SigningKey::from_pkcs8_pem_any_algorithm(private_pem.as_str()).unwrap();
     assert_eq!(any.algorithm(), SignatureAlgorithm::MlDsa44);
 
-    let kem = DecapsulationKey::from_seed(KemAlgorithm::MlKem512, &[1u8; 64]).unwrap();
     let unexpected = Error::UnexpectedAlgorithm {
         expected: "ML-KEM-1024",
         found: "ML-KEM-512",
     };
-    let public_pem = kem.encapsulation_key().to_public_key_pem().unwrap();
+    // Under `aws-lc`, which cannot export an ML-KEM key, the RFC 9935
+    // example key files.
+    let (public_pem, private_pem) = if AWS_LC {
+        (
+            data("rfc9935/rfc9935-C_2-1-public-key.pem"),
+            data("rfc9935/rfc9935-C_1_1_1-1-private-key.pem"),
+        )
+    } else {
+        let kem = DecapsulationKey::from_seed(KemAlgorithm::MlKem512, &[1u8; 64]).unwrap();
+        (
+            kem.encapsulation_key().to_public_key_pem().unwrap(),
+            kem.to_pkcs8_pem().unwrap().as_str().to_owned(),
+        )
+    };
     assert_eq!(
         EncapsulationKey::from_public_key_pem(KemAlgorithm::MlKem1024, &public_pem).unwrap_err(),
         unexpected
     );
-    let private_pem = kem.to_pkcs8_pem().unwrap();
     assert_eq!(
-        DecapsulationKey::from_pkcs8_pem(KemAlgorithm::MlKem1024, private_pem.as_str())
-            .unwrap_err(),
+        DecapsulationKey::from_pkcs8_pem(KemAlgorithm::MlKem1024, &private_pem).unwrap_err(),
         unexpected
     );
     assert_eq!(
@@ -621,12 +694,12 @@ fn import_refuses_a_key_of_another_parameter_set() {
             .algorithm(),
         KemAlgorithm::MlKem512
     );
-    assert_eq!(
-        DecapsulationKey::from_pkcs8_pem_any_algorithm(private_pem.as_str())
-            .unwrap()
-            .algorithm(),
-        KemAlgorithm::MlKem512
-    );
+    let any = DecapsulationKey::from_pkcs8_pem_any_algorithm(&private_pem);
+    if AWS_LC {
+        assert_refused(any);
+    } else {
+        assert_eq!(any.unwrap().algorithm(), KemAlgorithm::MlKem512);
+    }
 }
 
 /// The expected-algorithm check runs on the AlgorithmIdentifier, before the

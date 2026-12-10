@@ -1,0 +1,19 @@
+# The build decision record 0016 must make impossible: an application that
+# enables `latticegate/aws-lc` itself and uses latticegate-jose and
+# latticegate-tower with their default features. Every ML-DSA operation of
+# those crates must then run on the backend `latticegate::backend::active()`
+# reports. Not a workspace member (a member enabling `aws-lc` would turn it
+# on for the whole workspace by feature unification) and never published.
+# CI: `cargo test --locked --manifest-path tools/backend-unification/Cargo.toml`.
+[package]
+name = "backend-unification"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+latticegate = { path = "../../crates/latticegate", features = ["aws-lc"] }
+latticegate-jose = { path = "../../crates/jose" }
+latticegate-tower = { path = "../../crates/tower" }
+
+[workspace]

@@ -133,6 +133,19 @@ pub enum Error {
         /// What was asked for, and why it does not exist.
         operation: &'static str,
     },
+    /// The backend this build selected cannot perform the operation exactly
+    /// as this API defines it, and this crate does not substitute its own
+    /// cryptography for the backend's (decision record 0016). With the
+    /// `aws-lc` feature: a non-empty context string, HashML-DSA, external
+    /// μ, caller-supplied signing or encapsulation randomness, ML-KEM keys
+    /// from a seed, SLH-DSA and the hybrids. Nothing was computed.
+    NotSupportedByBackend {
+        /// The backend's name, as [`crate::backend::Backend::name`] gives
+        /// it.
+        backend: &'static str,
+        /// The missing capability, and why the backend lacks it.
+        capability: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -245,6 +258,15 @@ impl fmt::Display for Error {
                 f,
                 "{algorithm} does not support {operation}; sign and verify the message itself \
                  with `sign` and `verify`"
+            ),
+            Self::NotSupportedByBackend {
+                backend,
+                capability,
+            } => write!(
+                f,
+                "the {backend} backend of this build cannot do this: {capability}. Nothing was \
+                 computed; build latticegate without the `{backend}` Cargo feature (the \
+                 first-party backend) to use it"
             ),
         }
     }

@@ -79,7 +79,18 @@ fuzz/run.sh --seconds 300                 # every target, 5 minutes each, 4 at a
 fuzz/run.sh --seconds 60 jws bearer       # some targets
 fuzz/planted-panics.sh                    # each target finds a panic planted in its parser
 cargo +nightly-2026-12-01 fuzz run jws fuzz/artifacts/jws/<file>   # replay an input a target failed on
+FUZZ_FEATURES=aws-lc fuzz/run.sh --seconds 60 pkix mldsa mlkem jws   # latticegate's AWS-LC backend (ADR 0016)
 ```
+
+With `FUZZ_FEATURES=aws-lc` the targets are built with the AWS-LC backend
+of `latticegate` behind its run-time API
+([ADR 0016](decisions/0016-a-second-backend-aws-lc.md)), so `mldsa` and
+`mlkem` compare AWS-LC with the first-party primitives (with the empty
+context only, and allowing the one documented difference and no other:
+AWS-LC's ML-KEM import does not make the first-party range check on ŝ, so
+an expanded key that `latticegate` accepts and the primitive refuses must
+be accepted by the primitive once ŝ is reduced mod q). CI runs `pkix`,
+`mldsa`, `mlkem` and `jws` this way too, for as long as the first run.
 
 `fuzz/run.sh` runs the fixtures' tests (exit status 2 if one fails:
 nothing is fuzzed), builds the targets, writes the seed corpora into
@@ -107,6 +118,29 @@ panics when you do. An older nightly can fail before any input: the
 AddressSanitizer runtime of `nightly-2025-05-07` deadlocks while it starts
 on macOS 26 (in `get_dyld_hdr`), so its targets print nothing and never
 end.
+
+## The Go module's fuzz tests
+
+> [!note] Not in 0.1.1
+> The Go module (`go/`) is published with the next release.
+
+The Go module (`go/`, [ADR 0015](decisions/0015-go-module.md)) has native
+Go fuzz tests, seeded from the adapter kit's cases
+(`vectors/adapter-cases/cases.json`):
+
+| Test | Package | What it drives, and what must hold |
+| --- | --- | --- |
+| `FuzzParse` | `./internal/strictjson` | the strict JSON reader: no panic; what it accepts, `encoding/json` accepts too, and reads back the same |
+| `FuzzVerify` | `.` | compact JWS parsing and every check of the `Verifier`: no panic, every refusal an error with a code, nothing accepted that the key did not sign |
+| `FuzzParseJWK` | `.` | `ParsePublicJWK`, `ParsePrivateJWK`, `ParseJWKSet`: no panic, refusals with `ERR_JWK_INVALID`, an accepted key written back reads as the same key |
+| `FuzzBearerToken` | `./middleware` | the `Authorization` header parser: no panic, refusals with a request code, a token it returns is a `b64token` from the header |
+
+```sh
+cd go && go test -run='^$' -fuzz='^FuzzVerify$' -fuzztime=20s .
+```
+
+CI's `go / fuzz` runs each for 30 seconds on a pull request and 120 seconds
+on `main`; inputs a target fails on are uploaded as `go-fuzz-findings`.
 
 ## Planted panics
 
@@ -173,6 +207,22 @@ features reached, from the seed corpus at the start.
 > their tests check. A one-minute run of every target and the planted-panic
 > run were made again after the fix (below); the five-minute run was not,
 > and its record is of the earlier tree.
+
+### 2026-12-09, `pkix`, `mldsa`, `mlkem`, `jws` with `FUZZ_FEATURES=aws-lc`, one minute
+
+Tree: the AWS-LC backend (issue 39) after review (the self-test, the
+narrowed `mlkem` oracle), uncommitted; aarch64-apple-darwin (Apple M2
+Ultra), `nightly-2026-12-01`, cargo-fuzz 0.13.2, AWS-LC 5.12.0 through
+aws-lc-rs 1.19.0. `FUZZ_TOOLCHAIN=nightly-2026-12-01 FUZZ_FEATURES=aws-lc
+fuzz/run.sh --seconds 60 pkix mldsa mlkem jws`:
+
+```text
+target       seconds   executions     cov      ft    corpus  result
+pkix              62      3605777    2316    3830       432  nothing found
+mldsa             63       211196    4106    6126       317  nothing found
+mlkem             63       445769    2598    3910       102  nothing found
+jws               64       440063    6361   12482      1142  nothing found
+```
 
 ### 2026-12-08, `slhdsa`, one minute
 

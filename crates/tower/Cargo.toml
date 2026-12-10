@@ -36,6 +36,11 @@ testing = []
 # Data-independent timing on AArch64 (the `DIT` bit) around the signing done
 # by `AccessTokenIssuer`; see the same feature of latticegate-jose.
 dit = ["latticegate-jose/dit"]
+# The AWS-LC backend for every ML-DSA operation (decision record 0016): a
+# shortcut for `latticegate/aws-lc`, which decides the backend wherever in
+# the build it is enabled; see the same feature of latticegate-jose. The API
+# is unchanged.
+aws-lc = ["latticegate-jose/aws-lc"]
 # The RFC 8693 token exchange (module `exchange`): verifies an identity
 # provider's RS256, ES256 or EdDSA token, with the verification-only
 # `classical` feature of latticegate-jose (quantum-vulnerable algorithms,

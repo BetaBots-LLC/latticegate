@@ -7,7 +7,7 @@
 //!
 //! [`Verifier`]: crate::Verifier
 
-use latticegate_rng::{SecureRandom, SystemRandom};
+use latticegate_rng::SecureRandom;
 use serde_json::{Map, Value};
 
 use crate::json::{self, JsonError};
@@ -388,7 +388,11 @@ pub struct VerifiedJws {
 ///
 /// [`Error::Random`] if the operating system's random source fails.
 pub fn sign(key: &SigningKey, header: &Header, payload: &[u8]) -> Result<String, Error> {
-    sign_with_rng(key, header, payload, &mut SystemRandom)
+    let mut token = signing_input(header, key.algorithm(), key.kid(), payload);
+    let signature = key.sign_bytes_hedged(token.as_bytes())?;
+    token.push('.');
+    token.push_str(&b64::encode(&signature));
+    Ok(token)
 }
 
 /// As [`sign`], with a caller-supplied random source for the hedge. Use an
@@ -398,7 +402,9 @@ pub fn sign(key: &SigningKey, header: &Header, payload: &[u8]) -> Result<String,
 ///
 /// # Errors
 ///
-/// [`Error::Random`] if `rng` fails.
+/// [`Error::Random`] if `rng` fails. With the `aws-lc` feature always
+/// [`Error::Configuration`]: AWS-LC draws the signing randomness itself and
+/// cannot take it from `rng` (decision record 0016); use [`sign`].
 pub fn sign_with_rng<R: SecureRandom + ?Sized>(
     key: &SigningKey,
     header: &Header,

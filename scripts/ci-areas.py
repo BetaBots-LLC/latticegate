@@ -26,6 +26,12 @@ Areas:
               Markdown file, llms.txt, the version, the examples and profiles
               the landing page quotes, and examples/axum, which the axum
               quick start shows
+  go          the Go module (go/) and what it is checked against: the
+              adapter cases it runs, the policy profiles it copies, its
+              generator, the token interop with Rust and TypeScript
+  py          the Python package (bindings/python/) and what it is built
+              from and checked against: the Rust crates it binds, the
+              adapter cases it runs, its side of the token interop
   fuzz        at least one fuzz target (fuzz/fuzz_targets/) is to run: the
               ones whose code changed (FUZZ_TARGETS below), every one when
               the fuzz crate, the lockfiles or the CI definition change
@@ -41,6 +47,7 @@ RULES = {
         r"^crates/",
         r"^examples/axum/",
         r"^bindings/",
+        r"^tools/backend-unification/",
         r"^Cargo\.(toml|lock)$",
         r"^deny\.toml$",
         r"^docs/telemetry\.json$",
@@ -49,6 +56,9 @@ RULES = {
         r"^crates/(keccak|ct|ct-grind|dit|rng|mlkem|mldsa|slhdsa)/",
         r"^vectors/",
         r"^interop/",
+        # The interop job's `backend` step tests the API of this crate with
+        # each backend (decision record 0016).
+        r"^crates/latticegate/(src/|Cargo\.toml$)",
         r"^tools/ct-valgrind/",
         r"^scripts/(ct-valgrind|check-no-division|fetch-vectors|interop|deep-vectors)\.sh$",
         r"^Cargo\.(toml|lock)$",
@@ -71,6 +81,8 @@ RULES = {
         r"^site/start\.manifest\.ts$",
         r"^site/plugins/tested-sources\.ts$",
         r"^docs/telemetry\.(json|md)$",
+        # The adapter kit's cases as data (js / package checks the export).
+        r"^vectors/adapter-cases/",
         # The npm package embeds self-test vectors from these (decision record 0014).
         r"^vectors/(acvp/ML-(DSA|KEM)-|wycheproof/mlkem_|PINS\.txt$)",
     ],
@@ -85,6 +97,30 @@ RULES = {
         r"^examples/axum/",
         r"^packages/latticegate/(package\.json|examples/)",
         r"^skills/",
+    ],
+    "go": [
+        r"^go/",
+        r"^vectors/adapter-cases/",
+        r"^crates/policy/profiles/",
+        r"^scripts/build-go-policy\.py$",
+        r"^packages/latticegate/scripts/export-adapter-cases\.mjs$",
+        r"^packages/latticegate/src/testing\.ts$",
+        r"^interop/(go-tokens/|node/tokens\.mjs$|src/tokens\.rs$)",
+        r"^scripts/interop\.sh$",
+        r"^crates/(jose|mldsa)/src/",
+        # go / interop runs the token step again with latticegate-jose on the
+        # AWS-LC backend of latticegate (decision record 0016).
+        r"^crates/latticegate/src/(aws_lc|sig)\.rs$",
+        r"^docs/profiles\.md$",
+        # The token interop has a Python side too (interop/python/tokens.py).
+        r"^interop/python/",
+        r"^bindings/python/(src/|python/|Cargo\.(toml|lock)$|pyproject\.toml$)",
+    ],
+    "py": [
+        r"^bindings/python/",
+        r"^crates/",
+        r"^vectors/adapter-cases/",
+        r"^interop/python/",
     ],
 }
 

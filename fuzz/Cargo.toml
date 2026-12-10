@@ -17,6 +17,12 @@ cargo-fuzz = true
 [workspace]
 members = [".", "fixtures"]
 
+[features]
+# The AWS-LC backend of `latticegate` (decision record 0016) behind the
+# run-time API the targets drive: `FUZZ_FEATURES=aws-lc fuzz/run.sh`. The
+# targets then compare AWS-LC with the first-party primitives.
+aws-lc = ["latticegate/aws-lc", "latticegate-jose/aws-lc"]
+
 [dependencies]
 libfuzzer-sys = "0.4.13"
 latticegate-fuzz-fixtures = { path = "fixtures" }
