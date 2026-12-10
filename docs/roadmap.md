@@ -214,8 +214,9 @@ Four rules hold for every piece, and decide what gets built next:
   `main` for the SHAKE parameter sets, for detached signatures
   ([ADR 0012](decisions/0012-slh-dsa.md),
   [#46](https://github.com/BetaBots-LLC/latticegate/issues/46)). ML-DSA's
-  pre-hashed signing gets the same safe default
-  ([#66](https://github.com/BetaBots-LLC/latticegate/issues/66)).
+  pre-hashed signing has the same safe default on `main`
+  ([ADR 0018](decisions/0018-pre-hash-strength-is-checked-by-default.md),
+  [#66](https://github.com/BetaBots-LLC/latticegate/issues/66)).
 
 Done on `main`: a client-side `fetch` that attaches the token only to
 listed origins and refreshes it once, `latticegate/client`
