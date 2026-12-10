@@ -24,15 +24,17 @@ classical = ["dep:p256", "dep:ed25519-dalek", "dep:curve25519-dalek", "dep:rsa"]
 # Data-independent timing on AArch64 around signing and key handling (the
 # `DIT` bit; decision record 0007). Off by default; does nothing on other
 # architectures.
-dit = ["latticegate-mldsa/dit", "dep:latticegate-dit", "latticegate?/dit"]
+dit = ["latticegate-mldsa/dit", "dep:latticegate-dit", "latticegate/dit"]
 
 # The AWS-LC backend of `latticegate` (decision record 0016): signing keys,
-# key generation, signing and verification run in AWS-LC, through
-# latticegate's `aws-lc` feature, instead of latticegate-mldsa. The public
-# API is unchanged; `jws::sign_with_rng` and the `*_with_rng` signing
-# functions return Error::Configuration, because AWS-LC draws the signing
-# randomness itself. Off by default.
-aws-lc = ["dep:latticegate", "latticegate/aws-lc"]
+# key generation, signing and verification run in AWS-LC instead of
+# latticegate-mldsa. Only a shortcut for `latticegate/aws-lc`: every ML-DSA
+# operation of this crate goes through `latticegate`, so the backend is the
+# one `latticegate` is built with, whichever crate of the build enables it.
+# The public API is unchanged; `jws::sign_with_rng` and the `*_with_rng`
+# signing functions return Error::Configuration, because AWS-LC draws the
+# signing randomness itself. Off by default.
+aws-lc = ["latticegate/aws-lc"]
 
 # Hazardous, and not for applications: for language bindings that run the
 # ML-DSA operation in another implementation (the npm package uses the
@@ -48,8 +50,9 @@ hazmat-external-signature = []
 
 [dependencies]
 latticegate-mldsa = { path = "../mldsa", version = "0.1.1" }
-# Behind `aws-lc` only: the backend-selecting core, for its AWS-LC keys.
-latticegate = { path = "../latticegate", version = "0.1.1", optional = true, default-features = false }
+# Every ML-DSA key and operation (decision record 0016): `latticegate`
+# decides the backend, for this crate and for every other crate of the build.
+latticegate = { path = "../latticegate", version = "0.1.1", default-features = false }
 latticegate-rng = { workspace = true, features = ["getrandom"] }
 # Only to switch on run-time detection of the processor feature for `dit`.
 latticegate-dit = { workspace = true, optional = true, features = ["std"] }

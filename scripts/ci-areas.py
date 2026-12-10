@@ -44,6 +44,7 @@ RULES = {
         r"^crates/",
         r"^examples/axum/",
         r"^bindings/",
+        r"^tools/backend-unification/",
         r"^Cargo\.(toml|lock)$",
         r"^deny\.toml$",
         r"^docs/telemetry\.json$",

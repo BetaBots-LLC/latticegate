@@ -72,6 +72,12 @@ that holds for it:
   builds the non-FIPS `aws-lc-sys`, which is not one of those modules, and
   whether ML-KEM and ML-DSA are inside a certificate's boundary is recorded
   in ADR 0016 as AWS and NIST state it, not as this project's claim.
+- Which AWS-LC is linked, as it is: "AWS-LC 5.12.0, the non-FIPS build
+  (aws-lc-sys) … not an AWS-LC-FIPS module", or, when another crate of the
+  build enabled `aws-lc-rs/fips`, "AWS-LC-FIPS … (aws-lc-fips-sys, in FIPS
+  mode)" (`backend::active().fips_mode()`), always followed by "this
+  project makes no FIPS 140-3 validation claim and no audit claim for any
+  build". FIPS mode is a mode of the library, not a validation.
 
 Not: "FIPS validated", "FIPS compliant", "uses a FIPS module", "audited" or
 "constant-time" about a build with this backend, and nothing that suggests

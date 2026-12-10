@@ -1338,7 +1338,9 @@ there is no direct equivalent.
 the `aws-lc` feature ([ADR 0016](decisions/0016-a-second-backend-aws-lc.md)):
 an operation the AWS-LC backend cannot perform (a non-empty context,
 HashML-DSA, external μ, caller-supplied randomness, ML-KEM seeds, SLH-DSA,
-the hybrids). It has no npm or Go code; the CLI reports it with exit status 2 and
+the hybrids), or every operation of a family whose self-test the linked
+AWS-LC failed (the message names the check; `backend::active().self_test_failures()`
+lists them). It has no npm or Go code; the CLI reports it with exit status 2 and
 `error.code` `not-supported-by-backend`, and `latticegate-jose` as
 `Configuration`. Build without `aws-lc` to use the operation.
 

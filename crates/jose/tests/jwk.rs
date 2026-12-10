@@ -337,7 +337,7 @@ fn failing_random_source_is_an_error() {
         b"x",
         &mut Failing,
     );
-    if cfg!(feature = "aws-lc") {
+    if common::aws_lc() {
         // AWS-LC takes no signing randomness from the caller (decision
         // record 0016): refused, whatever the source.
         match signed {

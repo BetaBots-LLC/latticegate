@@ -86,7 +86,7 @@ fn tokens_cross_between_backends() {
 fn caller_randomness_is_refused_only_by_aws_lc() {
     let key = common::key(Algorithm::MlDsa65, 4);
     let result = jws::sign_with_rng(&key, &jws::Header::new(), b"x", &mut SystemRandom);
-    if cfg!(feature = "aws-lc") {
+    if common::aws_lc() {
         match result {
             Err(Error::Configuration(message)) => {
                 assert!(

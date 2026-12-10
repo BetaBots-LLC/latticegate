@@ -241,7 +241,7 @@ fn signatures_interoperate_with_the_library() {
 /// Under the `aws-lc` backend: signatures over the whole message cross with
 /// the library in both directions (the empty context), and a context is
 /// refused with `not-supported-by-backend` (exit status 2), for signing and
-/// for verifying, before anything is signed or judged.
+/// for verifying, before any key is loaded or message read.
 fn aws_lc_refuses_a_context_and_streams_nothing() {
     let dir = Dir::new();
     let message: Vec<u8> = (0..300_000u32).map(|i| i.to_le_bytes()[0]).collect();
@@ -321,6 +321,38 @@ fn aws_lc_refuses_a_context_and_streams_nothing() {
             );
         }
         assert!(!dir.path("c.sig").exists());
+    }
+    // The refusal comes first: no key is loaded and no message is read (a
+    // message of up to 1 GiB would be), so missing files do not matter.
+    for args in [
+        &[
+            "--json",
+            "sign",
+            "--key",
+            "absent.pem",
+            "--context",
+            "ctx",
+            "absent.bin",
+        ][..],
+        &[
+            "--json",
+            "verify",
+            "--key",
+            "absent.pub.pem",
+            "--signature",
+            "absent.sig",
+            "--context",
+            "ctx",
+            "absent.bin",
+        ][..],
+    ] {
+        let run = dir.run(args);
+        run.expect(2);
+        assert_eq!(
+            run.json()["error"]["code"],
+            "not-supported-by-backend",
+            "{args:?}"
+        );
     }
 }
 

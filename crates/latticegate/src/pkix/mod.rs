@@ -419,29 +419,15 @@ fn decode_choice(
     }
 }
 
-/// The seed of an ML-DSA PKCS#8 document in the seed or `both` form: how
-/// the AWS-LC backend reads back the seed of a key that AWS-LC generated,
-/// since aws-lc-rs 1.19 exports the seed only inside the PKCS#8 that
-/// `PqdsaKeyPair::to_pkcs8v1` writes (decision record 0016).
+/// The SubjectPublicKeyInfo (RFC 9881) of a raw ML-DSA public key: how the
+/// AWS-LC backend hands a raw key to aws-lc-rs, whose parser would try the
+/// raw bytes as a SubjectPublicKeyInfo first (decision record 0016).
 #[cfg(feature = "aws-lc")]
-pub(crate) fn ml_dsa_seed_from_pkcs8(
+pub(crate) fn ml_dsa_spki(
     algorithm: SignatureAlgorithm,
-    der: &[u8],
-) -> Result<SecretBytes, Error> {
-    let key = decode_pkcs8(der)?;
-    if key.algorithm != KeyAlgorithm::Signature(algorithm) {
-        return Err(Error::SeedUnavailable);
-    }
-    match decode_choice(
-        key.private_key,
-        algorithm.seed_len(),
-        algorithm.expanded_signing_key_len(),
-    )? {
-        PrivateKeyChoice::Seed(seed) | PrivateKeyChoice::Both { seed, .. } => {
-            Ok(SecretBytes::copy_from(seed))
-        }
-        PrivateKeyChoice::Expanded(_) => Err(Error::SeedUnavailable),
-    }
+    public_key: &[u8],
+) -> Result<Vec<u8>, Error> {
+    encode_spki(KeyAlgorithm::Signature(algorithm), public_key)
 }
 
 /// Fails with [`Error::UnexpectedAlgorithm`] when the caller named an

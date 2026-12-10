@@ -24,13 +24,28 @@ use crate::keys::{self, Alg, PrivateKey, PublicKey};
 use crate::output::Report;
 
 /// The largest message `sign` and `verify` read into memory for SLH-DSA
-/// (and, with the `aws-lc` feature, for ML-DSA).
+/// (and, with the AWS-LC backend, for ML-DSA).
 pub(crate) const MAX_SLH_DSA_MESSAGE: u64 = 1 << 30;
 
+/// Whether the library this tool runs on uses the AWS-LC backend, as it
+/// reports at run time (decision record 0016), whatever this tool's own
+/// Cargo features say.
+fn aws_lc() -> bool {
+    latticegate::backend::active().id() == latticegate::backend::BackendId::AwsLc
+}
+
 /// Whether `algorithm` streams the message through external μ: ML-DSA,
-/// unless the backend has no external μ (the `aws-lc` feature).
+/// unless the backend has no external μ (AWS-LC).
 fn streams(algorithm: latticegate::SignatureAlgorithm) -> bool {
-    !algorithm.is_slh_dsa() && !cfg!(feature = "aws-lc")
+    !algorithm.is_slh_dsa() && !aws_lc()
+}
+
+/// The context checks the backend makes, before any key is loaded or
+/// message read: under AWS-LC a non-empty context is refused at once.
+fn check_context(context: &[u8], operation: &'static str) -> Result<(), CliError> {
+    latticegate::backend::active()
+        .check_context(context)
+        .map_err(|e| from_core(&e, operation))
 }
 
 /// The context string, at most 255 bytes (FIPS 204, Section 5.2; FIPS 205,
@@ -107,7 +122,7 @@ fn signing_key(loaded: keys::Loaded, location: &Location) -> Result<SigningKey, 
 fn read_message(location: &Location) -> Result<(Vec<u8>, u64), CliError> {
     let message = files::read_public("message", location, MAX_SLH_DSA_MESSAGE).map_err(|e| {
         if e.code == "input-too-large" {
-            e.hint(if cfg!(feature = "aws-lc") {
+            e.hint(if aws_lc() {
                 format!(
                     "this build (the `aws-lc` backend) signs the whole message in memory, up to \
                      {MAX_SLH_DSA_MESSAGE} bytes; sign a digest of the file instead (for example \
@@ -161,6 +176,7 @@ pub(crate) fn sign(args: &SignArgs, json_mode: bool) -> Result<Report, CliError>
         ));
     }
     let context = context_bytes(&args.context)?;
+    check_context(&context, "signing")?;
     let loaded = keys::load("signing key", &key_location, parse_alg(args.alg.as_ref())?)?;
     let mut warnings = loaded.warnings.clone();
     let key = signing_key(loaded, &key_location)?;
@@ -247,6 +263,7 @@ pub(crate) fn verify(args: &VerifyArgs) -> Result<Report, CliError> {
         ));
     }
     let context = context_bytes(&args.context)?;
+    check_context(&context, "verification")?;
     let loaded = keys::load("public key", &key_location, parse_alg(args.alg.as_ref())?)?;
     let key = match keys::expect_public(loaded, &key_location, "verification")? {
         PublicKey::Sig { key, .. } => key,
@@ -277,8 +294,8 @@ pub(crate) fn verify(args: &VerifyArgs) -> Result<Report, CliError> {
         let (bytes, message_len) = read_message(&message)?;
         let outcome = key.verify(&bytes, &context, &signature);
         if let Err(refused @ latticegate::Error::NotSupportedByBackend { .. }) = &outcome {
-            // A capability the backend lacks (a non-empty context with
-            // `aws-lc`) is not a verdict on the signature.
+            // A capability the backend lacks is not a verdict on the
+            // signature (a non-empty context was refused above already).
             return Err(from_core(refused, "verification"));
         }
         (outcome, message_len)

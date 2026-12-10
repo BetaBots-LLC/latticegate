@@ -144,7 +144,9 @@ and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-c
 >   this project makes none either. What this project checks is the answers:
 >   the NIST ACVP and Wycheproof vectors through its API, agreement with the
 >   first-party backend (keys, signatures and encapsulations crossing in both
->   directions), the interop harness and the fuzz targets. A secret key in
+>   directions), the interop harness and the fuzz targets; and, in every
+>   process, a self-test of the AWS-LC actually linked (known answers and
+>   keys it must refuse) before its first key. A secret key in
 >   AWS-LC lives in AWS-LC's memory, which it wipes when it frees the key;
 >   the copy of the ML-DSA seed this crate keeps for export is zeroized as
 >   before. Nothing falls back to the first-party code: an operation AWS-LC

@@ -21,6 +21,10 @@ fn reports_the_native_experimental_backend() {
 
     let report = backend.to_string();
     assert!(report.contains("backend: native (experimental — unaudited)"));
+    // No library mode to report and no self-test: the code is this
+    // project's own, tested against the vectors at build time.
+    assert!(!backend.fips_mode());
+    assert!(backend.self_test_failures().is_empty());
     assert!(report.contains("FIPS 140-3 validated: no"));
     assert!(report.contains("ML-DSA-65"));
     assert!(report.contains("ML-KEM-768"));
@@ -85,10 +89,20 @@ fn reports_the_aws_lc_backend() {
 
     let report = backend.to_string();
     assert!(report.contains("backend: aws-lc (third-party — not reviewed by this project)"));
+    // The library linked, said plainly: the non-FIPS build (decision record
+    // 0016); a FIPS-mode AWS-LC would be named as such.
+    assert!(!backend.fips_mode());
     assert!(report.contains(&format!(
-        "backend version: AWS-LC {version} (through aws-lc-rs)"
+        "backend library: AWS-LC {version}, the non-FIPS build (aws-lc-sys), through \
+         aws-lc-rs; not an AWS-LC-FIPS module"
     )));
-    assert!(report.contains("FIPS 140-3 validated: no claim"));
+    assert!(report.contains(
+        "claims: this project makes no FIPS 140-3 validation claim and no audit claim for any \
+         build"
+    ));
+    // The self-test of the linked AWS-LC passed for both families.
+    assert!(backend.self_test_failures().is_empty());
+    assert!(report.contains("self-test: passed (ML-DSA, ML-KEM)"));
     assert!(report.contains("refused by the aws-lc backend:"));
     assert!(report.contains("HashML-DSA"));
     assert!(report.contains("ML-KEM key generation"));

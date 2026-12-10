@@ -13,7 +13,9 @@ mod common;
 #[cfg(not(feature = "aws-lc"))]
 use common::Scripted;
 use common::{AWS_LC, CONTEXT, Failing, assert_refused};
-use latticegate::{Error, PreHash, SignatureAlgorithm, SigningKey, VerifyingKey, backend};
+use latticegate::{
+    Error, PreHash, SignatureAlgorithm, SigningKey, SystemRandom, VerifyingKey, backend,
+};
 use latticegate_mldsa::mldsa65;
 #[cfg(not(feature = "aws-lc"))]
 use latticegate_mldsa::{mldsa44, mldsa87};
@@ -244,6 +246,32 @@ fn rejection_paths() {
         verifier.verify(b"m", &[0u8; 256], &signature),
         Err(Error::InvalidSignature)
     );
+    // The same for HashML-DSA, which the aws-lc backend refuses: the length
+    // check comes first (decision record 0016, "a context over 255 bytes").
+    let digest = [0u8; 64];
+    assert_eq!(
+        key.sign_prehashed(PreHash::Sha2_512, &digest, &[0u8; 256]),
+        Err(Error::ContextTooLong)
+    );
+    assert_eq!(
+        key.sign_prehashed_with_rng(&mut SystemRandom, PreHash::Sha2_512, &digest, &[0u8; 256]),
+        Err(Error::ContextTooLong)
+    );
+    assert_eq!(
+        verifier.verify_prehashed(PreHash::Sha2_512, &digest, &[0u8; 256], &signature),
+        Err(Error::InvalidSignature)
+    );
+    // ... and the check a caller can make before any work.
+    assert_eq!(
+        backend::active().check_context(&[0u8; 256]),
+        Err(Error::ContextTooLong)
+    );
+    assert_eq!(backend::active().check_context(b""), Ok(()));
+    if AWS_LC {
+        assert_refused(backend::active().check_context(b"ctx"));
+    } else {
+        assert_eq!(backend::active().check_context(&[0u8; 255]), Ok(()));
+    }
 
     // Signatures of every wrong length, and every byte flipped at a few
     // positions.
@@ -432,4 +460,28 @@ fn secret_types_do_not_print_key_material() {
     assert!(!format!("{seed:?}").contains("ab"));
     let pem = key.to_pkcs8_pem().unwrap();
     assert!(!format!("{pem:?}").contains("BEGIN"));
+}
+
+/// Every byte string of the right length is a public key (FIPS 204,
+/// Algorithm 23), under either backend: also one whose first bytes are a
+/// complete SubjectPublicKeyInfo of a smaller parameter set (aws-lc-rs's
+/// parser tries that form first and accepts trailing data, so the aws-lc
+/// backend hands raw keys over in its own SubjectPublicKeyInfo).
+#[test]
+fn a_raw_key_that_begins_with_another_sets_spki_is_a_raw_key() {
+    let small = SigningKey::from_seed(SignatureAlgorithm::MlDsa44, &SEED).unwrap();
+    let spki = small.verifying_key().to_public_key_der();
+    for algorithm in [SignatureAlgorithm::MlDsa65, SignatureAlgorithm::MlDsa87] {
+        let mut raw = spki.clone();
+        raw.resize(algorithm.verifying_key_len(), 0x5a);
+        let key = VerifyingKey::from_bytes(algorithm, &raw).unwrap();
+        assert_eq!(key.algorithm(), algorithm);
+        assert_eq!(key.to_bytes(), raw);
+        // It verifies nothing the real key signed, and refuses cleanly.
+        let signature = small.sign(b"m", b"").unwrap();
+        assert_eq!(
+            key.verify(b"m", b"", &signature),
+            Err(Error::InvalidSignature)
+        );
+    }
 }

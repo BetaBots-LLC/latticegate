@@ -6,6 +6,14 @@ use base64ct::{Base64UrlUnpadded, Encoding};
 use latticegate_jose::{Algorithm, SigningKey, SystemRandom};
 use latticegate_mldsa::{mldsa44, mldsa65, mldsa87};
 
+/// Whether `latticegate`, which does every ML-DSA operation of
+/// latticegate-jose, runs on AWS-LC in this build (decision record 0016).
+/// Asked at run time, not from this crate's own `aws-lc` feature: any crate
+/// of the build may enable `latticegate/aws-lc`.
+pub fn aws_lc() -> bool {
+    latticegate::backend::active().name() == "aws-lc"
+}
+
 pub const ISSUER: &str = "https://id.example.com";
 pub const AUDIENCE: &str = "orders-api";
 /// A fixed "now" for claim validation: 2026-12-04T00:00:00Z.

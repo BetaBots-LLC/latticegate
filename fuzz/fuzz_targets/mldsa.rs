@@ -92,9 +92,14 @@ macro_rules! parameter_set {
                 assert_eq!(direct, through_mu, "verify and verify_mu disagree");
                 // The AWS-LC backend verifies with the empty context only and
                 // refuses any other (decision record 0016).
-                if cfg!(feature = "aws-lc") && !context.is_empty() {
+                if latticegate::backend::active().id() == latticegate::backend::BackendId::AwsLc
+                    && !context.is_empty()
+                {
                     assert!(
-                        matches!(wrapped, Err(latticegate::Error::NotSupportedByBackend { .. })),
+                        matches!(
+                            wrapped,
+                            Err(latticegate::Error::NotSupportedByBackend { .. })
+                        ),
                         "a non-empty context was not refused"
                     );
                     return;

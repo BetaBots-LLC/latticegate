@@ -294,94 +294,122 @@ static NATIVE: Backend = Backend {
     components: NATIVE_COMPONENTS,
 };
 
-/// The components of the AWS-LC backend in this build: AWS-LC for ML-DSA
-/// and ML-KEM, and every first-party or third-party crate still linked,
-/// with what (if anything) it does here.
+/// Declares the AWS-LC backend's component list, with `$library`, the
+/// crate that provides AWS-LC itself: AWS-LC for ML-DSA and ML-KEM, and
+/// every first-party or third-party crate still linked, with what (if
+/// anything) it does here.
 #[cfg(feature = "aws-lc")]
-const AWS_LC_COMPONENTS: &[Component] = &[
-    Component {
-        name: "aws-lc-rs",
-        provides: "ML-DSA (FIPS 204) and ML-KEM (FIPS 203): the Rust interface to AWS-LC, \
-                   which generates, signs, verifies, encapsulates, decapsulates and checks keys",
-        first_party: false,
-    },
-    Component {
-        name: "aws-lc-sys",
-        provides: "AWS-LC itself (C and assembly, compiled from source by the crate; its ML-KEM \
-                   is mlkem-native and its ML-DSA mldsa-native), and AWS-LC's random generator",
-        first_party: false,
-    },
-    Component {
-        name: "latticegate-mldsa",
-        provides: "the external-μ hash of public values (`VerifyingKey::mu_hasher`) and the \
-                   ML-DSA sizes; no key generation, signing or verification",
-        first_party: true,
-    },
-    #[cfg(feature = "slh-dsa")]
-    Component {
-        name: "latticegate-slhdsa",
-        provides: "linked by the `slh-dsa` feature; SLH-DSA is refused by this backend",
-        first_party: true,
-    },
-    Component {
-        name: "latticegate-mlkem",
-        provides: "the ML-KEM sizes; no key generation, encapsulation or decapsulation",
-        first_party: true,
-    },
-    Component {
-        name: "latticegate-keccak",
-        provides: "SHAKE256 for the external-μ hash; AWS-LC has its own SHA-3 for ML-DSA and \
-                   ML-KEM",
-        first_party: true,
-    },
-    Component {
-        name: "latticegate-ct",
-        provides: "linked through latticegate-mldsa and latticegate-mlkem; no operation of this \
-                   backend uses it",
-        first_party: true,
-    },
-    Component {
-        name: "latticegate-rng",
-        provides: "the SecureRandom interface: the seed of `SigningKey::generate_with_rng`; \
-                   AWS-LC draws every other random value itself",
-        first_party: true,
-    },
-    Component {
-        name: "getrandom",
-        provides: "the operating-system random source behind SystemRandom, for callers that \
-                   pass it to `generate_with_rng`",
-        first_party: false,
-    },
-    Component {
-        name: "zeroize",
-        provides: "wiping of secret values on drop (AWS-LC wipes its own keys when it frees them)",
-        first_party: false,
-    },
-    Component {
-        name: "base64ct",
-        provides: "constant-time Base64 for PEM key files",
-        first_party: false,
-    },
-    #[cfg(feature = "dit")]
-    Component {
-        name: "latticegate-dit",
-        provides: "the AArch64 DIT bit (data-independent timing) around every AWS-LC operation \
-                   on secret data",
-        first_party: true,
-    },
-    #[cfg(feature = "hybrid")]
-    Component {
-        name: "x25519-dalek",
-        provides: "linked by the `hybrid` feature; the hybrids are refused by this backend",
-        first_party: false,
-    },
-    #[cfg(feature = "hybrid")]
-    Component {
-        name: "curve25519-dalek",
-        provides: "linked under x25519-dalek; the hybrids are refused by this backend",
-        first_party: false,
-    },
-];
+macro_rules! aws_lc_components {
+    ($library:expr) => {
+        &[
+            Component {
+                name: "aws-lc-rs",
+                provides: "ML-DSA (FIPS 204) and ML-KEM (FIPS 203): the Rust interface to AWS-LC, \
+                           which derives keys from seeds, signs, verifies, encapsulates, decapsulates \
+                           and checks keys",
+                first_party: false,
+            },
+            $library,
+            Component {
+                name: "latticegate-mldsa",
+                provides: "the external-μ hash of public values (`VerifyingKey::mu_hasher`) and the \
+                           ML-DSA sizes; no key generation, signing or verification",
+                first_party: true,
+            },
+            #[cfg(feature = "slh-dsa")]
+            Component {
+                name: "latticegate-slhdsa",
+                provides: "linked by the `slh-dsa` feature; SLH-DSA is refused by this backend",
+                first_party: true,
+            },
+            Component {
+                name: "latticegate-mlkem",
+                provides: "the ML-KEM sizes, and the expanded keys of the self-test's known answers \
+                           (AWS-LC takes no seed); no key generation, encapsulation or decapsulation \
+                           for the caller",
+                first_party: true,
+            },
+            Component {
+                name: "latticegate-keccak",
+                provides: "SHAKE256 for the external-μ hash, and SHA-3 for the self-test's known \
+                           answers; AWS-LC has its own SHA-3 for ML-DSA and ML-KEM",
+                first_party: true,
+            },
+            Component {
+                name: "latticegate-ct",
+                provides: "linked through latticegate-mldsa and latticegate-mlkem; no operation of this \
+                           backend uses it",
+                first_party: true,
+            },
+            Component {
+                name: "latticegate-rng",
+                provides: "the SecureRandom interface and SystemRandom: the seed of every ML-DSA key \
+                           (`generate` draws it from the operating system, `generate_with_rng` from \
+                           the caller); AWS-LC draws every other random value itself",
+                first_party: true,
+            },
+            Component {
+                name: "getrandom",
+                provides: "the operating-system random source behind SystemRandom: the seed of every \
+                           ML-DSA key `generate` makes",
+                first_party: false,
+            },
+            Component {
+                name: "zeroize",
+                provides: "wiping of secret values on drop (AWS-LC wipes its own keys when it frees them)",
+                first_party: false,
+            },
+            Component {
+                name: "base64ct",
+                provides: "constant-time Base64 for PEM key files",
+                first_party: false,
+            },
+            #[cfg(feature = "dit")]
+            Component {
+                name: "latticegate-dit",
+                provides: "the AArch64 DIT bit (data-independent timing) around every AWS-LC operation \
+                           on secret data",
+                first_party: true,
+            },
+            #[cfg(feature = "hybrid")]
+            Component {
+                name: "x25519-dalek",
+                provides: "linked by the `hybrid` feature; the hybrids are refused by this backend",
+                first_party: false,
+            },
+            #[cfg(feature = "hybrid")]
+            Component {
+                name: "curve25519-dalek",
+                provides: "linked under x25519-dalek; the hybrids are refused by this backend",
+                first_party: false,
+            },
+        ]
+    };
+}
+
+/// The components of the AWS-LC backend with the non-FIPS AWS-LC
+/// (`aws-lc-sys`), the one this crate selects and was tested with.
+#[cfg(feature = "aws-lc")]
+const AWS_LC_COMPONENTS: &[Component] = aws_lc_components!(Component {
+    name: "aws-lc-sys",
+    provides: "AWS-LC itself, its non-FIPS build (C and assembly, compiled from source by the \
+               crate; its ML-KEM is mlkem-native and its ML-DSA mldsa-native), and AWS-LC's \
+               random generator; not an AWS-LC-FIPS module",
+    first_party: false,
+});
+
+/// The components of the AWS-LC backend when the linked AWS-LC reports FIPS
+/// mode: another crate of the build enabled the `fips` feature of
+/// aws-lc-rs, which then uses `aws-lc-fips-sys` instead.
+#[cfg(feature = "aws-lc")]
+const AWS_LC_FIPS_COMPONENTS: &[Component] = aws_lc_components!(Component {
+    name: "aws-lc-fips-sys",
+    provides: "AWS-LC itself, the AWS-LC-FIPS build in FIPS mode, selected because a crate of \
+               this build enabled the `fips` feature of aws-lc-rs (latticegate selects the \
+               non-FIPS aws-lc-sys and was tested only with that); this project makes no \
+               validation claim for it",
+    first_party: false,
+});
 
 #[cfg(feature = "aws-lc")]
 static AWS_LC: Backend = Backend {
@@ -452,10 +480,82 @@ impl Backend {
         self.maturity
     }
 
-    /// The libraries the backend is built from.
+    /// The libraries the backend is built from. Under `aws-lc`, the AWS-LC
+    /// entry is the library actually linked: `aws-lc-sys`, or
+    /// `aws-lc-fips-sys` when another crate of the build enabled the `fips`
+    /// feature of aws-lc-rs (see [`Backend::fips_mode`]).
     #[must_use]
     pub fn components(&self) -> &'static [Component] {
+        #[cfg(feature = "aws-lc")]
+        if self.id == BackendId::AwsLc && crate::aws_lc::fips_mode() {
+            return AWS_LC_FIPS_COMPONENTS;
+        }
         self.components
+    }
+
+    /// Whether the AWS-LC linked into this build reports FIPS mode
+    /// (`aws_lc_rs::try_fips_mode`): true only when a crate of the build
+    /// enabled the `fips` feature of aws-lc-rs, which swaps in the
+    /// AWS-LC-FIPS build (`aws-lc-fips-sys`) for every user of aws-lc-rs,
+    /// this crate included. False for `native` and for the non-FIPS
+    /// `aws-lc-sys` this crate selects. A mode of the library, not a
+    /// validation: this project makes no FIPS 140-3 validation claim for
+    /// any build, and tested the `aws-lc` backend only with `aws-lc-sys`
+    /// 0.47.0 (the self-test, [`Backend::self_test_failures`], checks the
+    /// behaviour this crate relies on in whichever AWS-LC is linked).
+    #[must_use]
+    pub fn fips_mode(&self) -> bool {
+        #[cfg(feature = "aws-lc")]
+        if self.id == BackendId::AwsLc {
+            return crate::aws_lc::fips_mode();
+        }
+        false
+    }
+
+    /// The checks of the backend's self-test that the linked library
+    /// failed, each with the family it disables: empty for `native` (whose
+    /// code is this project's own and is tested against the vectors at
+    /// build time) and for an AWS-LC that behaves as this crate requires.
+    /// Under `aws-lc` this runs the self-test of each family if it has not
+    /// run in this process (known answers from the NIST ACVP and Wycheproof
+    /// vectors, and known-bad keys that must be refused; under a
+    /// millisecond). A family that fails is refused with
+    /// [`crate::Error::NotSupportedByBackend`] naming the check.
+    #[must_use]
+    pub fn self_test_failures(&self) -> Vec<&'static str> {
+        #[cfg(feature = "aws-lc")]
+        if self.id == BackendId::AwsLc {
+            return [
+                crate::aws_lc::ml_dsa_self_test(),
+                crate::aws_lc::ml_kem_self_test(),
+            ]
+            .into_iter()
+            .filter_map(Result::err)
+            .collect();
+        }
+        Vec::new()
+    }
+
+    /// Whether this backend signs and verifies ML-DSA with `context`, the
+    /// check [`crate::SigningKey::sign`] and [`crate::VerifyingKey::verify`]
+    /// make before any work: [`crate::Error::ContextTooLong`] for more than
+    /// 255 bytes (FIPS 204, Algorithm 2), and under `aws-lc`
+    /// [`crate::Error::NotSupportedByBackend`] for any non-empty context.
+    /// For a caller that wants to refuse before reading a message or
+    /// loading a key.
+    ///
+    /// # Errors
+    ///
+    /// As above.
+    pub fn check_context(&self, context: &[u8]) -> Result<(), crate::Error> {
+        #[cfg(feature = "aws-lc")]
+        if self.id == BackendId::AwsLc {
+            return crate::aws_lc::signing_context(context);
+        }
+        if context.len() > 255 {
+            return Err(crate::Error::ContextTooLong);
+        }
+        Ok(())
     }
 
     /// The version of this crate.
@@ -547,16 +647,36 @@ impl fmt::Display for Backend {
                 writeln!(f, "FIPS 140-3 validated: no; independently audited: no")?;
             }
             Maturity::ThirdParty => {
+                if self.fips_mode() {
+                    writeln!(
+                        f,
+                        "backend library: AWS-LC-FIPS {} (aws-lc-fips-sys, in FIPS mode), \
+                         through aws-lc-rs: a crate of this build enabled the `fips` feature \
+                         of aws-lc-rs; latticegate selects the non-FIPS aws-lc-sys and was \
+                         tested only with that",
+                        self.version()
+                    )?;
+                } else {
+                    writeln!(
+                        f,
+                        "backend library: AWS-LC {}, the non-FIPS build (aws-lc-sys), through \
+                         aws-lc-rs; not an AWS-LC-FIPS module",
+                        self.version()
+                    )?;
+                }
                 writeln!(
                     f,
-                    "backend version: AWS-LC {} (through aws-lc-rs)",
-                    self.version()
+                    "claims: this project makes no FIPS 140-3 validation claim and no audit \
+                     claim for any build, whichever library it links"
                 )?;
-                writeln!(
-                    f,
-                    "FIPS 140-3 validated: no claim; independently audited: no claim (this \
-                     project makes neither claim for any build)"
-                )?;
+                let failures = self.self_test_failures();
+                if failures.is_empty() {
+                    writeln!(f, "self-test: passed (ML-DSA, ML-KEM)")?;
+                } else {
+                    for failure in failures {
+                        writeln!(f, "self-test FAILED, refusing {failure}")?;
+                    }
+                }
             }
         }
         let features = self.enabled_features();
@@ -595,7 +715,7 @@ impl fmt::Display for Backend {
             }
         }
         f.write_str("\ncomponents:")?;
-        for component in self.components {
+        for component in self.components() {
             let origin = if component.first_party {
                 "first-party"
             } else {

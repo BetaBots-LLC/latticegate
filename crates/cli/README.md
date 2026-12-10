@@ -344,7 +344,7 @@ happens; warnings still go to standard error as text. Schema version 1:
 
 | Command | Members |
 | --- | --- |
-| `info` | `version`, `backend` (`name`, `maturity`, `audited`, `fips_140_3_validated`, `core_version`, `version` (the backend's code: AWS-LC's version with `aws-lc`), `refused` (what the backend refuses; empty for `native`), `core_features`, `data_independent_timing`, `components`), `features`, `algorithms`, `profiles`, `statement` |
+| `info` | `version`, `backend` (`name`, `maturity`, `audited`, `fips_140_3_validated`, `core_version`, `version` (the backend's code: AWS-LC's version with `aws-lc`), `refused` (what the backend refuses; empty for `native`), `fips_mode` (`true` only if the linked AWS-LC is AWS-LC-FIPS, because a crate of the build enabled `aws-lc-rs/fips`; not a validation claim), `self_test_failures` (the checks of the AWS-LC self-test the linked library failed; empty when it passed, and for `native`), `core_features`, `data_independent_timing`, `components`), `features`, `algorithms`, `profiles`, `statement` |
 | `keygen` | `algorithm`, `kind`, `format`, `private_key` (path), `public_key` (path), `public_key_text`, `kid`, `profile` |
 | `sign` | `algorithm`, `message`, `message_bytes`, `context_bytes`, `signature_bytes`, `signature_base64`, `signature_file`, `hedged` |
 | `verify` | `valid`, `algorithm`, `message`, `message_bytes`, `context_bytes` |
@@ -426,10 +426,11 @@ Built with `--features aws-lc` (same day and machine):
 $ latticegate info
 latticegate 0.1.1 (command-line tool)
 backend:    aws-lc (third-party — not reviewed by this project)
-version:    AWS-LC 5.12.0 (through aws-lc-rs)
-audited:    no claim   FIPS 140-3 validated: no claim (this project makes neither claim for any build)
+library:    AWS-LC 5.12.0, the non-FIPS build (aws-lc-sys), through aws-lc-rs; not an AWS-LC-FIPS module
+claims:     none: this project makes no FIPS 140-3 validation claim and no audit claim for any build
+self-test:  passed (ML-DSA, ML-KEM)
 
-ML-DSA and ML-KEM in this build run in AWS-LC, through aws-lc-rs: another project's code, which this project has not reviewed. This project makes no audit or FIPS 140-3 validation claim for this build; what AWS states about AWS-LC is quoted, with its source, in docs/compliance.md. What AWS-LC cannot do here is refused, not done by this project's own code (the `refused` list).
+ML-DSA and ML-KEM in this build run in AWS-LC, through aws-lc-rs: another project's code, which this project has not reviewed. This project makes no audit or FIPS 140-3 validation claim for this build, whichever AWS-LC it links; what AWS states about AWS-LC is quoted, with its source, in docs/compliance.md. What AWS-LC cannot do here is refused, not done by this project's own code (the `refused` list).
 
 features:   aws-lc   (available: hybrid, classical, dit, slh-dsa, aws-lc)
 timing:     AArch64 data-independent timing (DIT) is not built in (the `dit` feature)
@@ -453,14 +454,14 @@ refused by the aws-lc backend:
   X25519MLKEM768 (not built on AWS-LC: its X25519 half would have to come from AWS-LC as well, so that one algorithm does not mix two backends)
 
 components:
-  aws-lc-rs (third-party): ML-DSA (FIPS 204) and ML-KEM (FIPS 203): the Rust interface to AWS-LC, which generates, signs, verifies, encapsulates, decapsulates and checks keys
-  aws-lc-sys (third-party): AWS-LC itself (C and assembly, compiled from source by the crate; its ML-KEM is mlkem-native and its ML-DSA mldsa-native), and AWS-LC's random generator
+  aws-lc-rs (third-party): ML-DSA (FIPS 204) and ML-KEM (FIPS 203): the Rust interface to AWS-LC, which derives keys from seeds, signs, verifies, encapsulates, decapsulates and checks keys
+  aws-lc-sys (third-party): AWS-LC itself, its non-FIPS build (C and assembly, compiled from source by the crate; its ML-KEM is mlkem-native and its ML-DSA mldsa-native), and AWS-LC's random generator; not an AWS-LC-FIPS module
   latticegate-mldsa (first-party): the external-μ hash of public values (`VerifyingKey::mu_hasher`) and the ML-DSA sizes; no key generation, signing or verification
-  latticegate-mlkem (first-party): the ML-KEM sizes; no key generation, encapsulation or decapsulation
-  latticegate-keccak (first-party): SHAKE256 for the external-μ hash; AWS-LC has its own SHA-3 for ML-DSA and ML-KEM
+  latticegate-mlkem (first-party): the ML-KEM sizes, and the expanded keys of the self-test's known answers (AWS-LC takes no seed); no key generation, encapsulation or decapsulation for the caller
+  latticegate-keccak (first-party): SHAKE256 for the external-μ hash, and SHA-3 for the self-test's known answers; AWS-LC has its own SHA-3 for ML-DSA and ML-KEM
   latticegate-ct (first-party): linked through latticegate-mldsa and latticegate-mlkem; no operation of this backend uses it
-  latticegate-rng (first-party): the SecureRandom interface: the seed of `SigningKey::generate_with_rng`; AWS-LC draws every other random value itself
-  getrandom (third-party): the operating-system random source behind SystemRandom, for callers that pass it to `generate_with_rng`
+  latticegate-rng (first-party): the SecureRandom interface and SystemRandom: the seed of every ML-DSA key (`generate` draws it from the operating system, `generate_with_rng` from the caller); AWS-LC draws every other random value itself
+  getrandom (third-party): the operating-system random source behind SystemRandom: the seed of every ML-DSA key `generate` makes
   zeroize (third-party): wiping of secret values on drop (AWS-LC wipes its own keys when it frees them)
   base64ct (third-party): constant-time Base64 for PEM key files
 ```

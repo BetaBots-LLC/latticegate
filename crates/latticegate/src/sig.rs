@@ -1023,8 +1023,12 @@ impl SigningKey {
     /// pairwise-consistency test (for SLH-DSA the minimal one FIPS 140-3
     /// IG 10.3.A permits, which detects memory faults only).
     ///
-    /// With the `aws-lc` feature, AWS-LC generates the key pair with its
-    /// own random generator, and the seed is read back from it.
+    /// With the `aws-lc` feature the seed is drawn from the operating
+    /// system here, as with the first-party backend, AWS-LC derives the key
+    /// pair from it (FIPS 204, Algorithm 6), and this crate runs the
+    /// pairwise-consistency test (AWS-LC compiles its own only into its FIPS
+    /// build). The first key of a process also runs the backend's self-test
+    /// ([`crate::backend::Backend::self_test_failures`]).
     ///
     /// # Errors
     ///

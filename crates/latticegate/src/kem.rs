@@ -736,18 +736,30 @@ impl DecapsulationKey {
     /// that do not keep seeds. Uses the operating system's random source for
     /// the consistency test below.
     ///
-    /// Fails closed: besides the length and hash checks of FIPS 203,
-    /// Section 7.3 (and the primitive's stricter range checks), it runs the
-    /// pairwise-consistency test of Section 7.1, which detects a secret part
-    /// that does not belong to the public part (RFC 9935, Appendix C.4,
-    /// second example). A key imported this way has no seed.
+    /// Checks: the length and hash checks of FIPS 203, Section 7.3, the
+    /// Section 7.2 check of the embedded encapsulation key (and the
+    /// primitive's stricter range checks on `ŝ`), then one trial of the
+    /// pairwise-consistency test of Section 7.1: one encapsulation with
+    /// fresh randomness, decapsulated with the imported key. A key imported
+    /// this way has no seed.
+    ///
+    /// That trial is probabilistic, not a proof that the secret part belongs
+    /// to the public part. It catches most such keys (RFC 9935, Appendix
+    /// C.4, second example), not all: of the 36 keys of the NIST ACVP
+    /// FIPS203-tr1 vectors whose secret part was altered on purpose ("m'
+    /// mismatch"), 6 to 12 imported in each of six test runs, three per
+    /// backend, and such a key then decapsulates some ciphertexts to its
+    /// implicit-rejection secret instead of the shared secret. Import
+    /// expanded keys only from a source you trust; a key kept as its seed
+    /// ([`DecapsulationKey::from_seed`]) has no such gap, since everything
+    /// is recomputed from the seed.
     ///
     /// With the `aws-lc` feature AWS-LC makes the checks: the Section 7.2
-    /// check of the embedded encapsulation key, the Section 7.3 hash check
-    /// (in decapsulation) and the pairwise-consistency test, with AWS-LC's
-    /// own randomness. It does not make the stricter range check on `ŝ`, so
-    /// it accepts the keys with a coefficient of `ŝ` at or above q that
-    /// Section 7.3 accepts.
+    /// check of the embedded encapsulation key (in a trial encapsulation),
+    /// the Section 7.3 hash check (in decapsulation) and the trial, with
+    /// AWS-LC's own randomness. It does not make the stricter range check
+    /// on `ŝ`, so it accepts the keys with a coefficient of `ŝ` at or above
+    /// q that Section 7.3 accepts.
     ///
     /// # Errors
     ///

@@ -280,13 +280,26 @@ with this backend or without it. The feature builds the non-FIPS
 its source, in ADR 0016 and
 [docs/compliance.md](https://latticegate.dev/docs/concepts/compliance).
 
+If any crate of your build enables the `fips` feature of `aws-lc-rs` (for
+example `rustls/fips`), Cargo's feature unification makes this backend run
+on AWS-LC-FIPS (`aws-lc-fips-sys`, which needs CMake and Go to build)
+instead. `backend::active().fips_mode()` is then `true`, and the report,
+`components()` and `latticegate info` name that library. This project has
+not built or tested that combination and makes no claim for it; whether
+such a deployment uses a validated module in a validated configuration is
+for AWS's documentation and your own review to establish.
+
 ```rust
 fn main() {
     let backend = latticegate::backend::active();
     if backend.name() == "aws-lc" {
         println!("AWS-LC {}", backend.version()); // for example "5.12.0"
+        println!("AWS-LC-FIPS linked: {}", backend.fips_mode()); // false with aws-lc-sys
         for capability in backend.refused() {
             println!("refused: {capability}");
+        }
+        for failure in backend.self_test_failures() {
+            println!("self-test failed, refusing {failure}");
         }
     }
 }
@@ -314,20 +327,30 @@ What changes for a user who switches:
   and says to build without `aws-lc`; the first-party code never does it
   instead. `backend::active().refused()` lists the refusals. Nothing else in
   this crate's API changes, nor in `latticegate-jose`, `latticegate-tower`,
-  `latticegate-actix` and `latticegate-cli`, whose `aws-lc` features select
-  this backend (in `latticegate-jose`, the `*_with_rng` signing functions
-  return `Error::Configuration`).
+  `latticegate-actix` and `latticegate-cli` (in `latticegate-jose`, the
+  `*_with_rng` signing functions return `Error::Configuration`).
+- **One backend per build, decided here.** `latticegate-jose` and the
+  crates above it do every ML-DSA operation through this crate, so the
+  feature selects AWS-LC for all of them wherever it is enabled: on
+  `latticegate` directly, or through the `aws-lc` feature of any of them.
+- **A self-test.** Before the first ML-DSA or ML-KEM key of a process,
+  this crate runs known answers (NIST ACVP, Wycheproof) and known-bad keys
+  through AWS-LC, under a millisecond. The import checks documented here
+  rely on how AWS-LC behaves, established for `aws-lc-sys` 0.47.0; if the
+  linked AWS-LC (a later release, or AWS-LC-FIPS) does not behave so, every
+  operation of that family is refused with a message naming the check, and
+  `backend::active().self_test_failures()` lists it.
 
 | Operation | `native` | `aws-lc` |
 | --- | --- | --- |
-| ML-DSA key generation; keys from and to seeds; PKCS#8 seed, expanded and `both` forms | yes | yes, in AWS-LC (`generate` uses AWS-LC's random generator, `generate_with_rng` draws the seed from yours) |
+| ML-DSA key generation; keys from and to seeds; PKCS#8 seed, expanded and `both` forms | yes | yes, in AWS-LC (`generate` draws the seed from the operating system, `generate_with_rng` from yours; AWS-LC derives the key, and a pairwise-consistency test follows) |
 | ML-DSA `sign` and `verify` with the empty context (hedged) | yes | yes, in AWS-LC |
 | ML-DSA with a non-empty context | yes | refused (over 255 bytes: `ContextTooLong`, as under `native`) |
 | `sign_with_rng` (your signing randomness) | yes | refused |
-| HashML-DSA (`sign_prehashed*`, `verify_prehashed`) | yes | refused |
+| HashML-DSA (`sign_prehashed*`, `verify_prehashed`) | yes | refused (a context over 255 bytes is `ContextTooLong` first, as under `native`) |
 | External μ (`sign_mu*`, `verify_mu`) | yes | refused; `mu_hasher` works under both |
 | ML-KEM key generation, `from_seed`, `to_seed`, PKCS#8 seed and `both` forms | yes | refused |
-| ML-KEM expanded-key import, with a consistency test | yes | yes, in AWS-LC (without the first-party range check on ŝ) |
+| ML-KEM expanded-key import, with one consistency trial (probabilistic: see `from_expanded_bytes`) | yes | yes, in AWS-LC (without the first-party range check on ŝ) |
 | `EncapsulationKey::from_bytes` (FIPS 203 §7.2 check), `encapsulate`, `decapsulate` | yes | yes, in AWS-LC |
 | `encapsulate_with_rng`, `from_expanded_bytes_with_rng` | yes | refused |
 | SLH-DSA (`slh-dsa`) | yes | refused |
@@ -337,21 +360,21 @@ What changes for a user who switches:
 
 **Speed.** Median microseconds on an Apple M2 Ultra (macOS 26, Rust 1.96,
 release build) on 2026-12-09, while other work kept the machine busy (load
-average about 17 on 24 cores), so read them as rough; from
+average about 14 on 24 cores), so read them as rough; from
 `cargo run --release -p latticegate --example backend_timing` with and
 without `--features aws-lc`:
 
 | Operation | `native` | `aws-lc` |
 | --- | --- | --- |
-| ML-DSA-44 key generation / sign / verify | 1024 / 226 / 33 | 35 / 65 / 20 |
-| ML-DSA-65 key generation / sign / verify | 554 / 371 / 44 | 39 / 74 / 26 |
-| ML-DSA-87 key generation / sign / verify | 1009 / 336 / 59 | 47 / 90 / 42 |
-| ML-KEM-512 key generation / encapsulate / decapsulate | 109 / 30 / 43 | refused / 8.7 / 6.5 |
-| ML-KEM-768 key generation / encapsulate / decapsulate | 157 / 43 / 63 | refused / 11.5 / 9.5 |
-| ML-KEM-1024 key generation / encapsulate / decapsulate | 223 / 61 / 86 | refused / 15.4 / 14.5 |
+| ML-DSA-44 key generation / sign / verify | 451 / 193 / 35 | 82 / 56 / 22 |
+| ML-DSA-65 key generation / sign / verify | 742 / 317 / 45 | 116 / 68 / 26 |
+| ML-DSA-87 key generation / sign / verify | 834 / 332 / 59 | 176 / 92 / 40 |
+| ML-KEM-512 key generation / encapsulate / decapsulate | 109 / 30 / 42 | refused / 8.5 / 6.1 |
+| ML-KEM-768 key generation / encapsulate / decapsulate | 158 / 45 / 61 | refused / 10.9 / 9.2 |
+| ML-KEM-1024 key generation / encapsulate / decapsulate | 225 / 63 / 83 | refused / 14.7 / 13.7 |
 
-First-party key generation includes a pairwise-consistency test (a
-signature and its verification). An `EncapsulationKey::from_bytes` under
+Key generation includes a pairwise-consistency test (a signature and its
+verification) under both backends. An `EncapsulationKey::from_bytes` under
 `aws-lc` costs one more encapsulation, because AWS-LC checks the key when
 it encapsulates.
 
@@ -380,9 +403,12 @@ it encapsulates.
   gives predictable keys; `*_with_rng` exists for platform generators and
   for known-answer tests.
 - **Validation.** Encapsulation keys pass the FIPS 203 §7.2 check before
-  they can be used. Imported expanded ML-KEM keys also pass a
+  they can be used. Imported expanded ML-KEM keys also pass one trial of a
   pairwise-consistency test (this catches RFC 9935's inconsistent example
-  keys that the §7.3 checks alone accept). X25519MLKEM768 rejects the
+  keys that the §7.3 checks alone accept). One trial is probabilistic: of
+  the 36 deliberately inconsistent keys of the ACVP FIPS203-tr1 vectors, 6
+  to 12 imported per test run. Keep ML-KEM keys as seeds, or import
+  expanded keys only from a source you trust. X25519MLKEM768 rejects the
   all-zero X25519 output on both sides (RFC 10024 §4.3, RFC 7748 §6.1).
   HashML-DSA refuses pre-hash functions weaker than the parameter set
   (FIPS 204 §5.4).

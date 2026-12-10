@@ -16,7 +16,8 @@
 //! Checked beyond "no panic": an accepted key encodes back to the same
 //! bytes; the primitive and `latticegate` accept the same encapsulation
 //! keys, and every expanded key `latticegate` accepts (it adds a
-//! pairwise-consistency test) the primitive accepts; decapsulation is
+//! pairwise-consistency test) the primitive accepts (with the AWS-LC
+//! backend: once ŝ is reduced mod q, the one documented difference); decapsulation is
 //! deterministic, fails exactly on a wrong length, and both APIs derive the
 //! same secret; a changed ciphertext never yields the encapsulated secret
 //! (implicit rejection) and the unchanged one does.
@@ -28,6 +29,28 @@ use std::sync::LazyLock;
 use latticegate::KemAlgorithm;
 use latticegate_fuzz_fixtures::FixedRandom;
 use libfuzzer_sys::fuzz_target;
+
+/// Whether `latticegate` runs on its AWS-LC backend, as it reports.
+fn aws_lc() -> bool {
+    latticegate::backend::active().id() == latticegate::backend::BackendId::AwsLc
+}
+
+/// `bytes` with every coefficient of ŝ (the first `s_hat_len` bytes of an
+/// expanded decapsulation key, ByteEncode12, FIPS 203 Algorithm 5) reduced
+/// mod q = 3329.
+fn reduce_s_hat(bytes: &[u8], s_hat_len: usize) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    for chunk in out[..s_hat_len].chunks_exact_mut(3) {
+        let first = (u16::from(chunk[0]) | (u16::from(chunk[1] & 0x0f) << 8)) % 3329;
+        let second = (u16::from(chunk[1] >> 4) | (u16::from(chunk[2]) << 4)) % 3329;
+        let [first_low, first_high] = first.to_le_bytes();
+        let [second_low, second_high] = (second << 4).to_le_bytes();
+        chunk[0] = first_low;
+        chunk[1] = first_high | second_low;
+        chunk[2] = second_high;
+    }
+    out
+}
 
 /// The 64-byte seed (d ‖ z) of the fixed key of each parameter set.
 fn kem_seed(index: u8) -> [u8; 64] {
@@ -56,7 +79,7 @@ macro_rules! parameter_set {
                 let key = DecapsulationKey::from_seed(&seed);
                 // The AWS-LC backend cannot make a key from a seed (decision
                 // record 0016): it imports the primitive's expanded key.
-                let wrapped = if cfg!(feature = "aws-lc") {
+                let wrapped = if aws_lc() {
                     latticegate::DecapsulationKey::from_expanded_bytes(
                         ALGORITHM,
                         &key.to_expanded_bytes()[..],
@@ -108,12 +131,20 @@ macro_rules! parameter_set {
                 let wrapped = latticegate::DecapsulationKey::from_expanded_bytes(ALGORITHM, bytes);
                 // AWS-LC makes the checks of FIPS 203, Section 7.3 and a
                 // pairwise-consistency test, but not the primitive's stricter
-                // range check on ŝ (a documented difference, interop/README.md):
-                // with the `aws-lc` feature it may accept such a key.
-                if wrapped.is_ok() && !cfg!(feature = "aws-lc") {
+                // range check on ŝ (a documented difference, interop/README.md).
+                // So with the AWS-LC backend a key the primitive refuses may be
+                // accepted only for that reason: with ŝ reduced mod q, the
+                // primitive must accept it.
+                if wrapped.is_ok() && primitive.is_err() {
+                    assert!(aws_lc(), "latticegate accepted a key the primitive refuses");
                     assert!(
-                        primitive.is_ok(),
-                        "latticegate accepted a key the primitive refuses"
+                        DecapsulationKey::from_expanded_bytes(&reduce_s_hat(
+                            bytes,
+                            ENCAPSULATION_KEY_LEN - 32
+                        ))
+                        .is_ok(),
+                        "latticegate (aws-lc) accepted a key the primitive refuses for a \
+                         reason other than a coefficient of ŝ at or above q"
                     );
                 }
                 let Ok(key) = primitive else {

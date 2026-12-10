@@ -209,6 +209,10 @@ jobs:
           cargo test --locked --no-fail-fast
           -p latticegate -p latticegate-jose -p latticegate-tower -p latticegate-actix -p latticegate-cli
           --features latticegate/hybrid,latticegate/slh-dsa,latticegate/dit,latticegate-jose/classical,latticegate-jose/dit,latticegate-jose/hazmat-external-signature,latticegate-tower/fetch,latticegate-tower/axum,latticegate-tower/testing,latticegate-tower/dit,latticegate-tower/exchange,latticegate-tower/telemetry,latticegate-tower/tonic,latticegate-actix/fetch,latticegate-actix/testing,latticegate-actix/telemetry,latticegate-actix/dit,latticegate-cli/hybrid,latticegate-cli/slh-dsa,latticegate-cli/classical,latticegate-cli/dit
+      # An application that enables latticegate/aws-lc itself and uses jose
+      # and tower with default features signs and verifies on AWS-LC.
+      - name: One backend per build, whichever crate enables aws-lc
+        run: cargo test --locked --manifest-path tools/backend-unification/Cargo.toml
       # Measurements, printed for every platform: the smallest thread stack
       # on which each ML-DSA operation completes, under the test profile and
       # in an unoptimised build. They run even when a test above failed, so

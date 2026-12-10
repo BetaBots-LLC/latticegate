@@ -6,8 +6,6 @@ use std::sync::{Arc, OnceLock};
 
 use latticegate_mldsa::{SEED_LEN, mldsa44, mldsa65, mldsa87};
 use latticegate_rng::SecureRandom;
-#[cfg(not(feature = "aws-lc"))]
-use latticegate_rng::SystemRandom;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -27,9 +25,9 @@ const FOREIGN_MEMBERS: [&str; 13] = [
 // Verifying keys
 // ---------------------------------------------------------------------------
 
-/// An ML-DSA public key: its encoding, and the expanded form the primitive
-/// verifies with (the matrix A, 22 to 68 KB), built at the first
-/// verification. Parsing a key or a JWK Set therefore costs no expansion
+/// An ML-DSA public key: its encoding, and the key `latticegate` verifies
+/// with (with the first-party backend the expanded form: the matrix A, 22
+/// to 68 KB), built at the first verification. Parsing a key or a JWK Set therefore costs no expansion
 /// until a key is used, which matters where the verification itself runs
 /// elsewhere (decision record 0014) and for sets of several keys.
 #[derive(Clone)]
@@ -39,21 +37,14 @@ struct PublicInner {
     expanded: OnceLock<Expanded>,
 }
 
-#[cfg(not(feature = "aws-lc"))]
-#[derive(Clone)]
-enum Expanded {
-    MlDsa44(Box<mldsa44::VerifyingKey>),
-    MlDsa65(Box<mldsa65::VerifyingKey>),
-    MlDsa87(Box<mldsa87::VerifyingKey>),
-}
-
-/// With the `aws-lc` feature: the key as `latticegate`'s AWS-LC backend
-/// holds it (parsed by AWS-LC once).
-#[cfg(feature = "aws-lc")]
+/// The key as `latticegate` holds it, in whichever backend `latticegate` is
+/// built with (decision record 0016). Every ML-DSA operation of this crate
+/// goes through `latticegate`, so that one crate decides the backend: a
+/// build that enables `latticegate/aws-lc` anywhere signs and verifies
+/// tokens in AWS-LC, as `latticegate::backend::active()` reports.
 type Expanded = latticegate::VerifyingKey;
 
 /// The `latticegate` algorithm of an ML-DSA [`Algorithm`].
-#[cfg(feature = "aws-lc")]
 fn backend_algorithm(algorithm: Algorithm) -> Option<latticegate::SignatureAlgorithm> {
     match algorithm {
         Algorithm::MlDsa44 => Some(latticegate::SignatureAlgorithm::MlDsa44),
@@ -64,27 +55,15 @@ fn backend_algorithm(algorithm: Algorithm) -> Option<latticegate::SignatureAlgor
 }
 
 impl PublicInner {
-    /// The expanded key, built on first use (FIPS 204, Algorithm 23, and the
-    /// precomputation of Algorithm 8). `None` cannot happen for a key that
-    /// passed [`VerifyingKey::from_bytes`].
+    /// The key `latticegate` verifies with, built on first use (FIPS 204,
+    /// Algorithm 23, and the precomputation of Algorithm 8). `None` only if
+    /// the backend refuses the key (the first-party backend accepts every
+    /// key that passed [`VerifyingKey::from_bytes`]), and verification then
+    /// fails.
     fn expanded(&self) -> Option<&Expanded> {
         if let Some(expanded) = self.expanded.get() {
             return Some(expanded);
         }
-        #[cfg(not(feature = "aws-lc"))]
-        let built = match self.algorithm {
-            Algorithm::MlDsa44 => Expanded::MlDsa44(Box::new(
-                mldsa44::VerifyingKey::from_bytes(&self.bytes).ok()?,
-            )),
-            Algorithm::MlDsa65 => Expanded::MlDsa65(Box::new(
-                mldsa65::VerifyingKey::from_bytes(&self.bytes).ok()?,
-            )),
-            Algorithm::MlDsa87 => Expanded::MlDsa87(Box::new(
-                mldsa87::VerifyingKey::from_bytes(&self.bytes).ok()?,
-            )),
-            _ => return None,
-        };
-        #[cfg(feature = "aws-lc")]
         let built =
             latticegate::VerifyingKey::from_bytes(backend_algorithm(self.algorithm)?, &self.bytes)
                 .ok()?;
@@ -248,16 +227,8 @@ impl VerifyingKey {
     /// Verifies an ML-DSA signature over `message` with the empty context
     /// string (RFC 9964, Section 5).
     pub(crate) fn verify(&self, message: &[u8], signature: &[u8]) -> Result<(), Error> {
-        #[cfg(not(feature = "aws-lc"))]
-        let outcome = match self.inner.expanded() {
-            Some(Expanded::MlDsa44(key)) => key.verify(message, b"", signature).is_ok(),
-            Some(Expanded::MlDsa65(key)) => key.verify(message, b"", signature).is_ok(),
-            Some(Expanded::MlDsa87(key)) => key.verify(message, b"", signature).is_ok(),
-            None => false,
-        };
-        // In AWS-LC: pure ML-DSA with the empty context, which is all that
-        // RFC 9964 uses.
-        #[cfg(feature = "aws-lc")]
+        // Pure ML-DSA with the empty context, which is all that RFC 9964
+        // uses (and all that the AWS-LC backend does).
         let outcome = self
             .inner
             .expanded()
@@ -293,22 +264,14 @@ impl fmt::Debug for VerifyingKey {
 // Signing keys
 // ---------------------------------------------------------------------------
 
-#[cfg(not(feature = "aws-lc"))]
-enum SecretInner {
-    MlDsa44(Box<mldsa44::SigningKey>),
-    MlDsa65(Box<mldsa65::SigningKey>),
-    MlDsa87(Box<mldsa87::SigningKey>),
-}
-
-/// With the `aws-lc` feature: the key as `latticegate`'s AWS-LC backend
-/// holds it, with its seed (ADR 0004).
-#[cfg(feature = "aws-lc")]
+/// The key as `latticegate` holds it, with its seed (ADR 0004), in the
+/// backend `latticegate` is built with. `latticegate` zeroizes it, boxes
+/// it and scrubs the stack that built it.
 struct SecretInner(latticegate::SigningKey);
 
-/// A `latticegate` error from the AWS-LC backend, as this crate reports it.
-/// A refused capability (signing with the caller's randomness) is a
+/// A `latticegate` error, as this crate reports it. A refused capability
+/// (signing with the caller's randomness under the AWS-LC backend) is a
 /// configuration problem of the build, and its message says so.
-#[cfg(feature = "aws-lc")]
 fn backend_error(error: latticegate::Error) -> Error {
     match error {
         latticegate::Error::RandomSource | latticegate::Error::PairwiseConsistency => Error::Random,
@@ -316,7 +279,7 @@ fn backend_error(error: latticegate::Error) -> Error {
         refused @ latticegate::Error::NotSupportedByBackend { .. } => {
             Error::Configuration(refused.to_string())
         }
-        _ => Error::InvalidKey("the AWS-LC backend rejected the key"),
+        _ => Error::InvalidKey("latticegate's backend rejected the key"),
     }
 }
 
@@ -346,25 +309,17 @@ pub struct SigningKey {
 
 impl SigningKey {
     /// Generates a new key pair with the operating system's random source
-    /// (FIPS 204, Algorithm 1, with the pairwise consistency test of
-    /// `latticegate-mldsa`).
+    /// (FIPS 204, Algorithm 1, followed by `latticegate`'s pairwise
+    /// consistency test).
     ///
     /// # Errors
     ///
     /// [`Error::Configuration`] if `algorithm` is not an ML-DSA algorithm;
     /// [`Error::Random`] if the random source fails.
     pub fn generate(algorithm: Algorithm) -> Result<Self, Error> {
-        // With the `aws-lc` feature AWS-LC generates the key, with its own
-        // random generator.
-        #[cfg(feature = "aws-lc")]
-        {
-            let backend =
-                backend_algorithm(algorithm).ok_or_else(|| not_post_quantum(algorithm))?;
-            let key = latticegate::SigningKey::generate(backend).map_err(backend_error)?;
-            Ok(Self::with_default_kid(SecretInner(key)))
-        }
-        #[cfg(not(feature = "aws-lc"))]
-        Self::generate_with_rng(algorithm, &mut SystemRandom)
+        let backend = backend_algorithm(algorithm).ok_or_else(|| not_post_quantum(algorithm))?;
+        let key = latticegate::SigningKey::generate(backend).map_err(backend_error)?;
+        Ok(Self::with_default_kid(SecretInner(key)))
     }
 
     /// As [`generate`](Self::generate), with a caller-supplied random
@@ -378,32 +333,12 @@ impl SigningKey {
         algorithm: Algorithm,
         rng: &mut R,
     ) -> Result<Self, Error> {
-        #[cfg(not(feature = "aws-lc"))]
-        let inner = crate::scrub::build_then_scrub(algorithm, || -> Result<SecretInner, Error> {
-            Ok(match algorithm {
-                Algorithm::MlDsa44 => {
-                    SecretInner::MlDsa44(Box::new(mldsa44::SigningKey::generate(rng)?))
-                }
-                Algorithm::MlDsa65 => {
-                    SecretInner::MlDsa65(Box::new(mldsa65::SigningKey::generate(rng)?))
-                }
-                Algorithm::MlDsa87 => {
-                    SecretInner::MlDsa87(Box::new(mldsa87::SigningKey::generate(rng)?))
-                }
-                _ => return Err(not_post_quantum(algorithm)),
-            })
-        })?;
-        // AWS-LC: the seed from `rng`, expanded by AWS-LC (the same key as
-        // the first-party backend makes from the same `rng` output).
-        #[cfg(feature = "aws-lc")]
-        let inner = {
-            let backend =
-                backend_algorithm(algorithm).ok_or_else(|| not_post_quantum(algorithm))?;
-            SecretInner(
-                latticegate::SigningKey::generate_with_rng(backend, rng).map_err(backend_error)?,
-            )
-        };
-        Ok(Self::with_default_kid(inner))
+        // The seed from `rng`: the same key under either backend of
+        // `latticegate` from the same `rng` output.
+        let backend = backend_algorithm(algorithm).ok_or_else(|| not_post_quantum(algorithm))?;
+        let key =
+            latticegate::SigningKey::generate_with_rng(backend, rng).map_err(backend_error)?;
+        Ok(Self::with_default_kid(SecretInner(key)))
     }
 
     /// Derives the key pair from its 32-byte seed (FIPS 204, Algorithm 6).
@@ -419,29 +354,10 @@ impl SigningKey {
         Ok(Self::with_default_kid(inner))
     }
 
-    #[cfg(feature = "aws-lc")]
     fn inner_from_seed(algorithm: Algorithm, seed: &[u8; SEED_LEN]) -> Result<SecretInner, Error> {
         let backend = backend_algorithm(algorithm).ok_or_else(|| not_post_quantum(algorithm))?;
         let key = latticegate::SigningKey::from_seed(backend, seed).map_err(backend_error)?;
         Ok(SecretInner(key))
-    }
-
-    #[cfg(not(feature = "aws-lc"))]
-    fn inner_from_seed(algorithm: Algorithm, seed: &[u8; SEED_LEN]) -> Result<SecretInner, Error> {
-        crate::scrub::build_then_scrub(algorithm, || {
-            Ok(match algorithm {
-                Algorithm::MlDsa44 => {
-                    SecretInner::MlDsa44(Box::new(mldsa44::SigningKey::from_seed(seed)))
-                }
-                Algorithm::MlDsa65 => {
-                    SecretInner::MlDsa65(Box::new(mldsa65::SigningKey::from_seed(seed)))
-                }
-                Algorithm::MlDsa87 => {
-                    SecretInner::MlDsa87(Box::new(mldsa87::SigningKey::from_seed(seed)))
-                }
-                _ => return Err(not_post_quantum(algorithm)),
-            })
-        })
     }
 
     fn with_default_kid(inner: SecretInner) -> Self {
@@ -513,13 +429,6 @@ impl SigningKey {
     }
 
     fn seed(&self) -> Zeroizing<[u8; SEED_LEN]> {
-        #[cfg(not(feature = "aws-lc"))]
-        let seed = match &self.inner {
-            SecretInner::MlDsa44(key) => key.to_seed(),
-            SecretInner::MlDsa65(key) => key.to_seed(),
-            SecretInner::MlDsa87(key) => key.to_seed(),
-        };
-        #[cfg(feature = "aws-lc")]
         let seed = self.inner.0.to_seed().ok().and_then(|seed| {
             let mut out = Zeroizing::new([0u8; SEED_LEN]);
             (seed.len() == SEED_LEN).then(|| {
@@ -535,35 +444,8 @@ impl SigningKey {
     /// The matching public key, with the same key ID.
     #[must_use]
     pub fn verifying_key(&self) -> VerifyingKey {
-        #[cfg(feature = "aws-lc")]
-        let (bytes, expanded) = {
-            let public = self.inner.0.verifying_key();
-            (public.to_bytes(), public)
-        };
-        #[cfg(not(feature = "aws-lc"))]
-        let (bytes, expanded) = match &self.inner {
-            SecretInner::MlDsa44(key) => {
-                let public = key.verifying_key();
-                (
-                    public.to_bytes().to_vec(),
-                    Expanded::MlDsa44(Box::new(public)),
-                )
-            }
-            SecretInner::MlDsa65(key) => {
-                let public = key.verifying_key();
-                (
-                    public.to_bytes().to_vec(),
-                    Expanded::MlDsa65(Box::new(public)),
-                )
-            }
-            SecretInner::MlDsa87(key) => {
-                let public = key.verifying_key();
-                (
-                    public.to_bytes().to_vec(),
-                    Expanded::MlDsa87(Box::new(public)),
-                )
-            }
-        };
+        let expanded = self.inner.0.verifying_key();
+        let bytes = expanded.to_bytes();
         let inner = PublicInner {
             algorithm: self.algorithm(),
             bytes,
@@ -580,17 +462,11 @@ impl SigningKey {
     /// The one algorithm this key signs with.
     #[must_use]
     pub fn algorithm(&self) -> Algorithm {
-        #[cfg(feature = "aws-lc")]
-        return match self.inner.0.algorithm() {
+        // Keys of this crate are ML-DSA keys (every constructor checks).
+        match self.inner.0.algorithm() {
             latticegate::SignatureAlgorithm::MlDsa44 => Algorithm::MlDsa44,
             latticegate::SignatureAlgorithm::MlDsa65 => Algorithm::MlDsa65,
             _ => Algorithm::MlDsa87,
-        };
-        #[cfg(not(feature = "aws-lc"))]
-        match self.inner {
-            SecretInner::MlDsa44(_) => Algorithm::MlDsa44,
-            SecretInner::MlDsa65(_) => Algorithm::MlDsa65,
-            SecretInner::MlDsa87(_) => Algorithm::MlDsa87,
         }
     }
 
@@ -610,7 +486,7 @@ impl SigningKey {
 
     /// Hedged ML-DSA signature over `message` with the empty context string
     /// (RFC 9964, Section 5; FIPS 204, Algorithm 2), with the per-signature
-    /// randomness from `rng`. With the `aws-lc` feature:
+    /// randomness from `rng`. With the AWS-LC backend of `latticegate`:
     /// [`Error::Configuration`], since AWS-LC draws that randomness itself
     /// ([`SigningKey::sign_bytes_hedged`] signs).
     pub(crate) fn sign_bytes<R: SecureRandom + ?Sized>(
@@ -618,29 +494,18 @@ impl SigningKey {
         rng: &mut R,
         message: &[u8],
     ) -> Result<Vec<u8>, Error> {
-        #[cfg(feature = "aws-lc")]
-        return self
-            .inner
+        self.inner
             .0
             .sign_with_rng(rng, message, b"")
-            .map_err(backend_error);
-        #[cfg(not(feature = "aws-lc"))]
-        Ok(match &self.inner {
-            SecretInner::MlDsa44(key) => key.sign(rng, message, b"")?.to_vec(),
-            SecretInner::MlDsa65(key) => key.sign(rng, message, b"")?.to_vec(),
-            SecretInner::MlDsa87(key) => key.sign(rng, message, b"")?.to_vec(),
-        })
+            .map_err(backend_error)
     }
 
     /// Hedged ML-DSA signature over `message` with the empty context string
     /// and fresh randomness from the backend: the operating system's random
-    /// source for the first-party backend, AWS-LC's own generator with the
-    /// `aws-lc` feature.
+    /// source for the first-party backend of `latticegate`, AWS-LC's own
+    /// generator for its AWS-LC backend.
     pub(crate) fn sign_bytes_hedged(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
-        #[cfg(feature = "aws-lc")]
-        return self.inner.0.sign(message, b"").map_err(backend_error);
-        #[cfg(not(feature = "aws-lc"))]
-        self.sign_bytes(&mut SystemRandom, message)
+        self.inner.0.sign(message, b"").map_err(backend_error)
     }
 }
 

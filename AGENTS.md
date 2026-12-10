@@ -66,6 +66,7 @@ task with the same API shape in Rust, the CLI and TypeScript.
 | `examples/axum` | The axum quick start as a program, with its own issuer; a Cargo workspace member with `publish = false` |
 | `site/` | The website, latticegate.dev (TanStack Start, prerendered; port 3050). Its documentation pages are built from the repository's Markdown; `site/docs.manifest.ts` says which file is published where |
 | `interop/` | Differential tests against other implementations; `mutants.sh` |
+| `tools/backend-unification` | A package outside the workspace that enables `latticegate/aws-lc` and uses jose and tower with default features: their tokens must run on the backend `latticegate` reports (ADR 0016) |
 | `fuzz/` | cargo-fuzz targets, outside the workspace with their own lockfile; `run.sh`, `planted-panics.sh` ([docs/fuzzing.md](docs/fuzzing.md)) |
 | `vectors/` | Pinned NIST ACVP, Wycheproof and CCTV vectors; never edit by hand |
 | `vectors/adapter-cases/` | The adapter kit's request cases as data (`cases.json`), written by `packages/latticegate/scripts/export-adapter-cases.mjs` from `src/testing.ts`, read by the Go middleware's tests; never edit by hand |
@@ -91,6 +92,7 @@ scripts/ct-valgrind.sh                    # Valgrind taint checks; needs Docker
 scripts/check-no-division.sh              # no division instructions in the primitives
 scripts/interop.sh                        # agreement with other implementations; needs Go and Node.js 26
 LATTICEGATE_INTEROP_BACKEND=aws-lc scripts/interop.sh   # the token and `backend` steps with the AWS-LC backend under test (ADR 0016); needs the npm build
+cargo test --locked --manifest-path tools/backend-unification/Cargo.toml   # one backend per build, whichever crate enables aws-lc
 scripts/publish-crates.sh --dry-run       # packaging rehearsal; never run --execute unless asked to release
 FUZZ_TOOLCHAIN=nightly-2026-12-01 fuzz/run.sh [--seconds N] [target ...]   # fuzz targets; needs cargo-fuzz
 FUZZ_TOOLCHAIN=nightly-2026-12-01 fuzz/planted-panics.sh                   # each target finds a planted panic
