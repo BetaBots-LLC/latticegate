@@ -5,6 +5,13 @@
 // loading the module as soon as the tools appear, so that everything works
 // afterwards without the network.
 //
+// `crypto: "wasm"`: from 0.2.0 the package runs ML-DSA in the browser's own
+// WebCrypto where it passes a self-test, and fetches that self-test's
+// vectors (one more file, from this site) at the first operation. Here that
+// would be a request after the page has loaded, which this page promises
+// not to make; the WebAssembly path needs nothing more than what `init`
+// has loaded, and gives the same answers.
+//
 // The import is static: the package travels in the route's own chunk. A
 // dynamic import() would make the bundler split its runtime out of the
 // shared entry chunk, which every other page would then load as one more
@@ -35,7 +42,7 @@ export const latticegate = (): Promise<Latticegate> => {
   if (import.meta.env.SSR) return Promise.reject(new Error("latticegate runs in the browser only"));
   loading ??= (async () => {
     try {
-      await latticegatePackage.init();
+      await latticegatePackage.init({ crypto: "wasm" });
       setStatus({ state: "ready", version: latticegatePackage.version });
       return latticegatePackage;
     } catch (error) {
