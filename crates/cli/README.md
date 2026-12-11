@@ -39,39 +39,38 @@ Or download a prebuilt binary from
 [GitHub Releases](https://github.com/BetaBots-LLC/latticegate/releases):
 archives for Linux (x86-64, arm64), macOS (arm64, x86-64) and Windows
 (x86-64), named `latticegate-<version>-<target>.tar.gz` (`.zip` for
-Windows), built with the `hybrid`, `classical` and `slh-dsa` features. Each archive has a signed
+Windows), built with the `hybrid`, `classical`, `slh-dsa` and `scan-tls` features. Each archive has a signed
 build attestation, and the release lists every archive's SHA-256 in
 `SHA256SUMS`:
 
 ```sh
-gh attestation verify latticegate-0.1.1-x86_64-unknown-linux-gnu.tar.gz --repo BetaBots-LLC/latticegate
+gh attestation verify latticegate-0.2.0-x86_64-unknown-linux-musl.tar.gz --repo BetaBots-LLC/latticegate
 sha256sum --check --ignore-missing SHA256SUMS   # or: shasum -a 256 --check --ignore-missing SHA256SUMS
 ```
 
 From a checkout of this repository:
 `cargo install --locked --path crates/cli`.
 
-> [!note] Not in 0.1.1
-> From the next release, three more ways, all with the release's binaries:
->
-> - **npm**, for JavaScript projects, nothing compiled:
->   `npx latticegate-cli doctor`, or `npm install --save-dev latticegate-cli`
->   and then `npx latticegate`. Linux (x86-64, arm64), macOS (arm64,
->   x86-64) and Windows (x86-64), Node.js 20 or later. The package holds a
->   launcher; npm installs the binary for your platform as an optional
->   dependency, and nothing runs at install time
->   ([how it works](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/cli)).
-> - **cargo-binstall**: `cargo binstall latticegate-cli` downloads the
->   release archive for your machine instead of compiling.
-> - **Homebrew** (macOS, Linux): each GitHub release carries the formula
->   `latticegate.rb`.
->
-> The Linux archives then hold static (musl) binaries that run on any
-> distribution, Alpine included, and are named
-> `latticegate-<version>-x86_64-unknown-linux-musl.tar.gz` and
-> `latticegate-<version>-aarch64-unknown-linux-musl.tar.gz`. Those of 0.1.x
-> are `-unknown-linux-gnu`, linked against the system's glibc. Why:
-> [ADR 0008](https://latticegate.dev/docs/project/decisions/0008-command-line-tool-on-npm-and-binstall).
+Three more ways, all with the release's binaries (since 0.2.0):
+
+- **npm**, for JavaScript projects, nothing compiled:
+  `npx latticegate-cli doctor`, or `npm install --save-dev latticegate-cli`
+  and then `npx latticegate`. Linux (x86-64, arm64), macOS (arm64,
+  x86-64) and Windows (x86-64), Node.js 20 or later. The package holds a
+  launcher; npm installs the binary for your platform as an optional
+  dependency, and nothing runs at install time
+  ([how it works](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/cli)).
+- **cargo-binstall**: `cargo binstall latticegate-cli` downloads the
+  release archive for your machine instead of compiling.
+- **Homebrew** (macOS, Linux): each GitHub release carries the formula
+  `latticegate.rb`.
+
+The Linux archives hold static (musl) binaries that run on any
+distribution, Alpine included, and are named
+`latticegate-<version>-x86_64-unknown-linux-musl.tar.gz` and
+`latticegate-<version>-aarch64-unknown-linux-musl.tar.gz`. Those of 0.1.x
+are `-unknown-linux-gnu`, linked against the system's glibc. Why:
+[ADR 0008](https://latticegate.dev/docs/project/decisions/0008-command-line-tool-on-npm-and-binstall).
 
 ## Five-minute tour
 
@@ -425,7 +424,7 @@ $ latticegate verify --json --key issuer.pub.jwk --signature notes.sig notes.txt
 
 | `slh-dsa` | off | SLH-DSA (FIPS 205), the six SHAKE parameter sets `SLH-DSA-SHAKE-128s` to `-256f`, for `keygen` (PEM, hex), `sign` and `verify`: detached signatures only. `jwk` and `jwt` refuse SLH-DSA keys (no JOSE identifier is registered). `doctor` and `policy check` explain its sizes and what each profile permits. |
 | `aws-lc` | off | ML-DSA and ML-KEM in [AWS-LC](https://github.com/aws/aws-lc), through `aws-lc-rs`, instead of the first-party code ([ADR 0016](https://latticegate.dev/docs/project/decisions/0016-a-second-backend-aws-lc)). Needs a C compiler (on Windows x86-64 also NASM, or `AWS_LC_SYS_PREBUILT_NASM=1`). ML-DSA keys and tokens are unchanged. What AWS-LC cannot do here is refused with exit status 2 and `error.code` `not-supported-by-backend`: a `--context` or `--context-hex`, ML-KEM key generation and ML-KEM seed keys (expanded PEM keys work), SLH-DSA, X-Wing. `sign` and `verify` read the message into memory (up to 1 GiB) instead of streaming it. `latticegate info` names the backend and lists the refusals. Not in the prebuilt binaries. |
-| `scan-tls` | off | `scan tls`: rustls with a TLS provider of this crate's own, in Rust (no C compiler): X25519, P-256, P-384, the first-party ML-KEM and the three hybrid groups of RFC 10024; AES-GCM and ChaCha20-Poly1305; ECDSA, Ed25519, RSA and ML-DSA verification ([ADR 0020](https://latticegate.dev/docs/project/decisions/0020-scan)). Without it, `scan tls` exits 2 with `feature-not-enabled`; `scan code` needs no feature. Needs Rust 1.87. In the prebuilt binaries from the next release. |
+| `scan-tls` | off | `scan tls`: rustls with a TLS provider of this crate's own, in Rust (no C compiler): X25519, P-256, P-384, the first-party ML-KEM and the three hybrid groups of RFC 10024; AES-GCM and ChaCha20-Poly1305; ECDSA, Ed25519, RSA and ML-DSA verification ([ADR 0020](https://latticegate.dev/docs/project/decisions/0020-scan)). Without it, `scan tls` exits 2 with `feature-not-enabled`; `scan code` needs no feature. Needs Rust 1.87. In the prebuilt binaries since 0.2.0. |
 | `dit` | off | On AArch64 processors that have it, sets the `DIT` bit (data-independent timing) around every operation on a private key and restores it afterwards. Does nothing on other architectures. `latticegate info` says whether it is on. It is one hardening measure, not a claim that the code is constant-time ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Since 0.1.1. |
 
 ```sh
@@ -433,17 +432,17 @@ cargo install latticegate-cli --locked --features classical   # or --features hy
 ```
 
 The prebuilt binaries on GitHub Releases are built with `hybrid`,
-`classical` and `slh-dsa` (and `scan-tls` from the next release); each
+`classical`, `slh-dsa` and `scan-tls`; each
 stays off until a command asks for it (`--accept-classical`, `--alg
 X-Wing`, `--alg SLH-DSA-SHAKE-128s` or an SLH-DSA key, `scan tls`). They are
 not built with `dit` or `aws-lc` yet.
 
 `latticegate info` names the backend. Without features (a run on
-2026-12-09, aarch64-apple-darwin):
+2026-12-10, aarch64-apple-darwin):
 
 ```console
 $ latticegate info
-latticegate 0.1.1 (command-line tool)
+latticegate 0.2.0 (command-line tool)
 backend:    native (experimental — unaudited)
 audited:    no   FIPS 140-3 validated: no
 
@@ -473,7 +472,7 @@ Built with `--features aws-lc` (same day and machine):
 
 ```console
 $ latticegate info
-latticegate 0.1.1 (command-line tool)
+latticegate 0.2.0 (command-line tool)
 backend:    aws-lc (third-party — not reviewed by this project)
 library:    AWS-LC 5.12.0, the non-FIPS build (aws-lc-sys), through aws-lc-rs; not an AWS-LC-FIPS module
 claims:     none: this project makes no FIPS 140-3 validation claim and no audit claim for any build

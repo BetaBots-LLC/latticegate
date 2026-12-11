@@ -23,7 +23,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 | `0.y.z` (now) | a minor release (`0.1` → `0.2`) | a patch release (`0.1.0` → `0.1.1`) |
 | `1.0.0` and later | a major release only | minor (additions) or patch (fixes) |
 
-Depend on `0.1` in Cargo (`latticegate-jose = "0.1"`) and `^0.1.0` in npm:
+Depend on `0.2` in Cargo (`latticegate-jose = "0.2"`) and `^0.2.0` in npm:
 both stay within one minor version.
 
 ## Version numbers follow evidence, not features

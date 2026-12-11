@@ -6,7 +6,7 @@ import { run } from "./util.js";
 import { backendInfo } from "./wasm/latticegate.js";
 
 /** The version of this npm package. */
-export const version = "0.1.1";
+export const version = "0.2.0";
 
 export type { PrimitiveAlgorithm, PrimitivePath } from "./primitives.js";
 

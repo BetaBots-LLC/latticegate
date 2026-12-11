@@ -80,7 +80,7 @@ fn main() -> Result<(), latticegate::Error> {
 ```
 
 ```toml
-latticegate = "0.1"
+latticegate = "0.2"
 ```
 
 ### Release files with SLH-DSA (Rust, feature `slh-dsa`)
@@ -117,7 +117,7 @@ fn main() -> Result<(), latticegate::Error> {
 ```
 
 ```toml
-latticegate = { version = "0.1", features = ["slh-dsa"] }
+latticegate = { version = "0.2", features = ["slh-dsa"] }
 ```
 
 ## Command line

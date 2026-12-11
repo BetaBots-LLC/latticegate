@@ -35,7 +35,7 @@ You rarely call it yourself: the `dit` feature of `latticegate`,
 guard around every operation on a private key or a shared secret.
 
 ```toml
-latticegate-jose = { version = "0.1", features = ["dit"] }
+latticegate-jose = { version = "0.2", features = ["dit"] }
 ```
 
 ## What it does

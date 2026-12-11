@@ -49,10 +49,10 @@ aws-lc = ["latticegate/aws-lc"]
 hazmat-external-signature = []
 
 [dependencies]
-latticegate-mldsa = { path = "../mldsa", version = "0.1.1" }
+latticegate-mldsa = { path = "../mldsa", version = "0.2.0" }
 # Every ML-DSA key and operation (decision record 0016): `latticegate`
 # decides the backend, for this crate and for every other crate of the build.
-latticegate = { path = "../latticegate", version = "0.1.1", default-features = false }
+latticegate = { path = "../latticegate", version = "0.2.0", default-features = false }
 latticegate-rng = { workspace = true, features = ["getrandom"] }
 # Only to switch on run-time detection of the processor feature for `dit`.
 latticegate-dit = { workspace = true, optional = true, features = ["std"] }
@@ -73,7 +73,7 @@ rsa = { version = "0.10", optional = true, default-features = false, features = 
 [dev-dependencies]
 # The RFC 9964 examples were produced with deterministic signing; the
 # `hazmat` entry point reproduces them byte for byte (tests only).
-latticegate-mldsa = { path = "../mldsa", version = "0.1.1", features = ["hazmat"] }
+latticegate-mldsa = { path = "../mldsa", version = "0.2.0", features = ["hazmat"] }
 hex = { workspace = true }
 
 [lints]

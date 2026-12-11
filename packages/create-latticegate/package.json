@@ -1,6 +1,6 @@
 {
   "name": "create-latticegate",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "npm create latticegate: post-quantum (ML-DSA) access tokens in a Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS, SvelteKit, H3, Astro or React Router app in one command: a signing key kept out of git, an issuer, the JWK Set route, a protected route and its test, all copied from examples the latticegate repository tests. Experimental and unaudited.",
   "type": "module",
   "license": "MIT OR Apache-2.0",

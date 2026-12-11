@@ -102,7 +102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 ```toml
-latticegate-policy = "0.1"
+latticegate-policy = "0.2"
 ```
 
 ## Command line

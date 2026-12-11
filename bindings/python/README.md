@@ -17,10 +17,6 @@ same order, with the same error codes and the same answers.
 > rely on it to protect production secrets yet. See
 > [what this build does not protect against](#what-this-build-does-not-protect-against).
 
-> [!note] Not in 0.1.1
-> The Python package is published with the next release (0.2.0). Until
-> then, build it from a clone (see [Building from source](#building-from-source)).
-
 ## Install
 
 ```sh

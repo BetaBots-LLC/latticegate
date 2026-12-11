@@ -16,11 +16,6 @@ shows). Nothing is compiled and no Rust toolchain is needed.
 > and is not FIPS 140-3 validated. `latticegate info` says so every time. See
 > [docs/compliance.md](https://latticegate.dev/docs/concepts/compliance).
 
-> [!note] Not in 0.1.1
-> This package is published from the next release on. Until then, use
-> `cargo install latticegate-cli --locked` or an archive from
-> [GitHub Releases](https://github.com/BetaBots-LLC/latticegate/releases).
-
 ## Run it
 
 ```sh

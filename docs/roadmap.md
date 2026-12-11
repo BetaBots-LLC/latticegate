@@ -1,7 +1,7 @@
 ---
 title: Roadmap
 status: living document
-date: 2026-12-07
+date: 2026-12-10
 ---
 
 # Roadmap
@@ -10,7 +10,7 @@ Ordered by what makes the next step trustworthy, not by what is most
 exciting. The reasoning behind the order is in the research reports linked
 from each section.
 
-## 0.1 — Foundation (this release, experimental)
+## 0.1 — Foundation (2026-12-06, experimental)
 
 - First-party ML-KEM and ML-DSA in safe Rust, tested against NIST ACVP,
   Wycheproof and C2SP CCTV vectors.
@@ -62,7 +62,9 @@ The aim of 0.2: a developer who has never heard of ML-DSA has a protected
 route and a passing test in a minute, in the stack they already use, with
 the identity provider they already have, and without making a security
 decision. Tracked in
-[#47](https://github.com/BetaBots-LLC/latticegate/issues/47).
+[#47](https://github.com/BetaBots-LLC/latticegate/issues/47). Released as
+0.2.0 on 2026-12-10 with everything marked done below; the rest is still to
+come.
 
 ### How the pieces fit
 
@@ -76,10 +78,10 @@ alone, or only the middleware in front of an issuer you already run.
 | Issuer | Issue access tokens, rotate the signing key, publish the JWK Set | `AccessTokenIssuer`, `ServeJwks` | `latticegate/issuer`, `latticegate/jwks` |
 | Auth | Let a request through only with a valid token | `latticegate-tower` (Tower, axum) | `latticegate/auth` and an adapter per framework |
 | Session | An opaque cookie in the browser, the token on the server | | `latticegate/session` |
-| Exchange | Turn a hosted provider's token into an ML-DSA token | `latticegate-tower` (the `exchange` feature; on `main`, in the next release) | `latticegate/exchange`, `latticegate/better-auth` |
+| Exchange | Turn a hosted provider's token into an ML-DSA token | `latticegate-tower` (the `exchange` feature, since 0.2.0) | `latticegate/exchange`, `latticegate/better-auth` |
 | Policy | Which algorithm is allowed until when, and does the token fit | `latticegate-policy` | `latticegate` (`policy`) |
 | Testing | Test protected routes without an identity provider | the `testing` feature | `latticegate/testing` |
-| Command line | Keys, tokens, policy checks and size checks from a shell | `latticegate-cli` | `latticegate-cli` (the prebuilt binary; on `main`, in the next release) |
+| Command line | Keys, tokens, policy checks and size checks from a shell | `latticegate-cli` | `latticegate-cli` (the prebuilt binary, since 0.2.0) |
 | Assistants | Computed answers and tested recipes for AI coding assistants | | `latticegate-mcp`, `llms.txt`, the agent skill |
 | Primitives | ML-KEM and ML-DSA themselves | `latticegate-mlkem`, `latticegate-mldsa` | inside the package |
 
@@ -103,47 +105,47 @@ Four rules hold for every piece, and decide what gets built next:
 
 - **A starter.** `npm create latticegate` adds a key, an issuer, the JWK Set
   route, a protected route and its test to an existing app or an empty
-  folder. Done on `main`
+  folder. Done in 0.2.0
   ([#25](https://github.com/BetaBots-LLC/latticegate/issues/25),
   [ADR 0009](decisions/0009-starter-create-latticegate.md)).
 - **The command-line tool without a Rust toolchain**: `npx latticegate-cli`,
-  `cargo binstall`, Homebrew. Done on `main`
+  `cargo binstall`, Homebrew. Done in 0.2.0
   ([#24](https://github.com/BetaBots-LLC/latticegate/issues/24),
   [ADR 0008](decisions/0008-command-line-tool-on-npm-and-binstall.md)).
-- **One small runnable example per framework** (done on `main`:
+- **One small runnable example per framework** (done in 0.2.0:
   [`examples/`](https://github.com/BetaBots-LLC/latticegate/tree/main/examples);
   [#26](https://github.com/BetaBots-LLC/latticegate/issues/26)), a quick
-  start per framework behind a "pick your stack" front door (done on
-  `main`: [quick starts](https://latticegate.dev/docs/start);
+  start per framework behind a "pick your stack" front door (done in
+  0.2.0: [quick starts](https://latticegate.dev/docs/start);
   [#27](https://github.com/BetaBots-LLC/latticegate/issues/27)), and
-  migration guides from the token libraries people use today (done on
-  `main`: [`jsonwebtoken`](recipes/migrate-from-jsonwebtoken.md),
+  migration guides from the token libraries people use today (done in
+  0.2.0: [`jsonwebtoken`](recipes/migrate-from-jsonwebtoken.md),
   [`jose`](recipes/migrate-from-jose.md), the
   [Rust `jsonwebtoken` crate](recipes/migrate-from-jsonwebtoken-rust.md);
   [#28](https://github.com/BetaBots-LLC/latticegate/issues/28)).
 
 ### 2. Every framework
 
-- SvelteKit, Nuxt / H3, Astro and React Router (done on `main`;
+- SvelteKit, Nuxt / H3, Astro and React Router (done in 0.2.0;
   [#29](https://github.com/BetaBots-LLC/latticegate/issues/29)); actix-web
   (`latticegate-actix`) and tonic (a feature of `latticegate-tower`) in Rust
-  (done on `main`;
+  (done in 0.2.0;
   [#30](https://github.com/BetaBots-LLC/latticegate/issues/30)).
 - The adapter kit: the request cases every adapter must pass, published, so
-  that adapters can live outside this repository. Done on `main`
+  that adapters can live outside this repository. Done in 0.2.0
   ([#31](https://github.com/BetaBots-LLC/latticegate/issues/31)).
 - Fastify refuses an unauthenticated request before its body is parsed
-  (done on `main`;
+  (done in 0.2.0;
   [#59](https://github.com/BetaBots-LLC/latticegate/issues/59)), and NestJS
-  and Elysia have an early form that does the same (done on `main`;
+  and Elysia have an early form that does the same (done in 0.2.0;
   [#60](https://github.com/BetaBots-LLC/latticegate/issues/60)).
 
 ### 3. Every identity provider
 
 - Presets for WorkOS, Firebase Auth, Amazon Cognito, Microsoft Entra ID, Okta
-  and Keycloak (done on `main`;
+  and Keycloak (done in 0.2.0;
   [#32](https://github.com/BetaBots-LLC/latticegate/issues/32)), and the
-  exchange in Rust (done on `main`: the `exchange` feature of
+  exchange in Rust (done in 0.2.0: the `exchange` feature of
   `latticegate-tower`;
   [#33](https://github.com/BetaBots-LLC/latticegate/issues/33)). The
   reasoning is in the section on identity providers below.
@@ -151,16 +153,16 @@ Four rules hold for every piece, and decide what gets built next:
 ### 4. See what is happening
 
 - **A playground** on latticegate.dev: paste a token, see what is in it,
-  verify it and check its size, without a request leaving the page. Done on
-  `main` ([#34](https://github.com/BetaBots-LLC/latticegate/issues/34)).
+  verify it and check its size, without a request leaving the page. Done in
+  0.2.0 ([#34](https://github.com/BetaBots-LLC/latticegate/issues/34)).
 - **Telemetry.** OpenTelemetry spans and metrics for every verification, so a
   migration can be watched: which algorithms the tokens you accept really
-  use. Done on `main` ([telemetry.md](telemetry.md),
+  use. Done in 0.2.0 ([telemetry.md](telemetry.md),
   [#35](https://github.com/BetaBots-LLC/latticegate/issues/35)).
 - **Discovery.** `latticegate scan` reports the classical signatures in a
   codebase and what a TLS endpoint negotiates, and writes a cryptographic bill
   of materials (CycloneDX). Inventory is the first action in the NSA advisory
-  of December 2026. Done on `main`
+  of December 2026. Done in 0.2.0
   ([ADR 0020](decisions/0020-scan.md),
   [research/G1](research/G1-nsa-primary-and-revised-deprecation-timeline.md),
   [#36](https://github.com/BetaBots-LLC/latticegate/issues/36)).
@@ -168,20 +170,20 @@ Four rules hold for every piece, and decide what gets built next:
 ### 5. Production
 
 - **Signers.** Sign with a key held by a key-management service; AWS KMS,
-  which already signs with ML-DSA, first. Done on `main` for Rust and
+  which already signs with ML-DSA, first. Done in 0.2.0 for Rust and
   TypeScript, tested against a stand-in for the service and not yet against
   the service itself ([ADR 0019](decisions/0019-remote-signers.md),
   [#37](https://github.com/BetaBots-LLC/latticegate/issues/37)).
 - **Native-first in JavaScript.** Use the runtime's own ML-KEM and ML-DSA
   where it exists (Node.js, Deno, Bun, Chromium, Cloudflare Workers) and fall
-  back to WebAssembly elsewhere, behind the same API. Done on `main`:
+  back to WebAssembly elsewhere, behind the same API. Done in 0.2.0:
   Node.js and Chrome get the runtime's, after a self-test
   ([ADR 0014](decisions/0014-runtime-cryptography-in-javascript.md),
   [research/12](research/12-frontend-mobile.md),
   [#38](https://github.com/BetaBots-LLC/latticegate/issues/38)).
 - **A second backend.** AWS-LC through `aws-lc-rs` behind the backend
   interface, for deployments that want an independently developed
-  implementation or are working toward a validated module. Done on `main`
+  implementation or are working toward a validated module. Done in 0.2.0
   as the opt-in feature `aws-lc`, for ML-DSA in full and for ML-KEM without
   key generation, which waits for seed support in `aws-lc-rs`
   ([ADR 0016](decisions/0016-a-second-backend-aws-lc.md),
@@ -190,11 +192,11 @@ Four rules hold for every piece, and decide what gets built next:
 
 ### 6. More languages
 
-- **Python**, with FastAPI, Django and Flask middleware. Done on `main`
+- **Python**, with FastAPI, Django and Flask middleware. Done in 0.2.0
   ([ADR 0017](decisions/0017-python-package.md),
   [#40](https://github.com/BetaBots-LLC/latticegate/issues/40)).
 - **A native Go SDK** on Go's standard library, sharing the profiles and
-  vectors. Done on `main` ([ADR 0015](decisions/0015-go-module.md),
+  vectors. Done in 0.2.0 ([ADR 0015](decisions/0015-go-module.md),
   [ADR 0001](decisions/0001-rust-as-the-implementation-language.md),
   [#41](https://github.com/BetaBots-LLC/latticegate/issues/41)).
 
@@ -204,8 +206,8 @@ Four rules hold for every piece, and decide what gets built next:
   ([status](ai-assistance.md#human-review-status),
   [#43](https://github.com/BetaBots-LLC/latticegate/issues/43)). Nothing in
   0.2 changes the maturity label until this is done.
-- **Continuous fuzzing** of the parsers and an OpenSSF Scorecard: done on
-  `main` ([fuzzing.md](fuzzing.md),
+- **Continuous fuzzing** of the parsers and an OpenSSF Scorecard: done in
+  0.2.0 ([fuzzing.md](fuzzing.md),
   [#44](https://github.com/BetaBots-LLC/latticegate/issues/44)). Still to
   come: bounded proofs of the arithmetic kernels (value ranges, absence of
   overflow and panics).
@@ -213,15 +215,15 @@ Four rules hold for every piece, and decide what gets built next:
   evidence supports it
   ([#45](https://github.com/BetaBots-LLC/latticegate/issues/45)).
 - **SLH-DSA (FIPS 205)**, a signature scheme that does not rest on lattices.
-  Algorithm agility is only real if there is something to move to. Done on
-  `main` for the SHAKE parameter sets, for detached signatures
+  Algorithm agility is only real if there is something to move to. Done in
+  0.2.0 for the SHAKE parameter sets, for detached signatures
   ([ADR 0012](decisions/0012-slh-dsa.md),
   [#46](https://github.com/BetaBots-LLC/latticegate/issues/46)). ML-DSA's
-  pre-hashed signing has the same safe default on `main`
+  pre-hashed signing has the same safe default in 0.2.0
   ([ADR 0018](decisions/0018-pre-hash-strength-is-checked-by-default.md),
   [#66](https://github.com/BetaBots-LLC/latticegate/issues/66)).
 
-Done on `main`: a client-side `fetch` that attaches the token only to
+Done in 0.2.0: a client-side `fetch` that attaches the token only to
 listed origins and refreshes it once, `latticegate/client`
 ([#42](https://github.com/BetaBots-LLC/latticegate/issues/42)).
 
@@ -243,7 +245,7 @@ place to change when the provider catches up.
 In 0.1.0: the exchange as a library, `latticegate/exchange`, with presets
 for Clerk, Auth0, Supabase Auth and any OpenID Connect provider, an
 RFC 8693 token endpoint for Hono, Express, Fastify and TanStack Start, and a
-Better Auth plugin, `latticegate/better-auth`. On `main`: presets for
+Better Auth plugin, `latticegate/better-auth`. In 0.2.0: presets for
 WorkOS, Firebase Auth, Amazon Cognito, Microsoft Entra ID, Okta and Keycloak
 ([#32](https://github.com/BetaBots-LLC/latticegate/issues/32)), and the
 same exchange in Rust

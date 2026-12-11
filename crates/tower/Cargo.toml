@@ -59,7 +59,7 @@ telemetry = ["dep:tracing", "dep:metrics"]
 tonic = ["dep:tonic"]
 
 [dependencies]
-latticegate-jose = { path = "../jose", version = "0.1.1" }
+latticegate-jose = { path = "../jose", version = "0.2.0" }
 http = "1.1"
 tower-layer = "0.3.3"
 tower-service = "0.3.3"

@@ -13,7 +13,7 @@ the stable error code in the metadata entry `latticegate-error-code`. The
 message never contains the token or a claim; the reason goes to
 `on_reject`.
 
-**Not in 0.1.1:** the `tonic` feature is new in 0.2.0.
+The `tonic` feature is new in 0.2.0.
 
 `Cargo.toml` (`fetch` is the built-in HTTPS client for `RemoteJwks`):
 

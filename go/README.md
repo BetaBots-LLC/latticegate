@@ -8,10 +8,8 @@ rules, the order of checks and the error codes of the Rust crates and the
 npm package. The module has no dependencies and no cgo; ML-DSA comes from
 Go's own `crypto/mldsa`.
 
-> [!note] Not in 0.1.1
-> The Go module is published with the next release, as the tag
-> `go/v0.2.0` of this repository. Until then, use it from a clone:
-> `go mod edit -replace github.com/BetaBots-LLC/latticegate/go=../latticegate/go`.
+The module is new in 0.2.0. Its versions are the tags `go/v<version>` of
+this repository, the first `go/v0.2.0`.
 
 latticegate is experimental and unaudited. See
 [compliance](../docs/compliance.md) for what the project claims, and the

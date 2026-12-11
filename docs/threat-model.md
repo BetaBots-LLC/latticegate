@@ -140,7 +140,7 @@ and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-c
 >   Seeds held in a `Uint8Array` are wiped; strings cannot be wiped: the
 >   caller's JWK, the copy of `priv` that `JSON.parse` makes, and the `priv`
 >   of a JWK the package returns stay in the heap until it is reused.
-> - **The Go module's ML-DSA** (`go/`, not in 0.1.1;
+> - **The Go module's ML-DSA** (`go/`, since 0.2.0;
 >   [ADR 0015](decisions/0015-go-module.md)) is Go's own `crypto/mldsa`.
 >   This project has not reviewed it and makes no claim about its timing or
 >   side-channel behaviour beyond what the Go project documents; what it

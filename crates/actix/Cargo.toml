@@ -39,7 +39,7 @@ aws-lc = ["latticegate-tower/aws-lc"]
 # The core: the header reading, the verification, the answers, the error
 # codes, the key-set cache and the telemetry (ADR 0013). Without default
 # features: no hyper, no rustls, no axum unless a feature above asks.
-latticegate-tower = { path = "../tower", version = "0.1.1", default-features = false }
+latticegate-tower = { path = "../tower", version = "0.2.0", default-features = false }
 # actix-web's own HTTP stack and runtime, confined to this crate (ADR 0005,
 # ADR 0013). No default features: the middleware and the extractor need none
 # of them (macros, compression, cookies, HTTP/2, WebSockets). 4.21 is the
@@ -55,7 +55,7 @@ time = { version = "0.3.47", default-features = false }
 serde = { workspace = true }
 
 [dev-dependencies]
-latticegate-tower = { path = "../tower", version = "0.1.1", features = ["testing"] }
+latticegate-tower = { path = "../tower", version = "0.2.0", features = ["testing"] }
 actix-web = { version = "4.21", default-features = false, features = ["macros"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

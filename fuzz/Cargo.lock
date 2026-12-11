@@ -451,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "base64ct",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-ct"
-version = "0.1.1"
+version = "0.2.0"
 
 [[package]]
 name = "latticegate-fuzz"
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-jose"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "base64ct",
  "curve25519-dalek",
@@ -522,14 +522,14 @@ dependencies = [
 
 [[package]]
 name = "latticegate-keccak"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "zeroize",
 ]
 
 [[package]]
 name = "latticegate-mldsa"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "latticegate-ct",
  "latticegate-keccak",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-mlkem"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "latticegate-ct",
  "latticegate-keccak",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-policy"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "serde",
  "toml",
@@ -557,14 +557,14 @@ dependencies = [
 
 [[package]]
 name = "latticegate-rng"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "getrandom",
 ]
 
 [[package]]
 name = "latticegate-slhdsa"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "latticegate-ct",
  "latticegate-keccak",
@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-tower"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
  "bytes",

@@ -38,9 +38,9 @@ slh-dsa = ["dep:latticegate-slhdsa"]
 aws-lc = ["dep:aws-lc-rs"]
 
 [dependencies]
-latticegate-mlkem = { path = "../mlkem", version = "0.1.1", default-features = false }
-latticegate-mldsa = { path = "../mldsa", version = "0.1.1", default-features = false }
-latticegate-slhdsa = { path = "../slhdsa", version = "0.1.1", default-features = false, optional = true }
+latticegate-mlkem = { path = "../mlkem", version = "0.2.0", default-features = false }
+latticegate-mldsa = { path = "../mldsa", version = "0.2.0", default-features = false }
+latticegate-slhdsa = { path = "../slhdsa", version = "0.2.0", default-features = false, optional = true }
 latticegate-rng = { workspace = true, features = ["getrandom"] }
 latticegate-keccak = { workspace = true }
 # The guard itself, for the operations this crate adds on top of the

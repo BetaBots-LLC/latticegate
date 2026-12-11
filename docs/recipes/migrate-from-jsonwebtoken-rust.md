@@ -21,7 +21,7 @@ one to one.
 
 | jsonwebtoken 12 | latticegate-jose |
 | --- | --- |
-| `jsonwebtoken = { version = "12", features = ["rust_crypto"] }` | `latticegate-jose = "0.1"`; during the change, `features = ["classical"]` |
+| `jsonwebtoken = { version = "12", features = ["rust_crypto"] }` | `latticegate-jose = "0.2"`; during the change, `features = ["classical"]` |
 | `EncodingKey::from_ec_pem(..)`, `from_rsa_pem(..)` | `SigningKey::from_jwk(&private_jwk)`, made once with `SigningKey::generate(Algorithm::MlDsa65)?.to_jwk()` |
 | `encode(&Header::new(Algorithm::ES256), &claims, &key)` | `key.sign_jwt(&claims)`: the algorithm and `kid` are the key's |
 | `header.kid = Some(..)` | `key.with_kid(..)`; without it, the key's RFC 9964 thumbprint |
@@ -90,7 +90,7 @@ fn check(token: &str) -> Result<Claims, jsonwebtoken::errors::Error> {
 ## After
 
 ```toml
-latticegate-jose = "0.1"
+latticegate-jose = "0.2"
 serde = { version = "1", features = ["derive"] }
 ```
 
@@ -243,7 +243,7 @@ they verify (`post_quantum: false`) and counts them. It needs the
 `classical` feature (off by default, Rust 1.87 or later):
 
 ```toml
-latticegate-jose = { version = "0.1", features = ["classical"] }
+latticegate-jose = { version = "0.2", features = ["classical"] }
 ```
 
 The classical key must be a JWK with its `alg`: `latticegate-jose` does not

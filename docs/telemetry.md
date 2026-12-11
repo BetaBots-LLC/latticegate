@@ -10,8 +10,7 @@ The middleware can report what it accepts and refuses, as OpenTelemetry
 metrics and spans: how many requests still arrive with a classical token
 during a migration, why requests are refused, how long verification takes,
 how often the issuer's key set is fetched. It is off unless you turn it on,
-and the names below are the same in both languages. From 0.2.0 (not in
-0.1.1).
+and the names below are the same in both languages. From 0.2.0.
 
 | | TypeScript (`latticegate`) | Rust (`latticegate-tower`) |
 | --- | --- | --- |

@@ -1,7 +1,7 @@
 [package]
 name = "latticegate-python"
 description = "The compiled core of the latticegate Python package (PyO3): RFC 9964 ML-DSA JWT and JWK, the access-token issuer and the bearer-token checks of latticegate-tower, for Python. Unaudited; not FIPS 140-3 validated."
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0 OR MIT"
@@ -33,17 +33,17 @@ test-hooks = []
 # later, GIL builds); see decision record 0017 for the versions and for
 # free-threaded builds.
 pyo3 = { version = "=0.30.1", features = ["abi3-py311"] }
-latticegate-jose = { path = "../../crates/jose", version = "0.1.1" }
+latticegate-jose = { path = "../../crates/jose", version = "0.2.0" }
 # The framework-neutral core every adapter uses (`AuthLayer::authenticate_values`,
 # `Rejection`), without `fetch`, `axum`, `exchange`, `telemetry` or `tonic`:
 # no HTTP client, no TLS library, and no runtime is ever started (the
 # binding never builds a `RemoteJwks`; the JWK Set cache is the Python
 # package's). `testing` adds no dependency: it is `TestIssuer`, through which
 # a verifier built from the test helpers' keys accepts test tokens.
-latticegate-tower = { path = "../../crates/tower", version = "0.1.1", default-features = false, features = ["testing"] }
+latticegate-tower = { path = "../../crates/tower", version = "0.2.0", default-features = false, features = ["testing"] }
 # Raw ML-DSA signatures over a signing input, for the test helpers and the
 # token interop only (`_core.sign_signing_input`).
-latticegate-mldsa = { path = "../../crates/mldsa", version = "0.1.1" }
+latticegate-mldsa = { path = "../../crates/mldsa", version = "0.2.0" }
 http = "1.1"
 serde_json = "1.0.157"
 base64ct = { version = "1.8", features = ["alloc"] }

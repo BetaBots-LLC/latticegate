@@ -35,7 +35,7 @@ impl Clock for Behind {
 ///
 /// ```toml
 /// [dev-dependencies]
-/// latticegate-tower = { version = "0.1", features = ["testing"] }
+/// latticegate-tower = { version = "0.2", features = ["testing"] }
 /// ```
 ///
 /// Every token carries the claim [`TEST_TOKEN_CLAIM`](crate::TEST_TOKEN_CLAIM)` = true` and is signed

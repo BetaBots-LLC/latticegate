@@ -17,7 +17,7 @@ missing scope, 503 when the keys cannot be fetched, always with
 `Cache-Control: no-store` and the JSON body every latticegate middleware sends (`{"error": …,
 "message": …}`, a fixed text per kind of refusal that never says why); the reason goes to `on_reject`.
 
-**Not in 0.1.1:** `latticegate-actix` is new in 0.2.0.
+`latticegate-actix` is new in 0.2.0.
 
 `Cargo.toml` (`fetch` is the built-in HTTPS client for `RemoteJwks`; the
 crate needs Rust 1.89, because every actix-web release for older compilers

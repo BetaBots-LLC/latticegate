@@ -120,9 +120,6 @@ end.
 
 ## The Go module's fuzz tests
 
-> [!note] Not in 0.1.1
-> The Go module (`go/`) is published with the next release.
-
 The Go module (`go/`, [ADR 0015](decisions/0015-go-module.md)) has native
 Go fuzz tests, seeded from the adapter kit's cases
 (`vectors/adapter-cases/cases.json`):

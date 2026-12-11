@@ -7,7 +7,7 @@
 
 # latticegate
 
-> Post-quantum authentication toolkit. ML-DSA signed JSON Web Tokens (FIPS 204, RFC 9964), ML-KEM key establishment (FIPS 203) and migration policy profiles, with the same API shape in TypeScript (npm package `latticegate`, WebAssembly), Rust (`latticegate-jose`, `latticegate`) and a command-line tool (`latticegate`); from the next release also a Go module on the standard library (`github.com/BetaBots-LLC/latticegate/go`). Experimental and unaudited: not FIPS 140-3 validated, not approved by NIST or NSA.
+> Post-quantum authentication toolkit. ML-DSA signed JSON Web Tokens (FIPS 204, RFC 9964), ML-KEM key establishment (FIPS 203) and migration policy profiles, with the same API shape in TypeScript (npm package `latticegate`, WebAssembly), Rust (`latticegate-jose`, `latticegate`) and a command-line tool (`latticegate`); from 0.2.0 also a Go module on the standard library (`github.com/BetaBots-LLC/latticegate/go`) and a Python package (`latticegate` on PyPI). Experimental and unaudited: not FIPS 140-3 validated, not approved by NIST or NSA.
 
 This file is for AI assistants writing code that uses latticegate. If you are changing latticegate itself, read AGENTS.md in the repository root instead.
 
@@ -30,13 +30,13 @@ This file is for AI assistants writing code that uses latticegate. If you are ch
 - Classical algorithms (RS256, ES256, EdDSA) are accepted only to verify existing tokens during a migration (Rust feature `classical`), and by `latticegate/exchange` to verify an identity provider's token. Never sign new tokens with them.
 - To keep a hosted identity provider (Clerk, Auth0, Supabase Auth, WorkOS, Firebase Authentication, Amazon Cognito, Microsoft Entra ID, Okta, Keycloak, or any other OpenID Connect provider through `oidc`) and make services post-quantum, use `createTokenExchange` from `latticegate/exchange` with its preset (`clerk({ frontendApi, authorizedParties })`, `auth0({ domain, audience })`, `supabase({ projectUrl })`, `workos({ clientId, issuer, algorithms })`, `firebase({ projectId })`, `cognito({ region, userPoolId, clientId })`, `entra({ tenantId, audience })`, `okta({ domain, audience })`, `keycloak({ url, realm, audience, algorithms })`, `oidc({ issuer, jwksUri, algorithms, audience })`): it verifies the provider's token once at the edge and mints a short-lived ML-DSA token for one service, which the services verify with `requireAuth`. Never verify the provider's token in the services, never write the provider description by hand, and never claim the provider's login becomes post-quantum: it stays classical, and a forged provider token would still be exchanged. For Better Auth, use the `postQuantumTokens` plugin from `latticegate/better-auth`.
 - The browser rarely needs this library: sign and verify on the server. Use it in a browser only for client-side signing or end-to-end encryption, or for `latticegate/client`, which loads no WebAssembly.
-- To call a protected API with a token (from a browser, a backend-for-frontend or another service), use `createAuthFetch({ origins, getToken, refresh })` from `latticegate/client` (from 0.2.0; not in 0.1.1) instead of setting `Authorization` by hand: it attaches the token only to the exact origins listed (no wildcards; `http:` only for loopback), refuses a request that already has an `Authorization` header, follows redirects with the token only to listed origins, calls `refresh` once for every request refused with `401` and `WWW-Authenticate: Bearer error="invalid_token"` and sends each again once. `getToken` returning `null` sends the request without a token; `refresh` returning `null` returns the 401. Its errors are `ERR_CLIENT_*`; `readAuthFailure(response)` reads a refusal into `{ status, error, message, scopes, retryAfter }`. It is not specific to post-quantum tokens.
+- To call a protected API with a token (from a browser, a backend-for-frontend or another service), use `createAuthFetch({ origins, getToken, refresh })` from `latticegate/client` (from 0.2.0) instead of setting `Authorization` by hand: it attaches the token only to the exact origins listed (no wildcards; `http:` only for loopback), refuses a request that already has an `Authorization` header, follows redirects with the token only to listed origins, calls `refresh` once for every request refused with `401` and `WWW-Authenticate: Bearer error="invalid_token"` and sends each again once. `getToken` returning `null` sends the request without a token; `refresh` returning `null` returns the 401. Its errors are `ERR_CLIENT_*`; `readAuthFailure(response)` reads a refusal into `{ status, error, message, scopes, retryAfter }`. It is not specific to post-quantum tokens.
 - Do not invent APIs. If something is not in the documents below, it does not exist; say so.
 - Copy code from the recipes instead of writing it from memory; their code is run in CI. If the latticegate MCP server is connected, use its tools (`get_recipe`, `policy_check`, `token_budget`, `jwt_inspect`, `jwt_verify`, `explain_error`) for computed answers.
 
 ## Quick start: protect an API (TypeScript)
 
-From the next release (not in 0.1.1), `npm create latticegate` (or `pnpm`, `yarn` or `bun create latticegate`) writes this setup into an existing app of any framework below, or makes a new app in an empty folder, from the same tested examples: the signing key in `.latticegate/issuer.env` (ignored by git, read as `ISSUER_PRIVATE_JWK`), `src/latticegate/issuer.ts`, `orders.ts` with `requireAuth` and `orders.test.ts`. It never overwrites a file; `--dry-run` shows what it would write.
+From 0.2.0, `npm create latticegate` (or `pnpm`, `yarn` or `bun create latticegate`) writes this setup into an existing app of any framework below, or makes a new app in an empty folder, from the same tested examples: the signing key in `.latticegate/issuer.env` (ignored by git, read as `ISSUER_PRIVATE_JWK`), `src/latticegate/issuer.ts`, `orders.ts` with `requireAuth` and `orders.test.ts`. It never overwrites a file; `--dry-run` shows what it would write.
 
 ```ts
 // auth server
@@ -123,7 +123,7 @@ let verified = verifier.verify(&token)?;
 
 ## Quick start (Go)
 
-From the next release (not in 0.1.1): the module `github.com/BetaBots-LLC/latticegate/go`, Go 1.27 or later, the standard library only.
+From 0.2.0: the module `github.com/BetaBots-LLC/latticegate/go`, Go 1.27 or later, the standard library only.
 
 ```go
 import (
@@ -145,7 +145,7 @@ mux.Handle("/api/orders", auth.Handler(orders)) // in orders: token, _ := middle
 
 ## Quick start (Python)
 
-From the next release (not in 0.1.1): `pip install latticegate` (CPython 3.11 to 3.15; wheels for Linux, macOS and Windows; the checks are the Rust core's). FastAPI:
+From 0.2.0: `pip install latticegate` (CPython 3.11 to 3.15; wheels for Linux, macOS and Windows; the checks are the Rust core's). FastAPI:
 
 ```python
 from fastapi import Depends, FastAPI
@@ -184,17 +184,17 @@ latticegate <command> --json  # every command can print exactly one JSON object 
 Every crate and every npm package share one version number (0.1.0 is the first).
 
 - TypeScript and JavaScript: `npm install latticegate` (or `pnpm add latticegate`, `yarn add latticegate`, `bun add latticegate`, `deno add npm:latticegate`). Node.js 20 or later.
-- Rust: `cargo add latticegate-jose` (tokens); likewise `latticegate-tower` (axum and Tower middleware, features `axum`, `fetch`, from 0.2.0 `tonic` and, for `[dev-dependencies]`, `testing`), `latticegate-actix` (actix-web middleware, feature `fetch`; from 0.2.0, Rust 1.89), `latticegate` (core), `latticegate-policy` (profiles). In `Cargo.toml`: `latticegate-jose = "0.1"`, or with features `latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }`. API documentation: `https://docs.rs/<crate>`, for example https://docs.rs/latticegate-jose.
+- Rust: `cargo add latticegate-jose` (tokens); likewise `latticegate-tower` (axum and Tower middleware, features `axum`, `fetch`, from 0.2.0 `tonic` and, for `[dev-dependencies]`, `testing`), `latticegate-actix` (actix-web middleware, feature `fetch`; from 0.2.0, Rust 1.89), `latticegate` (core), `latticegate-policy` (profiles). In `Cargo.toml`: `latticegate-jose = "0.2"`, or with features `latticegate-tower = { version = "0.2", features = ["axum", "fetch"] }`. API documentation: `https://docs.rs/<crate>`, for example https://docs.rs/latticegate-jose.
 - Command line: `cargo install latticegate-cli --locked` (the binary is `latticegate`), or a prebuilt archive for Linux, macOS or Windows from https://github.com/BetaBots-LLC/latticegate/releases.
-- Command line without a Rust toolchain (not in 0.1.1; from the next release): `npx latticegate-cli doctor`, or `npm install --save-dev latticegate-cli` and then `npx latticegate …` (the npm package `latticegate` is the library and does not contain the tool); `cargo binstall latticegate-cli`; Homebrew with the formula `latticegate.rb` attached to each GitHub release. Linux binaries are static (musl): any distribution, Alpine included.
-- Go (not in 0.1.1; from the next release): `go get github.com/BetaBots-LLC/latticegate/go@latest` (Go 1.27 or later; no dependencies). Packages: `latticegate` (keys, `Sign`, `Verifier`), `middleware`, `issuer`, `jwks`, `policy`, `latticegatetest`.
-- Python (not in 0.1.1; from the next release): `pip install latticegate`, with `latticegate[fastapi]`, `[django]`, `[flask]` or `[pydantic]` for the optional integrations (CPython 3.11 to 3.15). Modules: `latticegate` (`jwt`, `jwk`, `create_issuer`, `create_remote_jwk_set`, `create_authenticator`, `LatticegateError`), `latticegate.fastapi`, `latticegate.asgi`, `latticegate.wsgi`, `latticegate.django`, `latticegate.flask`, `latticegate.testing`.
-- AWS KMS signer (not in 0.1.1; from the next release): `npm install latticegate-aws-kms @aws-sdk/client-kms`; in Rust `cargo add latticegate-aws-kms aws-sdk-kms aws-config` (Rust 1.94.1 or later, the minimum of `aws-sdk-kms`).
+- Command line without a Rust toolchain (from 0.2.0): `npx latticegate-cli doctor`, or `npm install --save-dev latticegate-cli` and then `npx latticegate …` (the npm package `latticegate` is the library and does not contain the tool); `cargo binstall latticegate-cli`; Homebrew with the formula `latticegate.rb` attached to each GitHub release. Linux binaries are static (musl): any distribution, Alpine included.
+- Go (from 0.2.0): `go get github.com/BetaBots-LLC/latticegate/go@latest` (Go 1.27 or later; no dependencies). Packages: `latticegate` (keys, `Sign`, `Verifier`), `middleware`, `issuer`, `jwks`, `policy`, `latticegatetest`.
+- Python (from 0.2.0): `pip install latticegate`, with `latticegate[fastapi]`, `[django]`, `[flask]` or `[pydantic]` for the optional integrations (CPython 3.11 to 3.15). Modules: `latticegate` (`jwt`, `jwk`, `create_issuer`, `create_remote_jwk_set`, `create_authenticator`, `LatticegateError`), `latticegate.fastapi`, `latticegate.asgi`, `latticegate.wsgi`, `latticegate.django`, `latticegate.flask`, `latticegate.testing`.
+- AWS KMS signer (from 0.2.0): `npm install latticegate-aws-kms @aws-sdk/client-kms`; in Rust `cargo add latticegate-aws-kms aws-sdk-kms aws-config` (Rust 1.94.1 or later, the minimum of `aws-sdk-kms`).
 - MCP server for assistants: `npx -y latticegate-mcp`.
 
 ## Choosing what to use
 
-- Protect an API: `requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa` (`app.use(auth)`, `ctx.state.auth`), `/elysia` (`.derive(auth)`, `auth` in the handler; from 0.2.0 `.onRequest(auth.onRequest)` before it refuses before the body is parsed, for every request of the app) or `/nestjs` (a guard: `app.useGlobalGuards(auth)` or `@UseGuards(auth)`, `auth.from(req)`; from 0.2.0 `app.use(auth.middleware)` in `main.ts` before `app.listen()` refuses before the body is parsed) (Koa, Elysia and NestJS: since 0.1.1; with 0.1.0 use `createAuthenticator`); from 0.2.0 (not in 0.1.1), `/sveltekit` (`export const handle = requireAuth(options)` in `src/hooks.server.ts`, `event.locals.auth`, `auth.from(event)`), `/h3` (`app.use(auth)`, or `defineEventHandler(auth.protect((event, token) => ...))` for a Nitro or Nuxt server route; `auth.from(event)`), `/astro` (`export const onRequest = requireAuth(options)` in `src/middleware.ts`, `context.locals.auth`, `auth.from(context)`) and `/react-router` (`export const loader = auth.protect((args, token) => ...)`, or `export const middleware = [auth.middleware]` and `auth.from(context)`); any other framework (Next.js route handlers, a Fetch handler): `createAuthenticator` from `latticegate/auth` (takes a Fetch `Request` or a headers object).
+- Protect an API: `requireAuth` from `latticegate/hono`, `/express`, `/fastify`, `/tanstack-start`, `/koa` (`app.use(auth)`, `ctx.state.auth`), `/elysia` (`.derive(auth)`, `auth` in the handler; from 0.2.0 `.onRequest(auth.onRequest)` before it refuses before the body is parsed, for every request of the app) or `/nestjs` (a guard: `app.useGlobalGuards(auth)` or `@UseGuards(auth)`, `auth.from(req)`; from 0.2.0 `app.use(auth.middleware)` in `main.ts` before `app.listen()` refuses before the body is parsed) (Koa, Elysia and NestJS: since 0.1.1; with 0.1.0 use `createAuthenticator`); from 0.2.0, `/sveltekit` (`export const handle = requireAuth(options)` in `src/hooks.server.ts`, `event.locals.auth`, `auth.from(event)`), `/h3` (`app.use(auth)`, or `defineEventHandler(auth.protect((event, token) => ...))` for a Nitro or Nuxt server route; `auth.from(event)`), `/astro` (`export const onRequest = requireAuth(options)` in `src/middleware.ts`, `context.locals.auth`, `auth.from(context)`) and `/react-router` (`export const loader = auth.protect((args, token) => ...)`, or `export const middleware = [auth.middleware]` and `auth.from(context)`); any other framework (Next.js route handlers, a Fetch handler): `createAuthenticator` from `latticegate/auth` (takes a Fetch `Request` or a headers object).
 - Issue tokens and publish keys, with rotation: `createIssuer` from `latticegate/issuer` (`sign`, `jwks`, `jwksResponse`, `previousKeys`, `nextKeys`).
 - Verify against an issuer's published keys: `createRemoteJwkSet(url)` from `latticegate/jwks`, passed to `jwt.verify` where a JWK Set goes; it caches, shares one fetch, rate-limits refetches and fails closed.
 - Browser sessions: `createSessionManager` from `latticegate/session`: an opaque `HttpOnly` cookie; the ML-DSA token stays on the server.
@@ -205,17 +205,17 @@ Every crate and every npm package share one version number (0.1.0 is the first).
 - Protect an actix-web service (from 0.2.0): `latticegate-actix`: `AuthMiddleware::builder()` with the same options, then `.wrap(auth.clone())` on a scope and the `Auth` extractor in handlers; it refuses before the body is read. A tonic gRPC server (from 0.2.0): feature `tonic` of `latticegate-tower`, `Server::builder().layer(auth.grpc())`; refusals are `UNAUTHENTICATED`, `PERMISSION_DENIED` or `UNAVAILABLE` with the code in the `latticegate-error-code` metadata. The interceptor `auth.interceptor()?` is for keys held in memory only: it cannot wait for a `RemoteJwks`.
 - Protect a Go service (from 0.2.0): `middleware.New(middleware.Config{Issuer, Audience, JWKSURI, Scopes})` from `github.com/BetaBots-LLC/latticegate/go/middleware`, then `auth.Handler(next)` (chi: `r.Use(auth.Handler)`; echo: `e.Use(echo.WrapMiddleware(auth.Handler))`) and `middleware.FromContext(r.Context())` in the handler; issue tokens with `issuer.New` and `Sign`; test with `latticegatetest.NewIssuer(t, ...)` and its `MiddlewareConfig(t)`. Match errors with `latticegate.CodeOf(err)`.
 - Protect a Python service (from 0.2.0): `auth = create_authenticator(issuer=..., audience=..., jwks_uri=..., scopes=[...])` at start-up; FastAPI `protected = require_auth(auth)` in the route's `dependencies=[Depends(protected)]` (and `token=Depends(protected)` to read it) with `FastAPI(exception_handlers=latticegate.fastapi.exception_handlers)`, or `app.add_middleware(AuthMiddleware, auth=auth)` to refuse before any body is read (then `request.auth`); Django `@require_auth(auth)` or `latticegate.django.AuthMiddleware` (then `request.latticegate_auth`; `request.auth` is Django REST framework's; a request whose bearer token was verified and that carries no session cookie, nor another cookie listed in `LATTICEGATE["AMBIENT_COOKIES"]`, skips Django's CSRF check, every other keeps it); Flask `app.wsgi_app = latticegate.flask.AuthMiddleware(app.wsgi_app, auth=auth, paths=["/api/"])` (then `current_auth()`). Test with `create_test_issuer(audience=...)`, `issuer.authenticator(scopes=[...])` and `issuer.token_for(claims)`. Branch on `error.code` of `LatticegateError`.
-- Keep the issuer's signing key in AWS KMS (from 0.2.0; not in 0.1.1): `createIssuer({ issuer, audience, signer: await createAwsKmsSigner({ client: new KMSClient({}), kmsKeyId }) })` with `createAwsKmsSigner` from the npm package `latticegate-aws-kms`, or in Rust `AccessTokenIssuer::builder()…signer(AwsKmsSigner::new(client, kms_key_id).await?)` (crate `latticegate-aws-kms`) and then `issuer.sign_async(&claims).await` (the synchronous `sign` refuses an issuer with a signer). The issuer verifies every signature KMS returns before it returns a token. In production pin the key: `expectedThumbprint` (`.expected_thumbprint(..)` in Rust), the key's thumbprint taken once from a trusted environment. Each token's header and claims go to KMS; a signing input over 4096 bytes is refused (`ERR_INVALID_ARGUMENT`). Errors: `ERR_SIGNER_UNAVAILABLE` (answer 503), `ERR_SIGNER_REFUSED` and `ERR_SIGNER_SIGNATURE_INVALID` (fix the key or the configuration). The recipe "Sign tokens with a key in AWS KMS".
+- Keep the issuer's signing key in AWS KMS (from 0.2.0): `createIssuer({ issuer, audience, signer: await createAwsKmsSigner({ client: new KMSClient({}), kmsKeyId }) })` with `createAwsKmsSigner` from the npm package `latticegate-aws-kms`, or in Rust `AccessTokenIssuer::builder()…signer(AwsKmsSigner::new(client, kms_key_id).await?)` (crate `latticegate-aws-kms`) and then `issuer.sign_async(&claims).await` (the synchronous `sign` refuses an issuer with a signer). The issuer verifies every signature KMS returns before it returns a token. In production pin the key: `expectedThumbprint` (`.expected_thumbprint(..)` in Rust), the key's thumbprint taken once from a trusted environment. Each token's header and claims go to KMS; a signing input over 4096 bytes is refused (`ERR_INVALID_ARGUMENT`). Errors: `ERR_SIGNER_UNAVAILABLE` (answer 503), `ERR_SIGNER_REFUSED` and `ERR_SIGNER_SIGNATURE_INVALID` (fix the key or the configuration). The recipe "Sign tokens with a key in AWS KMS".
 - Issue tokens in Rust: `AccessTokenIssuer::builder().issuer(..).audience(..).key(SigningKey::from_jwk(&jwk)?).build()?`, then `issuer.sign(&AccessClaims::new(user_id))` (add `.client_id(..)` when the token is for an OAuth client); it sets `iss`, `aud`, `iat`, `exp` and `jti` itself and refuses claims that name them. Serve `issuer.jwk_set()` with `ServeJwks::new(&set)?` (`latticegate-tower`, feature `axum`). Do not hand-build access tokens with `sign_jwt_with_header`: it checks nothing. Test protected routes with `TestIssuer` (`latticegate-tower`, feature `testing`, dev-dependencies only); real layers refuse its tokens.
 - Test routes protected by `requireAuth` (TypeScript): `createTestIssuer` from `latticegate/testing`, with the middleware built from `issuer.authenticatorOptions()`.
 - Write `requireAuth` for a framework the package does not ship, or test one written elsewhere: a few lines over `createAuthenticator`, held to the requests every adapter of the package passes with the adapter kit, `createAdapterFixture()` and `checkAdapter({ fixture, send })` from `latticegate/testing` (in tests only); assert `report.ok`. The recipe "Write an adapter" shows it.
 - Require and type claims beyond `iss`, `aud` and `exp`: the `claims` option with a zod, valibot or arktype schema.
-- Any other framework (SvelteKit, React Router, Astro, Nuxt, Next.js): `createAuthenticator` from `latticegate/auth`, as the recipe "Protect an API in any framework" shows; there are no adapters for them.
+- Any other framework (Next.js, a Fetch handler; SvelteKit, H3 or Nuxt, Astro and React Router with 0.1.x): `createAuthenticator` from `latticegate/auth`, as the recipe "Protect an API in any framework" shows.
 - Rotate the session cookie secret: `createSessionManager({ secret: [newSecret, oldSecret], store })`.
 - Publish keys for other services: `jwk.keySet([...])` served at `/.well-known/jwks.json`.
 - Sign arbitrary bytes (documents, webhooks): `mldsa.sign` / `mldsa.verify` with a `context` string that names your application.
 - Sign release files, firmware or documents kept for years with a hash-based signature: SLH-DSA (FIPS 205), Rust and the command line only. Rust: `latticegate` with the feature `slh-dsa`, `SignatureAlgorithm::SlhDsaShake128s` (or another of the six `SLH-DSA-SHAKE-*` sets) with `SigningKey::generate`, `sign(message, context)`, PEM keys as RFC 9909 specifies; command line: `latticegate keygen --alg SLH-DSA-SHAKE-128s --out signer.pem`, then `latticegate sign` / `verify`. Signatures are 7,856 to 49,856 bytes and the "s" sets take about a second to sign. Never for tokens: SLH-DSA has no JWT or JWK form, and the npm package does not offer it.
-- Run ML-DSA and ML-KEM in AWS-LC instead of the first-party Rust code (from 0.2.0; not in 0.1.1): the feature `aws-lc` of `latticegate` (or of `latticegate-jose`, `latticegate-tower`, `latticegate-actix`, `latticegate-cli`), which needs a C compiler. Keys, tokens and the API stay the same; `latticegate::backend::active().name()` is then `"aws-lc"`, for every crate of the build (latticegate-jose and above do all ML-DSA through `latticegate`, so enabling `latticegate/aws-lc` anywhere selects it). It signs with the empty context only, generates no ML-KEM keys, and refuses HashML-DSA, external μ, caller-supplied signing randomness (`*_with_rng`), SLH-DSA and the hybrids with `Error::NotSupportedByBackend`. Do not describe such a build as FIPS validated: this project makes no validation claim for any build.
+- Run ML-DSA and ML-KEM in AWS-LC instead of the first-party Rust code (from 0.2.0): the feature `aws-lc` of `latticegate` (or of `latticegate-jose`, `latticegate-tower`, `latticegate-actix`, `latticegate-cli`), which needs a C compiler. Keys, tokens and the API stay the same; `latticegate::backend::active().name()` is then `"aws-lc"`, for every crate of the build (latticegate-jose and above do all ML-DSA through `latticegate`, so enabling `latticegate/aws-lc` anywhere selects it). It signs with the empty context only, generates no ML-KEM keys, and refuses HashML-DSA, external μ, caller-supplied signing randomness (`*_with_rng`), SLH-DSA and the hybrids with `Error::NotSupportedByBackend`. Do not describe such a build as FIPS validated: this project makes no validation claim for any build.
 - Agree on a shared secret: `mlkem.encapsulate` / `mlkem.decapsulate`, then derive keys with HKDF. For TLS, enable the hybrid group X25519MLKEM768 on your servers instead.
 - Decide which algorithms to accept, and until when: `policy.check(profile, algorithm, use, { date })`.
 - Count verifications, refusals by error code and JWK Set fetches, and watch the share of classical tokens during a migration (from 0.2.0): pass `telemetry: { meter: metrics.getMeter("latticegate"), tracer: trace.getTracer("latticegate") }` (from `@opentelemetry/api`) to `requireAuth` or `createAuthenticator`; in Rust enable the `telemetry` feature of `latticegate-tower` and install a `metrics` recorder and a `tracing` subscriber. Never add the token, a claim or a key to telemetry yourself; the names and values are in the telemetry reference.
@@ -292,8 +292,8 @@ with policy profiles that tell you which algorithms to accept and whether
 your tokens fit through your cookies, headers and proxies, and the pieces
 every application otherwise writes itself: an issuer with key rotation, a
 cached JWK Set client, opaque session cookies, and middleware for Hono,
-Express, Fastify, TanStack Start, Koa, Elysia and NestJS (and, from 0.2.0,
-SvelteKit, H3, Astro and React Router). One package for
+Express, Fastify, TanStack Start, Koa, Elysia, NestJS, SvelteKit, H3, Astro
+and React Router. One package for
 browsers, bundlers, Node.js, Deno, Bun and Cloudflare Workers.
 
 > [!warning] Experimental and unaudited
@@ -501,7 +501,8 @@ export const ordersAnswer = (request: Request) =>
 
 `latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are in
 0.1.1 and later; `latticegate/sveltekit`, `latticegate/h3`,
-`latticegate/astro` and `latticegate/react-router` (below) come in 0.2.0.
+`latticegate/astro` and `latticegate/react-router` (below) in 0.2.0 and
+later.
 
 With Koa (3 or 2):
 
@@ -531,8 +532,8 @@ runs `onRequest` for every request of the app, whatever the route, and
 cannot limit it to some routes: serve what must stay public outside the app,
 or call the hook only for some paths (see the reference below). `.derive(auth)`
 alone, as in 0.1.1, still protects the routes after it, but after Elysia
-parsed the body of a route that reads it (`auth.onRequest` comes in 0.2.0;
-with 0.1.1, write `.derive(requireAuth(options))` alone):
+parsed the body of a route that reads it (`auth.onRequest` is new in
+0.2.0; with 0.1.1, write `.derive(requireAuth(options))` alone):
 
 <!-- tested: examples/kit/elysia.ts -->
 ```ts
@@ -557,8 +558,8 @@ middleware. Nest runs guards after the platform parsed the body; registered
 in `main.ts` before `app.listen()`, `auth.middleware` refuses a request
 without a valid token first, on either platform, and the guard takes the
 token it verified. The guard alone, as in 0.1.1, still protects the route,
-but after the body is parsed (`auth.middleware` comes in 0.2.0; with 0.1.1,
-use the guard alone):
+but after the body is parsed (`auth.middleware` is new in 0.2.0; with
+0.1.1, use the guard alone):
 
 <!-- tested: examples/kit/nestjs.ts -->
 ```ts
@@ -654,12 +655,6 @@ export const auth = requireAuth({
 // app/routes/api.orders.ts (also for an action; or export const middleware = [auth.middleware])
 export const loader = auth.protect((_args, token) => Response.json({ user: token.claims.sub }));
 ```
-
-> [!note] Not in 0.1.1
-> `latticegate/sveltekit`, `latticegate/h3`, `latticegate/astro` and
-> `latticegate/react-router` are on `main` and come in 0.2.0. With 0.1.1,
-> call `createAuthenticator` in the framework's hook yourself, in the three
-> steps of [Protect an API in any framework](https://latticegate.dev/docs/recipes/any-framework).
 
 With anything that takes a `Request` (Cloudflare Workers, Bun, Deno):
 
@@ -1548,7 +1543,7 @@ the command that makes one) and returns:
 `previousKeys` and `nextKeys` take public JWKs; an entry with private
 material, or a key published twice, is refused at start-up.
 
-**A key in a key-management service** (from 0.2.0; not in 0.1.1): pass a
+**A key in a key-management service** (from 0.2.0): pass a
 `signer` instead of `key`, for example `await createAwsKmsSigner({ client,
 kmsKeyId })` from the package
 [`latticegate-aws-kms`](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/aws-kms)
@@ -2559,38 +2554,37 @@ is served from another origin, that origin must also be allowed by
 
 ## Sizes and speed
 
-Shipped files of version 0.1.1 (`node scripts/size.mjs`):
+Shipped files of version 0.2.0 (`node scripts/size.mjs`):
 
 | File | Bytes | gzip -9 |
 | --- | ---: | ---: |
-| WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 882,966 | 319,087 |
-| wasm-bindgen glue (`dist/wasm/latticegate.js`) | 30,272 | 5,034 |
-| TypeScript wrapper (`dist/*.js`, 32 files, unminified) | 329,812 | 91,549 |
+| WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 933,972 | 334,365 |
+| wasm-bindgen glue (`dist/wasm/latticegate.js`) | 36,092 | 5,673 |
+| TypeScript wrapper (`dist/*.js`, 46 files, unminified) | 579,463 | 178,212 |
 
 | Entry point (Node.js) | JavaScript it loads | gzip -9 |
 | --- | ---: | ---: |
-| `latticegate` (13 modules, plus the glue and the module above) | 64,272 | 18,933 |
-| `latticegate` with the runtime path (18 modules: `crypto-mode.js`, `primitives.js`, `seed.js`, `private-key.js`, `jwt-split.js` added); not in 0.1.1, measured on `main` | 117,543 | 32,609 |
-| `latticegate`, where the runtime has ML-DSA or ML-KEM: the self-test vectors, loaded once with a dynamic `import()`; not in 0.1.1 | +52,372 | +34,577 |
-| `latticegate/jwks`: in addition (jwks.js, http.js, keycache.js) | +40,271 | +12,850 |
-| `latticegate/issuer`: in addition (issuer.js, http.js) | +29,563 | +9,484 |
-| `latticegate/session`: in addition (session.js, http.js) | +34,466 | +11,080 |
-| `latticegate/auth`: in addition (auth.js, http.js, jwks.js, keycache.js) | +59,477 | +17,953 |
-| `latticegate/hono`: in addition (hono.js, auth.js, http.js, jwks.js, keycache.js) | +61,134 | +18,431 |
-| `latticegate/express`: in addition (express.js, auth.js, http.js, jwks.js, keycache.js) | +61,954 | +18,693 |
-| `latticegate/fastify`: in addition (fastify.js, auth.js, http.js, jwks.js, keycache.js) | +63,813 | +19,246 |
-| `latticegate/tanstack-start`: in addition (tanstack-start.js, auth.js, http.js, jwks.js, keycache.js) | +63,892 | +19,215 |
-| `latticegate/koa`: in addition (koa.js, auth.js, http.js, jwks.js, keycache.js) | +62,057 | +18,736 |
-| `latticegate/elysia`: in addition (elysia.js, auth.js, http.js, jwks.js, keycache.js) | +62,521 | +18,901 |
-| `latticegate/nestjs`: in addition (nestjs.js, auth.js, http.js, jwks.js, keycache.js) | +64,983 | +19,596 |
-| `latticegate/sveltekit`: in addition (sveltekit.js, auth.js, http.js, jwks.js, keycache.js); not in 0.1.1, measured on `main` | +64,751 | +19,497 |
-| `latticegate/h3`: in addition (h3.js, auth.js, http.js, jwks.js, keycache.js); not in 0.1.1, measured on `main` | +65,088 | +19,442 |
-| `latticegate/astro`: in addition (astro.js, auth.js, http.js, jwks.js, keycache.js); not in 0.1.1, measured on `main` | +63,911 | +19,217 |
-| `latticegate/react-router`: in addition (react-router.js, auth.js, http.js, jwks.js, keycache.js); not in 0.1.1, measured on `main` | +65,695 | +19,576 |
-| `latticegate/exchange`: in addition (exchange.js, classical.js, http.js, keycache.js, issuer.js) | +143,990 | +40,542 |
-| `latticegate/better-auth`: in addition (better-auth.js, http.js, issuer.js) | +39,491 | +12,021 |
-| `latticegate/testing`: in addition (testing.js, http.js, issuer.js, jwks.js, keycache.js; for tests only) | +95,920 | +27,568 |
-| `latticegate/client` alone (client.js, errors.js: no root entry, no glue, no WebAssembly module); not in 0.1.1, measured on `main` | 38,100 | 11,244 |
+| `latticegate` (18 modules, plus the glue and the module above) | 120,061 | 33,284 |
+| `latticegate/jwks`: in addition (jwks.js, http.js, keycache.js, telemetry.js) | +52,093 | +15,897 |
+| `latticegate/issuer`: in addition (issuer.js, http.js) | +46,114 | +13,860 |
+| `latticegate/session`: in addition (session.js, http.js) | +34,785 | +11,203 |
+| `latticegate/auth`: in addition (auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +72,583 | +21,362 |
+| `latticegate/hono`: in addition (hono.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +74,240 | +21,837 |
+| `latticegate/express`: in addition (express.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +75,198 | +22,134 |
+| `latticegate/fastify`: in addition (fastify.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +77,551 | +22,868 |
+| `latticegate/tanstack-start`: in addition (tanstack-start.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +76,998 | +22,622 |
+| `latticegate/koa`: in addition (koa.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +75,273 | +22,161 |
+| `latticegate/elysia`: in addition (elysia.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +78,722 | +23,130 |
+| `latticegate/nestjs`: in addition (nestjs.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +82,511 | +24,203 |
+| `latticegate/sveltekit`: in addition (sveltekit.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +77,900 | +22,916 |
+| `latticegate/h3`: in addition (h3.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +78,194 | +22,852 |
+| `latticegate/astro`: in addition (astro.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +77,017 | +22,618 |
+| `latticegate/react-router`: in addition (react-router.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +78,801 | +22,975 |
+| `latticegate/exchange`: in addition (exchange.js, classical.js, http.js, keycache.js, exchange-preset.js, issuer.js, exchange-presets.js) | +204,631 | +53,969 |
+| `latticegate/better-auth`: in addition (better-auth.js, http.js, issuer.js) | +56,042 | +16,385 |
+| `latticegate/testing`: in addition (testing.js, http.js, issuer.js, jwks.js, keycache.js, telemetry.js) | +126,652 | +35,447 |
+| `latticegate`, where the runtime has ML-DSA or ML-KEM: the self-test vectors (selftest-vectors.js, loaded on first use) | +52,372 | +34,577 |
+| `latticegate/client` alone (client.js, errors.js; no root entry, no glue, no module) | 38,100 | 11,244 |
 
 The auth kit's subpaths are loaded only when imported; `import "latticegate"`
 loads none of them (`scripts/test-exports.mjs` checks this). Their sizes are
@@ -2606,17 +2600,16 @@ of the browser test page, which uses the whole API, emitted 28,339 bytes of
 minified JavaScript plus the `.wasm` asset. Load it lazily (a dynamic `import()`) on pages that
 do not need it.
 
-With the runtime path (not in 0.1.1, measured on `main`), the WebAssembly
-module is 900,118 bytes (325,365 gzip -9) and the glue 36,092 (5,673): the
-functions that split token signing and verification around the primitive.
-The module is still loaded where the runtime's own ML-DSA and ML-KEM are
-used, because tokens, keys and policy run in it and the self-test compares
-the runtime with it; so nothing is smaller to load, and operations are
-faster.
+The module and the glue include the functions that split token signing
+and verification around the runtime's primitive (the runtime path, new in
+0.2.0). The module is still loaded where the runtime's own ML-DSA and
+ML-KEM are used, because tokens, keys and policy run in it and the
+self-test compares the runtime with it; so nothing is smaller to load, and
+operations are faster.
 
 Time per operation on the runtime path, `LATTICEGATE_CRYPTO=runtime` against
 `wasm`, Node.js 26.13.0 on an Apple M-series machine, mean of 300 to 500
-runs after warm-up, in milliseconds (not in 0.1.1, measured on `main`):
+runs after warm-up, in milliseconds (measured on `main` before the 0.2.0 release):
 
 | | Key generation | Sign / encapsulate | Verify / decapsulate | `jwt.sign` | `jwt.verify` |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -2768,7 +2761,7 @@ tells you how much classical traffic is left.
 
 ```toml
 [dependencies]
-latticegate-jose = "0.1"
+latticegate-jose = "0.2"
 ```
 
 Or run `cargo add latticegate-jose`. The API documentation is on
@@ -2933,8 +2926,7 @@ issuer cannot express, and check their claims yourself.
 
 ### A key in a key-management service
 
-> [!note] Not in 0.1.1
-> Remote signers are published with the next release.
+Remote signers are new in 0.2.0.
 
 `AccessTokenIssuerBuilder::signer` takes a [`Signer`](https://docs.rs/latticegate-jose/latest/latticegate_jose/trait.Signer.html)
 in place of a `SigningKey`: a key held by a key-management service, which
@@ -2995,7 +2987,7 @@ statements: the algorithm in the allow-list and the
 the `classical` feature (off by default):
 
 ```toml
-latticegate-jose = { version = "0.1", features = ["classical"] }
+latticegate-jose = { version = "0.2", features = ["classical"] }
 ```
 
 ```rust
@@ -3272,7 +3264,7 @@ sign-in stays classical.
 
 ```toml
 [dependencies]
-latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }
+latticegate-tower = { version = "0.2", features = ["axum", "fetch"] }
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -3536,9 +3528,8 @@ adapter for actix-web, and the Python package's adapters use it too.
 
 ## gRPC with tonic (feature `tonic`)
 
-> [!note] Not in 0.1.1
-> The `tonic` feature, `authenticate_values` and `Rejection::code` come in
-> 0.2.0.
+The `tonic` feature, `authenticate_values` and `Rejection::code` are new in
+0.2.0.
 
 ```toml
 [dependencies]
@@ -3691,7 +3682,7 @@ same requests to both
 
 ```toml
 [dependencies]
-latticegate-tower = { version = "0.1", features = ["exchange", "fetch", "axum"] }
+latticegate-tower = { version = "0.2", features = ["exchange", "fetch", "axum"] }
 ```
 
 ```rust
@@ -3847,7 +3838,7 @@ never in `[dependencies]`.
 
 ```toml
 [dev-dependencies]
-latticegate-tower = { version = "0.1", features = ["axum", "testing"] }
+latticegate-tower = { version = "0.2", features = ["axum", "testing"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 tower = { version = "0.5", features = ["util"] }
 ```
@@ -4438,10 +4429,8 @@ rules, the order of checks and the error codes of the Rust crates and the
 npm package. The module has no dependencies and no cgo; ML-DSA comes from
 Go's own `crypto/mldsa`.
 
-> [!note] Not in 0.1.1
-> The Go module is published with the next release, as the tag
-> `go/v0.2.0` of this repository. Until then, use it from a clone:
-> `go mod edit -replace github.com/BetaBots-LLC/latticegate/go=../latticegate/go`.
+The module is new in 0.2.0. Its versions are the tags `go/v<version>` of
+this repository, the first `go/v0.2.0`.
 
 latticegate is experimental and unaudited. See
 [compliance](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/compliance.md) for what the project claims, and the
@@ -4953,10 +4942,6 @@ same order, with the same error codes and the same answers.
 > rely on it to protect production secrets yet. See
 > [what this build does not protect against](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/bindings/python/README.md#what-this-build-does-not-protect-against).
 
-> [!note] Not in 0.1.1
-> The Python package is published with the next release (0.2.0). Until
-> then, build it from a clone (see [Building from source](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/bindings/python/README.md#building-from-source)).
-
 ## Install
 
 ```sh
@@ -5325,9 +5310,6 @@ it as `signer` instead of a private key, and verifies every signature KMS
 returns before it issues a token
 ([ADR 0019](https://latticegate.dev/docs/project/decisions/0019-remote-signers)).
 
-> [!note] Not in 0.1.1
-> This package is published with the next release.
-
 > [!warning] Status: experimental, unaudited, not yet exercised against AWS KMS
 > latticegate is unaudited. This package makes no claim about AWS KMS
 > beyond what AWS documents
@@ -5460,9 +5442,6 @@ in AWS KMS. `AccessTokenIssuerBuilder::signer` takes it instead of a
 `SigningKey`, and the issuer verifies every signature KMS returns before it
 issues a token
 ([ADR 0019](https://latticegate.dev/docs/project/decisions/0019-remote-signers)).
-
-> [!note] Not in 0.1.1
-> This crate is published with the next release.
 
 > [!warning] Status: experimental, unaudited, not yet exercised against AWS KMS
 > latticegate is unaudited. This crate makes no claim about AWS KMS beyond
@@ -5631,10 +5610,10 @@ report of what is actually running.
 
 ```toml
 [dependencies]
-latticegate = "0.1"                                          # ML-DSA, ML-KEM
-# latticegate = { version = "0.1", features = ["hybrid"] }   # + X25519MLKEM768, X-Wing
-# latticegate = { version = "0.1", features = ["slh-dsa"] }  # + SLH-DSA (detached signatures)
-# latticegate = { version = "0.1", features = ["aws-lc"] }   # ML-DSA and ML-KEM in AWS-LC (see below)
+latticegate = "0.2"                                          # ML-DSA, ML-KEM
+# latticegate = { version = "0.2", features = ["hybrid"] }   # + X25519MLKEM768, X-Wing
+# latticegate = { version = "0.2", features = ["slh-dsa"] }  # + SLH-DSA (detached signatures)
+# latticegate = { version = "0.2", features = ["aws-lc"] }   # ML-DSA and ML-KEM in AWS-LC (see below)
 ```
 
 Or run `cargo add latticegate` (`--features hybrid` for the hybrids,
@@ -6143,39 +6122,38 @@ Or download a prebuilt binary from
 [GitHub Releases](https://github.com/BetaBots-LLC/latticegate/releases):
 archives for Linux (x86-64, arm64), macOS (arm64, x86-64) and Windows
 (x86-64), named `latticegate-<version>-<target>.tar.gz` (`.zip` for
-Windows), built with the `hybrid`, `classical` and `slh-dsa` features. Each archive has a signed
+Windows), built with the `hybrid`, `classical`, `slh-dsa` and `scan-tls` features. Each archive has a signed
 build attestation, and the release lists every archive's SHA-256 in
 `SHA256SUMS`:
 
 ```sh
-gh attestation verify latticegate-0.1.1-x86_64-unknown-linux-gnu.tar.gz --repo BetaBots-LLC/latticegate
+gh attestation verify latticegate-0.2.0-x86_64-unknown-linux-musl.tar.gz --repo BetaBots-LLC/latticegate
 sha256sum --check --ignore-missing SHA256SUMS   # or: shasum -a 256 --check --ignore-missing SHA256SUMS
 ```
 
 From a checkout of this repository:
 `cargo install --locked --path crates/cli`.
 
-> [!note] Not in 0.1.1
-> From the next release, three more ways, all with the release's binaries:
->
-> - **npm**, for JavaScript projects, nothing compiled:
->   `npx latticegate-cli doctor`, or `npm install --save-dev latticegate-cli`
->   and then `npx latticegate`. Linux (x86-64, arm64), macOS (arm64,
->   x86-64) and Windows (x86-64), Node.js 20 or later. The package holds a
->   launcher; npm installs the binary for your platform as an optional
->   dependency, and nothing runs at install time
->   ([how it works](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/cli)).
-> - **cargo-binstall**: `cargo binstall latticegate-cli` downloads the
->   release archive for your machine instead of compiling.
-> - **Homebrew** (macOS, Linux): each GitHub release carries the formula
->   `latticegate.rb`.
->
-> The Linux archives then hold static (musl) binaries that run on any
-> distribution, Alpine included, and are named
-> `latticegate-<version>-x86_64-unknown-linux-musl.tar.gz` and
-> `latticegate-<version>-aarch64-unknown-linux-musl.tar.gz`. Those of 0.1.x
-> are `-unknown-linux-gnu`, linked against the system's glibc. Why:
-> [ADR 0008](https://latticegate.dev/docs/project/decisions/0008-command-line-tool-on-npm-and-binstall).
+Three more ways, all with the release's binaries (since 0.2.0):
+
+- **npm**, for JavaScript projects, nothing compiled:
+  `npx latticegate-cli doctor`, or `npm install --save-dev latticegate-cli`
+  and then `npx latticegate`. Linux (x86-64, arm64), macOS (arm64,
+  x86-64) and Windows (x86-64), Node.js 20 or later. The package holds a
+  launcher; npm installs the binary for your platform as an optional
+  dependency, and nothing runs at install time
+  ([how it works](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/cli)).
+- **cargo-binstall**: `cargo binstall latticegate-cli` downloads the
+  release archive for your machine instead of compiling.
+- **Homebrew** (macOS, Linux): each GitHub release carries the formula
+  `latticegate.rb`.
+
+The Linux archives hold static (musl) binaries that run on any
+distribution, Alpine included, and are named
+`latticegate-<version>-x86_64-unknown-linux-musl.tar.gz` and
+`latticegate-<version>-aarch64-unknown-linux-musl.tar.gz`. Those of 0.1.x
+are `-unknown-linux-gnu`, linked against the system's glibc. Why:
+[ADR 0008](https://latticegate.dev/docs/project/decisions/0008-command-line-tool-on-npm-and-binstall).
 
 ## Five-minute tour
 
@@ -6529,7 +6507,7 @@ $ latticegate verify --json --key issuer.pub.jwk --signature notes.sig notes.txt
 
 | `slh-dsa` | off | SLH-DSA (FIPS 205), the six SHAKE parameter sets `SLH-DSA-SHAKE-128s` to `-256f`, for `keygen` (PEM, hex), `sign` and `verify`: detached signatures only. `jwk` and `jwt` refuse SLH-DSA keys (no JOSE identifier is registered). `doctor` and `policy check` explain its sizes and what each profile permits. |
 | `aws-lc` | off | ML-DSA and ML-KEM in [AWS-LC](https://github.com/aws/aws-lc), through `aws-lc-rs`, instead of the first-party code ([ADR 0016](https://latticegate.dev/docs/project/decisions/0016-a-second-backend-aws-lc)). Needs a C compiler (on Windows x86-64 also NASM, or `AWS_LC_SYS_PREBUILT_NASM=1`). ML-DSA keys and tokens are unchanged. What AWS-LC cannot do here is refused with exit status 2 and `error.code` `not-supported-by-backend`: a `--context` or `--context-hex`, ML-KEM key generation and ML-KEM seed keys (expanded PEM keys work), SLH-DSA, X-Wing. `sign` and `verify` read the message into memory (up to 1 GiB) instead of streaming it. `latticegate info` names the backend and lists the refusals. Not in the prebuilt binaries. |
-| `scan-tls` | off | `scan tls`: rustls with a TLS provider of this crate's own, in Rust (no C compiler): X25519, P-256, P-384, the first-party ML-KEM and the three hybrid groups of RFC 10024; AES-GCM and ChaCha20-Poly1305; ECDSA, Ed25519, RSA and ML-DSA verification ([ADR 0020](https://latticegate.dev/docs/project/decisions/0020-scan)). Without it, `scan tls` exits 2 with `feature-not-enabled`; `scan code` needs no feature. Needs Rust 1.87. In the prebuilt binaries from the next release. |
+| `scan-tls` | off | `scan tls`: rustls with a TLS provider of this crate's own, in Rust (no C compiler): X25519, P-256, P-384, the first-party ML-KEM and the three hybrid groups of RFC 10024; AES-GCM and ChaCha20-Poly1305; ECDSA, Ed25519, RSA and ML-DSA verification ([ADR 0020](https://latticegate.dev/docs/project/decisions/0020-scan)). Without it, `scan tls` exits 2 with `feature-not-enabled`; `scan code` needs no feature. Needs Rust 1.87. In the prebuilt binaries since 0.2.0. |
 | `dit` | off | On AArch64 processors that have it, sets the `DIT` bit (data-independent timing) around every operation on a private key and restores it afterwards. Does nothing on other architectures. `latticegate info` says whether it is on. It is one hardening measure, not a claim that the code is constant-time ([ADR 0007](https://latticegate.dev/docs/project/decisions/0007-data-independent-timing-on-aarch64)). Since 0.1.1. |
 
 ```sh
@@ -6537,17 +6515,17 @@ cargo install latticegate-cli --locked --features classical   # or --features hy
 ```
 
 The prebuilt binaries on GitHub Releases are built with `hybrid`,
-`classical` and `slh-dsa` (and `scan-tls` from the next release); each
+`classical`, `slh-dsa` and `scan-tls`; each
 stays off until a command asks for it (`--accept-classical`, `--alg
 X-Wing`, `--alg SLH-DSA-SHAKE-128s` or an SLH-DSA key, `scan tls`). They are
 not built with `dit` or `aws-lc` yet.
 
 `latticegate info` names the backend. Without features (a run on
-2026-12-09, aarch64-apple-darwin):
+2026-12-10, aarch64-apple-darwin):
 
 ```console
 $ latticegate info
-latticegate 0.1.1 (command-line tool)
+latticegate 0.2.0 (command-line tool)
 backend:    native (experimental — unaudited)
 audited:    no   FIPS 140-3 validated: no
 
@@ -6577,7 +6555,7 @@ Built with `--features aws-lc` (same day and machine):
 
 ```console
 $ latticegate info
-latticegate 0.1.1 (command-line tool)
+latticegate 0.2.0 (command-line tool)
 backend:    aws-lc (third-party — not reviewed by this project)
 library:    AWS-LC 5.12.0, the non-FIPS build (aws-lc-sys), through aws-lc-rs; not an AWS-LC-FIPS module
 claims:     none: this project makes no FIPS 140-3 validation claim and no audit claim for any build
@@ -8070,12 +8048,12 @@ or leave `publicKey` out and let it be derived.
 
 ### ERR_UNEXPECTED_ALGORITHM
 
-Raised by: no function of npm package version 0.1.1.
+Raised by: no function of npm package version 0.2.0.
 
 **What it means:** a key was imported for one algorithm but belongs to
 another (an ML-DSA-44 key where ML-DSA-87 is configured). The key was not
 loaded. The code is reserved in the npm package for key imports that name
-an expected algorithm (such as PKCS#8), which version 0.1.1 does not offer;
+an expected algorithm (such as PKCS#8), which version 0.2.0 does not offer;
 the Rust crate `latticegate` raises it as `Error::UnexpectedAlgorithm`.
 
 **Most likely cause:** loading the key file of another parameter set.
@@ -8952,13 +8930,9 @@ failed.
 
 ## In Go
 
-> [!note] Not in 0.1.1
-> The Go module ([guide](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/go/README.md)) is published with the next
-> release.
-
-The Go module returns a `*latticegate.Error` (possibly wrapped) whose
-`Code` is the code of this page and whose `Kind` is its kind;
-`latticegate.CodeOf(err)` reads the code through wrapping, and
+The Go module ([guide](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/go/README.md)) returns a `*latticegate.Error`
+(possibly wrapped) whose `Code` is the code of this page and whose `Kind`
+is its kind; `latticegate.CodeOf(err)` reads the code through wrapping, and
 `Error.Docs()` is the URL of the code's section here. Match on the code,
 never on the message. These are the codes it returns, and where:
 
@@ -8982,15 +8956,12 @@ The middleware answers each code as the npm package's does (400, 401, 403,
 
 ## In Python
 
-> [!note] Not in 0.1.1
-> The Python package ([guide](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/bindings/python/README.md)) is published
-> on PyPI with the next release.
-
-The Python package raises `latticegate.LatticegateError`, whose `code` is
-the code of this page, `kind` its kind, `message` what to do next (never a
-key or a token) and `docs` the URL of the code's section here. Match on the
-code, never on the message. The codes come from the Rust core it is built
-on; these are the codes it raises, and where:
+The Python package ([guide](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/bindings/python/README.md)) raises
+`latticegate.LatticegateError`, whose `code` is the code of this page,
+`kind` its kind, `message` what to do next (never a key or a token) and
+`docs` the URL of the code's section here. Match on the code, never on the
+message. The codes come from the Rust core it is built on; these are the
+codes it raises, and where:
 
 | Code | Raised by (Python) |
 | --- | --- |
@@ -9152,8 +9123,7 @@ The middleware can report what it accepts and refuses, as OpenTelemetry
 metrics and spans: how many requests still arrive with a classical token
 during a migration, why requests are refused, how long verification takes,
 how often the issuer's key set is fetched. It is off unless you turn it on,
-and the names below are the same in both languages. From 0.2.0 (not in
-0.1.1).
+and the names below are the same in both languages. From 0.2.0.
 
 | | TypeScript (`latticegate`) | Rust (`latticegate-tower`) |
 | --- | --- | --- |
@@ -9573,7 +9543,7 @@ separate orders service.
 0.1.1 and later. With 0.1.0, use
 [`createAuthenticator`](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/recipes/protect-an-api.md#any-other-framework-createauthenticator). Their
 forms that refuse before the body is parsed, Elysia's `auth.onRequest` and
-NestJS's `auth.middleware`, come in 0.2.0.
+NestJS's `auth.middleware`, are new in 0.2.0.
 
 ## Koa (3 or 2)
 
@@ -10586,7 +10556,7 @@ for gRPC answers in a tonic server, [Protect a gRPC service](https://raw.githubu
 `axum` is the `Auth` extractor):
 
 ```toml
-latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }
+latticegate-tower = { version = "0.2", features = ["axum", "fetch"] }
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -10790,7 +10760,7 @@ missing scope, 503 when the keys cannot be fetched, always with
 `Cache-Control: no-store` and the JSON body every latticegate middleware sends (`{"error": …,
 "message": …}`, a fixed text per kind of refusal that never says why); the reason goes to `on_reject`.
 
-**Not in 0.1.1:** `latticegate-actix` is new in 0.2.0.
+`latticegate-actix` is new in 0.2.0.
 
 `Cargo.toml` (`fetch` is the built-in HTTPS client for `RemoteJwks`; the
 crate needs Rust 1.89, because every actix-web release for older compilers
@@ -10952,7 +10922,7 @@ the stable error code in the metadata entry `latticegate-error-code`. The
 message never contains the token or a claim; the reason goes to
 `on_reject`.
 
-**Not in 0.1.1:** the `tonic` feature is new in 0.2.0.
+The `tonic` feature is new in 0.2.0.
 
 `Cargo.toml` (`fetch` is the built-in HTTPS client for `RemoteJwks`):
 
@@ -11235,7 +11205,7 @@ fn main() -> Result<(), latticegate_jose::Error> {
 `Cargo.toml`:
 
 ```toml
-latticegate-jose = "0.1"
+latticegate-jose = "0.2"
 ```
 
 ## Command line
@@ -13485,16 +13455,14 @@ $ latticegate jwk thumbprint issuer.pub.jwk
 
 # Sign tokens with a key in AWS KMS
 
-> [!note] Not in 0.1.1
-> The `signer` option, `latticegate-aws-kms` (npm) and `latticegate-aws-kms`
-> (crates.io) are published with the next release.
-
 **Use it when** your signing key must stay in a key-management service: a
 policy, an auditor or your own threat model says the private key may not be
 in the issuer's memory, its environment or its secret store. AWS KMS signs
 with ML-DSA ([its documentation](https://docs.aws.amazon.com/kms/latest/developerguide/mldsa.html)),
 so the issuer can hand it each token to sign. Everything else stays as it
-is: verifiers see ordinary ML-DSA tokens and the same JWK Set.
+is: verifiers see ordinary ML-DSA tokens and the same JWK Set. The
+`signer` option and both packages `latticegate-aws-kms` (npm and crates.io)
+are new in 0.2.0.
 
 What changes, and why ([ADR 0019](https://raw.githubusercontent.com/BetaBots-LLC/latticegate/main/docs/decisions/0019-remote-signers.md)):
 
@@ -14060,7 +14028,7 @@ and never sign new tokens with them.
 `Cargo.toml` (the `classical` feature is off by default and needs Rust 1.87):
 
 ```toml
-latticegate-jose = { version = "0.1", features = ["classical"] }
+latticegate-jose = { version = "0.2", features = ["classical"] }
 ```
 
 ```rust
@@ -14608,7 +14576,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 ```toml
-latticegate-policy = "0.1"
+latticegate-policy = "0.2"
 ```
 
 ## Command line
@@ -14906,7 +14874,7 @@ fn main() -> Result<(), latticegate::Error> {
 ```
 
 ```toml
-latticegate = "0.1"
+latticegate = "0.2"
 ```
 
 ### Release files with SLH-DSA (Rust, feature `slh-dsa`)
@@ -14943,7 +14911,7 @@ fn main() -> Result<(), latticegate::Error> {
 ```
 
 ```toml
-latticegate = { version = "0.1", features = ["slh-dsa"] }
+latticegate = { version = "0.2", features = ["slh-dsa"] }
 ```
 
 ## Command line
@@ -15734,7 +15702,7 @@ one to one.
 
 | jsonwebtoken 12 | latticegate-jose |
 | --- | --- |
-| `jsonwebtoken = { version = "12", features = ["rust_crypto"] }` | `latticegate-jose = "0.1"`; during the change, `features = ["classical"]` |
+| `jsonwebtoken = { version = "12", features = ["rust_crypto"] }` | `latticegate-jose = "0.2"`; during the change, `features = ["classical"]` |
 | `EncodingKey::from_ec_pem(..)`, `from_rsa_pem(..)` | `SigningKey::from_jwk(&private_jwk)`, made once with `SigningKey::generate(Algorithm::MlDsa65)?.to_jwk()` |
 | `encode(&Header::new(Algorithm::ES256), &claims, &key)` | `key.sign_jwt(&claims)`: the algorithm and `kid` are the key's |
 | `header.kid = Some(..)` | `key.with_kid(..)`; without it, the key's RFC 9964 thumbprint |
@@ -15803,7 +15771,7 @@ fn check(token: &str) -> Result<Claims, jsonwebtoken::errors::Error> {
 ## After
 
 ```toml
-latticegate-jose = "0.1"
+latticegate-jose = "0.2"
 serde = { version = "1", features = ["derive"] }
 ```
 
@@ -15956,7 +15924,7 @@ they verify (`post_quantum: false`) and counts them. It needs the
 `classical` feature (off by default, Rust 1.87 or later):
 
 ```toml
-latticegate-jose = { version = "0.1", features = ["classical"] }
+latticegate-jose = { version = "0.2", features = ["classical"] }
 ```
 
 The classical key must be a JWK with its `alg`: `latticegate-jose` does not

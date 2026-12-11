@@ -29,7 +29,7 @@ and never sign new tokens with them.
 `Cargo.toml` (the `classical` feature is off by default and needs Rust 1.87):
 
 ```toml
-latticegate-jose = { version = "0.1", features = ["classical"] }
+latticegate-jose = { version = "0.2", features = ["classical"] }
 ```
 
 ```rust
