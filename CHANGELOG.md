@@ -13,7 +13,7 @@ maturity label means.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-10
+## [0.2.0] - 2026-12-11
 
 Additions and fixes on top of 0.1.1, and some changes that can break code
 written for 0.1 ([docs/versioning.md](docs/versioning.md)): before you

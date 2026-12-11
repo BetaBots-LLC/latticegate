@@ -63,7 +63,7 @@ route and a passing test in a minute, in the stack they already use, with
 the identity provider they already have, and without making a security
 decision. Tracked in
 [#47](https://github.com/BetaBots-LLC/latticegate/issues/47). Released as
-0.2.0 on 2026-12-10 with everything marked done below; the rest is still to
+0.2.0 on 2026-12-11 with everything marked done below; the rest is still to
 come.
 
 ### How the pieces fit
