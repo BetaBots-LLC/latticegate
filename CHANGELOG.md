@@ -13,6 +13,13 @@ maturity label means.
 
 ## [Unreleased]
 
+### Fixed
+
+- The workspace's lockfile no longer names `ecdsa` 0.17.0, which crates.io
+  yanked after it was locked (`cargo install latticegate-cli --locked`
+  warned about it); it takes 0.17.1, and `elliptic-curve` 0.14.3 with it.
+  Both are used only by the `classical` feature.
+
 ## [0.2.0] - 2026-12-11
 
 Additions and fixes on top of 0.1.1, and some changes that can break code
