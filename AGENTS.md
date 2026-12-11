@@ -170,9 +170,14 @@ package, 24 for the example, 26 for `scripts/interop.sh`. Go 1.27 or later for
   makes them (`git commit -s`, the Developer Certificate of Origin); a tool
   never signs off, it is named in an `Assisted-by:` or `Co-Authored-By:`
   trailer.
-- CI runs only the job groups a change touches (`scripts/ci-areas.py`); the
-  one required check is `ci`. What counts as a breaking change:
-  [docs/versioning.md](docs/versioning.md).
+- CI runs only the job groups a pull request touches, from its base to its
+  head (`scripts/ci-areas.py`); the label `ci:full` runs everything
+  ([CONTRIBUTING.md](CONTRIBUTING.md#what-ci-runs)). The one required check
+  is `ci`. A new job in `ci.yml` belongs to a group in `JOBS` of that script
+  (or to `OTHER_JOBS`) and `ci` waits for it; matrix values are short ids,
+  with any display name in a `title` key. `python3 scripts/test_ci_areas.py`
+  and `node scripts/check-ci-workflow.mjs` check these. What counts as a
+  breaking change: [docs/versioning.md](docs/versioning.md).
 - A change of architecture, defaults, dependencies of a primitive, or an added
   algorithm needs a decision record in `docs/decisions/` ([GOVERNANCE.md](GOVERNANCE.md)).
 - A change to a policy profile cites the primary source for the rule.

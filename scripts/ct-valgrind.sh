@@ -19,6 +19,10 @@
 #             opt-levels 3, 1, s and z
 #   slhdsa    latticegate-slhdsa: key generation, signing and import, at
 #             opt-levels 3, 1, s and z
+#
+# SLHDSA_VALGRIND_LEVELS="z" (for example; a list such as "3 1" works too)
+# restricts the SLH-DSA run to those optimisation levels, each still with its
+# positive control; unset, every level runs. CI runs one level per job.
 set -euo pipefail
 
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -32,6 +36,7 @@ in_container() {
     --volume "$root":/work:ro \
     --volume latticegate-ct-valgrind-cache:/cache \
     --env CARGO_HOME=/cache/cargo \
+    --env SLHDSA_VALGRIND_LEVELS \
     "$image" "$@"
 }
 

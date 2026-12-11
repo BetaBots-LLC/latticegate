@@ -10,8 +10,19 @@
 set -uo pipefail
 
 cd /work/crates/slhdsa/tools/ct-valgrind
+levels="${SLHDSA_VALGRIND_LEVELS:-3 1 s z}"
+# A selection names the levels this script checks, at least one; anything
+# else (a typo, a blank) fails instead of checking nothing.
+read -ra selected <<<"$levels"
+[ "${#selected[@]}" -gt 0 ] || { echo "SLHDSA_VALGRIND_LEVELS selects no level" >&2; exit 2; }
+for level in "${selected[@]}"; do
+  case "$level" in
+    3 | 1 | s | z) ;;
+    *) echo "SLHDSA_VALGRIND_LEVELS: $level is not one of the levels 3, 1, s and z" >&2; exit 2 ;;
+  esac
+done
 status=0
-for level in ${SLHDSA_VALGRIND_LEVELS:-3 1 s z}; do
+for level in "${selected[@]}"; do
   export CARGO_TARGET_DIR="/cache/slhdsa-ct-valgrind-O$level"
   if ! CARGO_PROFILE_RELEASE_OPT_LEVEL="$level" cargo build --release --bins --quiet --locked; then
     echo "FAIL SLH-DSA: build at opt-level $level"
