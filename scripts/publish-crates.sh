@@ -131,12 +131,19 @@ print(next(p["name"] for p in json.load(sys.stdin)["packages"] if os.path.realpa
 # crate's own lockfile is the starting point, so its other dependencies are
 # the versions it is tested with.
 check_outside() {
-  local packages="$1" work directory crate unpacked
+  local packages="$1" work directory crate unpacked found=0
   work="$(mktemp -d)"
   mkdir -p "$work/registry"
   for file in "$packages"/*.crate; do
+    [ -f "$file" ] || continue
     tar -xzf "$file" -C "$work/registry"
+    found=$((found + 1))
   done
+  if [ "$found" -lt "${#CRATES[@]}" ]; then
+    echo "publish-crates: $packages holds $found of the ${#CRATES[@]} packaged workspace crates (*.crate); make them with \`cargo package --workspace --locked --no-verify\` and give its package directory" >&2
+    rm -rf "$work"
+    exit 1
+  fi
   for directory in "${OUTSIDE[@]}"; do
     crate="$(crate_name "$directory")"
     # --exclude-lockfile: writing the package's own lockfile resolves its
@@ -213,6 +220,11 @@ if [ "$mode" = "--dry-run" ]; then
     rm -rf "$cargo_home"/registry/src/-*/"$crate-$version"
   done
   cargo publish --workspace --locked --dry-run ${dirty[@]+"${dirty[@]}"}
+  # The dry run above keeps its packages where cargo chooses (today
+  # package/tmp-registry/, not package/); `cargo package` writes the same
+  # crates to package/*.crate, where it documents them. Nothing is built
+  # again: the dry run has verified each one.
+  cargo package --workspace --locked --no-verify ${dirty[@]+"${dirty[@]}"} >/dev/null 2>&1
   check_outside "$CARGO_TARGET_DIR/package"
   echo "publish-crates: dry run of ${#CRATES[@]} crates and ${#OUTSIDE[@]} outside the workspace at version $version succeeded; nothing was uploaded"
   exit 0
