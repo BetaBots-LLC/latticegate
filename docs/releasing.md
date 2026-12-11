@@ -250,9 +250,16 @@ registries check the workflow's signed identity.
   `latticegate-cli-win32-x64`: the package's page → Settings → Trusted
   Publisher → GitHub Actions. Organization or user `BetaBots-LLC`,
   repository `latticegate`, workflow filename `release.yml`, environment
-  `release`. Then, under Publishing access, choose "Require two-factor
-  authentication and disallow tokens". The six command-line packages are
-  published by the `npm-cli` job; npm checks the workflow, not the job.
+  `release`. Under "Allowed actions" choose "Allow npm publish" (the
+  workflow runs `npm publish`; without it the publisher may only stage) and
+  leave "Allow npm dist-tag" off (the workflow never runs `npm dist-tag`;
+  publishing sets `latest` itself). Then, under Publishing access, choose
+  "Require two-factor authentication and disallow tokens". The six
+  command-line packages are published by the `npm-cli` job; npm checks the
+  workflow, not the job. Until a package has its trusted publisher, the
+  workflow's upload of it ends with `404 Not Found - PUT
+  https://registry.npmjs.org/<package>`: add the publisher, then "Re-run
+  failed jobs" (`gh run rerun <run> --failed`) and approve the job again.
 - **PyPI**, for `latticegate`: a pending publisher before its first release
   ([below](#the-python-package)); nothing after it.
 - Delete the crates.io API token from the first release.
@@ -321,7 +328,12 @@ and the steps that submit the fuzz targets to OSS-Fuzz, are in
    five minutes (`fuzz/run.sh --seconds 300`) and record what it printed in
    [fuzzing.md](fuzzing.md#recorded-runs).
 3. Merge the branch. When CI is green on `main`, rehearse: Actions → release →
-   Run workflow. A run started by hand publishes nothing.
+   Run workflow (`gh workflow run release.yml --ref main`). A run started by
+   hand publishes nothing. Every job must be green, on the very commit that
+   gets the tag, before anything is published: a fault in a release script
+   cannot be mended once the tag exists. The rehearsals for 0.2.0 found
+   three such faults (relative paths that the scripts had only ever been
+   given as absolute ones), and each mend moved the release commit.
 4. Tag and push: `git tag vx.y.z && git push origin vx.y.z`.
    A release that contains a package never published before (0.2.0:
    `latticegate-slhdsa`, `latticegate-actix` and `latticegate-aws-kms` on
@@ -360,6 +372,22 @@ and the steps that submit the fuzz targets to OSS-Fuzz, are in
 
 If a job fails, fix the cause and re-run the failed jobs: nothing is
 published twice.
+
+Two things that the procedure above does not show by itself, both seen in
+the release of 0.2.0:
+
+- **npm holds an upload as staged.** After `npm publish` has printed
+  `+ <package>@x.y.z`, from the workflow or by hand, the registry may still
+  answer 404 for that version and show only the placeholder `0.0.0-stage`
+  for a new package: the version waits for a maintainer to approve it on
+  npmjs.com (the package's page, signed in, with the second factor). Only
+  then do `npm view` and `npx` see it. A script that checks the registry
+  right after the upload reports the version as missing until then; that is
+  not a failed upload, and uploading again is refused.
+- **The `release` environment asks more than once.** The publishing jobs
+  reach it at different times (`crates` and `npm` at the start, `npm-cli`
+  and `pypi` when the jobs they need have finished), and a re-run job asks
+  again. Look at the run until it has ended.
 
 ## The Python package
 
