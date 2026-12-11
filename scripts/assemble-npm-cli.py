@@ -147,10 +147,15 @@ def pack(directory: pathlib.Path, out: pathlib.Path) -> pathlib.Path:
     result = subprocess.run(
         [npm, "pack", "--json", "--ignore-scripts", "--pack-destination", str(out)],
         cwd=directory,
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
     )
+    if result.returncode != 0:
+        raise Refused(
+            f"npm pack failed in {directory} (exit status {result.returncode}): "
+            f"{result.stderr.strip() or result.stdout.strip()}; fix what npm reports and run this script again"
+        )
     return out / json.loads(result.stdout)[0]["filename"]
 
 
@@ -186,7 +191,9 @@ def main() -> int:
         if target not in TARGETS:
             raise Refused(f"unknown target {target}; the targets are {', '.join(TARGETS)}")
 
-    out = options.out
+    # Absolute: `npm pack` runs inside each package's directory, where a
+    # relative destination would name a directory that does not exist.
+    out = options.out.resolve()
     if out.exists() and any(out.iterdir()):
         raise Refused(f"{out} is not empty; give a new directory, so that nothing old is published")
     out.mkdir(parents=True, exist_ok=True)
