@@ -30,6 +30,13 @@ if [ -z "$dir" ] || { [ -n "$skip_new" ] && [ "$skip_new" != "--skip-new" ]; }; 
   echo "usage: scripts/publish-npm-cli.sh DIR --dry-run | --execute [--skip-new]" >&2
   exit 2
 fi
+if [ ! -d "$dir" ]; then
+  echo "publish-npm-cli: $dir is not a directory (a relative path is read from the repository's root); give the directory that scripts/assemble-npm-cli.py wrote" >&2
+  exit 1
+fi
+# Absolute: npm reads `npm-cli/x.tgz`, a relative path that does not begin
+# with `./`, as the GitHub repository npm-cli/x.tgz and tries to clone it.
+dir="$(cd "$dir" && pwd)"
 
 PLATFORMS=(linux-x64 linux-arm64 darwin-arm64 darwin-x64 win32-x64)
 version="$(node -p "require('./packages/cli/package.json').version")"
