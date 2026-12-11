@@ -7,9 +7,6 @@ in AWS KMS. `AccessTokenIssuerBuilder::signer` takes it instead of a
 issues a token
 ([ADR 0019](https://latticegate.dev/docs/project/decisions/0019-remote-signers)).
 
-> [!note] Not in 0.1.1
-> This crate is published with the next release.
-
 > [!warning] Status: experimental, unaudited, not yet exercised against AWS KMS
 > latticegate is unaudited. This crate makes no claim about AWS KMS beyond
 > what AWS documents

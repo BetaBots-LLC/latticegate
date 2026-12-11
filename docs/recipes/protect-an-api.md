@@ -194,7 +194,7 @@ separate orders service.
 0.1.1 and later. With 0.1.0, use
 [`createAuthenticator`](#any-other-framework-createauthenticator). Their
 forms that refuse before the body is parsed, Elysia's `auth.onRequest` and
-NestJS's `auth.middleware`, come in 0.2.0.
+NestJS's `auth.middleware`, are new in 0.2.0.
 
 ## Koa (3 or 2)
 

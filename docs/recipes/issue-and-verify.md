@@ -120,7 +120,7 @@ fn main() -> Result<(), latticegate_jose::Error> {
 `Cargo.toml`:
 
 ```toml
-latticegate-jose = "0.1"
+latticegate-jose = "0.2"
 ```
 
 ## Command line

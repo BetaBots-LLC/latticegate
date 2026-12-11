@@ -25,7 +25,7 @@ sign-in stays classical.
 
 ```toml
 [dependencies]
-latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }
+latticegate-tower = { version = "0.2", features = ["axum", "fetch"] }
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -289,9 +289,8 @@ adapter for actix-web, and the Python package's adapters use it too.
 
 ## gRPC with tonic (feature `tonic`)
 
-> [!note] Not in 0.1.1
-> The `tonic` feature, `authenticate_values` and `Rejection::code` come in
-> 0.2.0.
+The `tonic` feature, `authenticate_values` and `Rejection::code` are new in
+0.2.0.
 
 ```toml
 [dependencies]
@@ -444,7 +443,7 @@ same requests to both
 
 ```toml
 [dependencies]
-latticegate-tower = { version = "0.1", features = ["exchange", "fetch", "axum"] }
+latticegate-tower = { version = "0.2", features = ["exchange", "fetch", "axum"] }
 ```
 
 ```rust
@@ -600,7 +599,7 @@ never in `[dependencies]`.
 
 ```toml
 [dev-dependencies]
-latticegate-tower = { version = "0.1", features = ["axum", "testing"] }
+latticegate-tower = { version = "0.2", features = ["axum", "testing"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 tower = { version = "0.5", features = ["util"] }
 ```

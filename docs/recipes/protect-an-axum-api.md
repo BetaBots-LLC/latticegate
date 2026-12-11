@@ -20,7 +20,7 @@ for gRPC answers in a tonic server, [Protect a gRPC service](protect-a-grpc-serv
 `axum` is the `Auth` extractor):
 
 ```toml
-latticegate-tower = { version = "0.1", features = ["axum", "fetch"] }
+latticegate-tower = { version = "0.2", features = ["axum", "fetch"] }
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```

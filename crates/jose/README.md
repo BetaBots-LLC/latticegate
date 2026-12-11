@@ -20,7 +20,7 @@ tells you how much classical traffic is left.
 
 ```toml
 [dependencies]
-latticegate-jose = "0.1"
+latticegate-jose = "0.2"
 ```
 
 Or run `cargo add latticegate-jose`. The API documentation is on
@@ -185,8 +185,7 @@ issuer cannot express, and check their claims yourself.
 
 ### A key in a key-management service
 
-> [!note] Not in 0.1.1
-> Remote signers are published with the next release.
+Remote signers are new in 0.2.0.
 
 `AccessTokenIssuerBuilder::signer` takes a [`Signer`](https://docs.rs/latticegate-jose/latest/latticegate_jose/trait.Signer.html)
 in place of a `SigningKey`: a key held by a key-management service, which
@@ -247,7 +246,7 @@ statements: the algorithm in the allow-list and the
 the `classical` feature (off by default):
 
 ```toml
-latticegate-jose = { version = "0.1", features = ["classical"] }
+latticegate-jose = { version = "0.2", features = ["classical"] }
 ```
 
 ```rust

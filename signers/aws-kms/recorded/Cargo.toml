@@ -8,8 +8,8 @@ license = "Apache-2.0 OR MIT"
 publish = false
 
 [dev-dependencies]
-latticegate-jose = { path = "../../../crates/jose", version = "0.1.1" }
-latticegate = { path = "../../../crates/latticegate", version = "0.1.1", default-features = false }
+latticegate-jose = { path = "../../../crates/jose", version = "0.2.0" }
+latticegate = { path = "../../../crates/latticegate", version = "0.2.0", default-features = false }
 serde_json = "1.0.157"
 base64ct = { version = "1.8", features = ["alloc"] }
 

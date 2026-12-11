@@ -395,7 +395,8 @@ test("a new app's README: every placeholder filled, the package manager's comman
       assert.ok(text.includes(framework.quickStart), framework.id);
       assert.ok(text.includes(`\n${cmd.create}  `), `${framework.id}, ${name}: ${cmd.create}`);
       assert.ok(text.includes(`$(${cmd.quiet} token)" ${url}/api/orders\n`), `${framework.id}, ${name}`);
-      assert.match(text, /Not in 0\.1\.1/);
+      assert.match(text, /\nExperimental and unaudited\.\n/);
+      assert.doesNotMatch(text, /Not in 0\.|not released yet/);
     }
   }
   // Written into a new app, next to the other files, and never over a README that is there.

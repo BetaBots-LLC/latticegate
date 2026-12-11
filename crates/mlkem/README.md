@@ -226,7 +226,7 @@ feature and let the *application* (the final crate, not a library) enable
 
 ```toml
 [dependencies]
-latticegate-mlkem = "0.1"
+latticegate-mlkem = "0.2"
 getrandom = { version = "0.4", features = ["wasm_js"] }
 ```
 

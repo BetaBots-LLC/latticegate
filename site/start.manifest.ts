@@ -117,11 +117,10 @@ const REPOSITORY = "https://github.com/BetaBots-LLC/latticegate";
  * An npm example: examples/<id>, what `npm create latticegate` writes into an empty folder
  * (packages/create-latticegate/scripts/build-examples.mjs), outside the pnpm workspace, so that it
  * also opens in StackBlitz. The link follows StackBlitz's documented form for a folder of a
- * GitHub repository: https://stackblitz.com/github/<owner>/<repo>/tree/<branch>/<path>. The note
- * goes at the release that publishes what the examples need (docs/releasing.md).
+ * GitHub repository: https://stackblitz.com/github/<owner>/<repo>/tree/<branch>/<path>.
  */
 const runnable = (id: string) =>
-  `This page as a whole app, with your own sign-in as the issuer, its test and a README: [examples/${id}](${REPOSITORY}/tree/main/examples/${id}) on GitHub, or [open it in StackBlitz](https://stackblitz.com/github/BetaBots-LLC/latticegate/tree/main/examples/${id}), an editor in the browser, where \`npm create latticegate\` in the terminal makes the signing key that \`npm run dev\` needs. **Not in 0.1.1:** the example needs latticegate 0.2.0, which is not released yet; until then it runs in the repository's CI.`;
+  `This page as a whole app, with your own sign-in as the issuer, its test and a README: [examples/${id}](${REPOSITORY}/tree/main/examples/${id}) on GitHub, or [open it in StackBlitz](https://stackblitz.com/github/BetaBots-LLC/latticegate/tree/main/examples/${id}), an editor in the browser, where \`npm create latticegate\` in the terminal makes the signing key that \`npm run dev\` needs.`;
 
 const vitest =
   "`createTestIssuer` from `latticegate/testing` signs real ML-DSA tokens with a key that exists only in the test process, and gives the middleware under test its options: no identity provider, no network. Build the app from its auth options, as here, and run the file with [Vitest](https://vitest.dev).";
@@ -204,7 +203,7 @@ export const frameworks: Framework[] = [
     dependency: "elysia",
     protect: {
       file: kit("elysia"),
-      text: "`requireAuth` from `latticegate/elysia` returns the function you give to `.derive()`: the handlers registered after it get `auth`, typed. Its `onRequest`, given to `.onRequest()`, refuses a request without a valid token before Elysia parses its body, and `derive` takes the token it verified. Elysia runs `onRequest` for every request of the app, routes registered before it included: serve what must stay public (the JWK Set) outside the app, as the example app below does, or call the hook only for the paths you protect. **Not in 0.1.1:** `auth.onRequest` comes in 0.2.0; with 0.1.1, write `.derive(requireAuth(options))` alone, which refuses after Elysia parsed the body of a route that reads it.",
+      text: "`requireAuth` from `latticegate/elysia` returns the function you give to `.derive()`: the handlers registered after it get `auth`, typed. Its `onRequest`, given to `.onRequest()`, refuses a request without a valid token before Elysia parses its body, and `derive` takes the token it verified. Elysia runs `onRequest` for every request of the app, routes registered before it included: serve what must stay public (the JWK Set) outside the app, as the example app below does, or call the hook only for the paths you protect. `.derive(requireAuth(options))` alone refuses only after Elysia parsed the body of a route that reads it.",
     },
     test: { file: kit("testing-elysia"), text: vitest },
     example: runnable("elysia"),
@@ -217,7 +216,7 @@ export const frameworks: Framework[] = [
     dependency: "@nestjs/core",
     protect: {
       file: kit("nestjs"),
-      text: '`requireAuth` from `latticegate/nestjs` is a guard, on the Express or the Fastify platform: `@UseGuards(auth)` on a controller or a handler, or `app.useGlobalGuards(auth)` for every route. `auth.from(req)` returns the verified token. Nest runs guards after it has parsed the body, so also register `auth.middleware` in `main.ts`, before `app.listen()`: `app.use("/api", auth.middleware)` refuses a request without a valid token before Nest parses its body, and the guard takes the token it verified. **Not in 0.1.1:** `auth.middleware` comes in 0.2.0; with 0.1.1, use the guard alone, which refuses after Nest parsed the body.',
+      text: '`requireAuth` from `latticegate/nestjs` is a guard, on the Express or the Fastify platform: `@UseGuards(auth)` on a controller or a handler, or `app.useGlobalGuards(auth)` for every route. `auth.from(req)` returns the verified token. Nest runs guards after it has parsed the body, so also register `auth.middleware` in `main.ts`, before `app.listen()`: `app.use("/api", auth.middleware)` refuses a request without a valid token before Nest parses its body, and the guard takes the token it verified.',
     },
     test: { file: kit("testing-nestjs"), text: vitest },
     example: runnable("nestjs"),
@@ -230,7 +229,7 @@ export const frameworks: Framework[] = [
     dependency: "@sveltejs/kit",
     protect: {
       file: kit("sveltekit"),
-      text: "**Not in 0.1.1:** `latticegate/sveltekit` comes in 0.2.0; with 0.1.1, follow [Protect an API in any framework](../recipes/any-framework.md). `requireAuth` from `latticegate/sveltekit` is a `handle` hook for SvelteKit 3: export it from `src/hooks.server.ts`, or put it in SvelteKit's `sequence(...)`. A `+server.ts` handler, `load` function or form action reads the verified token from `event.locals.auth`. SvelteKit's own CSRF check answers a `POST` without a `Content-Type` from another origin before any hook: send `Content-Type: application/json` from API clients.",
+      text: "`requireAuth` from `latticegate/sveltekit` is a `handle` hook for SvelteKit 3: export it from `src/hooks.server.ts`, or put it in SvelteKit's `sequence(...)`. A `+server.ts` handler, `load` function or form action reads the verified token from `event.locals.auth`. SvelteKit's own CSRF check answers a `POST` without a `Content-Type` from another origin before any hook: send `Content-Type: application/json` from API clients.",
     },
     test: {
       file: kit("testing-sveltekit"),
@@ -246,7 +245,7 @@ export const frameworks: Framework[] = [
     dependency: "h3",
     protect: {
       file: kit("h3"),
-      text: "**Not in 0.1.1:** `latticegate/h3` comes in 0.2.0; with 0.1.1, follow [Protect an API in any framework](../recipes/any-framework.md). `requireAuth` from `latticegate/h3` is middleware for H3 2 and H3 1: `app.use(auth)` for every route after it, or, in a Nitro or Nuxt server route, `export default defineEventHandler(auth.protect((event, token) => ...))`, where the handler receives the verified token. `auth.from(event)` gives it in a handler behind the middleware.",
+      text: "`requireAuth` from `latticegate/h3` is middleware for H3 2 and H3 1: `app.use(auth)` for every route after it, or, in a Nitro or Nuxt server route, `export default defineEventHandler(auth.protect((event, token) => ...))`, where the handler receives the verified token. `auth.from(event)` gives it in a handler behind the middleware.",
     },
     test: { file: kit("testing-h3"), text: vitest },
     example: runnable("h3"),
@@ -259,7 +258,7 @@ export const frameworks: Framework[] = [
     dependency: "astro",
     protect: {
       file: kit("astro"),
-      text: "**Not in 0.1.1:** `latticegate/astro` comes in 0.2.0; with 0.1.1, follow [Protect an API in any framework](../recipes/any-framework.md). `requireAuth` from `latticegate/astro` is an `onRequest` middleware for Astro 7: export it from `src/middleware.ts`, or put it in Astro's `sequence(...)`. Endpoints and pages rendered on demand (`export const prerender = false`) read the verified token from `context.locals.auth`; a prerendered page is a file that no middleware protects.",
+      text: "`requireAuth` from `latticegate/astro` is an `onRequest` middleware for Astro 7: export it from `src/middleware.ts`, or put it in Astro's `sequence(...)`. Endpoints and pages rendered on demand (`export const prerender = false`) read the verified token from `context.locals.auth`; a prerendered page is a file that no middleware protects.",
     },
     test: {
       file: kit("testing-astro"),
@@ -275,7 +274,7 @@ export const frameworks: Framework[] = [
     dependency: "@react-router/dev",
     protect: {
       file: kit("react-router"),
-      text: "**Not in 0.1.1:** `latticegate/react-router` comes in 0.2.0; with 0.1.1, follow [Protect an API in any framework](../recipes/any-framework.md). `requireAuth` from `latticegate/react-router` wraps the loaders and actions of React Router 8 in framework mode: `auth.protect((args, token) => ...)` runs your function only with a verified token, its second argument. For a route and its children, `export const middleware = [auth.middleware]`, and `auth.from(context)` in their loaders and actions.",
+      text: "`requireAuth` from `latticegate/react-router` wraps the loaders and actions of React Router 8 in framework mode: `auth.protect((args, token) => ...)` runs your function only with a verified token, its second argument. For a route and its children, `export const middleware = [auth.middleware]`, and `auth.from(context)` in their loaders and actions.",
     },
     test: {
       file: kit("testing-react-router"),

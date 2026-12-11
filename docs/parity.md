@@ -17,14 +17,10 @@ is a bug.
 
 ## Go: the same behaviour on the standard library
 
-> [!note] Not in 0.1.1
-> The Go module (`go/`, [ADR 0015](decisions/0015-go-module.md)) is
-> published with the next release.
-
-The Go module (`github.com/BetaBots-LLC/latticegate/go`,
-[guide](../go/README.md)) is a third implementation of the token layer, on
-Go's standard library alone (`crypto/mldsa`, Go 1.27). What it has, beside
-the other two:
+The Go module (`github.com/BetaBots-LLC/latticegate/go`, new in 0.2.0;
+[guide](../go/README.md), [ADR 0015](decisions/0015-go-module.md)) is a
+third implementation of the token layer, on Go's standard library alone
+(`crypto/mldsa`, Go 1.27). What it has, beside the other two:
 
 | Piece | TypeScript | Rust | Go |
 | --- | --- | --- | --- |
@@ -67,12 +63,9 @@ Deliberate differences:
 
 ## Python: the Rust core, through PyO3
 
-> [!note] Not in 0.1.1
-> The Python package (`bindings/python/`, [ADR 0017](decisions/0017-python-package.md),
-> [guide](../bindings/python/README.md)) is published on PyPI with the next
-> release.
-
-The Python package is not a fourth implementation: its checks are the Rust
+The Python package (`bindings/python/`, new in 0.2.0;
+[guide](../bindings/python/README.md),
+[ADR 0017](decisions/0017-python-package.md)) is not a fourth implementation: its checks are the Rust
 core's (`latticegate-jose`, and `latticegate-tower`'s
 `AuthLayer::authenticate_values`), compiled into the package. What it has,
 in the column of each language:
@@ -148,10 +141,8 @@ Deliberate differences:
 
 ## Signing with a key elsewhere: `signer` and `Signer`
 
-> [!note] Not in 0.1.1
-> Remote signers ([ADR 0019](decisions/0019-remote-signers.md)) and the
-> packages `latticegate-aws-kms` (npm and crates.io) are published with the
-> next release.
+Remote signers ([ADR 0019](decisions/0019-remote-signers.md)) and the
+packages `latticegate-aws-kms` (npm and crates.io) are new in 0.2.0.
 
 An issuer can sign through a signer instead of a local key: a key held by a
 key-management service. TypeScript: `createIssuer({ issuer, audience,

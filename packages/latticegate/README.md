@@ -7,8 +7,8 @@ with policy profiles that tell you which algorithms to accept and whether
 your tokens fit through your cookies, headers and proxies, and the pieces
 every application otherwise writes itself: an issuer with key rotation, a
 cached JWK Set client, opaque session cookies, and middleware for Hono,
-Express, Fastify, TanStack Start, Koa, Elysia and NestJS (and, from 0.2.0,
-SvelteKit, H3, Astro and React Router). One package for
+Express, Fastify, TanStack Start, Koa, Elysia, NestJS, SvelteKit, H3, Astro
+and React Router. One package for
 browsers, bundlers, Node.js, Deno, Bun and Cloudflare Workers.
 
 > [!warning] Experimental and unaudited
@@ -216,7 +216,8 @@ export const ordersAnswer = (request: Request) =>
 
 `latticegate/koa`, `latticegate/elysia` and `latticegate/nestjs` are in
 0.1.1 and later; `latticegate/sveltekit`, `latticegate/h3`,
-`latticegate/astro` and `latticegate/react-router` (below) come in 0.2.0.
+`latticegate/astro` and `latticegate/react-router` (below) in 0.2.0 and
+later.
 
 With Koa (3 or 2):
 
@@ -246,8 +247,8 @@ runs `onRequest` for every request of the app, whatever the route, and
 cannot limit it to some routes: serve what must stay public outside the app,
 or call the hook only for some paths (see the reference below). `.derive(auth)`
 alone, as in 0.1.1, still protects the routes after it, but after Elysia
-parsed the body of a route that reads it (`auth.onRequest` comes in 0.2.0;
-with 0.1.1, write `.derive(requireAuth(options))` alone):
+parsed the body of a route that reads it (`auth.onRequest` is new in
+0.2.0; with 0.1.1, write `.derive(requireAuth(options))` alone):
 
 <!-- tested: examples/kit/elysia.ts -->
 ```ts
@@ -272,8 +273,8 @@ middleware. Nest runs guards after the platform parsed the body; registered
 in `main.ts` before `app.listen()`, `auth.middleware` refuses a request
 without a valid token first, on either platform, and the guard takes the
 token it verified. The guard alone, as in 0.1.1, still protects the route,
-but after the body is parsed (`auth.middleware` comes in 0.2.0; with 0.1.1,
-use the guard alone):
+but after the body is parsed (`auth.middleware` is new in 0.2.0; with
+0.1.1, use the guard alone):
 
 <!-- tested: examples/kit/nestjs.ts -->
 ```ts
@@ -369,12 +370,6 @@ export const auth = requireAuth({
 // app/routes/api.orders.ts (also for an action; or export const middleware = [auth.middleware])
 export const loader = auth.protect((_args, token) => Response.json({ user: token.claims.sub }));
 ```
-
-> [!note] Not in 0.1.1
-> `latticegate/sveltekit`, `latticegate/h3`, `latticegate/astro` and
-> `latticegate/react-router` are on `main` and come in 0.2.0. With 0.1.1,
-> call `createAuthenticator` in the framework's hook yourself, in the three
-> steps of [Protect an API in any framework](https://latticegate.dev/docs/recipes/any-framework).
 
 With anything that takes a `Request` (Cloudflare Workers, Bun, Deno):
 
@@ -1263,7 +1258,7 @@ the command that makes one) and returns:
 `previousKeys` and `nextKeys` take public JWKs; an entry with private
 material, or a key published twice, is refused at start-up.
 
-**A key in a key-management service** (from 0.2.0; not in 0.1.1): pass a
+**A key in a key-management service** (from 0.2.0): pass a
 `signer` instead of `key`, for example `await createAwsKmsSigner({ client,
 kmsKeyId })` from the package
 [`latticegate-aws-kms`](https://github.com/BetaBots-LLC/latticegate/tree/main/packages/aws-kms)
@@ -2274,38 +2269,37 @@ is served from another origin, that origin must also be allowed by
 
 ## Sizes and speed
 
-Shipped files of version 0.1.1 (`node scripts/size.mjs`):
+Shipped files of version 0.2.0 (`node scripts/size.mjs`):
 
 | File | Bytes | gzip -9 |
 | --- | ---: | ---: |
-| WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 882,966 | 319,087 |
-| wasm-bindgen glue (`dist/wasm/latticegate.js`) | 30,272 | 5,034 |
-| TypeScript wrapper (`dist/*.js`, 32 files, unminified) | 329,812 | 91,549 |
+| WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 933,972 | 334,365 |
+| wasm-bindgen glue (`dist/wasm/latticegate.js`) | 36,092 | 5,673 |
+| TypeScript wrapper (`dist/*.js`, 46 files, unminified) | 579,463 | 178,212 |
 
 | Entry point (Node.js) | JavaScript it loads | gzip -9 |
 | --- | ---: | ---: |
-| `latticegate` (13 modules, plus the glue and the module above) | 64,272 | 18,933 |
-| `latticegate` with the runtime path (18 modules: `crypto-mode.js`, `primitives.js`, `seed.js`, `private-key.js`, `jwt-split.js` added); not in 0.1.1, measured on `main` | 117,543 | 32,609 |
-| `latticegate`, where the runtime has ML-DSA or ML-KEM: the self-test vectors, loaded once with a dynamic `import()`; not in 0.1.1 | +52,372 | +34,577 |
-| `latticegate/jwks`: in addition (jwks.js, http.js, keycache.js) | +40,271 | +12,850 |
-| `latticegate/issuer`: in addition (issuer.js, http.js) | +29,563 | +9,484 |
-| `latticegate/session`: in addition (session.js, http.js) | +34,466 | +11,080 |
-| `latticegate/auth`: in addition (auth.js, http.js, jwks.js, keycache.js) | +59,477 | +17,953 |
-| `latticegate/hono`: in addition (hono.js, auth.js, http.js, jwks.js, keycache.js) | +61,134 | +18,431 |
-| `latticegate/express`: in addition (express.js, auth.js, http.js, jwks.js, keycache.js) | +61,954 | +18,693 |
-| `latticegate/fastify`: in addition (fastify.js, auth.js, http.js, jwks.js, keycache.js) | +63,813 | +19,246 |
-| `latticegate/tanstack-start`: in addition (tanstack-start.js, auth.js, http.js, jwks.js, keycache.js) | +63,892 | +19,215 |
-| `latticegate/koa`: in addition (koa.js, auth.js, http.js, jwks.js, keycache.js) | +62,057 | +18,736 |
-| `latticegate/elysia`: in addition (elysia.js, auth.js, http.js, jwks.js, keycache.js) | +62,521 | +18,901 |
-| `latticegate/nestjs`: in addition (nestjs.js, auth.js, http.js, jwks.js, keycache.js) | +64,983 | +19,596 |
-| `latticegate/sveltekit`: in addition (sveltekit.js, auth.js, http.js, jwks.js, keycache.js); not in 0.1.1, measured on `main` | +64,751 | +19,497 |
-| `latticegate/h3`: in addition (h3.js, auth.js, http.js, jwks.js, keycache.js); not in 0.1.1, measured on `main` | +65,088 | +19,442 |
-| `latticegate/astro`: in addition (astro.js, auth.js, http.js, jwks.js, keycache.js); not in 0.1.1, measured on `main` | +63,911 | +19,217 |
-| `latticegate/react-router`: in addition (react-router.js, auth.js, http.js, jwks.js, keycache.js); not in 0.1.1, measured on `main` | +65,695 | +19,576 |
-| `latticegate/exchange`: in addition (exchange.js, classical.js, http.js, keycache.js, issuer.js) | +143,990 | +40,542 |
-| `latticegate/better-auth`: in addition (better-auth.js, http.js, issuer.js) | +39,491 | +12,021 |
-| `latticegate/testing`: in addition (testing.js, http.js, issuer.js, jwks.js, keycache.js; for tests only) | +95,920 | +27,568 |
-| `latticegate/client` alone (client.js, errors.js: no root entry, no glue, no WebAssembly module); not in 0.1.1, measured on `main` | 38,100 | 11,244 |
+| `latticegate` (18 modules, plus the glue and the module above) | 120,061 | 33,284 |
+| `latticegate/jwks`: in addition (jwks.js, http.js, keycache.js, telemetry.js) | +52,093 | +15,897 |
+| `latticegate/issuer`: in addition (issuer.js, http.js) | +46,114 | +13,860 |
+| `latticegate/session`: in addition (session.js, http.js) | +34,785 | +11,203 |
+| `latticegate/auth`: in addition (auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +72,583 | +21,362 |
+| `latticegate/hono`: in addition (hono.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +74,240 | +21,837 |
+| `latticegate/express`: in addition (express.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +75,198 | +22,134 |
+| `latticegate/fastify`: in addition (fastify.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +77,551 | +22,868 |
+| `latticegate/tanstack-start`: in addition (tanstack-start.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +76,998 | +22,622 |
+| `latticegate/koa`: in addition (koa.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +75,273 | +22,161 |
+| `latticegate/elysia`: in addition (elysia.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +78,722 | +23,130 |
+| `latticegate/nestjs`: in addition (nestjs.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +82,511 | +24,203 |
+| `latticegate/sveltekit`: in addition (sveltekit.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +77,900 | +22,916 |
+| `latticegate/h3`: in addition (h3.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +78,194 | +22,852 |
+| `latticegate/astro`: in addition (astro.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +77,017 | +22,618 |
+| `latticegate/react-router`: in addition (react-router.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +78,801 | +22,975 |
+| `latticegate/exchange`: in addition (exchange.js, classical.js, http.js, keycache.js, exchange-preset.js, issuer.js, exchange-presets.js) | +204,631 | +53,969 |
+| `latticegate/better-auth`: in addition (better-auth.js, http.js, issuer.js) | +56,042 | +16,385 |
+| `latticegate/testing`: in addition (testing.js, http.js, issuer.js, jwks.js, keycache.js, telemetry.js) | +126,652 | +35,447 |
+| `latticegate`, where the runtime has ML-DSA or ML-KEM: the self-test vectors (selftest-vectors.js, loaded on first use) | +52,372 | +34,577 |
+| `latticegate/client` alone (client.js, errors.js; no root entry, no glue, no module) | 38,100 | 11,244 |
 
 The auth kit's subpaths are loaded only when imported; `import "latticegate"`
 loads none of them (`scripts/test-exports.mjs` checks this). Their sizes are
@@ -2321,17 +2315,16 @@ of the browser test page, which uses the whole API, emitted 28,339 bytes of
 minified JavaScript plus the `.wasm` asset. Load it lazily (a dynamic `import()`) on pages that
 do not need it.
 
-With the runtime path (not in 0.1.1, measured on `main`), the WebAssembly
-module is 900,118 bytes (325,365 gzip -9) and the glue 36,092 (5,673): the
-functions that split token signing and verification around the primitive.
-The module is still loaded where the runtime's own ML-DSA and ML-KEM are
-used, because tokens, keys and policy run in it and the self-test compares
-the runtime with it; so nothing is smaller to load, and operations are
-faster.
+The module and the glue include the functions that split token signing
+and verification around the runtime's primitive (the runtime path, new in
+0.2.0). The module is still loaded where the runtime's own ML-DSA and
+ML-KEM are used, because tokens, keys and policy run in it and the
+self-test compares the runtime with it; so nothing is smaller to load, and
+operations are faster.
 
 Time per operation on the runtime path, `LATTICEGATE_CRYPTO=runtime` against
 `wasm`, Node.js 26.13.0 on an Apple M-series machine, mean of 300 to 500
-runs after warm-up, in milliseconds (not in 0.1.1, measured on `main`):
+runs after warm-up, in milliseconds (measured on `main` before the 0.2.0 release):
 
 | | Key generation | Sign / encapsulate | Verify / decapsulate | `jwt.sign` | `jwt.verify` |
 | --- | ---: | ---: | ---: | ---: | ---: |

@@ -139,8 +139,12 @@ check_outside() {
   done
   for directory in "${OUTSIDE[@]}"; do
     crate="$(crate_name "$directory")"
-    cargo package --manifest-path "$directory/Cargo.toml" --locked --no-verify --target-dir "$work/target" \
-      ${dirty[@]+"${dirty[@]}"} >/dev/null
+    # --exclude-lockfile: writing the package's own lockfile resolves its
+    # latticegate-* dependencies on crates.io, where this version is not yet
+    # before the release (cargo stops with "failed to select a version"). The
+    # build below starts from the crate's lockfile, copied in.
+    cargo package --manifest-path "$directory/Cargo.toml" --locked --no-verify --exclude-lockfile \
+      --target-dir "$work/target" ${dirty[@]+"${dirty[@]}"} >/dev/null
     tar -xzf "$work/target/package/$crate-$version.crate" -C "$work"
     unpacked="$work/$crate-$version"
     {

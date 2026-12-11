@@ -120,9 +120,6 @@ end.
 
 ## The Go module's fuzz tests
 
-> [!note] Not in 0.1.1
-> The Go module (`go/`) is published with the next release.
-
 The Go module (`go/`, [ADR 0015](decisions/0015-go-module.md)) has native
 Go fuzz tests, seeded from the adapter kit's cases
 (`vectors/adapter-cases/cases.json`):
@@ -204,8 +201,33 @@ features reached, from the seed corpus at the start.
 > tokens. Since the fix the fixtures build 10 exchanges, find all 1,050
 > tokens and every exchange accepts some of its preset's (3 to 17), which
 > their tests check. A one-minute run of every target and the planted-panic
-> run were made again after the fix (below); the five-minute run was not,
-> and its record is of the earlier tree.
+> run were made again after the fix, and the five-minute run was made again
+> for release 0.2.0 (both below). The record of 2026-12-08 at the end is of
+> the earlier tree.
+
+### 2026-12-10, five minutes per target, release 0.2.0
+
+Tree: `d234b02bcc68`, the tree of the release commit of 0.2.0 before this
+record was added to it. Machine: Apple M2 Ultra (24 cores, 64 GB), macOS
+26.5.1, `aarch64-apple-darwin`. Toolchain: `rustc 1.102.0-nightly
+(75a3786af 2026-11-30)` (`nightly-2026-12-01`), cargo-fuzz 0.13.2,
+libfuzzer-sys 0.4.13; `cargo fuzz build -O --debug-assertions`
+(AddressSanitizer). `fuzz/run.sh --seconds 300`: the ten targets, four at a
+time, one process each, from the seed corpus that the build writes, with
+their dictionaries. Nothing was found in that time.
+
+| Target | Seconds | Executions | cov | ft | Corpus at the end | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| `bearer` | 302 | 5,197,402 | 5,526 | 7,973 | 821 | nothing found |
+| `exchange` | 303 | 3,624,926 | 8,621 | 14,543 | 1,035 | nothing found |
+| `json_parity` | 303 | 4,167,823 | 7,242 | 15,495 | 2,136 | nothing found |
+| `jwk` | 304 | 1,880,259 | 3,756 | 10,817 | 1,303 | nothing found |
+| `jws` | 302 | 3,006,809 | 7,054 | 14,686 | 1,781 | nothing found |
+| `mldsa` | 301 | 757,884 | 4,054 | 6,249 | 379 | nothing found |
+| `mlkem` | 302 | 2,983,388 | 2,477 | 3,696 | 89 | nothing found |
+| `pkix` | 302 | 442,382 | 6,408 | 12,089 | 562 | nothing found |
+| `policy` | 301 | 2,099,072 | 6,201 | 24,654 | 3,335 | nothing found |
+| `slhdsa` | 302 | 87,362 | 1,794 | 2,696 | 219 | nothing found |
 
 ### 2026-12-09, `pkix`, `mldsa`, `mlkem`, `jws` with `FUZZ_FEATURES=aws-lc`, one minute
 

@@ -1,6 +1,6 @@
 {
   "name": "latticegate-aws-kms",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "A latticegate signer for AWS KMS: issue post-quantum (ML-DSA, RFC 9964) access tokens with a key held in AWS KMS. Experimental and unaudited.",
   "type": "module",
   "license": "MIT OR Apache-2.0",

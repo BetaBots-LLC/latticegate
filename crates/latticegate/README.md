@@ -17,10 +17,10 @@ report of what is actually running.
 
 ```toml
 [dependencies]
-latticegate = "0.1"                                          # ML-DSA, ML-KEM
-# latticegate = { version = "0.1", features = ["hybrid"] }   # + X25519MLKEM768, X-Wing
-# latticegate = { version = "0.1", features = ["slh-dsa"] }  # + SLH-DSA (detached signatures)
-# latticegate = { version = "0.1", features = ["aws-lc"] }   # ML-DSA and ML-KEM in AWS-LC (see below)
+latticegate = "0.2"                                          # ML-DSA, ML-KEM
+# latticegate = { version = "0.2", features = ["hybrid"] }   # + X25519MLKEM768, X-Wing
+# latticegate = { version = "0.2", features = ["slh-dsa"] }  # + SLH-DSA (detached signatures)
+# latticegate = { version = "0.2", features = ["aws-lc"] }   # ML-DSA and ML-KEM in AWS-LC (see below)
 ```
 
 Or run `cargo add latticegate` (`--features hybrid` for the hybrids,

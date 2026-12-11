@@ -13,92 +13,63 @@ maturity label means.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10
+
+Additions and fixes on top of 0.1.1, and some changes that can break code
+written for 0.1 ([docs/versioning.md](docs/versioning.md)): before you
+upgrade, read the list of them at the top of this release's changelog, each
+with what to do. Still experimental and unaudited.
+
+**Upgrading from 0.1.** Each of these can break code written for 0.1:
+
+- Every crate and npm package: depend on 0.2 (`latticegate-jose = "0.2"`,
+  `"latticegate": "^0.2.0"`); `"0.1"` and `^0.1.0` never select it.
+- `latticegate-mldsa`: `sign_prehashed` and `verify_prehashed` refuse a
+  pre-hash function weaker than the parameter set (`Error::PreHashTooWeak`),
+  for signatures made with 0.1 too: pre-hash with SHA2-512, SHA3-512 or
+  SHAKE256 and sign again, or sign the message itself with `sign` (the list
+  of pairings is under Changed).
+- `latticegate-tower` (and the new `latticegate-actix`): a refusal carries a
+  JSON body instead of an empty one, and `Rejection::response` and
+  `AuthService` need a body type that can be made from `&'static str`: use
+  axum's `Body`, `Full<Bytes>`, `String`, `Bytes` or `Vec<u8>` instead of
+  `Empty` or `BoxBody`, put `auth.grpc()` in front of a tonic server, and
+  update tests that expect an empty body.
+- `latticegate-tower`: `Bearer` after a comma in one `Authorization` value
+  is 400 `ERR_BEARER_MULTIPLE` (0.1: 401 without a code, or 400
+  `ERR_BEARER_MALFORMED`), and a value over the token limit plus 64 bytes
+  is 401 `ERR_JWT_TOO_LARGE` before it is parsed: update tests and alerts
+  that expect 0.1's answers (the npm middleware, too, now looks for a second
+  credential before it reads the scheme).
+- `latticegate-mlkem` and `latticegate`: importing an expanded ML-KEM
+  decapsulation key refuses one whose secret part does not belong to its
+  public part (and, with `aws-lc`, one with a coefficient of ŝ encoded at or
+  above q): replace such a stored key, from its seed if you have it; keys
+  from key generation or from seeds are not affected.
+- Command-line tool: the Linux release archives are named
+  `…-unknown-linux-musl.tar.gz` instead of `…-unknown-linux-gnu.tar.gz`:
+  change scripts that download an archive by name.
+- `latticegate/fastify`: `requireAuth` is an `onRequest` hook, so a request
+  without a token gets 401 instead of Fastify's 415 or 400: give it to
+  routes as `{ onRequest: auth }`; `{ preHandler: auth }` still protects the
+  route, after the body is parsed.
+- `latticegate-jose` does every ML-DSA operation through `latticegate`, a new
+  dependency: in a build where any crate enables `latticegate/aws-lc`, its
+  tokens are signed and verified in AWS-LC and `sign_with_rng` returns
+  `Error::Configuration`; check `latticegate::backend::active()` if your
+  build must use the first-party code.
+- npm: on Node.js 24.7 or later and in Chrome, `mldsa`, `mlkem`,
+  `jwk.generate`, `jwt.sign` and `jwt.verify` run the primitive in the
+  runtime's WebCrypto after a self-test, and `info().backend` can be
+  `"runtime"`, `"none"` or `"mixed"`: `init({ crypto: "wasm" })` or
+  `LATTICEGATE_CRYPTO=wasm` keeps 0.1's WebAssembly-only path, and
+  TypeScript that switches on `info().backend` must handle the new values.
+- npm: an SLH-DSA algorithm name is answered with
+  `ERR_ALGORITHM_NOT_ENABLED` instead of `ERR_UNKNOWN_ALGORITHM`: match on
+  the new code.
+
 ### Added
 
-- `latticegate-cli` on npm: `npx latticegate-cli doctor` runs the
-  command-line tool with nothing compiled, on Linux (x86-64, arm64), macOS
-  (arm64, x86-64) and Windows (x86-64), with Node.js 20 or later. npm
-  installs one `latticegate-cli-<platform>` package that holds the release
-  binary; the launcher checks that package's version and passes arguments,
-  streams, exit status and signals through. Nothing is downloaded and
-  nothing runs at install time. If the launcher cannot run the binary it
-  exits with status 5 and one of `unsupported-platform`,
-  `binary-not-installed`, `binary-version-mismatch` or `binary-not-started`,
-  and says what to do next
-  ([ADR 0008](docs/decisions/0008-command-line-tool-on-npm-and-binstall.md),
-  [#24](https://github.com/BetaBots-LLC/latticegate/issues/24)).
-- `cargo binstall latticegate-cli` downloads the release archive instead of
-  compiling.
-- Each GitHub release carries a Homebrew formula, `latticegate.rb`.
-- `npx latticegate …` now says that the tool is `npx latticegate-cli …`,
-  through a 592-byte `bin` in the library package. The library has no binary
-  and no install script.
-- `latticegate/testing`: the adapter kit. `createAdapterFixture`,
-  `adapterCases(fixture)` and `checkAdapter({ fixture, send })` publish the
-  57 requests every adapter must answer correctly, so that an adapter for
-  any framework can be held to the same bar. The requests cover header
-  spellings and malformations, two `Authorization` fields, a token in the
-  URL, bad tokens, scopes, every method, a value planted before the adapter,
-  a body that the server cannot parse (a request without a token must be
-  refused before its body is parsed), and a JWK Set outage. The runner works with any test runner: it resolves
-  to a report and asserts nothing itself
-  ([#31](https://github.com/BetaBots-LLC/latticegate/issues/31)).
-- The recipe [Write an adapter](docs/recipes/write-an-adapter.md): an
-  adapter for Node.js `http` in about thirty lines, tested with the kit, and
-  a list of adapters maintained elsewhere that pass it (empty for now).
-  Adding a kit case is a minor release
-  ([docs/versioning.md](docs/versioning.md#the-adapter-kit)).
-- Migration guides for code that signs and verifies tokens with another
-  library today: [`jsonwebtoken` on npm](docs/recipes/migrate-from-jsonwebtoken.md),
-  [`jose`](docs/recipes/migrate-from-jose.md) and the
-  [Rust `jsonwebtoken` crate](docs/recipes/migrate-from-jsonwebtoken-rust.md).
-  Each maps the calls people use to their replacement, says what does not
-  carry over (HS256 shared-secret tokens, reading a token without verifying
-  it, PEM key files), shows how to accept both kinds of token during the
-  change, and how much tokens grow. Every "after" block runs in CI
-  ([#28](https://github.com/BetaBots-LLC/latticegate/issues/28)).
-- `latticegate/sveltekit`, `latticegate/h3`, `latticegate/astro` and
-  `latticegate/react-router`: `requireAuth` for SvelteKit 3 (a `handle`
-  hook, `event.locals.auth`), H3 2 and 1 (middleware, and
-  `auth.protect(fn)` for Nitro and Nuxt server routes), Astro 7
-  (`onRequest`, `context.locals.auth`) and React Router 8 in framework mode
-  (`auth.protect(fn)` for loaders and actions, `auth.middleware`). Same
-  options, typed claims, start-up check and answers as the other adapters.
-  Each is held to the adapter kit through the framework's own request
-  handling. Two framework limits are documented and asserted by the tests:
-  SvelteKit's CSRF check answers some requests without a token with 403
-  before any hook runs, and Astro on Node.js sees only the first of two
-  `Authorization` fields
-  ([#29](https://github.com/BetaBots-LLC/latticegate/issues/29)).
-- `latticegate-tower`: a new `exchange` feature, the RFC 8693 token exchange
-  in Rust (`TokenExchange`, `Upstream` presets for Clerk, Auth0, Supabase
-  Auth and OpenID Connect, `TokenEndpoint` for axum and Tower). It verifies
-  an identity provider's classical, quantum-vulnerable token (RS256, ES256
-  or EdDSA; verification only,
-  [ADR 0006](docs/decisions/0006-token-exchange-accepts-classical-signatures.md))
-  and mints a new, short-lived ML-DSA token in exchange, with the same
-  checks, error codes and HTTP answers as `latticegate/exchange`. The
-  provider's sign-in stays classical. Needs Rust 1.87. Both languages run
-  the same 100 cases, and a differential test sends the same requests to
-  both; what still differs is in [docs/parity.md](docs/parity.md)
-  ([#33](https://github.com/BetaBots-LLC/latticegate/issues/33)).
-- `latticegate-jose`: an `AccessTokenIssuer` can serve several audiences
-  (call `.audience(..)` once for each), and `sign_with` with `IssueOptions`
-  chooses the audience, the lifetime or the time of issue of one token.
-- Quick starts on the website, one per framework at
-  `/docs/start/<framework>` (every npm adapter, and axum): install, where
-  the tokens come from (your own sign-in, Clerk, Auth0, Supabase, Better
-  Auth or any OpenID Connect provider), the protected route, its test, and
-  what a refused request gets. They are generated from tested files, and
-  the site's build check confirms that every code block matches one. A
-  "Choose your stack" picker leads to them from the landing page, and code
-  blocks that show one framework have tabs for the others
-  ([#27](https://github.com/BetaBots-LLC/latticegate/issues/27)).
-- [What changes for you](docs/what-changes.md): post-quantum signatures in
-  one screen, for people new to them.
-- Tested examples for testing Fastify, Koa, Elysia, NestJS, SvelteKit, H3,
-  Astro and React Router routes, and for exchanging Auth0, Supabase and
-  OpenID Connect tokens (`packages/latticegate/examples/kit/`).
 - `npm create latticegate` (also `pnpm`, `yarn` and `bun create`), the new
   package `create-latticegate`: in a Hono, Express, Fastify, TanStack Start,
   Koa, Elysia, NestJS, SvelteKit, H3, Astro or React Router project it
@@ -118,15 +89,26 @@ maturity label means.
   fails when one drifts, and each one's test runs. `examples/axum` is the
   axum quick start as a program. Each quick start links to its example
   ([#26](https://github.com/BetaBots-LLC/latticegate/issues/26)).
-- `latticegate/exchange` and `latticegate-tower` (feature `exchange`):
-  presets `workos`, `firebase`, `cognito`, `entra`, `okta` and `keycloak`
-  (`workos(...)` and the others in TypeScript, `Upstream::preset("okta")`
-  in Rust), each with the provider's documented issuer, key set, algorithm
-  and token rules, cited in the preset data, and a recipe
-  `docs/recipes/exchange-<provider>-token.md`. The providers' tokens stay
-  classical and quantum-vulnerable; the exchange mints a new ML-DSA token.
-  The quick starts' stack picker offers the six
-  ([#32](https://github.com/BetaBots-LLC/latticegate/issues/32)).
+- Quick starts on the website, one per framework at
+  `/docs/start/<framework>` (every npm adapter, and axum): install, where
+  the tokens come from (your own sign-in, Clerk, Auth0, Supabase, Better
+  Auth or any OpenID Connect provider), the protected route, its test, and
+  what a refused request gets. They are generated from tested files, and
+  the site's build check confirms that every code block matches one. A
+  "Choose your stack" picker leads to them from the landing page, and code
+  blocks that show one framework have tabs for the others
+  ([#27](https://github.com/BetaBots-LLC/latticegate/issues/27)).
+- Migration guides for code that signs and verifies tokens with another
+  library today: [`jsonwebtoken` on npm](docs/recipes/migrate-from-jsonwebtoken.md),
+  [`jose`](docs/recipes/migrate-from-jose.md) and the
+  [Rust `jsonwebtoken` crate](docs/recipes/migrate-from-jsonwebtoken-rust.md).
+  Each maps the calls people use to their replacement, says what does not
+  carry over (HS256 shared-secret tokens, reading a token without verifying
+  it, PEM key files), shows how to accept both kinds of token during the
+  change, and how much tokens grow. Every "after" block runs in CI
+  ([#28](https://github.com/BetaBots-LLC/latticegate/issues/28)).
+- [What changes for you](docs/what-changes.md): post-quantum signatures in
+  one screen, for people new to them.
 - [latticegate.dev/playground](https://latticegate.dev/playground) runs
   the npm package's WebAssembly build in your browser. Paste a token to see
   its header and claims (labelled not verified), whether its algorithm is
@@ -137,6 +119,121 @@ maturity label means.
   paste is sent anywhere, and private keys are refused. Every `ERR_*`
   section of the error reference and every quick start links to it
   ([#34](https://github.com/BetaBots-LLC/latticegate/issues/34)).
+- `latticegate/sveltekit`, `latticegate/h3`, `latticegate/astro` and
+  `latticegate/react-router`: `requireAuth` for SvelteKit 3 (a `handle`
+  hook, `event.locals.auth`), H3 2 and 1 (middleware, and
+  `auth.protect(fn)` for Nitro and Nuxt server routes), Astro 7
+  (`onRequest`, `context.locals.auth`) and React Router 8 in framework mode
+  (`auth.protect(fn)` for loaders and actions, `auth.middleware`). Same
+  options, typed claims, start-up check and answers as the other adapters.
+  Each is held to the adapter kit through the framework's own request
+  handling. Two framework limits are documented and asserted by the tests:
+  SvelteKit's CSRF check answers some requests without a token with 403
+  before any hook runs, and Astro on Node.js sees only the first of two
+  `Authorization` fields
+  ([#29](https://github.com/BetaBots-LLC/latticegate/issues/29)).
+- `latticegate/nestjs`: `auth.middleware`, for `app.use()` in `main.ts`,
+  refuses a request without a valid token before Nest parses its body, on
+  Express and on Fastify; the guard takes the token it verified, never a
+  value on the request, so controllers need no change. `latticegate/elysia`:
+  `auth.onRequest`, for `.onRequest()` before `.derive(auth)`, does the same
+  for Elysia. Both early forms pass every case of the adapter kit
+  ([#60](https://github.com/BetaBots-LLC/latticegate/issues/60)).
+- `latticegate/testing`: the adapter kit. `createAdapterFixture`,
+  `adapterCases(fixture)` and `checkAdapter({ fixture, send })` publish the
+  57 requests every adapter must answer correctly, so that an adapter for
+  any framework can be held to the same bar. The requests cover header
+  spellings and malformations, two `Authorization` fields, two Bearer
+  credentials joined by a comma, a second word after a valid token, a token
+  in the URL, bad tokens, claims changed after signing, scopes, every method
+  (OPTIONS, POST, PUT, PATCH and DELETE with a valid token among them), a
+  value planted before the adapter (alone, and followed by an expired
+  token), a body that the server cannot parse (a request without a token
+  must be refused before its body is parsed), and a JWK Set outage. The
+  runner works with any test runner: it resolves to a report and asserts
+  nothing itself
+  ([#31](https://github.com/BetaBots-LLC/latticegate/issues/31),
+  [#68](https://github.com/BetaBots-LLC/latticegate/issues/68)).
+- The recipe [Write an adapter](docs/recipes/write-an-adapter.md): an
+  adapter for Node.js `http` in about thirty lines, tested with the kit, and
+  a list of adapters maintained elsewhere that pass it (empty for now).
+  Adding a kit case is a minor release
+  ([docs/versioning.md](docs/versioning.md#the-adapter-kit)).
+- Tested examples for testing Fastify, Koa, Elysia, NestJS, SvelteKit, H3,
+  Astro and React Router routes, and for exchanging Auth0, Supabase and
+  OpenID Connect tokens (`packages/latticegate/examples/kit/`).
+- The adapter kit's request cases as data for other languages,
+  `vectors/adapter-cases/cases.json`: the Go middleware, the Python
+  adapters and the Rust adapters (axum, actix-web, tonic) run them, and
+  each runner asserts its count. Next to it, `bearer-values.json`: 2,038
+  `Authorization` values with the outcome of each, written by the Rust
+  reference and run by TypeScript, Go and Python, so that "the same rules"
+  is a file ([#68](https://github.com/BetaBots-LLC/latticegate/issues/68)).
+  `scripts/interop.sh` exchanges tokens and JWKs between Rust, TypeScript,
+  Go and Python in every direction.
+- `latticegate-actix`: actix-web middleware (`AuthMiddleware`) and an
+  extractor (`Auth<C>`) with the checks, answers and error codes of
+  `AuthLayer`. It refuses before the body is read and never takes a planted
+  token as verified. Needs Rust 1.89, because every actix-web release that
+  builds with 1.85 has open advisories
+  ([ADR 0013](docs/decisions/0013-actix-web-and-tonic.md),
+  [#30](https://github.com/BetaBots-LLC/latticegate/issues/30)).
+- `latticegate-tower`: a feature `tonic` for gRPC. `auth.grpc()` is a Tower
+  layer for a tonic server; `auth.interceptor()` is for keys held in memory
+  only. Refusals map to `UNAUTHENTICATED`, `PERMISSION_DENIED` and
+  `UNAVAILABLE`, with the error code in the metadata entry
+  `latticegate-error-code`. `authorization-bin` is refused as malformed
+  (`ERR_BEARER_MALFORMED`).
+- `latticegate-tower`: `AuthLayer::authenticate_values()`, the entry point
+  that every Rust adapter uses, `Rejection::code()`, the stable error code,
+  `Rejection::body`, `Rejection::keys_unavailable`, `server_error_response`,
+  `MalformedCredentials::MultipleCredentials` and `GrpcAuthService`;
+  `latticegate-jose`: `Verifier::max_token_len`. Recipes
+  [Protect an actix-web API](docs/recipes/protect-an-actix-web-api.md) and
+  [Protect a gRPC service](docs/recipes/protect-a-grpc-service.md).
+- `latticegate-jose`: an `AccessTokenIssuer` can serve several audiences:
+  call `.audience(..)` once for each (a second call was an error in 0.1).
+  With several audiences, `sign` refuses to guess; `sign_with` with
+  `IssueOptions` chooses the audience, the lifetime or the time of issue of
+  one token.
+- Remote signers: `createIssuer({ signer })` in `latticegate/issuer`, and
+  `AccessTokenIssuerBuilder::signer` with `sign_async` in `latticegate-jose`.
+  The issuer verifies every signature it gets back before it returns a
+  token; a wrong signature, a refusal, a panic or a missed deadline ends in
+  `ERR_SIGNER_SIGNATURE_INVALID`, `ERR_SIGNER_REFUSED` or
+  `ERR_SIGNER_UNAVAILABLE` and no token. One timer thread per process in
+  Rust, and at most 128 signatures in flight per issuer by default
+  ([ADR 0019](docs/decisions/0019-remote-signers.md),
+  [#37](https://github.com/BetaBots-LLC/latticegate/issues/37)).
+- `latticegate-aws-kms`, on npm (`createAwsKmsSigner`) and on crates.io
+  (`AwsKmsSigner`; Rust 1.94.1, the AWS SDK's minimum): sign tokens with an
+  ML-DSA key held in AWS KMS. The key's ARN is pinned at start-up, and the
+  expected public key can be pinned by thumbprint. Each token's header and
+  claims go to the service to be signed; a signing input over 4,096 bytes
+  is refused. Tested against a local stand-in for the service, not yet
+  against the service itself: see the package's README and the recipe
+  "Sign tokens with a key in AWS KMS".
+- `latticegate-tower`: a new `exchange` feature, the RFC 8693 token exchange
+  in Rust (`TokenExchange`, `Upstream` presets for Clerk, Auth0, Supabase
+  Auth and OpenID Connect, `TokenEndpoint` for axum and Tower). It verifies
+  an identity provider's classical, quantum-vulnerable token (RS256, ES256
+  or EdDSA; verification only,
+  [ADR 0006](docs/decisions/0006-token-exchange-accepts-classical-signatures.md))
+  and mints a new, short-lived ML-DSA token in exchange, with the same
+  checks, error codes and HTTP answers as `latticegate/exchange`. The
+  provider's sign-in stays classical. Needs Rust 1.87. Both languages run
+  the same 145 cases, and a differential test sends the same requests to
+  both; what still differs is in [docs/parity.md](docs/parity.md)
+  ([#33](https://github.com/BetaBots-LLC/latticegate/issues/33)).
+- `latticegate/exchange` and `latticegate-tower` (feature `exchange`):
+  presets `workos`, `firebase`, `cognito`, `entra`, `okta` and `keycloak`
+  (`workos(...)` and the others in TypeScript, `Upstream::preset("okta")`
+  in Rust), each with the provider's documented issuer, key set, algorithm
+  and token rules, cited in the preset data, and a recipe
+  `docs/recipes/exchange-<provider>-token.md`. The providers' tokens stay
+  classical and quantum-vulnerable; the exchange mints a new ML-DSA token.
+  The quick starts' stack picker offers the six
+  ([#32](https://github.com/BetaBots-LLC/latticegate/issues/32)).
 - `latticegate/client`: `createAuthFetch({ origins, getToken, refresh })`
   returns a `fetch` that attaches `Authorization: Bearer` only to the exact
   origins listed (no wildcards, `http:` only for loopback). It refuses a
@@ -168,83 +265,6 @@ maturity label means.
   [#35](https://github.com/BetaBots-LLC/latticegate/issues/35)). The recipe
   [Watch a migration](docs/recipes/watch-a-migration.md) shows the share of
   classical tokens over time.
-- Fuzzing: nine cargo-fuzz targets for tokens, JWKs, ML-DSA and ML-KEM
-  encodings, PKCS#8, SPKI and PEM, the `Authorization` header, the token
-  exchange and policy profiles, each with property checks. Pull requests
-  fuzz the targets whose code changed, a panic planted in each parser must
-  be found within that budget, and the files for OSS-Fuzz are included
-  ([docs/fuzzing.md](docs/fuzzing.md),
-  [#44](https://github.com/BetaBots-LLC/latticegate/issues/44)). An OpenSSF
-  Scorecard workflow publishes its result.
-- `latticegate-slhdsa`: SLH-DSA (FIPS 205) in safe, allocation-free, `no_std`
-  Rust, for the six SHAKE parameter sets (SLH-DSA-SHAKE-128s, -128f, -192s,
-  -192f, -256s, -256f). Seeds as private keys, with a checked import of the
-  FIPS 205 key; hedged pure and pre-hashed signing with context strings; the
-  `dit` feature. Tested against every NIST ACVP SHAKE case of both revisions
-  (1,248), compared with RustCrypto `slh-dsa`, `fips205`, Cloudflare CIRCL
-  and OpenSSL through Node.js, checked under Valgrind and for divisions,
-  fuzzed, and checked for secrets left on the stack. Signatures are 7,856 to
-  49,856 bytes: this is for detached signatures, not for tokens. The
-  SLH-DSA-SHA2 parameter sets are not implemented
-  ([ADR 0012](docs/decisions/0012-slh-dsa.md),
-  [#46](https://github.com/BetaBots-LLC/latticegate/issues/46)).
-- `latticegate` and `latticegate-cli`: a feature `slh-dsa`, off by default
-  in the library and built into the released binaries. The six sets are
-  `SignatureAlgorithm` values beside ML-DSA; keys in files follow RFC 9909;
-  `latticegate keygen --alg SLH-DSA-SHAKE-128s`, `sign` and `verify` work,
-  with a warning that the "s" sets sign slowly. There is no JOSE form: no
-  SLH-DSA identifier is registered, so `jwk` and every `jwt` command refuse
-  such a key and say to use ML-DSA for tokens. Not in the npm package.
-- Every policy profile says what it allows for SLH-DSA, with the sentence of
-  its source quoted: `nist-default`, `pq-web` and `compat` allow all six
-  sets, `eu-hybrid` the 192 and 256 sets, and the two CNSA 2.0 profiles
-  none. SLH-DSA never appears in a token budget.
-- `sign_prehashed` and `verify_prehashed` of `latticegate-slhdsa` refuse a
-  pre-hash function weaker than the parameter set (`Error::PreHashTooWeak`).
-- `latticegate-actix`: actix-web middleware (`AuthMiddleware`) and an
-  extractor (`Auth<C>`) with the checks, answers and error codes of
-  `AuthLayer`. It refuses before the body is read and never takes a planted
-  token as verified. Needs Rust 1.89, because every actix-web release that
-  builds with 1.85 has open advisories
-  ([ADR 0013](docs/decisions/0013-actix-web-and-tonic.md),
-  [#30](https://github.com/BetaBots-LLC/latticegate/issues/30)).
-- `latticegate-tower`: a feature `tonic` for gRPC. `auth.grpc()` is a Tower
-  layer for a tonic server; `auth.interceptor()` is for keys held in memory
-  only. Refusals map to `UNAUTHENTICATED`, `PERMISSION_DENIED` and
-  `UNAVAILABLE`, with the error code in the metadata entry
-  `latticegate-error-code`. `authorization-bin` is refused as malformed
-  (`ERR_BEARER_MALFORMED`).
-- `AuthLayer::authenticate_values()`, the entry point that every Rust
-  adapter uses, and `Rejection::code()`, the stable error code. Recipes
-  [Protect an actix-web API](docs/recipes/protect-an-actix-web-api.md) and
-  [Protect a gRPC service](docs/recipes/protect-a-grpc-service.md).
-- `latticegate/nestjs`: `auth.middleware`, for `app.use()` in `main.ts`,
-  refuses a request without a valid token before Nest parses its body, on
-  Express and on Fastify; the guard takes the token it verified, never a
-  value on the request, so controllers need no change. `latticegate/elysia`:
-  `auth.onRequest`, for `.onRequest()` before `.derive(auth)`, does the same
-  for Elysia. Both early forms pass every case of the adapter kit
-  ([#60](https://github.com/BetaBots-LLC/latticegate/issues/60)).
-- npm: where the JavaScript runtime has ML-DSA or ML-KEM in WebCrypto and
-  passes a known-answer self-test at first use, `mldsa`, `mlkem`,
-  `jwk.generate`, `jwt.sign` and `jwt.verify` run the primitive there
-  (Node.js 24.7 or later, Chrome); elsewhere, or if anything disagrees with
-  the Rust core, WebAssembly as before. Same API, results and errors. The
-  core keeps every check, and a token is accepted only on a verdict that is
-  exactly true. Seeds do not enter WebAssembly memory on that path, refusals
-  included (except a call the runtime threw on, or a JWK whose `priv` cannot
-  be cut out of its text). The runtime's `crypto.subtle` functions are
-  captured before the self-test. `init({ crypto: "auto" | "wasm" |
-  "runtime" })` and `LATTICEGATE_CRYPTO` force a path; forced `runtime` runs
-  the primitive there or fails the call with `ERR_CONFIGURATION`. No claim
-  is made about the runtime's implementation
-  ([ADR 0014](docs/decisions/0014-runtime-cryptography-in-javascript.md),
-  [#38](https://github.com/BetaBots-LLC/latticegate/issues/38)).
-- npm: `info()` adds `crypto` and, per parameter set, `primitives` (the path
-  in use, the implementation, the reason, the self-test).
-- `latticegate-jose`: a feature `hazmat-external-signature`, for the
-  WebAssembly bindings and not for applications (`Verifier::verify_external`,
-  `DetachedSigningKey`, `jws::UnsignedJws`).
 - A Go module, `github.com/BetaBots-LLC/latticegate/go` (Go 1.27, the
   standard library only, no cgo): RFC 9964 tokens and AKP JWKs, a
   `Verifier`, an `issuer`, a cached remote JWK Set (`jwks`), `net/http`
@@ -268,41 +288,24 @@ maturity label means.
   attestations
   ([ADR 0017](docs/decisions/0017-python-package.md),
   [#40](https://github.com/BetaBots-LLC/latticegate/issues/40)).
-- A second backend: the feature `aws-lc` of `latticegate` (passed on by
-  `latticegate-jose`, `-tower`, `-actix` and `-cli`) runs ML-DSA and ML-KEM
-  in AWS-LC through `aws-lc-rs`. The default does not change. Tokens, keys
-  from seeds and signatures cross between the backends. What AWS-LC cannot
-  do as this API promises is refused with `Error::NotSupportedByBackend`
-  (the command-line tool: `not-supported-by-backend`): context strings,
-  pre-hashed signing, external μ, caller-supplied randomness, ML-KEM key
-  generation and seeds, SLH-DSA, the hybrids. A self-test of the linked
-  AWS-LC runs before the first key. `backend::active()` and `latticegate
-  info` name the backend and what is linked; no audit or validation claim
-  is made for it. Needs a C compiler; not in the released binaries or the
-  WebAssembly build
-  ([ADR 0016](docs/decisions/0016-a-second-backend-aws-lc.md),
-  [#39](https://github.com/BetaBots-LLC/latticegate/issues/39)).
-- `Backend::fips_mode()`, `self_test_failures()` and `check_context()`.
-- The adapter kit's request cases as data for other languages,
-  `vectors/adapter-cases/cases.json`: the Go middleware, the Python
-  adapters and the Rust adapters (axum, actix-web, tonic) run them, and
-  each runner asserts its count. Next to it, `bearer-values.json`: 2,038
-  `Authorization` values with the outcome of each, written by the Rust
-  reference and run by TypeScript, Go and Python, so that "the same rules"
-  is a file ([#68](https://github.com/BetaBots-LLC/latticegate/issues/68)).
-  `scripts/interop.sh` exchanges tokens and JWKs between Rust, TypeScript,
-  Go and Python in every direction.
-- `latticegate/testing`: nine more cases in the adapter kit (57 in all):
-  two Bearer credentials joined by a comma, a second word after a valid
-  token, claims changed after signing, OPTIONS, POST, PUT, PATCH and DELETE
-  with a valid token, and a planted value followed by an expired token.
-  An adapter that passed the 48 may fail one of these: that is the point.
-- `latticegate-tower`: `Rejection::body`, `Rejection::keys_unavailable`,
-  `server_error_response`, `MalformedCredentials::MultipleCredentials` and
-  `GrpcAuthService`; `latticegate-jose`: `Verifier::max_token_len`.
-- The NIST ACVP and Wycheproof vectors also run through `latticegate`'s
-  public API, under either backend, with the cases a backend cannot
-  express counted as not runnable.
+- `latticegate-cli` on npm: `npx latticegate-cli doctor` runs the
+  command-line tool with nothing compiled, on Linux (x86-64, arm64), macOS
+  (arm64, x86-64) and Windows (x86-64), with Node.js 20 or later. npm
+  installs one `latticegate-cli-<platform>` package that holds the release
+  binary; the launcher checks that package's version and passes arguments,
+  streams, exit status and signals through. Nothing is downloaded and
+  nothing runs at install time. If the launcher cannot run the binary it
+  exits with status 5 and one of `unsupported-platform`,
+  `binary-not-installed`, `binary-version-mismatch` or `binary-not-started`,
+  and says what to do next
+  ([ADR 0008](docs/decisions/0008-command-line-tool-on-npm-and-binstall.md),
+  [#24](https://github.com/BetaBots-LLC/latticegate/issues/24)).
+- `cargo binstall latticegate-cli` downloads the release archive instead of
+  compiling.
+- Each GitHub release carries a Homebrew formula, `latticegate.rb`.
+- `npx latticegate …` now says that the tool is `npx latticegate-cli …`,
+  through a 592-byte `bin` in the library package. The library has no binary
+  and no install script.
 - `latticegate scan code [PATH]`: classical token and signature algorithms
   in a codebase, each with file, line, kind and confidence, judged against
   a policy profile. It finds calls of jsonwebtoken, jose, PyJWT, golang-jwt
@@ -323,39 +326,84 @@ maturity label means.
   rustls with a provider made in this repository from pure-Rust crates and
   the first-party ML-KEM, so that the static binaries need no C compiler.
 - `--cbom FILE` on both: a CycloneDX 1.7 cryptographic bill of materials.
-- Remote signers: `createIssuer({ signer })` in `latticegate/issuer`, and
-  `AccessTokenIssuerBuilder::signer` with `sign_async` in `latticegate-jose`.
-  The issuer verifies every signature it gets back before it returns a
-  token; a wrong signature, a refusal, a panic or a missed deadline ends in
-  `ERR_SIGNER_SIGNATURE_INVALID`, `ERR_SIGNER_REFUSED` or
-  `ERR_SIGNER_UNAVAILABLE` and no token. One timer thread per process in
-  Rust, and at most 128 signatures in flight per issuer by default
-  ([ADR 0019](docs/decisions/0019-remote-signers.md),
-  [#37](https://github.com/BetaBots-LLC/latticegate/issues/37)).
-- `latticegate-aws-kms`, on npm (`createAwsKmsSigner`) and on crates.io
-  (`AwsKmsSigner`; Rust 1.94.1, the AWS SDK's minimum): sign tokens with an
-  ML-DSA key held in AWS KMS. The key's ARN is pinned at start-up, and the
-  expected public key can be pinned by thumbprint. Each token's header and
-  claims go to the service to be signed; a signing input over 4,096 bytes
-  is refused. Tested against a local stand-in for the service, not yet
-  against the service itself: see the package's README and the recipe
-  "Sign tokens with a key in AWS KMS".
+- npm: where the JavaScript runtime has ML-DSA or ML-KEM in WebCrypto and
+  passes a known-answer self-test at first use, `mldsa`, `mlkem`,
+  `jwk.generate`, `jwt.sign` and `jwt.verify` run the primitive there
+  (Node.js 24.7 or later, Chrome); elsewhere, or if anything disagrees with
+  the Rust core, WebAssembly as before. Same API, results and errors. The
+  core keeps every check, and a token is accepted only on a verdict that is
+  exactly true. Seeds do not enter WebAssembly memory on that path, refusals
+  included (except a call the runtime threw on, or a JWK whose `priv` cannot
+  be cut out of its text). The runtime's `crypto.subtle` functions are
+  captured before the self-test. `init({ crypto: "auto" | "wasm" |
+  "runtime" })` and `LATTICEGATE_CRYPTO` force a path; forced `runtime` runs
+  the primitive there or fails the call with `ERR_CONFIGURATION`. No claim
+  is made about the runtime's implementation
+  ([ADR 0014](docs/decisions/0014-runtime-cryptography-in-javascript.md),
+  [#38](https://github.com/BetaBots-LLC/latticegate/issues/38)).
+- npm: `info()` adds `crypto` and, per parameter set, `primitives` (the path
+  in use, the implementation, the reason, the self-test).
+- `latticegate-jose`: a feature `hazmat-external-signature`, for the
+  WebAssembly bindings and not for applications (`Verifier::verify_external`,
+  `DetachedSigningKey`, `jws::UnsignedJws`).
+- `latticegate-slhdsa`: SLH-DSA (FIPS 205) in safe, allocation-free, `no_std`
+  Rust, for the six SHAKE parameter sets (SLH-DSA-SHAKE-128s, -128f, -192s,
+  -192f, -256s, -256f). Seeds as private keys, with a checked import of the
+  FIPS 205 key; hedged pure and pre-hashed signing with context strings, and
+  `sign_prehashed` and `verify_prehashed` refuse a pre-hash function weaker
+  than the parameter set (`Error::PreHashTooWeak`); the `dit` feature.
+  Tested against every NIST ACVP SHAKE case of both revisions (1,248),
+  compared with RustCrypto `slh-dsa`, `fips205`, Cloudflare CIRCL and
+  OpenSSL through Node.js, checked under Valgrind and for divisions,
+  fuzzed, and checked for secrets left on the stack. Signatures are 7,856 to
+  49,856 bytes: this is for detached signatures, not for tokens. The
+  SLH-DSA-SHA2 parameter sets are not implemented
+  ([ADR 0012](docs/decisions/0012-slh-dsa.md),
+  [#46](https://github.com/BetaBots-LLC/latticegate/issues/46)).
+- `latticegate` and `latticegate-cli`: a feature `slh-dsa`, off by default
+  in the library and built into the released binaries. The six sets are
+  `SignatureAlgorithm` values beside ML-DSA; keys in files follow RFC 9909;
+  `latticegate keygen --alg SLH-DSA-SHAKE-128s`, `sign` and `verify` work,
+  with a warning that the "s" sets sign slowly. There is no JOSE form: no
+  SLH-DSA identifier is registered, so `jwk` and every `jwt` command refuse
+  such a key and say to use ML-DSA for tokens. Not in the npm package.
+- Every policy profile says what it allows for SLH-DSA, with the sentence of
+  its source quoted: `nist-default`, `pq-web` and `compat` allow all six
+  sets, `eu-hybrid` the 192 and 256 sets, and the two CNSA 2.0 profiles
+  none. SLH-DSA never appears in a token budget.
+- A second backend: the feature `aws-lc` of `latticegate` (passed on by
+  `latticegate-jose`, `-tower`, `-actix` and `-cli`) runs ML-DSA and ML-KEM
+  in AWS-LC through `aws-lc-rs`. The default does not change. Tokens, keys
+  from seeds and signatures cross between the backends. What AWS-LC cannot
+  do as this API promises is refused with `Error::NotSupportedByBackend`
+  (the command-line tool: `not-supported-by-backend`): context strings,
+  pre-hashed signing, external μ, caller-supplied randomness, ML-KEM key
+  generation and seeds, SLH-DSA, the hybrids. A self-test of the linked
+  AWS-LC runs before the first key. `backend::active()` and `latticegate
+  info` name the backend and what is linked; no audit or validation claim
+  is made for it. Needs a C compiler; not in the released binaries or the
+  WebAssembly build
+  ([ADR 0016](docs/decisions/0016-a-second-backend-aws-lc.md),
+  [#39](https://github.com/BetaBots-LLC/latticegate/issues/39)).
+- `Backend::fips_mode()`, `self_test_failures()` and `check_context()`.
 - `DecapsulationKey::from_expanded_bytes_expecting(expected, bytes)` in
   `latticegate-mlkem` and `latticegate`: an import that first compares the
   embedded encapsulation key with the one the caller expects
   (`Error::EncapsulationKeyMismatch`).
+- The NIST ACVP and Wycheproof vectors also run through `latticegate`'s
+  public API, under either backend, with the cases a backend cannot
+  express counted as not runnable.
+- Fuzzing: ten cargo-fuzz targets for tokens, JWKs, ML-DSA, SLH-DSA and
+  ML-KEM encodings, PKCS#8, SPKI and PEM, the `Authorization` header, the
+  token exchange and policy profiles, each with property checks. Pull
+  requests fuzz the targets whose code changed, a panic planted in each
+  parser must be found within that budget, and the files for OSS-Fuzz are
+  included ([docs/fuzzing.md](docs/fuzzing.md),
+  [#44](https://github.com/BetaBots-LLC/latticegate/issues/44)). An OpenSSF
+  Scorecard workflow publishes its result.
 
 ### Changed
 
-- The Linux binaries of the command-line tool are static (musl) and run on
-  any distribution, Alpine included. The release archives are named
-  `…-x86_64-unknown-linux-musl.tar.gz` and
-  `…-aarch64-unknown-linux-musl.tar.gz` instead of `-unknown-linux-gnu`: a
-  script that downloads an archive by name must change.
-- This package's own adapters (Hono, Express, Fastify, TanStack Start, Koa,
-  Elysia, NestJS) are tested through the published adapter kit, which adds
-  every method, the planted value and Hono on `@hono/node-server` to every
-  run.
 - `latticegate/fastify`: `requireAuth` is an `onRequest` hook, and
   `authPlugin` and `auth.plugin` add it in `onRequest`. A request without a
   token now gets 401 instead of Fastify's 415 or 400, and its body is never
@@ -366,12 +414,53 @@ maturity label means.
   `latticegate/elysia` cannot refuse before the framework parses the body
   (NestJS on Fastify answers 415 or 400, on Express 400 for JSON that does
   not parse; Elysia answers 400 for such JSON on a route that reads its
-  body). Their documentation says so, and the early forms above are the
-  answer.
-- The npm package answers an SLH-DSA algorithm name with
-  `ERR_ALGORITHM_NOT_ENABLED` instead of `ERR_UNKNOWN_ALGORITHM`.
+  body). Their documentation says so, and the early forms under Added are
+  the answer.
+- The npm package's own adapters (Hono, Express, Fastify, TanStack Start,
+  Koa, Elysia, NestJS) are tested through the published adapter kit, which
+  adds every method, the planted value and Hono on `@hono/node-server` to
+  every run.
+- `latticegate-tower` and the new `latticegate-actix`: a refusal carries the
+  JSON body of every other latticegate middleware (`{"error": …,
+  "message": …}`), `Content-Type: application/json; charset=utf-8` and
+  `Cache-Control: no-store`, where `latticegate-tower` 0.1 sent an empty
+  body; the extractor's 500 carries `server_error`. `Rejection::response`
+  and `AuthService` now need a body type that can be made from
+  `&'static str` (axum's `Body`, `Full<Bytes>`, `String`, `Bytes`,
+  `Vec<u8>`): `Empty`, `BoxBody` and tonic's body no longer work with the
+  plain layer, so put `auth.grpc()` in front of a tonic server
+  ([#68](https://github.com/BetaBots-LLC/latticegate/issues/68)).
+- One reading of the `Authorization` header in Rust, TypeScript, Go and
+  Python (docs/parity.md, "The Authorization header"). In Rust, a comma
+  followed by `Bearer` in one value is 400 `ERR_BEARER_MULTIPLE` (0.1: 401
+  without a code, or 400 `ERR_BEARER_MALFORMED`), and a value over the
+  token limit plus 64 bytes (16,448 by default) is 401 `ERR_JWT_TOO_LARGE`
+  before it is parsed. In npm and Go the check for a second credential
+  runs before the scheme is read, and `Bearer` followed directly by a
+  comma counts as one
+  ([#68](https://github.com/BetaBots-LLC/latticegate/issues/68)).
+- The provider presets of the token exchange are data shared by both
+  languages (`crates/tower/src/exchange/presets.json`); the npm presets are
+  generated from it, with no change to their API.
+- Error messages of the token exchange no longer contain C1 controls, line
+  or paragraph separators, or bidirectional controls taken from token
+  values. Codes are unchanged.
+- `RESTRICTING_CLAIMS` of the token exchange: `client_id` is now `checked`
+  (Amazon Cognito and WorkOS match it instead of `aud`), and `auth_time`
+  has its own row, `checked` (the `firebase` preset requires it and refuses
+  one in the future); `acr, amr` stay `ignored`.
+- The Linux binaries of the command-line tool are static (musl) and run on
+  any distribution, Alpine included. The release archives are named
+  `…-x86_64-unknown-linux-musl.tar.gz` and
+  `…-aarch64-unknown-linux-musl.tar.gz` instead of `-unknown-linux-gnu`: a
+  script that downloads an archive by name must change.
 - npm: `info().backend` can now be `"runtime"`, `"none"` or `"mixed"` as well
   as `"wasm"` (a wider type for TypeScript callers that switch on it).
+- The npm package answers an SLH-DSA algorithm name with
+  `ERR_ALGORITHM_NOT_ENABLED` instead of `ERR_UNKNOWN_ALGORITHM`.
+- `latticegate-jose` does every ML-DSA operation through `latticegate`, so
+  that the backend of a build is decided in one crate; its API is
+  unchanged.
 - `latticegate-jose`: a `VerifyingKey` is expanded at its first verification,
   not at import; import accepts and refuses the same keys with the same
   errors.
@@ -396,40 +485,6 @@ maturity label means.
   already refused these pairings; its `Error::WeakPreHash` message now
   names the adequate functions. Both primitives and `latticegate` check in
   one order: context length, strength, digest length.
-- `latticegate-tower`, `latticegate-actix`: a refusal carries the JSON body
-  of every other latticegate middleware (`{"error": …, "message": …}`),
-  `Content-Type: application/json; charset=utf-8` and
-  `Cache-Control: no-store`, where 0.1 sent an empty body; the extractor's
-  500 carries `server_error`. `Rejection::response` and `AuthService` now
-  need a body type that can be made from `&'static str` (axum's `Body`,
-  `Full<Bytes>`, `String`, `Bytes`, `Vec<u8>`): `Empty`, `BoxBody` and
-  tonic's body no longer work with the plain layer, so put `auth.grpc()`
-  in front of a tonic server
-  ([#68](https://github.com/BetaBots-LLC/latticegate/issues/68)).
-- One reading of the `Authorization` header in Rust, TypeScript, Go and
-  Python (docs/parity.md, "The Authorization header"). In Rust, a comma
-  followed by `Bearer` in one value is 400 `ERR_BEARER_MULTIPLE` (0.1: 401
-  without a code, or 400 `ERR_BEARER_MALFORMED`), and a value over the
-  token limit plus 64 bytes (16,448 by default) is 401 `ERR_JWT_TOO_LARGE`
-  before it is parsed. In npm and Go the check for a second credential
-  runs before the scheme is read, and `Bearer` followed directly by a
-  comma counts as one (#68).
-- `latticegate-jose` does every ML-DSA operation through `latticegate`, so
-  that the backend of a build is decided in one crate; its API is
-  unchanged.
-- `latticegate-jose`: a second `.audience(..)` on the builder of an
-  `AccessTokenIssuer` adds an audience instead of being an error; with
-  several audiences, `sign` refuses to guess and `sign_with` chooses one.
-- The provider presets of the token exchange are data shared by both
-  languages (`crates/tower/src/exchange/presets.json`); the npm presets are
-  generated from it, with no change to their API.
-- Error messages of the token exchange no longer contain C1 controls, line
-  or paragraph separators, or bidirectional controls taken from token
-  values. Codes are unchanged.
-- `RESTRICTING_CLAIMS` of the token exchange: `client_id` is now `checked`
-  (Amazon Cognito and WorkOS match it instead of `aud`), and `auth_time`
-  has its own row, `checked` (the `firebase` preset requires it and refuses
-  one in the future); `acr, amr` stay `ignored`.
 - The privacy notice of latticegate.dev describes the browser's local
   storage (the chosen framework and provider) and the playground's one
   request, which happens only when you ask for it (effective 8 December
@@ -437,12 +492,34 @@ maturity label means.
 
 ### Security
 
+- `latticegate-jose` and `latticegate-tower` 0.1.0 and 0.1.1, and the npm
+  package `latticegate` 0.1.0 and 0.1.1: a `Verifier` that requires a token
+  type (as `AuthLayer`, and the npm package's `createAuthenticator` and
+  every `requireAuth`, do by default) panicked on a token with an allowed
+  `alg` whose `typ` header has a multi-byte character across its 13th byte
+  (its 12th and 13th bytes belong to one character). The type is checked
+  before the signature, so the token did not
+  need to be signed. No token was accepted. In a Tower or axum server the
+  panic ends the request's connection; a program built with
+  `panic = "abort"` exits. In the npm package the same token made the
+  WebAssembly module trap, which the package reports as `ERR_INTERNAL` (a
+  500 answer where 401 belongs) and then goes on working. The command-line
+  tool's `jwt verify --require-type` stopped with a panic. Such a token is
+  now refused as a type mismatch. Found by this project's fuzzing (the
+  `jws` and `bearer` targets;
+  [#63](https://github.com/BetaBots-LLC/latticegate/pull/63)).
+- An over-long token is refused before any key is looked up, in Rust, npm
+  and Go as in Python: it gets 401 `ERR_JWT_TOO_LARGE` and cannot cause a
+  JWK Set fetch. In 0.1.0 and 0.1.1 the Rust layer with `RemoteJwks` and
+  the npm middleware fetched first, so that during a key outage such a
+  request got 503
+  ([#68](https://github.com/BetaBots-LLC/latticegate/issues/68)).
 - `latticegate-mlkem` and `latticegate`: importing an expanded ML-KEM
   decapsulation key now checks deterministically that its secret part
   belongs to its public part (s and e = NTT⁻¹(t̂ − Â∘ŝ) within [−η₁, η₁]),
-  under both backends. The one encapsulate/decapsulate trial used before
-  let 6 to 12 of the 36 NIST ACVP `FIPS203-tr1` "m′ mismatch" keys through
-  in each run; all 36 are refused every time now. Keys made by
+  under both backends. The one encapsulate/decapsulate trial of 0.1.0 and
+  0.1.1 let 6 to 12 of the 36 NIST ACVP `FIPS203-tr1` "m′ mismatch" keys
+  through in each run; all 36 are refused every time now. Keys made by
   ML-KEM.KeyGen and keys made from seeds are not affected. What changes:
   `from_expanded_bytes` refuses inconsistent keys (same error); with
   `aws-lc`, keys with a coefficient of ŝ encoded at or above q are refused
@@ -454,22 +531,6 @@ maturity label means.
   `from_expanded_bytes_expecting`, or store seeds
   ([ADR 0021](docs/decisions/0021-expanded-ml-kem-key-import-check.md),
   [#70](https://github.com/BetaBots-LLC/latticegate/issues/70)).
-- An over-long token is refused before any key is looked up, in Rust, npm
-  and Go as in Python: it gets 401 `ERR_JWT_TOO_LARGE` and cannot cause a
-  JWK Set fetch. Before, the Rust layer with `RemoteJwks`, the npm
-  middleware and the Go middleware fetched first, so that during a key
-  outage such a request got 503 (#68).
-- `latticegate-jose` and `latticegate-tower` 0.1.0 and 0.1.1: a `Verifier`
-  that requires a token type (as `AuthLayer` does by default) panicked on a
-  token whose `typ` header has a multi-byte character across its 13th byte.
-  The type is checked before the signature, so the token did not need to be
-  signed. No token was accepted. In a Tower or axum server the panic ends
-  the request's connection; a program built with `panic = "abort"` exits.
-  In the npm package the same token made the WebAssembly module trap, which
-  the package reports as `ERR_INTERNAL` (a 500 answer where 401 belongs)
-  and then goes on working. Such a token is now refused as a type mismatch.
-  Found by fuzzing
-  ([#63](https://github.com/BetaBots-LLC/latticegate/pull/63)).
 
 ## [0.1.1] - 2026-12-07
 
@@ -676,6 +737,7 @@ it to protect production secrets yet.
   Node.js; Valgrind taint checks and a division-instruction scan on compiled
   binaries; mutation checks of the auth kit's security-relevant lines.
 
-[Unreleased]: https://github.com/BetaBots-LLC/latticegate/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/BetaBots-LLC/latticegate/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/BetaBots-LLC/latticegate/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/BetaBots-LLC/latticegate/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/BetaBots-LLC/latticegate/releases/tag/v0.1.0

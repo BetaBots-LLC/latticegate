@@ -37,11 +37,12 @@ API is not in them, it does not exist: say so.
   `sign_jwt_with_header`: it checks nothing.
 - Protect APIs with the middleware, not `jwt.verify` in each handler:
   `requireAuth` from `latticegate/hono`, `/express`, `/fastify`,
-  `/tanstack-start`, `/koa`, `/elysia` or `/nestjs`; `createAuthenticator`
-  from `latticegate/auth` for any other framework (it takes a Fetch
-  `Request` or a Node.js request; recipe `any-framework` covers SvelteKit,
-  React Router, Astro, Nitro/Nuxt and Next.js, which have no adapters); `AuthLayer` from
-  the Rust crate `latticegate-tower`. Pass `issuer`, `audience`, `jwksUri`
+  `/tanstack-start`, `/koa`, `/elysia`, `/nestjs`, `/sveltekit`, `/h3`
+  (Nitro, Nuxt), `/astro` or `/react-router` (the last four since 0.2.0);
+  `createAuthenticator` from `latticegate/auth` for any other framework (it
+  takes a Fetch `Request` or a Node.js request; recipe `any-framework`
+  covers Next.js and any `Request` handler); `AuthLayer` from the Rust
+  crate `latticegate-tower`. Pass `issuer`, `audience`, `jwksUri`
   and `scopes` from configuration, never from the token, and
   `await auth.ready()` at start-up.
 - Claims the routes rely on: `claims`, a Standard Schema (zod 3.24+,

@@ -7,9 +7,6 @@ it as `signer` instead of a private key, and verifies every signature KMS
 returns before it issues a token
 ([ADR 0019](https://latticegate.dev/docs/project/decisions/0019-remote-signers)).
 
-> [!note] Not in 0.1.1
-> This package is published with the next release.
-
 > [!warning] Status: experimental, unaudited, not yet exercised against AWS KMS
 > latticegate is unaudited. This package makes no claim about AWS KMS
 > beyond what AWS documents

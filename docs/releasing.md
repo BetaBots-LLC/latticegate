@@ -1,7 +1,7 @@
 ---
 title: Releasing
 status: living document
-date: 2026-12-05
+date: 2026-12-10
 ---
 
 # Releasing
@@ -19,19 +19,19 @@ number.
 
 | What | Where | Name |
 | --- | --- | --- |
-| Rust crates (13) | [crates.io](https://crates.io) | `latticegate`, `latticegate-jose`, `latticegate-tower`, `latticegate-policy`, `latticegate-cli`, `latticegate-mlkem`, `latticegate-mldsa`, `latticegate-slhdsa` (not in 0.1.1), `latticegate-keccak`, `latticegate-ct`, `latticegate-ct-grind`, `latticegate-dit`, `latticegate-rng` |
+| Rust crates (13) | [crates.io](https://crates.io) | `latticegate`, `latticegate-jose`, `latticegate-tower`, `latticegate-policy`, `latticegate-cli`, `latticegate-mlkem`, `latticegate-mldsa`, `latticegate-slhdsa` (new in 0.2.0; [first release by hand](#the-first-release-of-latticegate-actix)), `latticegate-keccak`, `latticegate-ct`, `latticegate-ct-grind`, `latticegate-dit`, `latticegate-rng` |
 | Rust crate for actix-web (new in 0.2.0; [first release by hand](#the-first-release-of-latticegate-actix)) | [crates.io](https://crates.io) | `latticegate-actix` |
 | Rust crate for signing in AWS KMS, outside the Cargo workspace (new in 0.2.0; [first release by hand](#the-first-release-of-latticegate-aws-kms)) | [crates.io](https://crates.io) | `latticegate-aws-kms` |
 | API documentation for the crates | [docs.rs](https://docs.rs) | built automatically after each crates.io release |
 | JavaScript package | [npm](https://www.npmjs.com) | `latticegate` |
 | MCP server | npm, then the [MCP Registry](https://registry.modelcontextprotocol.io) | `latticegate-mcp` / `io.github.BetaBots-LLC/latticegate` |
-| The signer for AWS KMS (not in 0.1.1; [first release by hand](#the-first-release-of-latticegate-aws-kms)) | npm | `latticegate-aws-kms` |
-| The starter that `npm create latticegate` runs (not in 0.1.1) | npm | `create-latticegate` |
+| The signer for AWS KMS (new in 0.2.0; [first release by hand](#the-first-release-of-latticegate-aws-kms)) | npm | `latticegate-aws-kms` |
+| The starter that `npm create latticegate` runs (new in 0.2.0; [first release by hand](#the-first-release-of-create-latticegate)) | npm | `create-latticegate` |
 | Command-line binaries (Linux x86-64 and arm64, static musl; macOS arm64 and x86-64; Windows x86-64) | GitHub Releases | `latticegate-<version>-<target>.tar.gz` / `.zip`, with `SHA256SUMS` and build attestations |
-| The same binaries for JavaScript projects (not in 0.1.1) | npm | `latticegate-cli` (the launcher, command `latticegate`) and `latticegate-cli-linux-x64`, `-linux-arm64`, `-darwin-arm64`, `-darwin-x64`, `-win32-x64` (one binary each) |
-| Homebrew formula (not in 0.1.1) | GitHub Releases | `latticegate.rb`, copied by hand into a tap ([below](#homebrew-tap)) |
-| Go module (not in 0.1.1) | a git tag of this repository, served by the Go module proxy | `github.com/BetaBots-LLC/latticegate/go`, tag `go/vx.y.z` ([below](#the-go-module)) |
-| Python package (not in 0.1.1): seven abi3 wheels (manylinux_2_28 and musllinux_1_2 x86-64 and ARM64, macOS ARM64 and x86-64, Windows x86-64) and the sdist, with PEP 740 attestations | [PyPI](https://pypi.org) | `latticegate` ([below](#the-python-package)) |
+| The same binaries for JavaScript projects (new in 0.2.0; [first release by hand](#the-first-release-of-the-command-line-tools-npm-packages)) | npm | `latticegate-cli` (the launcher, command `latticegate`) and `latticegate-cli-linux-x64`, `-linux-arm64`, `-darwin-arm64`, `-darwin-x64`, `-win32-x64` (one binary each) |
+| Homebrew formula (new in 0.2.0) | GitHub Releases | `latticegate.rb`, copied by hand into a tap ([below](#homebrew-tap)) |
+| Go module (new in 0.2.0) | a git tag of this repository, served by the Go module proxy | `github.com/BetaBots-LLC/latticegate/go`, tag `go/vx.y.z` ([below](#the-go-module)) |
+| Python package (new in 0.2.0; a [pending publisher](#the-python-package) before the tag): seven abi3 wheels (manylinux_2_28 and musllinux_1_2 x86-64 and ARM64, macOS ARM64 and x86-64, Windows x86-64) and the sdist, with PEP 740 attestations | [PyPI](https://pypi.org) | `latticegate` ([below](#the-python-package)) |
 
 `cargo binstall latticegate-cli` needs nothing published: it reads
 `[package.metadata.binstall]` from the crate on crates.io and downloads the
@@ -55,8 +55,9 @@ Not published anywhere: `bindings/wasm` (it is inside the npm package),
 2. **crates.io.** Sign in at crates.io with GitHub and verify your e-mail
    address (crates.io refuses to publish without one). Create an API token
    under Account Settings → API Tokens with the scopes `publish-new` and
-   `publish-update` and an expiry of a few days: it is only needed for the
-   first release. Then: `cargo login` and paste the token.
+   `publish-update` and an expiry of a few days: it is only needed for a
+   release that contains a crate never published before (the first
+   release, and 0.2.0). Then: `cargo login` and paste the token.
 
 ### The first release of a package is done by hand
 
@@ -87,8 +88,8 @@ contains a new crate is published by hand, as above:
 tag is pushed, publishes every crate of the new version in order, and the
 workflow then finds nothing left to publish. Afterwards, register the
 workflow as the new crate's trusted publisher on crates.io (below), so that
-later versions get provenance. `latticegate-slhdsa` is such a crate: it is
-new after 0.1.1.
+later versions get provenance. `latticegate-slhdsa`, `latticegate-actix`
+and `latticegate-aws-kms` are such crates: they are new in 0.2.0.
 
 Then tag the commit and push the tag (`git tag v0.1.0 && git push origin
 v0.1.0`). The release workflow sees that nothing is left to publish, so it
@@ -141,6 +142,10 @@ scripts/publish-npm.sh --dry-run       # checks that templates.json is what the 
 scripts/publish-npm.sh --execute       # latticegate and latticegate-mcp are skipped (already on npm); npm asks for your second factor
 ```
 
+The same run publishes the npm package `latticegate-aws-kms`, also new in
+0.2.0 ([below](#the-first-release-of-latticegate-aws-kms)), before
+`create-latticegate`.
+
 Then, in an empty folder, `npm create latticegate@0.2.0 -- --framework hono
 --dry-run` prints what it would write; without `--dry-run` it makes the app,
 installs `latticegate@^0.2.0` from npm, and `npm test` passes. Set up its
@@ -152,13 +157,14 @@ statement; from the next release on the workflow publishes it with one.
 `latticegate-actix` is new in 0.2.0, after the other crates had their first
 release. crates.io lets a workflow publish only a crate that already exists,
 and the release workflow's `scripts/publish-crates.sh --execute` publishes
-the crates in dependency order: it would publish those before
-`latticegate-actix` (which comes right after `latticegate-tower`), then stop
-at it. So publish every crate's 0.2.0 by hand, from the commit to release,
-before tagging, as for the first release:
+the crates in dependency order: it would publish the crates before the
+first new one, then stop at it (in 0.2.0 that is `latticegate-slhdsa`, the
+eighth; `latticegate-actix` comes right after `latticegate-tower`, and
+`latticegate-aws-kms` last). So publish every crate's 0.2.0 by hand, from
+the commit to release, before tagging, as for the first release:
 
 ```sh
-git switch main && git pull               # the commit to release, with CI green
+git switch main && git pull               # the commit to release, with CI green and the rehearsal (step 3 below) passed
 python3 scripts/check-release-version.py v0.2.0
 scripts/publish-crates.sh --pending       # every crate: 0.2.0 is on crates.io for none of them
 scripts/publish-crates.sh --dry-run
@@ -196,7 +202,10 @@ lets the workflow publish a package that has never been on it.
   see is rehearsed by the dry run: after `cargo publish --workspace
   --dry-run`, it unpacks the workspace's packaged crates, patches them in
   for crates.io (`[patch.crates-io]`), and builds the crate as `cargo
-  package` makes it, starting from its lockfile. So a crate that would not
+  package` makes it, starting from its lockfile (it packages the crate
+  with `--exclude-lockfile`: writing the package's own lockfile would look
+  for the new `latticegate-*` versions on crates.io, where they are not yet
+  before the release). So a crate that would not
   build against the release fails before anything is uploaded, not after
   fourteen crates are on crates.io. (`scripts/publish-crates.sh
   --check-outside DIR` runs that step alone, against `.crate` files from
@@ -264,17 +273,31 @@ and the steps that submit the fuzz targets to OSS-Fuzz, are in
 ## Every later release
 
 1. On a branch: set the new version in `Cargo.toml` (`[workspace.package]`
-   and the `latticegate-*` entries under `[workspace.dependencies]`),
-   `bindings/wasm/Cargo.toml`, `signers/aws-kms/Cargo.toml` (its version
-   and those of the `latticegate-*` crates it depends on),
-   `packages/latticegate/package.json`, `packages/aws-kms/package.json`,
+   and the `latticegate-*` entries under `[workspace.dependencies]`), the
+   `latticegate-*` versions in the crates' own manifests
+   (`crates/*/Cargo.toml`), `bindings/wasm/Cargo.toml`,
+   `bindings/python/Cargo.toml` (the Python package's version, and the
+   crates it binds), `signers/aws-kms/Cargo.toml` (its version
+   and those of the `latticegate-*` crates it depends on) and
+   `signers/aws-kms/recorded/Cargo.toml`,
+   `packages/latticegate/package.json`, `packages/latticegate/src/info.ts`
+   (`version`, which a test compares with the manifest),
+   `packages/aws-kms/package.json`,
    `packages/mcp/package.json`, `packages/mcp/server.json`,
    `packages/create-latticegate/package.json`,
    `packages/cli/package.json` (its `version` and the five versions under
-   `optionalDependencies`) and `CITATION.cff`; run `cargo update --workspace`,
-   `cargo update --workspace --manifest-path signers/aws-kms/Cargo.toml` and `pnpm install`; move the
+   `optionalDependencies`) and `CITATION.cff` (`version` and
+   `date-released`); run `cargo update --workspace`, and
+   `cargo update --workspace --manifest-path <dir>/Cargo.toml` for every
+   other lockfile that names the workspace's crates (`signers/aws-kms`,
+   `bindings/wasm`, `bindings/python`, `interop`, `fuzz`, `tools/*` and the
+   tools under `crates/*/`): each moves only those path packages. Then
+   `pnpm install` (pnpm 10, as CI); move the
    "Unreleased" entries of `CHANGELOG.md` into a section `## [x.y.z] - date`.
    `python3 scripts/check-release-version.py vx.y.z` checks all of it.
+   A minor release (`0.1` → `0.2`) also changes the version in the
+   `Cargo.toml` snippets of the documentation (`latticegate-jose = "0.2"`)
+   and in [versioning.md](versioning.md), since `"0.1"` never selects 0.2.
    Then take out what marked the release's contents as unreleased: the
    "Not in …" notes in the READMEs, recipes and quick starts
    (`grep -rn "Not in 0\." --include="*.md" --include="start.manifest.ts" .`;
@@ -300,6 +323,15 @@ and the steps that submit the fuzz targets to OSS-Fuzz, are in
 3. Merge the branch. When CI is green on `main`, rehearse: Actions → release →
    Run workflow. A run started by hand publishes nothing.
 4. Tag and push: `git tag vx.y.z && git push origin vx.y.z`.
+   A release that contains a package never published before (0.2.0:
+   `latticegate-slhdsa`, `latticegate-actix` and `latticegate-aws-kms` on
+   crates.io; `create-latticegate`, `latticegate-aws-kms` and the six
+   packages of the command-line tool on npm; `latticegate` on PyPI) also
+   needs the steps of [One-time setup](#one-time-setup) for each, in this
+   order: the PyPI pending publisher, then every crate by hand, both before
+   the tag (the workflow would stop at a crate that crates.io does not know);
+   the new npm packages by hand after step 5 (the workflow leaves them alone
+   and says so in its log).
 5. Approve the publishing jobs when GitHub asks. The workflow publishes
    the crates and the npm packages, builds the binaries on five targets
    (static musl on Linux), attaches a signed build attestation to each
@@ -315,7 +347,9 @@ and the steps that submit the fuzz targets to OSS-Fuzz, are in
    print it; `npm create latticegate@x.y.z -- --dry-run` in an empty folder
    names the new version; docs.rs has built the crates. Update the Homebrew tap
    ([below](#homebrew-tap)), and tag the Go module
-   ([below](#the-go-module)).
+   ([below](#the-go-module)). If the release fixes a vulnerability, publish
+   its GitHub security advisory now, once every fixed package is on its
+   registry ([SECURITY.md](../SECURITY.md)).
 7. The website's playground runs the npm package from the registry (the
    site's build cannot compile the WebAssembly): set `latticegate` in
    `site/package.json` to the new version, run `pnpm install`, and merge

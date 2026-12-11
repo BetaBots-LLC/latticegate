@@ -33,12 +33,11 @@ change.
 TanStack Start, Koa, Elysia, NestJS, SvelteKit, H3, Astro or React Router
 app, or makes a new one: a signing key kept out of git, an issuer and its JWK
 Set route, `requireAuth` on a route, and that route's test, all copied from
-examples this repository tests ([create-latticegate](packages/create-latticegate/README.md)).
+examples this repository tests ([create-latticegate](packages/create-latticegate/README.md)):
 
-> [!note] Not in 0.1.1
-> `npm create latticegate` (or `pnpm create`, `yarn create`, `bun create`)
-> is published with the next release. Until then, follow the
-> [quick start](https://latticegate.dev/docs/start) for your framework.
+```sh
+npm create latticegate                   # or pnpm create, yarn create, bun create
+```
 
 **JavaScript / TypeScript** ([full guide](packages/latticegate/README.md)):
 
@@ -91,9 +90,10 @@ latticegate doctor     # will these tokens fit through my cookies, proxies and l
 ```
 
 **Protect an API** ([five-minute guide](packages/latticegate/README.md#protect-an-api-in-five-minutes)):
-one middleware call for Hono, Express, Fastify, TanStack Start, Koa, Elysia
-or NestJS, or a Tower layer for axum ([`latticegate-tower`](crates/tower));
-from 0.2.0 also tonic gRPC servers and actix-web ([`latticegate-actix`](crates/actix)).
+one middleware call for Hono, Express, Fastify, TanStack Start, Koa, Elysia,
+NestJS, SvelteKit, H3, Astro or React Router, a Tower layer for axum and
+tonic gRPC servers ([`latticegate-tower`](crates/tower)), or middleware for
+actix-web ([`latticegate-actix`](crates/actix)).
 
 ```ts
 import { requireAuth } from "latticegate/hono";
@@ -138,35 +138,32 @@ kinds of token during the change.
 | [`latticegate`](crates/latticegate) | Algorithm chosen at run time, PKIX keys (RFC 9881, RFC 9935), hybrids X25519MLKEM768 (RFC 10024) and X-Wing behind a feature |
 | [`latticegate-jose`](crates/jose) | RFC 9964 JWS, JWT and JWK; `AccessTokenIssuer` for access tokens; a verifier that accepts classical and post-quantum tokens side by side during migration |
 | [`latticegate-tower`](crates/tower) | Tower and axum middleware: admits only requests with a valid ML-DSA bearer token, keeps the issuer's JWK Set fresh, answers 400, 401, 403 or 503 as RFC 6750 describes; `ServeJwks` for the issuer's keys; `TestIssuer` (feature `testing`) to test protected routes |
-| [`latticegate-actix`](crates/actix) | The same checks and answers for actix-web (from 0.2.0): `AuthMiddleware` and the `Auth` extractor, over `latticegate-tower`'s core; gRPC servers (tonic) use `latticegate-tower`'s feature `tonic` |
+| [`latticegate-actix`](crates/actix) | The same checks and answers for actix-web: `AuthMiddleware` and the `Auth` extractor, over `latticegate-tower`'s core; gRPC servers (tonic) use `latticegate-tower`'s feature `tonic` |
 | [`latticegate-policy`](crates/policy) | Profiles as versioned data — `cnsa2-strict`, `cnsa2-transitional`, `nist-default`, `eu-hybrid`, `pq-web`, `compat` — with dates and sources ([docs/profiles.md](docs/profiles.md)) |
 | [`latticegate` CLI](crates/cli) | Keys, signatures, tokens, profiles, and `doctor` for token sizes |
-| [`latticegate` on npm](packages/latticegate) | The same API in TypeScript, built to WebAssembly, plus the auth kit: `latticegate/issuer`, `/jwks`, `/session`, `/auth`, middleware for Hono, Express, Fastify, TanStack Start, Koa, Elysia and NestJS (SvelteKit, H3, Astro and React Router from 0.2.0; and [any other framework](docs/recipes/any-framework.md)), typed claims with any Standard Schema, `/testing` to test protected routes and [to test an adapter you write](docs/recipes/write-an-adapter.md), `/exchange` for Clerk, Auth0, Supabase and OpenID Connect tokens, and `/better-auth`. The same behaviour as the Rust kit: [docs/parity.md](docs/parity.md) |
+| [`latticegate` on npm](packages/latticegate) | The same API in TypeScript, built to WebAssembly, plus the auth kit: `latticegate/issuer`, `/jwks`, `/session`, `/auth`, middleware for Hono, Express, Fastify, TanStack Start, Koa, Elysia, NestJS, SvelteKit, H3, Astro and React Router (and [any other framework](docs/recipes/any-framework.md)), typed claims with any Standard Schema, `/testing` to test protected routes and [to test an adapter you write](docs/recipes/write-an-adapter.md), `/exchange` for Clerk, Auth0, Supabase and OpenID Connect tokens, and `/better-auth`. The same behaviour as the Rust kit: [docs/parity.md](docs/parity.md) |
 | [`latticegate-mcp`](packages/mcp) | MCP server that gives AI assistants computed answers: policy decisions, token sizes, token inspection, error explanations |
 | [`latticegate-keccak`](crates/keccak), [`-ct`](crates/ct), [`-rng`](crates/rng) | SHA-3/SHAKE, constant-time helpers, randomness |
 
 ## Install
 
 ```sh
+npm create latticegate                   # a key, an issuer, a protected route and its test, in your app or a new one
 npm install latticegate                  # or pnpm, yarn, bun; Deno: deno add npm:latticegate
 cargo add latticegate-jose               # or any crate above; API docs at https://docs.rs/<crate>
 cargo install latticegate-cli --locked   # the `latticegate` command
+cargo binstall latticegate-cli           # the same command, downloaded from the release instead of compiled
+npm install --save-dev latticegate-cli   # the same command in a JavaScript project, nothing compiled: npx latticegate
 ```
 
 Prebuilt `latticegate` binaries for Linux, macOS and Windows are on
-[GitHub Releases](https://github.com/BetaBots-LLC/latticegate/releases).
-Each package's guide (linked in the table) has the details.
-
-> [!note] Not in 0.1.1
-> From the next release, `npm create latticegate` sets up an app in one
-> command ([above](#five-minutes)), and the same binaries install without a
-> Rust toolchain:
-> `npx latticegate-cli doctor` runs the command-line tool from npm (or
-> `npm install --save-dev latticegate-cli`, then `npx latticegate`; the
-> library `latticegate` does not contain it), `cargo binstall latticegate-cli`
-> downloads the release archive, and each GitHub release carries a Homebrew
-> formula, `latticegate.rb`. The Linux binaries become static (musl), for any
-> distribution, Alpine included. See [packages/cli](packages/cli/README.md).
+[GitHub Releases](https://github.com/BetaBots-LLC/latticegate/releases);
+the Linux ones are static (musl) and run on any distribution, Alpine
+included. Each release also carries a Homebrew formula, `latticegate.rb`.
+`npx latticegate-cli doctor` runs the same binaries from npm without
+installing anything; the library `latticegate` does not contain them
+([packages/cli](packages/cli/README.md)). Each package's guide (linked in
+the table) has the details.
 
 ## Using latticegate with an AI assistant
 

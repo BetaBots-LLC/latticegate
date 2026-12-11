@@ -12,11 +12,11 @@ dependencies = [
 
 [[package]]
 name = "latticegate-ct"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "latticegate-ct-grind",
 ]
 
 [[package]]
 name = "latticegate-ct-grind"
-version = "0.1.1"
+version = "0.2.0"

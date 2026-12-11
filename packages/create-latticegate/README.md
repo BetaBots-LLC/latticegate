@@ -11,10 +11,6 @@ the same code the [quick starts](https://latticegate.dev/docs/start) show.
 > latticegate's ML-DSA has not been independently audited and is not FIPS
 > 140-3 validated. See [Compliance and claims](https://latticegate.dev/docs/concepts/compliance).
 
-> [!note] Not in 0.1.1
-> This package is published from the next release on. Until then, follow the
-> [quick start](https://latticegate.dev/docs/start) for your framework.
-
 ## Run it
 
 ```sh

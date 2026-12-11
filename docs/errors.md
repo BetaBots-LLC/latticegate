@@ -452,12 +452,12 @@ or leave `publicKey` out and let it be derived.
 
 ### ERR_UNEXPECTED_ALGORITHM
 
-Raised by: no function of npm package version 0.1.1.
+Raised by: no function of npm package version 0.2.0.
 
 **What it means:** a key was imported for one algorithm but belongs to
 another (an ML-DSA-44 key where ML-DSA-87 is configured). The key was not
 loaded. The code is reserved in the npm package for key imports that name
-an expected algorithm (such as PKCS#8), which version 0.1.1 does not offer;
+an expected algorithm (such as PKCS#8), which version 0.2.0 does not offer;
 the Rust crate `latticegate` raises it as `Error::UnexpectedAlgorithm`.
 
 **Most likely cause:** loading the key file of another parameter set.
@@ -1334,13 +1334,9 @@ failed.
 
 ## In Go
 
-> [!note] Not in 0.1.1
-> The Go module ([guide](../go/README.md)) is published with the next
-> release.
-
-The Go module returns a `*latticegate.Error` (possibly wrapped) whose
-`Code` is the code of this page and whose `Kind` is its kind;
-`latticegate.CodeOf(err)` reads the code through wrapping, and
+The Go module ([guide](../go/README.md)) returns a `*latticegate.Error`
+(possibly wrapped) whose `Code` is the code of this page and whose `Kind`
+is its kind; `latticegate.CodeOf(err)` reads the code through wrapping, and
 `Error.Docs()` is the URL of the code's section here. Match on the code,
 never on the message. These are the codes it returns, and where:
 
@@ -1364,15 +1360,12 @@ The middleware answers each code as the npm package's does (400, 401, 403,
 
 ## In Python
 
-> [!note] Not in 0.1.1
-> The Python package ([guide](../bindings/python/README.md)) is published
-> on PyPI with the next release.
-
-The Python package raises `latticegate.LatticegateError`, whose `code` is
-the code of this page, `kind` its kind, `message` what to do next (never a
-key or a token) and `docs` the URL of the code's section here. Match on the
-code, never on the message. The codes come from the Rust core it is built
-on; these are the codes it raises, and where:
+The Python package ([guide](../bindings/python/README.md)) raises
+`latticegate.LatticegateError`, whose `code` is the code of this page,
+`kind` its kind, `message` what to do next (never a key or a token) and
+`docs` the URL of the code's section here. Match on the code, never on the
+message. The codes come from the Rust core it is built on; these are the
+codes it raises, and where:
 
 | Code | Raised by (Python) |
 | --- | --- |

@@ -1,15 +1,13 @@
 # Sign tokens with a key in AWS KMS
 
-> [!note] Not in 0.1.1
-> The `signer` option, `latticegate-aws-kms` (npm) and `latticegate-aws-kms`
-> (crates.io) are published with the next release.
-
 **Use it when** your signing key must stay in a key-management service: a
 policy, an auditor or your own threat model says the private key may not be
 in the issuer's memory, its environment or its secret store. AWS KMS signs
 with ML-DSA ([its documentation](https://docs.aws.amazon.com/kms/latest/developerguide/mldsa.html)),
 so the issuer can hand it each token to sign. Everything else stays as it
-is: verifiers see ordinary ML-DSA tokens and the same JWK Set.
+is: verifiers see ordinary ML-DSA tokens and the same JWK Set. The
+`signer` option and both packages `latticegate-aws-kms` (npm and crates.io)
+are new in 0.2.0.
 
 What changes, and why ([ADR 0019](../decisions/0019-remote-signers.md)):
 
