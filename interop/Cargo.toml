@@ -46,7 +46,7 @@ latticegate-jose = { path = "../crates/jose" }
 latticegate = { path = "../crates/latticegate" }
 
 # Oracles. Exact versions: a silent upgrade would change what was compared.
-ml-kem = { version = "=0.3.4", features = ["hazmat"] }
+ml-kem = { version = "=0.3.5", features = ["hazmat"] }
 ml-dsa = { version = "=0.1.2" }
 libcrux-ml-kem = { version = "=0.0.12" }
 libcrux-ml-dsa = { version = "=0.0.12", features = ["acvp"] }
@@ -66,9 +66,9 @@ rand_core_010 = { package = "rand_core", version = "=0.10.1" }
 # Harness plumbing. SHAKE comes from RustCrypto `sha3`, not from
 # latticegate-keccak, so that the input stream and the accumulated digests do
 # not depend on the code under test.
-sha3 = "=0.10.9"
+sha3 = "=0.12.0"
 # SHA-2 for the harness's own HashML-DSA pre-hash table (src/mldsa.rs).
-sha2 = "=0.10.9"
+sha2 = "=0.11.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hex = "0.4"
