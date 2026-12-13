@@ -1,7 +1,7 @@
 ---
 title: Releasing
 status: living document
-date: 2026-12-10
+date: 2026-12-12
 ---
 
 # Releasing
@@ -358,8 +358,9 @@ and the steps that submit the fuzz targets to OSS-Fuzz, are in
    latticegate-cli@x.y.z --version` and `cargo binstall latticegate-cli`
    print it; `npm create latticegate@x.y.z -- --dry-run` in an empty folder
    names the new version; docs.rs has built the crates. Update the Homebrew tap
-   ([below](#homebrew-tap)), and tag the Go module
-   ([below](#the-go-module)). If the release fixes a vulnerability, publish
+   ([below](#homebrew-tap)), tag the Go module
+   ([below](#the-go-module)), and put the MCP server's new version into the
+   MCP Registry ([below](#the-mcp-registry)). If the release fixes a vulnerability, publish
    its GitHub security advisory now, once every fixed package is on its
    registry ([SECURITY.md](../SECURITY.md)).
 7. The website's playground runs the npm package from the registry (the
@@ -497,15 +498,66 @@ audit, install, test) in a local tap, with archives built locally from
 
 After `latticegate-mcp` is on npm (the registry holds metadata only and checks
 the `mcpName` field of the published package against
-`packages/mcp/server.json`):
+`packages/mcp/server.json`), start the workflow `mcp-registry` from `main`
+with the version's tag:
 
 ```sh
-brew install mcp-publisher
-cd packages/mcp
-mcp-publisher validate
-mcp-publisher login github      # as a member of the BetaBots-LLC organization
-mcp-publisher publish
+gh workflow run mcp-registry.yml -f tag=vx.y.z
+gh run list --workflow mcp-registry.yml --limit 3     # a few seconds later: the new run is the first line
+gh run watch <its id> --exit-status
 ```
+
+Take the run's id from the list, and look at its time: asked too early, the
+list still begins with an older run. The version is in the registry when this
+prints 200:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' 'https://registry.modelcontextprotocol.io/v0/servers/io.github.BetaBots-LLC%2Flatticegate/versions/x.y.z'
+```
+
+What the workflow does, in two jobs. The first has no identity: it refuses a
+start from anywhere but `main`, checks that the tag's commit is on `main`,
+and runs the tag's own `scripts/check-release-version.py`. The second has
+the workflow's short-lived identity and runs nothing from the repository: it
+checks that `packages/mcp/server.json` at that commit describes one npm
+package at the tag's version, and that npm serves that version of
+`latticegate-mcp` with the same `mcpName`; it publishes that file, unless
+the registry already has the version; and it reads the entry back and
+compares it with the file. A second run for the same version publishes
+nothing.
+
+Why a workflow, and not `mcp-publisher` on your machine:
+
+- The registry gives the names `io.github.BetaBots-LLC/*` only to an identity
+  that proves it belongs to the organization. `mcp-publisher login github`
+  cannot prove it: the registry then allows `io.github.<your-user>/*` only,
+  and `mcp-publisher publish` ends with `403 … You do not have permission to
+  publish this server`. That is what happened for 0.2.0, with a private
+  membership of the organization and again with a public one. The registry's
+  [documentation](https://modelcontextprotocol.io/registry/authentication)
+  says that this login cannot publish for an organization, whatever your
+  role in it and whether or not your membership is public
+  ([registry issue 1468](https://github.com/modelcontextprotocol/registry/issues/1468)).
+- `mcp-publisher login github --token <token>`, with a personal access token
+  that can read the organization's members, is the registry's other way for
+  an owner of the organization (its documentation says so; it was not tried
+  here). It is a secret to make and to delete afterwards; the workflow needs
+  none.
+
+This workflow does not wait in the `release` environment: that environment
+accepts version tags only, and the workflow is started from `main`, with the
+tag as its input, so that it can also publish a version whose tag is older
+than the workflow (0.2.0 was). An approval here would not be a boundary
+either. The registry gives the organization's names to the identity of any
+workflow in any repository of the organization (it reads the owner of the
+repository and nothing else, as of December 2026). So whoever can make a
+workflow of the organization that has `id-token: write` run their code can
+publish under these names: everyone who may write to one of its
+repositories, and anyone whose input such a workflow runs. Keep that
+permission out of workflows that run code from pull requests or comments.
+
+`mcp-publisher` is pinned in the workflow by its version and by the SHA-256
+of its archive; the comment there says how to move it.
 
 The registry is in preview; its rules may change.
 
