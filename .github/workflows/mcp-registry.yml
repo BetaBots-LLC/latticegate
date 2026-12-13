@@ -1,0 +1,200 @@
+name: mcp-registry
+
+# Puts a released version of the MCP server into the MCP Registry
+# (https://registry.modelcontextprotocol.io): packages/mcp/server.json as it
+# is at the version's tag. The registry holds that description only; the
+# server is the npm package `latticegate-mcp`, which release.yml published.
+#
+# Started by hand, from main, once that version of `latticegate-mcp` can be
+# installed from npm (npm holds a workflow's upload until a maintainer
+# approves it, and the registry refuses a description whose package it
+# cannot read):
+#
+#   gh workflow run mcp-registry.yml -f tag=v0.2.0
+#
+# Why a workflow and not `mcp-publisher login github` on a maintainer's
+# machine: the registry gives the names of an organization
+# (io.github.BetaBots-LLC/*) only to an identity that proves it belongs to
+# the organization. By the registry's documentation that interactive login
+# cannot prove it, whatever the maintainer's role (registry issue 1468). A
+# personal access token can, and would be a secret to make and to keep. This
+# workflow's short-lived identity can, and nothing is stored.
+#
+# This workflow does not wait in the `release` environment, unlike the
+# publishing jobs of release.yml: that environment accepts version tags only,
+# and this workflow is started from main with the tag as an input, so that it
+# can also publish a version whose tag is older than this file. Starting it
+# is the maintainer's decision. The steps a person does are in
+# docs/releasing.md.
+#
+# Two jobs: `verify` runs the tag's own check script and has no identity;
+# `publish` has the identity and runs nothing from the repository, only jq,
+# curl and mcp-publisher on the tag's server.json.
+#
+# A run for a version that the registry already has publishes nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The version's tag, for example v0.2.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcp-registry
+  cancel-in-progress: false
+
+env:
+  # mcp-publisher (https://github.com/modelcontextprotocol/registry/releases),
+  # pinned by its version and by the SHA-256 of its Linux x86-64 archive. To
+  # move it: take a release that is at least 14 days old, and set the hash to
+  # the hexadecimal part of the `digest` that GitHub shows for
+  # mcp-publisher_linux_amd64.tar.gz
+  # (`gh api repos/modelcontextprotocol/registry/releases/tags/<version>`).
+  MCP_PUBLISHER_VERSION: v1.8.21
+  MCP_PUBLISHER_SHA256: ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59
+  # The registry that mcp-publisher publishes to by default. The steps below
+  # ask it what it has; mcp-publisher is not told this address.
+  REGISTRY: https://registry.modelcontextprotocol.io
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Started from main, with a version tag
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::start this workflow from main (gh workflow run mcp-registry.yml -f tag=v0.2.0): another branch may hold another copy of it"
+            exit 1
+          fi
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::the input is not a version tag such as v0.2.0"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tagged commit is on main
+        id: commit
+        run: |
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::the commit of this tag is not on main"
+            exit 1
+          fi
+          echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+      - name: Every version number agrees with the tag
+        run: python3 scripts/check-release-version.py "$TAG"
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # the identity that the registry accepts
+    env:
+      TAG: ${{ inputs.tag }}
+    defaults:
+      run:
+        working-directory: packages/mcp
+    steps:
+      # The commit that `verify` looked at, not the tag again: a tag can move.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+      - name: server.json describes this version, and npm has it under the same name
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          if ! jq -e --arg version "$version" '
+            .version == $version
+            and (.packages | length) == 1
+            and .packages[0].registryType == "npm"
+            and .packages[0].version == $version
+          ' server.json >/dev/null; then
+            echo "::error::packages/mcp/server.json at this tag does not describe one npm package at version ${version}"
+            exit 1
+          fi
+          name="$(jq -er .name server.json)"
+          package="$(jq -er '.packages[0].identifier' server.json)"
+          if ! on_npm="$(curl --fail --silent --show-error --max-time 30 --retry 3 "https://registry.npmjs.org/${package}/${version}" | jq -r '.mcpName // ""')"; then
+            echo "::error::npm does not serve ${package} ${version}. npm holds a workflow's upload until a maintainer approves it on npmjs.com: approve it, then start this workflow again."
+            exit 1
+          fi
+          if [ "$on_npm" != "$name" ]; then
+            # As a JSON string: what npm answered is not ours, and must not start a line.
+            echo "::error::${package} ${version} on npm has the mcpName $(printf '%s' "$on_npm" | jq -Rs .), and server.json has the name '${name}'. The registry refuses a description whose package names another server."
+            exit 1
+          fi
+      - name: Get mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          curl --fail --location --silent --show-error --max-time 120 --retry 3 --output "$RUNNER_TEMP/$archive" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/${archive}"
+          echo "${MCP_PUBLISHER_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/mcp-publisher"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/mcp-publisher" mcp-publisher
+          echo "$RUNNER_TEMP/mcp-publisher" >>"$GITHUB_PATH"
+      - name: The registry accepts the form of server.json
+        run: mcp-publisher validate
+      - name: Publish, unless the registry has this version
+        run: |
+          set -euo pipefail
+          name="$(jq -er .name server.json)"
+          version="$(jq -er .version server.json)"
+          entry="${REGISTRY}/v0/servers/$(jq -rn --arg name "$name" '$name | @uri')/versions/${version}"
+          status="$(curl --silent --show-error --max-time 30 --output /dev/null --write-out '%{http_code}' "$entry" || true)"
+          case "$status" in
+            200)
+              echo "The registry already has ${name} ${version}: nothing to publish."
+              ;;
+            404)
+              mcp-publisher login github-oidc
+              mcp-publisher publish
+              ;;
+            *)
+              echo "::error::the registry answered ${status} for ${entry}; expected 200 (it has the version) or 404 (it does not). Nothing was published. Try again later."
+              exit 1
+              ;;
+          esac
+          # What the registry serves now: the tag's name, version and package,
+          # and not withdrawn. A new entry may take a moment to appear.
+          for attempt in 1 2 3 4 5 6; do
+            if curl --fail --silent --show-error --max-time 30 --output "$RUNNER_TEMP/entry.json" "$entry"; then break; fi
+            if [ "$attempt" = 6 ]; then
+              echo "::error::the registry does not serve ${entry}. If this run published, the entry exists and only this check failed: look at the registry before starting the workflow again."
+              exit 1
+            fi
+            sleep 10
+          done
+          if ! jq -e --slurpfile ours server.json '
+            .server.name == $ours[0].name
+            and .server.version == $ours[0].version
+            and .server.packages[0].identifier == $ours[0].packages[0].identifier
+            and .server.packages[0].version == $ours[0].packages[0].version
+            and ((._meta["io.modelcontextprotocol.registry/official"].status // "active") == "active")
+          ' "$RUNNER_TEMP/entry.json" >/dev/null; then
+            echo "::error::the registry's entry is not packages/mcp/server.json of this tag, or it is not active. The entry follows."
+            jq . "$RUNNER_TEMP/entry.json"
+            exit 1
+          fi
+          jq '{name: .server.name, version: .server.version, packages: .server.packages, registry: ._meta["io.modelcontextprotocol.registry/official"]}' "$RUNNER_TEMP/entry.json"
+          {
+            echo "### MCP Registry"
+            echo
+            echo "\`${name}\` ${version}: <${entry}>"
+          } >>"$GITHUB_STEP_SUMMARY"
