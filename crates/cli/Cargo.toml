@@ -149,7 +149,7 @@ hex = { workspace = true }
 # tests/scan_code.rs and tests/scan_tls.rs: the CycloneDX documents `--cbom`
 # writes are validated against the vendored CycloneDX 1.7 schema
 # (tests/cyclonedx/), without network: no `resolve-http`, no `resolve-file`.
-jsonschema = { version = "0.65", default-features = false }
+jsonschema = { version = "0.66", default-features = false }
 # The vendored schema files are checked against their recorded SHA-256.
 sha2 = { version = "0.11", default-features = false }
 # tests/scan_tls.rs runs the TLS servers of tools/tls-test-servers, a package
