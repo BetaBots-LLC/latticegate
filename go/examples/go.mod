@@ -6,7 +6,7 @@ require (
 	github.com/BetaBots-LLC/latticegate/go v0.0.0
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-chi/chi/v5 v5.5.0
-	github.com/labstack/echo/v5 v5.4.7
+	github.com/labstack/echo/v5 v5.5.0
 )
 
 require (
