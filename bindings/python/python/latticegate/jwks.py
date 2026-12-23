@@ -43,6 +43,11 @@ The rules are those of the npm package's ``createRemoteJwkSet`` and of
   set is cached: never stale keys, never a token error. The document is
   checked by the Rust core.
 - **No background work.** Nothing runs between requests.
+- **Never stuck.** A request cancelled while it fetches (a client that
+  disconnects, a timeout around the handler) leaves the fetch running for
+  the others. A fetch that cannot start (no thread to be had) is a failed
+  fetch. After ``fork`` (pre-fork servers), the child starts with the cached
+  set and no fetch of its parent's.
 
 ``fetch`` replaces the HTTP client (for tests, a proxy, or your own client):
 a function ``fetch(url, timeout) -> FetchResponse`` that does not follow
@@ -55,15 +60,18 @@ still runs.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import http.client
 import ipaddress
 import json
 import math
+import os
 import socket
 import ssl
 import threading
 import time
 import urllib.parse
+import weakref
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -172,6 +180,8 @@ class _Attempt:
     """One fetch, shared by everyone who waits for it."""
 
     started: float
+    #: Whether a thread has taken it on (under the set's lock).
+    claimed: bool = False
     done: threading.Event = field(default_factory=threading.Event)
     snapshot: _Snapshot | None = None
     error: LatticegateError | None = None
@@ -212,11 +222,25 @@ def _check_url(url: object, allow_http: bool, what: str) -> urllib.parse.SplitRe
         raise configuration_error(
             f"{what} must be written in ASCII: a host name in its xn-- form, a path percent-encoded"
         )
-    parts = urllib.parse.urlsplit(url)
+    # Errors are raised outside the except blocks: a ValueError of urllib
+    # quotes the URL, credentials included.
+    parts: urllib.parse.SplitResult | None = None
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        pass
+    if parts is None:
+        raise configuration_error(
+            f"{what} is not a valid URL (check the host name, and the brackets of an IPv6 address); write it "
+            'in full, such as "https://id.example.com/.well-known/jwks.json"'
+        )
+    port_valid = True
     try:
         parts.port  # noqa: B018 - raises ValueError for a port out of range
     except ValueError:
-        raise configuration_error(f"{what} has a port that is not a number from 0 to 65535") from None
+        port_valid = False
+    if not port_valid:
+        raise configuration_error(f"{what} has a port that is not a number from 0 to 65535")
     if parts.scheme not in ("https", "http") or not parts.hostname:
         raise configuration_error(
             f"{what} {_display(parts)!r} is not an absolute https URL; write it in full, such as "
@@ -261,6 +285,25 @@ def _seconds(value: object, default: float, low: float, high: float, name: str, 
             + f", got {value!r}{extra}"
         )
     return float(value)
+
+
+#: Every live set, for the reset in a forked child.
+_SETS: weakref.WeakSet[RemoteJwkSet] = weakref.WeakSet()
+
+
+def _reset_after_fork() -> None:
+    """In a forked child: only the thread that forked exists there, so a
+    fetch the parent had running never ends, and a lock another thread held
+    is never released. Each set gets a new lock and no fetch; what it had
+    cached stays. This takes no lock, so it cannot wait for one that was held
+    at the fork, and it runs before any other code of the child: a check of
+    the process ID on each call would need a lock itself."""
+    for one in list(_SETS):
+        one._forked()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_after_fork)
 
 
 class RemoteJwkSet:
@@ -326,6 +369,13 @@ class RemoteJwkSet:
         self._blocked_until = -math.inf
         self._last_failure: LatticegateError | None = None
         self._generation = 0
+        _SETS.add(self)
+
+    def _forked(self) -> None:
+        self._lock = threading.Lock()
+        self._inflight = None
+        self._worker = None
+        self._worker_done = None
 
     def __repr__(self) -> str:
         return f"RemoteJwkSet({self._shown!r})"
@@ -349,18 +399,30 @@ class RemoteJwkSet:
             )
         return float(value)
 
+    def _is_current(self, t: float) -> bool:
+        """Under the lock: whether the cached set may be used at ``t``. A
+        negative age (the clock went back) is not a known age: fetch again."""
+        return self._cached is not None and 0 <= t - self._cached[1] < self.max_age
+
+    def _is_blocked(self, t: float) -> bool:
+        """Under the lock: whether the cool-down forbids a fetch at ``t``. It
+        never lasts more than one cool-down from now, even if the clock went
+        back since it was set."""
+        self._blocked_until = min(self._blocked_until, t + self.cooldown)
+        return t < self._blocked_until
+
     def _plan_current(self) -> tuple[_Snapshot | None, _Attempt | None, bool, bool]:
         """Under the lock: the snapshot to use, or the attempt to run (owner)
         or join, and whether it is an early refresh."""
         t = self._now()
-        if self._cached is not None and t - self._cached[1] < self.max_age:
+        if self._cached is not None and self._is_current(t):
             snapshot, fetched_at = self._cached
-            if self._inflight is None and t - fetched_at >= self._refresh_after and t >= self._blocked_until:
+            if self._inflight is None and t - fetched_at >= self._refresh_after and not self._is_blocked(t):
                 return None, self._begin(t, unknown_kid=False), True, True
             return snapshot, None, False, False
         if self._inflight is not None:
             return None, self._inflight, False, False
-        if self._last_failure is not None and t < self._blocked_until:
+        if self._last_failure is not None and self._is_blocked(t):
             wait = math.ceil(self._blocked_until - t)
             raise _unavailable(f"{self._last_failure.message} (not retried for another {wait} s)")
         return None, self._begin(t, unknown_kid=False), True, False
@@ -384,7 +446,7 @@ class RemoteJwkSet:
             return snapshot
         assert attempt is not None
         if owner:
-            await asyncio.to_thread(self._run, attempt)
+            await self._run_async(attempt)
         else:
             await self._join_async(attempt)
         return self._settle(attempt, early)
@@ -396,7 +458,7 @@ class RemoteJwkSet:
             # A failed early refresh: the set is used only if it is still
             # current now, after the wait; never past max_age.
             with self._lock:
-                if self._cached is not None and self._now() - self._cached[1] < self.max_age:
+                if self._cached is not None and self._is_current(self._now()):
                     return self._cached[0]
         assert attempt.error is not None
         raise attempt.error
@@ -407,7 +469,7 @@ class RemoteJwkSet:
         if self._inflight is not None:
             return None, self._inflight, False
         t = self._now()
-        if t < self._blocked_until:
+        if self._is_blocked(t):
             return seen, None, False
         return None, self._begin(t, unknown_kid=True), True
 
@@ -435,7 +497,7 @@ class RemoteJwkSet:
             return snapshot
         assert attempt is not None
         if owner:
-            await asyncio.to_thread(self._run, attempt)
+            await self._run_async(attempt)
         else:
             try:
                 await self._join_async(attempt)
@@ -464,7 +526,49 @@ class RemoteJwkSet:
         self._inflight = attempt
         return attempt
 
+    async def _run_async(self, attempt: _Attempt) -> None:
+        """:meth:`_run` in a worker thread. The fetch belongs to everyone who
+        waits for it, so cancelling this request does not cancel it: a queued
+        job that is cancelled never runs, and its attempt would never end.
+        ``run_in_executor`` rather than ``to_thread``, whose task the end of
+        ``asyncio.run`` cancels."""
+        context = contextvars.copy_context()
+        refused = ""
+        try:
+            running = asyncio.get_running_loop().run_in_executor(None, context.run, self._run, attempt)
+        except Exception as error:  # noqa: BLE001 - whatever executor the application installed
+            refused = type(error).__name__
+        if not refused:
+            await asyncio.shield(running)
+        elif not self._abandon(
+            attempt,
+            f"the JWK Set at {self._shown} was not fetched: this process could not start a thread for it "
+            f"({refused}); check its thread and memory limits, and that it is not shutting down",
+        ):
+            # A pool can queue the job, then fail to start a thread for it; an
+            # older thread of the pool may have taken it since.
+            await self._join_async(attempt)
+
+    def _claim(self, attempt: _Attempt) -> bool:
+        with self._lock:
+            if attempt.claimed:
+                return False
+            attempt.claimed = True
+            return True
+
+    def _abandon(self, attempt: _Attempt, why: str) -> bool:
+        """Ends an attempt no thread has taken on, as a failed fetch."""
+        if not self._claim(attempt):
+            return False
+        try:
+            self._failed(attempt, _unavailable(why))
+        finally:
+            self._finish(attempt)
+        return True
+
     def _run(self, attempt: _Attempt) -> None:
+        if not self._claim(attempt):
+            return
         try:
             text = self._download()
         except LatticegateError as error:
@@ -484,18 +588,26 @@ class RemoteJwkSet:
                 self._last_failure = None
                 attempt.snapshot = snapshot
         finally:
-            with self._lock:
-                if self._inflight is attempt:
-                    self._inflight = None
-                callbacks = list(attempt.callbacks)
-                attempt.done.set()
-            for callback in callbacks:
-                # One waiter whose event loop is gone must not keep the others
-                # waiting, nor reach the thread that ran the fetch.
-                try:
-                    callback()
-                except Exception:  # noqa: BLE001, S110
-                    pass
+            self._finish(attempt)
+
+    def _finish(self, attempt: _Attempt) -> None:
+        with self._lock:
+            if self._inflight is attempt:
+                self._inflight = None
+            if attempt.snapshot is None and attempt.error is None:
+                # The thread was interrupted (KeyboardInterrupt, SystemExit).
+                attempt.error = _unavailable(
+                    f"the fetch of the JWK Set at {self._shown} was interrupted; the next request fetches it again"
+                )
+            callbacks = list(attempt.callbacks)
+            attempt.done.set()
+        for callback in callbacks:
+            # One waiter whose event loop is gone must not keep the others
+            # waiting, nor reach the thread that ran the fetch.
+            try:
+                callback()
+            except Exception:  # noqa: BLE001, S110
+                pass
 
     def _failed(self, attempt: _Attempt, error: LatticegateError) -> None:
         with self._lock:
@@ -504,7 +616,9 @@ class RemoteJwkSet:
             self._blocked_until = max(self._blocked_until, attempt.started + self.cooldown)
             self._last_failure = error
             attempt.error = error
-            still_current = self._cached is not None and self._now() - self._cached[1] < self.max_age
+            t = self._now()
+            self._blocked_until = min(self._blocked_until, t + self.cooldown)
+            still_current = self._is_current(t)
         if still_current and self._on_error is not None:
             try:
                 self._on_error(error)
@@ -513,7 +627,18 @@ class RemoteJwkSet:
 
     def _join(self, attempt: _Attempt) -> None:
         if not attempt.done.wait(self.timeout + 5):
-            raise _unavailable(f"the JWK Set at {self._shown} did not arrive within {self.timeout} s")
+            raise self._overdue(attempt)
+
+    def _overdue(self, attempt: _Attempt) -> LatticegateError:
+        """The error of a waiter whose attempt did not end in time. An attempt
+        no thread has taken on (its executor dropped it) is ended here, so
+        that a later request can fetch."""
+        why = (
+            f"the JWK Set at {self._shown} did not arrive within {self.timeout:g} s; check that the issuer is "
+            "reachable from this server"
+        )
+        self._abandon(attempt, why)
+        return _unavailable(why)
 
     async def _join_async(self, attempt: _Attempt) -> None:
         loop = asyncio.get_running_loop()
@@ -536,9 +661,7 @@ class RemoteJwkSet:
         try:
             await asyncio.wait_for(future, self.timeout + 5)
         except TimeoutError:
-            raise _unavailable(
-                f"the JWK Set at {self._shown} did not arrive within {self.timeout:g} s"
-            ) from None
+            raise self._overdue(attempt) from None
         finally:
             with self._lock:
                 if wake in attempt.callbacks:
@@ -573,7 +696,20 @@ class RemoteJwkSet:
                 )
             worker = threading.Thread(target=work, name="latticegate-jwks-fetch", daemon=True)
             self._worker, self._worker_done = worker, finished
-        worker.start()
+        refused = ""
+        try:
+            worker.start()
+        except Exception as error:  # noqa: BLE001 - "can't start new thread", or no memory for one
+            refused = type(error).__name__
+        if refused:
+            # Nothing runs, so nothing would ever set `finished`.
+            with self._lock:
+                if self._worker is worker:
+                    self._worker = self._worker_done = None
+            raise _unavailable(
+                f"the JWK Set at {self._shown} was not fetched: this process could not start a thread for it "
+                f"({refused}); check its thread and memory limits"
+            )
         if not finished.wait(max(0.0, deadline - time.monotonic())):
             exchange.abort()
             raise _unavailable(
@@ -581,16 +717,16 @@ class RemoteJwkSet:
                 "issuer is reachable from this server"
             )
         if "error" in box:
-            error = box["error"]
-            if isinstance(error, LatticegateError):
-                raise error
-            if isinstance(error, _Abandoned | TimeoutError | socket.timeout):
+            cause = box["error"]
+            if isinstance(cause, LatticegateError):
+                raise cause
+            if isinstance(cause, _Abandoned | TimeoutError | socket.timeout):
                 raise _unavailable(
                     f"the JWK Set at {self._shown} did not arrive within {self.timeout:g} s; check that the "
                     "issuer is reachable from this server"
                 )
             raise _unavailable(
-                f"GET {self._shown} failed ({type(error).__name__}: {_redact(str(error))}); check that the "
+                f"GET {self._shown} failed ({type(cause).__name__}: {_redact(str(cause))}); check that the "
                 "issuer is reachable from this server"
             )
         return str(box["text"])

@@ -7,9 +7,12 @@ real server."""
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import functools
 import http.server
 import json
+import os
+import signal
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -812,3 +815,261 @@ def test_a_waiter_whose_loop_is_closed_or_cancelled_holds_nobody_up(issuer: Issu
     assert owner_result and owner_result[0]["keys"][0]["kid"] == issuer.key.kid
     assert later and later[0].text
     del pending
+
+
+# -- never stuck: cancellation, threads that cannot start, fork, a clock that goes back --
+
+
+def answers(keys: Any, token: str) -> Any:
+    """What a request gets: "alice", or the error's code."""
+    try:
+        return verify(token, keys).claims["sub"]
+    except LatticegateError as error:
+        return error.code
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+def test_cancelling_the_request_that_fetches_does_not_stop_the_fetch(issuer: Issuer, refresh: bool) -> None:
+    """The fetching request is cancelled while its job is still queued in a
+    busy thread pool, where a cancelled job never runs."""
+    keys = issuer.remote(timeout=2)
+    if refresh:
+        keys.current()
+        issuer.keys = [jwk.generate()]
+    token = issuer.token(issuer.keys[0])
+    auth = create_authenticator(issuer=ISSUER, audience="api", keys=keys, typ="at+jwt")
+
+    async def main() -> Any:
+        loop = asyncio.get_running_loop()
+        pool = concurrent.futures.ThreadPoolExecutor(1)
+        loop.set_default_executor(pool)
+        busy = threading.Event()
+        blocker = loop.run_in_executor(None, busy.wait, 10)
+        first = asyncio.create_task(auth.check_async([f"Bearer {token}"]))
+        await asyncio.sleep(0.05)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        busy.set()
+        await blocker
+        return await asyncio.wait_for(auth.check_async([f"Bearer {token}"]), 5)
+
+    assert isinstance(asyncio.run(main()), AuthResult)
+    assert issuer.fetches == (2 if refresh else 1)
+    assert keys._inflight is None
+
+
+def test_the_end_of_an_event_loop_does_not_lose_a_queued_fetch(issuer: Issuer) -> None:
+    """``asyncio.run`` cancels every task that is left when it ends; the set
+    outlives it."""
+    keys = issuer.remote(timeout=2)
+    token = issuer.token()
+
+    async def main() -> None:
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(concurrent.futures.ThreadPoolExecutor(1))
+        loop.run_in_executor(None, time.sleep, 0.2)
+        task = asyncio.create_task(keys.current_async())
+        await asyncio.sleep(0.05)
+        assert not task.done()
+
+    asyncio.run(main())
+    started = time.monotonic()
+    assert answers(keys, token) == "alice"
+    assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_an_executor_that_refuses_the_job_is_a_failed_fetch(issuer: Issuer, queued: bool) -> None:
+    """``queued``: the pool keeps the job though it could not start a thread
+    for it, as ThreadPoolExecutor does; run later, the job does nothing."""
+    keys = issuer.remote(cooldown=30)
+    token = issuer.token()
+    auth = create_authenticator(issuer=ISSUER, audience="api", keys=keys, typ="at+jwt")
+    kept: list[Callable[[], object]] = []
+
+    class Refusing(concurrent.futures.ThreadPoolExecutor):
+        def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+            if queued:
+                kept.append(functools.partial(fn, *args, **kwargs))
+            raise RuntimeError("can't start new thread")
+
+    async def main() -> Any:
+        asyncio.get_running_loop().set_default_executor(Refusing(1))
+        return await auth.check_async([f"Bearer {token}"])
+
+    refused = asyncio.run(main())
+    assert isinstance(refused, AuthFailure)
+    assert (refused.status, refused.code) == (503, "ERR_JWKS_UNAVAILABLE")
+    assert 1 <= int(refused.headers["retry-after"]) <= 30
+    assert "thread" in str(refused.error)
+    assert keys._inflight is None
+    for job in kept:
+        job()
+    assert issuer.fetches == 0
+    assert answers(keys, token) == "ERR_JWKS_UNAVAILABLE", "it counts toward the cool-down"
+    issuer.now += 31
+    assert answers(keys, token) == "alice"
+
+
+def test_an_attempt_no_thread_took_on_ends_with_its_waiters(issuer: Issuer) -> None:
+    keys = issuer.remote(timeout=0.05, cooldown=1)
+    with keys._lock:
+        attempt = keys._begin(issuer.now, unknown_kid=False)
+    attempt.done.wait = lambda timeout: False
+    assert answers(keys, issuer.token()) == "ERR_JWKS_UNAVAILABLE"
+    assert keys._inflight is None
+    issuer.now += 2
+    assert answers(keys, issuer.token()) == "alice"
+
+
+def test_a_thread_that_cannot_start_is_a_failed_fetch(
+    issuer: Issuer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keys = issuer.remote(cooldown=30)
+    token = issuer.token()
+    real = threading.Thread.start
+
+    def start(self: threading.Thread) -> None:
+        if self.name == "latticegate-jwks-fetch":
+            raise RuntimeError("can't start new thread")
+        real(self)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    started = time.monotonic()
+    with pytest.raises(LatticegateError, match="could not start a thread") as caught:
+        verify(token, keys)
+    assert caught.value.code == "ERR_JWKS_UNAVAILABLE"
+    assert time.monotonic() - started < 2, "nothing waits for a thread that never ran"
+    monkeypatch.undo()
+    issuer.now += 31
+    assert answers(keys, token) == "alice"
+
+
+def test_an_interrupted_fetch_leaves_an_error_for_those_who_wait(issuer: Issuer) -> None:
+    keys = issuer.remote()
+    with keys._lock:
+        attempt = keys._begin(issuer.now, unknown_kid=False)
+
+    def interrupted() -> str:
+        raise KeyboardInterrupt
+
+    keys._download = interrupted
+    with pytest.raises(KeyboardInterrupt):
+        keys._run(attempt)
+    del keys._download
+    assert attempt.error is not None and attempt.error.code == "ERR_JWKS_UNAVAILABLE"
+    assert answers(keys, issuer.token()) == "alice"
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+@pytest.mark.filterwarnings("ignore:.*fork.*:DeprecationWarning")
+@pytest.mark.parametrize("locked", [False, True])
+def test_a_child_forked_during_a_fetch_fetches_for_itself(issuer: Issuer, locked: bool) -> None:
+    """A pre-fork server whose parent process has a fetch running (or, with
+    ``locked``, whose other thread holds the set's lock) when it forks."""
+    warm = issuer.remote()
+    warm.current()
+    keys = issuer.remote(timeout=5)
+    token = issuer.token()
+    fetching, release = threading.Event(), threading.Event()
+    real = issuer.fetch
+
+    def slow(url: str, timeout: float) -> FetchResponse:
+        fetching.set()
+        release.wait(20)
+        return real(url, timeout)
+
+    keys._fetch = slow
+    result: list[Any] = []
+    thread = threading.Thread(target=lambda: result.append(answers(keys, token)))
+    thread.start()
+    assert fetching.wait(5)
+    holding, let_go = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with keys._lock, warm._lock:
+            holding.set()
+            let_go.wait(20)
+
+    holder = threading.Thread(target=hold)
+    if locked:
+        holder.start()
+        assert holding.wait(5)
+    pid = os.fork()
+    if pid == 0:  # the child: report by exit status, never return to pytest
+        status = 1
+        try:
+            signal.alarm(4)  # a deadlock ends the child, and the test fails
+            keys._fetch = real
+            fetches = issuer.fetches
+            cached = answers(warm, token) == "alice" and issuer.fetches == fetches
+            status = 0 if cached and answers(keys, token) == "alice" else 2
+        finally:
+            os._exit(status)
+    _, ended = os.waitpid(pid, 0)
+    let_go.set()
+    release.set()
+    thread.join(10)
+    if locked:
+        holder.join(10)
+    assert os.waitstatus_to_exitcode(ended) == 0
+    assert result == ["alice"], "the parent's own fetch is untouched"
+
+
+def test_a_clock_that_goes_back_makes_the_set_be_fetched_again(issuer: Issuer) -> None:
+    keys = issuer.remote()
+    old = issuer.token()
+    assert answers(keys, old) == "alice"
+    issuer.keys = [jwk.generate()]  # the issuer withdraws the key
+    issuer.now -= 86_400
+    assert answers(keys, old) == "ERR_JWT_KEY_NOT_FOUND"
+    assert answers(keys, issuer.token(issuer.keys[0])) == "alice"
+
+
+def test_a_failed_refresh_never_serves_a_set_from_the_future(issuer: Issuer) -> None:
+    """The age is tested again after an early refresh that failed."""
+    keys = issuer.remote(max_age=300, cooldown=30)
+    keys.current()
+    issuer.now += 250
+    reported: list[LatticegateError] = []
+    keys._on_error = reported.append
+
+    def fails(url: str, timeout: float) -> FetchResponse:
+        issuer.now -= 86_400
+        return FetchResponse(500, {}, b"")
+
+    keys._fetch = fails
+    assert answers(keys, issuer.token()) == "ERR_JWKS_UNAVAILABLE"
+    assert reported == [], "on_error hears a failure only while the cached set is current"
+
+
+def test_the_cooldown_ends_within_one_cooldown_though_the_clock_goes_back(issuer: Issuer) -> None:
+    keys = issuer.remote(cooldown=30)
+    issuer.status = 500
+    token = issuer.token()
+    assert answers(keys, token) == "ERR_JWKS_UNAVAILABLE"
+    issuer.status = 200
+    issuer.now -= 86_400
+    assert answers(keys, token) == "ERR_JWKS_UNAVAILABLE", "still one cool-down"
+    issuer.now += 31
+    assert answers(keys, token) == "alice"
+
+
+@pytest.mark.parametrize(
+    "url", ["https://[bad", "https://[::1]x/", "https://user:hunter2@[bad/", "https://h:99999/"]
+)
+def test_a_url_that_cannot_be_parsed_is_a_configuration_error(url: str) -> None:
+    with pytest.raises(LatticegateError) as caught:
+        create_remote_jwk_set(url)
+    assert caught.value.code == "ERR_CONFIGURATION"
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+    assert "hunter2" not in repr(caught.value)
+
+
+def test_refuses_one_kid_under_two_algorithms(issuer: Issuer) -> None:
+    keys = [dict(jwk.to_public(jwk.generate(name)), kid="same") for name in ("ML-DSA-44", "ML-DSA-65")]
+    issuer.body = json.dumps({"keys": keys}).encode()
+    with pytest.raises(LatticegateError, match='two keys with the kid "same"') as caught:
+        issuer.remote().current()
+    assert caught.value.code == "ERR_JWKS_INVALID"

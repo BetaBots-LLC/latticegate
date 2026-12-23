@@ -78,6 +78,11 @@ dev = [
     # "full" extra and warns that httpx is deprecated for it. httpx2 is
     # published from github.com/pydantic/httpx2.
     "httpx2>=2",
+    # The WSGI servers that hand a path on as it was sent, for the test that
+    # no spelling of a protected path passes (tests/test_paths.py). gunicorn
+    # does not run on Windows.
+    "gunicorn>=23; sys_platform != 'win32'",
+    "waitress>=3",
 ]
 
 [tool.pytest.ini_options]

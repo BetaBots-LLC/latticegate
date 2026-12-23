@@ -15,6 +15,11 @@ holds the ``Authorization`` header, only as its ``request`` attribute). A value 
 before this middleware) is replaced, or never reaches the application.
 ASGI servers keep repeated header lines apart, so two ``Authorization``
 lines arrive as two values and are refused (``ERR_BEARER_MULTIPLE``).
+
+``lifespan`` (start-up and shutdown) carries no request and passes through.
+A scope type other than ``http``, ``websocket`` and ``lifespan`` is not
+handed to the application, since this middleware cannot tell how it would
+carry a credential.
 """
 
 from __future__ import annotations
@@ -22,8 +27,9 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
-from ._util import asgi_authorization
+from ._util import asgi_authorization, shown
 from .auth import Authenticator, AuthFailure, RequestInfo, as_authenticator
+from .errors import configuration_error
 
 __all__ = ["AuthMiddleware", "send_failure"]
 
@@ -56,7 +62,15 @@ class AuthMiddleware:
         self.auth = as_authenticator(auth, "AuthMiddleware(auth=...)")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # Whatever put a value there, it is not a token verified here.
+        scope.pop("auth", None)
         if scope["type"] not in ("http", "websocket"):
+            if scope["type"] != "lifespan":
+                raise configuration_error(
+                    f"latticegate.asgi.AuthMiddleware protects http and websocket requests; the server sent "
+                    f"the scope type {shown(str(scope['type']))!r}, which it cannot check. Serve that protocol "
+                    "with an application of its own, outside this middleware"
+                )
             await self.app(scope, receive, send)
             return
         info = RequestInfo(str(scope.get("method", "WEBSOCKET")), str(scope.get("path", "")), scope)

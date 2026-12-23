@@ -3,12 +3,12 @@
 //! and of the npm package's, with the strict parse and the per-key checks
 //! of `latticegate-jose`.
 
-use latticegate_jose::{Algorithm, JwkSet};
+use latticegate_jose::{JwkSet, VerifyingKey};
 use pyo3::prelude::*;
 use serde_json::Value;
 
 use crate::error::{BindingError, truncate};
-use crate::keys::SECRET_MEMBERS;
+use crate::keys::{SECRET_MEMBERS, repeated_kid};
 
 fn invalid(shown: &str, why: impl AsRef<str>) -> BindingError {
     BindingError::new(
@@ -22,7 +22,7 @@ fn invalid(shown: &str, why: impl AsRef<str>) -> BindingError {
 /// Set (JSON text): UTF-8 JSON with a `keys` array (duplicate member names
 /// refused), at most `max_keys` entries, no private or symmetric key
 /// material anywhere (the whole set is refused), no two usable keys with
-/// one `kid`, and at least one ML-DSA key; keys of other algorithms are
+/// one `kid` (whatever their algorithms), and at least one ML-DSA key; keys of other algorithms are
 /// skipped. `shown` is the URL as messages show it.
 #[pyfunction]
 pub(crate) fn parse_jwk_set(body: &[u8], max_keys: usize, shown: &str) -> PyResult<String> {
@@ -76,24 +76,19 @@ pub(crate) fn parse_jwk_set(body: &[u8], max_keys: usize, shown: &str) -> PyResu
             ),
         )
     })?;
-    let mut seen: Vec<(Algorithm, &str)> = Vec::new();
-    let mut usable = JwkSet::new();
-    for key in set.post_quantum_keys() {
-        let id = (key.algorithm(), key.kid());
-        if seen.contains(&id) {
-            return Err(invalid(
-                shown,
-                format!(
-                    "has two keys with the kid \"{}\"; a key ID must name one key",
-                    truncate(key.kid())
-                ),
-            )
-            .into());
-        }
-        seen.push(id);
-        usable = usable.with_key(key.clone());
+    let usable: Vec<VerifyingKey> = set.post_quantum_keys().cloned().collect();
+    if let Some(index) = repeated_kid(&usable) {
+        return Err(invalid(
+            shown,
+            format!(
+                "has two keys with the kid \"{}\"; a key ID must name one key, so the issuer must \
+                 publish each key under its own kid",
+                truncate(usable[index].kid())
+            ),
+        )
+        .into());
     }
-    if seen.is_empty() {
+    if usable.is_empty() {
         return Err(invalid(
             shown,
             format!(
@@ -111,5 +106,8 @@ pub(crate) fn parse_jwk_set(body: &[u8], max_keys: usize, shown: &str) -> PyResu
         )
         .into());
     }
-    Ok(usable.to_json())
+    Ok(usable
+        .into_iter()
+        .fold(JwkSet::new(), JwkSet::with_key)
+        .to_json())
 }
