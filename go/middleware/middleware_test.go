@@ -275,3 +275,37 @@ func TestScopeMessagesAreSanitized(t *testing.T) {
 	}
 	checkAdvice(t, err)
 }
+
+// The answer when the issuer's fetched set holds no key of an allowed
+// algorithm is 500 (ERR_CONFIGURATION), as the npm package's. It is part of
+// the API (docs/versioning.md): latticegate-tower and the Python package
+// answer 503, and docs/parity.md lists the difference.
+func TestAFetchedSetWithNoUsableKeyIs500(t *testing.T) {
+	key, set := testKeys(t, latticegate.MLDSA44)
+	body, err := set.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	defer server.Close()
+	var codes []latticegate.Code
+	auth, err := New(Config{Issuer: "https://id.example.com", Audience: []string{"orders-api"}, JWKSURI: server.URL,
+		Algorithms: []latticegate.Algorithm{latticegate.MLDSA87},
+		OnError:    func(err error, _ *http.Request) { codes = append(codes, latticegate.CodeOf(err)) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := latticegate.Sign(key, map[string]any{"iss": "https://id.example.com", "aud": "orders-api", "sub": "u"},
+		&latticegate.SignOptions{Type: "at+jwt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	recorder := httptest.NewRecorder()
+	auth.Handler(http.NotFoundHandler()).ServeHTTP(recorder, request)
+	if recorder.Code != 500 || recorder.Header().Get("Retry-After") != "" || len(codes) != 1 ||
+		codes[0] != latticegate.CodeConfiguration {
+		t.Errorf("%d %v %v", recorder.Code, recorder.Header(), codes)
+	}
+}
