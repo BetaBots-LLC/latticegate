@@ -13,6 +13,8 @@ maturity label means.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-23
+
 Fixes for 0.2.0. Some of them close ways past the middleware, so read
 "Security" first: some of its entries need an edit in your own code or a
 look at your configuration, and the list below names those. Almost every
@@ -20,9 +22,9 @@ finding came from an automated adversarial review of all packages. The
 fixes went through five more such reviews. Each of the first four found
 more, which is fixed here too or named below as something the fix does not
 cover; the fifth found a gap in the documentation. The entry about byte
-arrays came from a later automated review, of code that is not released
-yet, and the two about rustls 0.23.49 from the check of the dependency
-updates. No human has reviewed the findings or the fixes. Still
+arrays came from a later automated review, of code that was not released
+at the time, and the two about rustls 0.23.49 from the check of the
+dependency updates. No human has reviewed the findings or the fixes. Still
 experimental and unaudited.
 
 **After 0.2.0, check these.**
@@ -1094,7 +1096,8 @@ it to protect production secrets yet.
   Node.js; Valgrind taint checks and a division-instruction scan on compiled
   binaries; mutation checks of the auth kit's security-relevant lines.
 
-[Unreleased]: https://github.com/BetaBots-LLC/latticegate/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/BetaBots-LLC/latticegate/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/BetaBots-LLC/latticegate/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/BetaBots-LLC/latticegate/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/BetaBots-LLC/latticegate/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/BetaBots-LLC/latticegate/releases/tag/v0.1.0

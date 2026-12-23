@@ -98,8 +98,8 @@ or `auth.protect(fn)` around one handler), `latticegate/astro` (an
 `onRequest` middleware) and `latticegate/react-router` (`auth.protect(fn)`
 around a loader or an action, or `auth.middleware`). In SvelteKit and
 Astro, where one hook sees every request, `requireAuth(options).under("/api")`
-is the hook for `/api` and the routes below it only (not in 0.2.0: it comes
-in 0.2.1). The package's README says what such a prefix does not cover:
+is the hook for `/api` and the routes below it only (new in 0.2.1: 0.2.0 has
+no `under`). The package's README says what such a prefix does not cover:
 a route with a required parameter in front of it, and what the framework
 serves at a path of its own or before any hook (Astro's actions and server
 islands, prerendered pages, a cache in front of the app).

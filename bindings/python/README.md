@@ -199,13 +199,13 @@ until nothing changes), and upper or lower case. If any reading falls under
 a prefix, the request needs a token. The cost is a 401 for a public path that
 only looks like a protected one, such as `/API/` next to `/api/`.
 
-> [!note] Not in 0.2.0
-> These rules are on `main` and come in 0.2.1. 0.2.0 compares the path as
-> the server hands it over: behind gunicorn, `//api/orders` gets past
-> `paths=["/api/"]`, and on waitress or Werkzeug's own server a request line
-> without a leading slash gets past the middleware even without `paths`.
-> With 0.2.0, read the token in every protected view (`current_auth()` in
-> Flask), which fails for a request the middleware did not check.
+> [!note] New in 0.2.1
+> 0.2.0 compares the path as the server hands it over: behind gunicorn,
+> `//api/orders` gets past `paths=["/api/"]`, and on waitress or Werkzeug's
+> own server a request line without a leading slash gets past the middleware
+> even without `paths`. With 0.2.0, read the token in every protected view
+> (`current_auth()` in Flask), which fails for a request the middleware did
+> not check.
 
 What reaches a WSGI (or Django) application is the server's choice:
 gunicorn, Werkzeug, waitress and Django's ASGI handler join repeated
