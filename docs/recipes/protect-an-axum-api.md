@@ -112,6 +112,51 @@ For your own tests, the `testing` feature of `latticegate-tower` gives a
 scope-less tokens, and a layer that trusts them
 ([Test your routes](../../crates/tower/README.md#test-your-routes-feature-testing)).
 
+## Add the layer last
+
+`.layer(auth)` covers what the router has at that moment. Routes, merged or
+nested routers and a fallback added after it are open to anyone, and
+`.route_layer(auth)` never covers the fallback:
+
+```rust
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::{Router, routing::get};
+use latticegate_tower::AuthLayer;
+use latticegate_tower::jose::{Algorithm, SigningKey};
+use tower::ServiceExt as _;
+
+async fn report() -> &'static str {
+    "the report"
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let auth = AuthLayer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .key(SigningKey::generate(Algorithm::MlDsa65)?.verifying_key())
+        .build()?;
+    let anonymous = || Request::get("/report").body(Body::empty());
+
+    // WRONG: the route comes after the layer. The same holds for .merge, .nest and .fallback.
+    let wrong = Router::new().layer(auth.clone()).route("/report", get(report));
+    assert_eq!(wrong.oneshot(anonymous()?).await?.status(), StatusCode::OK);
+
+    // RIGHT: everything first, the layer last.
+    let right = Router::new().route("/report", get(report)).layer(auth);
+    assert_eq!(right.oneshot(anonymous()?).await?.status(), StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+```
+
+Take `Auth` in every protected handler, also in one that does not use the
+token (`_: Auth`). Without the layer in front of it, such a handler answers
+500 instead of serving the request. Put public routes into a router of their
+own and merge it after the layer. The
+[crate README](../../crates/tower/README.md#add-the-layer-last) shows every
+case.
+
 ## Issuing the tokens
 
 The layer accepts OAuth access tokens only: header `typ: "at+jwt"`

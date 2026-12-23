@@ -361,8 +361,10 @@ The guard answers through the platform's response and then returns
 `false`, so Nest stops the request. Nest's exception layer then receives its
 usual `ForbiddenException`, finds the answer already sent, and only ends the
 response. An exception filter of your own that catches every exception must
-do the same: check `response.headersSent` (Fastify: `reply.sent`) before
-answering, or it will try to answer twice. The guard is for HTTP: in a
+do the same: return at once when `response.headersSent` is true (Fastify:
+`reply.sent`), or it will try to answer twice. The client still gets the
+guard's answer then, but on the Express platform the connection is closed
+after each refusal instead of being kept alive. The guard is for HTTP: in a
 WebSocket gateway, a microservice or a GraphQL resolver it throws
 `ERR_CONFIGURATION`; call `createAuthenticator` in a guard of your own there.
 
