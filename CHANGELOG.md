@@ -260,6 +260,10 @@ or the fixes. Still experimental and unaudited.
   is a configuration error when the layer is built, as in
   `AccessTokenIssuer` and the npm package. 0.2.0 built a layer that refused
   every ordinary token.
+- Python package: a JWK Set URL with text around the brackets of an IPv6
+  address (`https://[::1]x/`) is a configuration error on every Python.
+  Releases without CPython's fix gh-105704 (3.11.9 and 3.12.3, for example)
+  dropped the extra text and used the address.
 - Python package: a JWK with a duplicate member name is refused in every
   form a key is given in (0.2.0 took the last value when the key was
   configured, and refused the same key in a fetched set); a fetched set with

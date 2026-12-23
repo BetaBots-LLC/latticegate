@@ -66,6 +66,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 import socket
 import ssl
 import threading
@@ -229,6 +230,10 @@ def _check_url(url: object, allow_http: bool, what: str) -> urllib.parse.SplitRe
         parts = urllib.parse.urlsplit(url)
     except ValueError:
         pass
+    # Python releases before gh-105704 was fixed read "[::1]x" as the host
+    # "::1" and drop the rest: checked here, so that every version refuses it.
+    if parts is not None and not _brackets_enclose_the_host(parts.netloc):
+        parts = None
     if parts is None:
         raise configuration_error(
             f"{what} is not a valid URL (check the host name, and the brackets of an IPv6 address); write it "
@@ -256,6 +261,14 @@ def _check_url(url: object, allow_http: bool, what: str) -> urllib.parse.SplitRe
             "completely, there is dangerously_allow_http=True.)"
         )
     return parts._replace(fragment="")
+
+
+def _brackets_enclose_the_host(netloc: str) -> bool:
+    """Whether square brackets, if there are any, are around the whole host."""
+    host = netloc.rpartition("@")[2]
+    if "[" not in host and "]" not in host:
+        return True
+    return re.fullmatch(r"\[[^\[\]]*\](:[^\[\]]*)?", host) is not None
 
 
 def _display(parts: urllib.parse.SplitResult) -> str:

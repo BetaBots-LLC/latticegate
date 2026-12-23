@@ -1057,7 +1057,17 @@ def test_the_cooldown_ends_within_one_cooldown_though_the_clock_goes_back(issuer
 
 
 @pytest.mark.parametrize(
-    "url", ["https://[bad", "https://[::1]x/", "https://user:hunter2@[bad/", "https://h:99999/"]
+    "url",
+    [
+        "https://[bad",
+        "https://[::1]x/",
+        "https://x[::1]/",
+        "https://[::1]x:8443/",
+        "https://[::1][::1]/",
+        "https://user:hunter2@[::1]x/",
+        "https://user:hunter2@[bad/",
+        "https://h:99999/",
+    ],
 )
 def test_a_url_that_cannot_be_parsed_is_a_configuration_error(url: str) -> None:
     with pytest.raises(LatticegateError) as caught:
