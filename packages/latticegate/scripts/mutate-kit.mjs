@@ -2250,7 +2250,8 @@ if (selected.length === 0) {
   process.exit(1);
 }
 if (list) {
-  for (const [what] of selected) console.log(what);
+  // In one piece and waited for: process.exit() drops what a pipe has not taken yet.
+  await new Promise((done) => process.stdout.write(`${selected.map(([what]) => what).join("\n")}\n`, done));
   process.exit(0);
 }
 

@@ -493,6 +493,7 @@ func TestNoFormOfAPrivateKeyShowsItsSeed(t *testing.T) {
 	}
 	bare := struct{ key *struct{ seed []byte } }{&struct{ seed []byte }{seed}}
 	verb := "%s" // a variable: go vet refuses the constant, which is what this checks
+	//lint:ignore SA5009 the verb that does not fit the value is what this checks
 	if !shows(verb, fmt.Sprintf(verb, bare)) || !shows("%d", fmt.Sprint(seed)) ||
 		!shows("%v", string(private)) {
 		t.Fatal("this test does not see a seed that is shown")
