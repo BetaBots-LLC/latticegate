@@ -509,8 +509,9 @@ impl Backend {
     /// `aws-lc-sys` this crate selects. A mode of the library, not a
     /// validation: this project makes no FIPS 140-3 validation claim for
     /// any build, and tested the `aws-lc` backend only with `aws-lc-sys`
-    /// 0.47.0 (the self-test, [`Backend::self_test_failures`], checks the
-    /// behaviour this crate relies on in whichever AWS-LC is linked).
+    /// 0.47.0 and 0.48.0 (the self-test, [`Backend::self_test_failures`],
+    /// checks the behaviour this crate relies on in whichever AWS-LC is
+    /// linked).
     #[must_use]
     pub fn fips_mode(&self) -> bool {
         #[cfg(feature = "aws-lc")]

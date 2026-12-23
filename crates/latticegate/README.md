@@ -339,9 +339,10 @@ What changes for a user who switches:
 - **A self-test.** Before the first ML-DSA or ML-KEM key of a process,
   this crate runs known answers (NIST ACVP, Wycheproof) and known-bad keys
   through AWS-LC, under a millisecond. The import checks documented here
-  rely on how AWS-LC behaves, established for `aws-lc-sys` 0.47.0; if the
-  linked AWS-LC (a later release, or AWS-LC-FIPS) does not behave so, every
-  operation of that family is refused with a message naming the check, and
+  rely on how AWS-LC behaves, established for `aws-lc-sys` 0.47.0 and
+  tested with 0.48.0 since; if the linked AWS-LC (a later release, or
+  AWS-LC-FIPS) does not behave so, every operation of that family is
+  refused with a message naming the check, and
   `backend::active().self_test_failures()` lists it.
 
 | Operation | `native` | `aws-lc` |
