@@ -11,6 +11,10 @@
  * latticegate's WebAssembly build otherwise, with the same results and the
  * same errors; `info().primitives` says which (decision record 0014).
  *
+ * Byte arguments are read when a function is called. It works on copies of
+ * its own, which it zeroes when its promise settles: an array you change or
+ * wipe after the call changes nothing.
+ *
  * For tokens, use {@link jwt} and {@link jwk} instead: they choose the
  * encodings and checks for you.
  *
@@ -19,7 +23,7 @@
 
 import { LatticegateError } from "./errors.js";
 import { onPath, type RuntimeApi, runtimeCrypto } from "./primitives.js";
-import { type BytesLike, bytes, bytesLike, knownOptions, run, text } from "./util.js";
+import { type BytesLike, bytes, bytesLike, knownOptions, run, text, wipe } from "./util.js";
 import { mldsaGenerate, mldsaPublicKey, mldsaSign, mldsaVerify } from "./wasm/latticegate.js";
 
 /** The ML-DSA parameter sets, by their FIPS 204 / RFC 9964 names. */
@@ -75,14 +79,14 @@ function sized(name: string, field: "publicKey" | "signature" | "privateKey", va
   return Object.hasOwn(sizes, name) && sizes[name as MlDsaAlgorithm][field] === value.length;
 }
 
-function contextOf(options: SignatureOptions | undefined): Uint8Array {
+function contextOf(options: SignatureOptions | undefined, own: Uint8Array[]): Uint8Array {
   // A misspelt `context` must not silently mean "no context": that would
   // undo the separation the context is for.
   knownOptions(options, ["context"], "options", "ERR_INVALID_ARGUMENT", {
     ctx: "did you mean context?",
     contextString: "did you mean context?",
   });
-  return options?.context === undefined ? EMPTY : bytesLike(options.context, "options.context");
+  return options?.context === undefined ? EMPTY : bytesLike(options.context, "options.context", own);
 }
 
 /**
@@ -105,13 +109,18 @@ export async function generateKeyPair(algorithm: MlDsaAlgorithm = defaultAlgorit
 
 /** Derives the public key from a 32-byte seed (FIPS 204, Algorithm 6). */
 export async function getPublicKey(algorithm: MlDsaAlgorithm, privateKey: Uint8Array): Promise<Uint8Array> {
-  const name = text(algorithm, "algorithm");
-  const seed = bytes(privateKey, "privateKey");
-  return onPath(
-    name,
-    sized(name, "privateKey", seed) ? (api) => runtimeCrypto.mldsaPublicKey(api, name, seed) : undefined,
-    () => run(() => mldsaPublicKey(name, seed)),
-  );
+  const own: Uint8Array[] = [];
+  try {
+    const name = text(algorithm, "algorithm");
+    const seed = bytes(privateKey, "privateKey", own);
+    return await onPath(
+      name,
+      sized(name, "privateKey", seed) ? (api) => runtimeCrypto.mldsaPublicKey(api, name, seed) : undefined,
+      () => run(() => mldsaPublicKey(name, seed)),
+    );
+  } finally {
+    wipe(own);
+  }
 }
 
 /**
@@ -124,15 +133,20 @@ export async function sign(
   message: BytesLike,
   options?: SignatureOptions,
 ): Promise<Uint8Array> {
-  const name = text(algorithm, "algorithm");
-  const seed = bytes(privateKey, "privateKey");
-  const data = bytesLike(message, "message");
-  const context = contextOf(options);
-  const onRuntime =
-    sized(name, "privateKey", seed) && context.length <= 255
-      ? (api: RuntimeApi) => runtimeCrypto.mldsaSign(api, name, seed, data, context)
-      : undefined;
-  return onPath(name, onRuntime, () => run(() => mldsaSign(name, seed, data, context)), { context });
+  const own: Uint8Array[] = [];
+  try {
+    const name = text(algorithm, "algorithm");
+    const seed = bytes(privateKey, "privateKey", own);
+    const data = bytesLike(message, "message", own);
+    const context = contextOf(options, own);
+    const onRuntime =
+      sized(name, "privateKey", seed) && context.length <= 255
+        ? (api: RuntimeApi) => runtimeCrypto.mldsaSign(api, name, seed, data, context)
+        : undefined;
+    return await onPath(name, onRuntime, () => run(() => mldsaSign(name, seed, data, context)), { context });
+  } finally {
+    wipe(own);
+  }
 }
 
 /**
@@ -170,30 +184,35 @@ export async function verify(
   signature: Uint8Array,
   options?: SignatureOptions,
 ): Promise<true> {
-  const name = text(algorithm, "algorithm");
-  const key = bytes(publicKey, "publicKey");
-  const data = bytesLike(message, "message");
-  const sig = bytes(signature, "signature");
-  const context = contextOf(options);
-  // The core's order: the name, the context's length, the key's length; then a signature of the
-  // wrong length is simply invalid (FIPS 204, Algorithm 3), which needs neither implementation.
-  const checked = Object.hasOwn(sizes, name) && context.length <= 255 && sized(name, "publicKey", key);
-  const valid =
-    checked && !sized(name, "signature", sig)
-      ? false
-      : await onPath(
-          name,
-          checked ? (api) => runtimeCrypto.mldsaVerify(api, name, key, data, sig, context) : undefined,
-          () => run(() => mldsaVerify(name, key, data, sig, context)),
-          { context },
-        );
-  if (valid !== true) {
-    throw new LatticegateError(
-      "ERR_SIGNATURE_INVALID",
-      `the ${name} signature does not verify: it was not made with this public key over this ` +
-        "message and context, or it was changed",
-      "signature",
-    );
+  const own: Uint8Array[] = [];
+  try {
+    const name = text(algorithm, "algorithm");
+    const key = bytes(publicKey, "publicKey", own);
+    const data = bytesLike(message, "message", own);
+    const sig = bytes(signature, "signature", own);
+    const context = contextOf(options, own);
+    // The core's order: the name, the context's length, the key's length; then a signature of the
+    // wrong length is simply invalid (FIPS 204, Algorithm 3), which needs neither implementation.
+    const checked = Object.hasOwn(sizes, name) && context.length <= 255 && sized(name, "publicKey", key);
+    const valid =
+      checked && !sized(name, "signature", sig)
+        ? false
+        : await onPath(
+            name,
+            checked ? (api) => runtimeCrypto.mldsaVerify(api, name, key, data, sig, context) : undefined,
+            () => run(() => mldsaVerify(name, key, data, sig, context)),
+            { context },
+          );
+    if (valid !== true) {
+      throw new LatticegateError(
+        "ERR_SIGNATURE_INVALID",
+        `the ${name} signature does not verify: it was not made with this public key over this ` +
+          "message and context, or it was changed",
+        "signature",
+      );
+    }
+    return true;
+  } finally {
+    wipe(own);
   }
-  return true;
 }

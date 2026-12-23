@@ -846,7 +846,7 @@ jobs:
         working-directory: packages/cli
         run: node --test test/launcher.test.mjs
 
-  # The mutants of scripts/mutate-kit.mjs (321; 9.5 minutes in one job when there were 267) in
+  # The mutants of scripts/mutate-kit.mjs (328; 9.5 minutes in one job when there were 267) in
   # four shards: shard i of n takes the mutants whose position in the list
   # is i modulo n, so that each runs exactly once, whatever the number of
   # shards (it comes from the matrix: strategy.job-total), and a shard that

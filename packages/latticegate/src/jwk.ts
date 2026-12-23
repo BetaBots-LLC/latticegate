@@ -14,7 +14,7 @@ import { type MlDsaAlgorithm, type MlDsaKeyPair, sizes as mldsaSizes } from "./m
 import { onPath, runtimeCrypto } from "./primitives.js";
 import { type Prepared, withPrivateJwk } from "./private-key.js";
 import { encodeBase64url } from "./seed.js";
-import { bytes, jsonText, knownOptions, run, runWithSecretText, text } from "./util.js";
+import { bytes, jsonText, knownOptions, run, runWithSecretText, text, wipe } from "./util.js";
 import {
   jwkFromKeyPair,
   jwkFromPublicKey,
@@ -157,34 +157,40 @@ export async function fromKeyPair(
   if (typeof keyPair !== "object" || keyPair === null) {
     invalidArgument("keyPair must be { algorithm, privateKey, publicKey? }");
   }
-  const name = text(keyPair.algorithm, "keyPair.algorithm");
-  const seed = bytes(keyPair.privateKey, "keyPair.privateKey");
-  const publicKey = keyPair.publicKey === undefined ? undefined : bytes(keyPair.publicKey, "keyPair.publicKey");
-  const kid = keyIdOption(options);
-  // On the runtime path the runtime derives the public key and the core writes the JWK from it,
-  // in the core's order of checks; the seed does not enter WebAssembly memory.
-  return onPath<PrivateJwk>(
-    name,
-    name.startsWith("ML-DSA-") && Object.hasOwn(mldsaSizes, name) && seed.length === 32
-      ? async (api) => {
-          const derived = await runtimeCrypto.mldsaPublicKey(api, name, seed);
-          if (
-            publicKey !== undefined &&
-            !(publicKey.length === derived.length && derived.every((b, i) => b === publicKey[i]))
-          ) {
-            throw fromWasm(keyPairMismatch());
+  const own: Uint8Array[] = [];
+  try {
+    const name = text(keyPair.algorithm, "keyPair.algorithm");
+    // Copies made now: the seed the public key is derived from is the seed the JWK holds.
+    const seed = bytes(keyPair.privateKey, "keyPair.privateKey", own);
+    const publicKey = keyPair.publicKey === undefined ? undefined : bytes(keyPair.publicKey, "keyPair.publicKey", own);
+    const kid = keyIdOption(options);
+    // On the runtime path the runtime derives the public key and the core writes the JWK from it,
+    // in the core's order of checks; the seed does not enter WebAssembly memory.
+    return await onPath<PrivateJwk>(
+      name,
+      name.startsWith("ML-DSA-") && Object.hasOwn(mldsaSizes, name) && seed.length === 32
+        ? async (api) => {
+            const derived = await runtimeCrypto.mldsaPublicKey(api, name, seed);
+            if (
+              publicKey !== undefined &&
+              !(publicKey.length === derived.length && derived.every((b, i) => b === publicKey[i]))
+            ) {
+              throw fromWasm(keyPairMismatch());
+            }
+            const {
+              alg,
+              kid: keyId,
+              kty,
+              pub,
+            } = await run(() => parse<PublicJwk & { kid: string }>(jwkFromPublicKey(name, derived, kid)));
+            return { alg, kid: keyId, kty, priv: encodeBase64url(seed), pub };
           }
-          const {
-            alg,
-            kid: keyId,
-            kty,
-            pub,
-          } = await run(() => parse<PublicJwk & { kid: string }>(jwkFromPublicKey(name, derived, kid)));
-          return { alg, kid: keyId, kty, priv: encodeBase64url(seed), pub };
-        }
-      : undefined,
-    () => run(() => parse<PrivateJwk>(jwkFromKeyPair(name, seed, publicKey, kid))),
-  );
+        : undefined,
+      () => run(() => parse<PrivateJwk>(jwkFromKeyPair(name, seed, publicKey, kid))),
+    );
+  } finally {
+    wipe(own);
+  }
 }
 
 /** The public JWK of a raw ML-DSA public key. */
@@ -193,10 +199,15 @@ export async function fromPublicKey(
   publicKey: Uint8Array,
   options?: KeyIdOptions,
 ): Promise<PublicJwk> {
-  const name = text(algorithm, "algorithm");
-  const key = bytes(publicKey, "publicKey");
-  const kid = keyIdOption(options);
-  return run(() => parse<PublicJwk>(jwkFromPublicKey(name, key, kid)));
+  const own: Uint8Array[] = [];
+  try {
+    const name = text(algorithm, "algorithm");
+    const key = bytes(publicKey, "publicKey", own);
+    const kid = keyIdOption(options);
+    return await run(() => parse<PublicJwk>(jwkFromPublicKey(name, key, kid)));
+  } finally {
+    wipe(own);
+  }
 }
 
 /** Takes a private JWK apart: algorithm, public key, 32-byte seed and key ID. */

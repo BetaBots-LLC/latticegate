@@ -8,26 +8,58 @@ const encoder = new TextEncoder();
 /** Bytes, or text that is encoded as UTF-8. */
 export type BytesLike = Uint8Array | string;
 
-/** `value` as bytes: a `Uint8Array` as is, a string as UTF-8. */
-export function bytesLike(value: unknown, name: string): Uint8Array {
+/**
+ * `value` as bytes of this package's own: a copy of a `Uint8Array`, a
+ * string as UTF-8.
+ *
+ * Every exported function copies its byte arguments when it is called,
+ * before its first `await`, as WebCrypto does. What it checks is then what
+ * it uses, on each implementation it tries, and an array the caller changes
+ * or wipes before the promise settles changes nothing: without the copy,
+ * `sign(seed, message)` followed by `seed.fill(0)` signed with the all-zero
+ * seed. The copy is added to `own`; the function hands `own` to
+ * {@link wipe} when it settles.
+ */
+export function bytesLike(value: unknown, name: string, own: Uint8Array[]): Uint8Array {
   if (value instanceof Uint8Array) {
-    return value;
+    return copyOf(value, own);
   }
   if (typeof value === "string") {
-    return encoder.encode(value);
+    const encoded = encoder.encode(value);
+    own.push(encoded);
+    return encoded;
   }
   return invalidArgument(`${name} must be a Uint8Array or a string (UTF-8), got ${describe(value)}`);
 }
 
-/** `value`, which must be a `Uint8Array` (keys, signatures, ciphertexts). */
-export function bytes(value: unknown, name: string): Uint8Array {
+/**
+ * `value`, which must be a `Uint8Array` (keys, signatures, ciphertexts): a
+ * copy of it, added to `own` as {@link bytesLike} does.
+ */
+export function bytes(value: unknown, name: string, own: Uint8Array[]): Uint8Array {
   if (value instanceof Uint8Array) {
-    return value;
+    return copyOf(value, own);
   }
   return invalidArgument(
     `${name} must be a Uint8Array, got ${describe(value)}` +
       (typeof value === "string" ? "; decode base64 or hex text first" : ""),
   );
+}
+
+function copyOf(value: Uint8Array, own: Uint8Array[]): Uint8Array {
+  // An array whose buffer was detached (transferred) has no bytes, and the
+  // constructor would throw for it: it is the empty input it always was.
+  const copy = value.length === 0 ? new Uint8Array(0) : new Uint8Array(value);
+  own.push(copy);
+  return copy;
+}
+
+/**
+ * Zero-fills the copies a function made of its byte arguments (seeds among
+ * them), once it has settled. The caller's own arrays are never written.
+ */
+export function wipe(own: readonly Uint8Array[]): void {
+  for (const copy of own) copy.fill(0);
 }
 
 /** `value`, which must be one of `allowed`. */
