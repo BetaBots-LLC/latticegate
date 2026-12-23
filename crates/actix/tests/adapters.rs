@@ -302,3 +302,182 @@ async fn typed_claims_and_a_missing_middleware() {
         "{explanation}"
     );
 }
+
+/// The rule of `Auth` when a route has both an `AuthMiddleware` in front of
+/// it and one in its app data: the nearest app data always decides, so a
+/// request passes both policies unless they are the same value.
+#[actix_web::test]
+async fn the_nearest_app_data_policy_is_never_skipped() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use actix_web::test::{TestRequest, call_service, init_service, read_body};
+    use latticegate_actix::jose::{
+        AccessClaims, AccessTokenIssuer, Algorithm, SigningKey, VerifyingKey,
+    };
+
+    async fn handler(Auth(token): Auth) -> String {
+        token.claims.sub.unwrap_or_default()
+    }
+    const ISSUER: &str = "https://id.example.com";
+    let issuer = AccessTokenIssuer::builder()
+        .issuer(ISSUER)
+        .audience("orders-api")
+        .key(SigningKey::generate(Algorithm::MlDsa65).expect("key"))
+        .build()
+        .expect("issuer");
+    let trusted = issuer.verifying_key();
+    let other_key = SigningKey::generate(Algorithm::MlDsa65)
+        .expect("key")
+        .verifying_key();
+    let policy = |audience: &str, key: &VerifyingKey, scopes: &[&str]| {
+        AuthMiddleware::builder()
+            .issuer(ISSUER)
+            .audience(audience)
+            .require_scopes(scopes.iter().copied())
+            .key(key.clone())
+            .build()
+            .expect("middleware")
+    };
+    let lax = || policy("orders-api", &trusted, &[]);
+    let reader = issuer
+        .sign(&AccessClaims::new("user-1").scope("orders:read"))
+        .expect("token");
+    let admin = issuer
+        .sign(&AccessClaims::new("user-1").scope("admin"))
+        .expect("token");
+    let request = |token: &str| {
+        TestRequest::get()
+            .uri("/admin")
+            .insert_header(("authorization", format!("Bearer {token}")))
+            .to_request()
+    };
+
+    // Each stricter policy as the scope's app data: alone, and behind a lax
+    // middleware around the whole application. The answer is the same.
+    for (name, strict, status, challenge) in [
+        (
+            "scope",
+            policy("orders-api", &trusted, &["admin"]),
+            403,
+            r#"Bearer error="insufficient_scope", scope="admin""#,
+        ),
+        (
+            "audience",
+            policy("admin-api", &trusted, &[]),
+            401,
+            r#"Bearer error="invalid_token""#,
+        ),
+        (
+            "key",
+            policy("orders-api", &other_key, &[]),
+            401,
+            r#"Bearer error="invalid_token""#,
+        ),
+    ] {
+        let scope = || {
+            web::scope("/admin")
+                .app_data(strict.clone())
+                .route("", web::get().to(handler))
+        };
+        let alone = init_service(App::new().service(scope())).await;
+        let behind = init_service(App::new().wrap(lax()).service(scope())).await;
+        for (form, response) in [
+            (
+                "alone",
+                call_service(&alone, request(&reader))
+                    .await
+                    .map_into_boxed_body(),
+            ),
+            (
+                "behind",
+                call_service(&behind, request(&reader))
+                    .await
+                    .map_into_boxed_body(),
+            ),
+        ] {
+            assert_eq!(response.status(), status, "{name}, {form}");
+            let header = response.headers().get("www-authenticate");
+            assert_eq!(
+                header.map(|value| value.as_bytes()),
+                Some(challenge.as_bytes()),
+                "{name}, {form}"
+            );
+        }
+        if name == "scope" {
+            let response = call_service(&behind, request(&admin)).await;
+            assert_eq!(response.status(), 200);
+            assert_eq!(read_body(response).await, "user-1");
+        }
+        // The control: the strict policy as the scope's own middleware.
+        let wrapped = web::scope("/admin")
+            .wrap(strict.clone())
+            .route("", web::get().to(handler));
+        let app = init_service(App::new().wrap(lax()).service(wrapped)).await;
+        let response = call_service(&app, request(&reader)).await;
+        assert_eq!(response.status(), status, "{name}, as .wrap");
+    }
+
+    // The reverse nesting: app data of the application, and another policy
+    // as the scope's middleware. The request must pass both.
+    let strict = || policy("orders-api", &trusted, &["admin"]);
+    for (name, data, wrap) in [
+        ("strict app data", strict(), lax()),
+        ("strict middleware", lax(), strict()),
+    ] {
+        let scope = web::scope("/admin")
+            .wrap(wrap)
+            .route("", web::get().to(handler));
+        let app = init_service(App::new().app_data(data).service(scope)).await;
+        let response = call_service(&app, request(&reader)).await;
+        assert_eq!(response.status(), 403, "{name}");
+        let response = call_service(&app, request(&admin)).await;
+        assert_eq!(response.status(), 200, "{name}");
+    }
+
+    // A clone is the same policy: the middleware's token is taken without
+    // verifying again. One built from equal settings is another.
+    let refusals = Arc::new(AtomicUsize::new(0));
+    let hook = |count: &Arc<AtomicUsize>| {
+        let count = Arc::clone(count);
+        AuthMiddleware::builder()
+            .issuer(ISSUER)
+            .audience("orders-api")
+            .key(trusted.clone())
+            .on_reject(move |_| {
+                count.fetch_add(1, Ordering::SeqCst);
+            })
+            .build()
+            .expect("middleware")
+    };
+    let auth = hook(&refusals);
+    assert!(auth.layer().is_same_layer(auth.clone().layer()));
+    assert!(!auth.layer().is_same_layer(hook(&refusals).layer()));
+    // Between the middleware and the extractor the header is removed: only
+    // an extractor that verifies again notices.
+    for (name, data, status) in [
+        ("clone", auth.clone(), 200),
+        ("rebuilt", hook(&refusals), 401),
+    ] {
+        let app = init_service(
+            App::new()
+                .app_data(data)
+                .route("/admin", web::get().to(handler))
+                .wrap_fn(|mut request, service| {
+                    request
+                        .headers_mut()
+                        .remove(actix_web::http::header::AUTHORIZATION);
+                    service.call(request)
+                })
+                .wrap(auth.clone()),
+        )
+        .await;
+        let response = call_service(&app, request(&reader)).await;
+        assert_eq!(response.status(), status, "{name}");
+    }
+    assert_eq!(
+        refusals.load(Ordering::SeqCst),
+        1,
+        "one refusal, reported once"
+    );
+}

@@ -17,6 +17,7 @@ use crate::error::CliError;
 use crate::files::{self, Location, MAX_SMALL_FILE, Mode, WriteOptions};
 use crate::keys::{self, Alg, KeyFile, PrivateKey, PublicKey};
 use crate::output::Report;
+use crate::terminal;
 use crate::time::{format_unix, now};
 
 /// The browser cookie floor of RFC 6265, Section 6.1.
@@ -376,10 +377,6 @@ fn times(claims: Option<&Value>, now: i64) -> (String, Value) {
     (human, Value::Object(json))
 }
 
-fn pretty(value: &Value) -> String {
-    serde_json::to_string_pretty(value).unwrap_or_default()
-}
-
 const NOT_VERIFIED: &str = "NOT VERIFIED: the signature was not checked, and anyone can write a token \
 that says this. Use `latticegate jwt verify` to decide whether to trust it.";
 
@@ -404,7 +401,8 @@ pub(crate) fn inspect(args: &JwtInspectArgs) -> Result<Report, CliError> {
             notes.push(format!("{a} is quantum-vulnerable"))
         }
         (Some(name), None) => notes.push(format!(
-            "alg {name:?} is not an algorithm latticegate verifies"
+            "alg \"{}\" is not an algorithm latticegate verifies",
+            terminal::line(name)
         )),
         (None, _) => notes.push("the header has no \"alg\"".to_owned()),
         _ => {}
@@ -432,7 +430,9 @@ pub(crate) fn inspect(args: &JwtInspectArgs) -> Result<Report, CliError> {
     let _ = writeln!(
         human,
         "algorithm:  {}{}",
-        alg_name.as_deref().unwrap_or("(none given)"),
+        alg_name
+            .as_deref()
+            .map_or_else(|| "(none given)".to_owned(), terminal::line),
         match algorithm {
             Some(a) if a.is_post_quantum() => " (post-quantum)",
             Some(_) => " (quantum-vulnerable)",
@@ -449,10 +449,10 @@ pub(crate) fn inspect(args: &JwtInspectArgs) -> Result<Report, CliError> {
         human.push_str("validity:\n");
         human.push_str(&times_human);
     }
-    let _ = writeln!(human, "header:\n{}", pretty(&parts.header));
+    let _ = writeln!(human, "header:\n{}", terminal::json(&parts.header));
     match &parts.payload {
         Some(payload) => {
-            let _ = writeln!(human, "claims:\n{}", pretty(payload));
+            let _ = writeln!(human, "claims:\n{}", terminal::json(payload));
         }
         None => {
             let _ = writeln!(human, "payload: {} bytes, not JSON", parts.payload_bytes);
@@ -727,7 +727,8 @@ pub(crate) fn verify(args: &JwtVerifyArgs) -> Result<Report, CliError> {
                             key.algorithm()
                         )));
                     }
-                    let text = format!("{} key {}", key.algorithm(), jose_key.kid());
+                    let text =
+                        format!("{} key {}", key.algorithm(), terminal::line(jose_key.kid()));
                     issuer = issuer.key(jose_key);
                     text
                 }
@@ -803,17 +804,13 @@ pub(crate) fn verify(args: &JwtVerifyArgs) -> Result<Report, CliError> {
         } else {
             "QUANTUM-VULNERABLE"
         },
-        verified.issuer,
+        terminal::line(&verified.issuer),
         key_description,
     );
     if let Some(sub) = claims.get("sub").and_then(Value::as_str) {
         // A verified token's claims are still the issuer's (or its users')
         // text: never send control characters to the terminal.
-        let shown: String = sub
-            .chars()
-            .map(|c| if c.is_control() { '?' } else { c })
-            .collect();
-        let _ = writeln!(human, "  subject:    {shown}");
+        let _ = writeln!(human, "  subject:    {}", terminal::line(sub));
     }
     let _ = writeln!(
         human,
@@ -827,7 +824,7 @@ pub(crate) fn verify(args: &JwtVerifyArgs) -> Result<Report, CliError> {
         allow.source
     );
     human.push_str(&times_human);
-    let _ = writeln!(human, "claims:\n{}", pretty(&claims));
+    let _ = writeln!(human, "claims:\n{}", terminal::json(&claims));
     let json = json!({
         "valid": true,
         "algorithm": verified.algorithm.name(),

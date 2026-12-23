@@ -1,0 +1,22 @@
+# Looks at the memory latticegate-jose frees while it imports, or refuses, a
+# private JWK, and fails if the seed is in it. Not a workspace member: a
+# global allocator needs `unsafe`, which the workspace forbids. Never
+# published.
+# `cargo test --locked --manifest-path tools/seed-wiping/Cargo.toml`
+[package]
+name = "seed-wiping"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+latticegate-jose = { path = "../../crates/jose", features = ["classical"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+
+[workspace]

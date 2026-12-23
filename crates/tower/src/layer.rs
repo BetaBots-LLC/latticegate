@@ -100,6 +100,15 @@ impl AuthLayer {
 }
 
 impl<C> AuthLayer<C> {
+    /// Whether `other` is this layer or a clone of it: one configuration,
+    /// built once. Two layers built separately are different, even from equal
+    /// settings. For adapters that keep a verified token with the layer that
+    /// verified it, and must not take it for another layer's.
+    #[must_use]
+    pub fn is_same_layer(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+
     /// What the layer checks with, for the other forms of it in this crate
     /// (the gRPC layer and interceptor of the `tonic` feature).
     #[cfg_attr(not(feature = "tonic"), allow(dead_code))]
@@ -1082,6 +1091,13 @@ impl<C> AuthLayerBuilder<C> {
                      of the tokens you accept",
                 );
             }
+            [one] if one.is_empty() => {
+                return invalid(
+                    "the issuer name is empty: pass the iss of the tokens you accept, such as \
+                     \"https://id.example.com\", to .issuer(..); if it comes from an environment \
+                     variable, check that the variable is set",
+                );
+            }
             [one] => one.clone(),
             [..] => {
                 return invalid(
@@ -1091,6 +1107,13 @@ impl<C> AuthLayerBuilder<C> {
                 );
             }
         };
+        if self.audiences.iter().any(String::is_empty) {
+            return invalid(
+                "the audience is empty: pass this service's name in the tokens' aud, such as \
+                 \"orders-api\", to .audience(..); if it comes from an environment variable, check \
+                 that the variable is set",
+            );
+        }
         let allow = self
             .allow
             .clone()

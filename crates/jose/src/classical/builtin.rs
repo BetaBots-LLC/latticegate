@@ -54,9 +54,10 @@ pub fn from_jwk(jwk: &str) -> Result<Arc<dyn ClassicalVerifier>, Error> {
 ///
 /// As [`from_jwk`].
 pub fn from_jwk_as(jwk: &str, algorithm: Algorithm) -> Result<Arc<dyn ClassicalVerifier>, Error> {
-    let map = parse(jwk)?;
+    let mut map = parse(jwk)?;
     if let Some(Value::String(alg)) = map.get("alg") {
         if alg != algorithm.name() {
+            json::wipe_members(&mut map);
             return Err(Error::InvalidKey(
                 "the JWK's alg differs from the algorithm it is being imported for",
             ));
@@ -77,13 +78,14 @@ fn parse(jwk: &str) -> Result<Map<String, Value>, Error> {
 }
 
 pub(crate) fn from_jwk_map(
-    map: Map<String, Value>,
+    mut map: Map<String, Value>,
     default: Option<Algorithm>,
 ) -> Result<Arc<dyn ClassicalVerifier>, Error> {
     if ["d", "p", "q", "dp", "dq", "qi", "oth", "k", "priv"]
         .iter()
         .any(|name| map.contains_key(*name))
     {
+        json::wipe_members(&mut map);
         return Err(Error::InvalidKey(
             "this JWK contains private key material; import only the public key",
         ));

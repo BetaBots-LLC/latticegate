@@ -297,7 +297,10 @@ fn verified_subject_is_shown_without_control_characters() {
     let out = run.out();
     let subject = out.lines().find(|l| l.contains("subject:")).unwrap();
     assert!(!subject.chars().any(char::is_control), "{subject:?}");
-    assert!(subject.contains("u?[2J?]0;x?"), "{subject:?}");
+    assert!(
+        subject.contains(r"u\u001b[2J\u001b]0;x\u0007"),
+        "{subject:?}"
+    );
     // Escaped as JSON in the claims block and in --json output.
     assert!(!out.contains('\u{1b}'), "raw ESC on stdout");
 }

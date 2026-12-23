@@ -539,7 +539,11 @@ components:
   check that no private key or shared secret, in any encoding, appears on
   standard output or standard error, on success or on error.
 - **`jwt inspect` verifies nothing** and says so on standard error and with
-  `"verified": false`.
+  `"verified": false`. What it prints of a token for people cannot act on the
+  terminal: control, bidirectional and invisible characters are written as
+  `\uXXXX`, by `jwt verify` too (not in 0.2.0, which prints them as they
+  are). With `--json`, the strings are the token's own; escape them before
+  you show them to anyone.
 - **`--now`** (verify as of a past time) is for reproducing decisions;
   every use is stated in a warning.
 - **Not protected:** a compromised machine, the terminal's scrollback when you
@@ -608,7 +612,7 @@ The integration tests run the built binary end to end.
 | --- | --- |
 | `tests/signatures.rs` | keygen → sign → verify for every ML-DSA parameter set in every key format; rejection of other messages, flipped bits, wrong-length signatures, private keys given to `verify`, ML-KEM keys given to `sign`; signatures interoperate with the `latticegate` library in both directions (the CLI streams through external μ, the library signs the whole message); ML-KEM encapsulate → decapsulate in PEM and hex, implicit rejection; no overwrite without `--force`; on Unix, private keys, shared secrets and tokens created 0600, which `--force` restores, and on Windows no claim that they are; key, token and claims files with CRLF line endings; refusal to print a private key or a shared secret to a terminal |
 | `tests/jwt.rs` | jwt sign → verify → tamper → reject; wrong audience, issuer, type; expiry, `nbf`/`iat` and leeway boundaries with `--now`; allow-lists from profiles and from `--alg`; `none`/HMAC refused; the profile's 8000-byte limit; JWK, JWK Set and PEM keys; tokens interoperate with `latticegate-jose`; `jwt inspect` never claims to verify; with `classical`, the RFC 7515 Appendix A.3 ES256 token accepted only with `--accept-classical` |
-| `tests/output_safety.rs` | `--out -` puts only the data on standard output and is refused with `--json`; two spellings of one file (`./x`, `d/../x`, a symbolic link to the directory on Unix, `\` for `/` on Windows, another case on a case-insensitive file system) are refused even with `--force`, and the private key survives; a refused or failed `keygen` or `kem encapsulate` leaves no file behind |
+| `tests/output_safety.rs` | `--out -` puts only the data on standard output and is refused with `--json`; two spellings of one file (`./x`, `d/../x`, a symbolic link to the directory on Unix, `\` for `/` on Windows, another case on a case-insensitive file system) are refused even with `--force`, and the private key survives; a refused or failed `keygen` or `kem encapsulate` leaves no file behind; a token full of terminal escape sequences, bidirectional and invisible characters is printed escaped |
 | `tests/messages.rs` | `--json` usage errors name the missing argument and the subcommand; a key outside a profile's allow-list is reported as such (exit 2); JWKs are classified by member names (a `kid` of `"priv"`, an escaped `"\u0070riv"`); a JWK Set with no usable key says why; a verified `sub` with control characters is shown without them; `doctor --alg` refuses overflowing sizes like the profile path; signing an empty standard input warns |
 | `tests/policy_doctor.rs` | `policy check` on both sides of every date boundary of `nist-default` and `cnsa2-transitional`; `doctor` fails an ML-DSA-65 cookie and a DPoP proof behind nginx; its predicted token size equals the length of real tokens from `jwt sign` for all three parameter sets; its single-algorithm path agrees with `latticegate_policy::size::check_token` |
 | `tests/vectors.rs` | RFC 9964 Appendix A.1 (keys, thumbprints and signatures for all three parameter sets) and RFC 9881 Appendix C.1, C.2 and C.4 (seed, expanded and both private-key forms, public keys, inconsistent keys rejected), from the copies vendored by `latticegate-jose` and `latticegate` |

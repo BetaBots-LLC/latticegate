@@ -9,7 +9,7 @@ use actix_web::dev::Payload;
 use actix_web::http::StatusCode;
 use actix_web::{Error, FromRequest, HttpMessage as _, HttpRequest, HttpResponse, ResponseError};
 use latticegate_tower::jose::Claims;
-use latticegate_tower::{Rejection, VerifiedToken};
+use latticegate_tower::{AuthLayer, Rejection, VerifiedToken};
 use serde::de::DeserializeOwned;
 
 use crate::AuthMiddleware;
@@ -18,10 +18,19 @@ use crate::middleware::{answer, authenticate};
 type LocalBoxFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 
 /// The token [`AuthMiddleware`] (or this crate's extractor) verified for this
-/// request. Only this crate can make one, so [`Auth`] never takes a value
-/// that other middleware put into the request extensions for a verified
-/// token.
-pub(crate) struct Verified<C>(pub(crate) VerifiedToken<C>);
+/// request, and the layer that did. Only this crate can make one, so [`Auth`]
+/// never takes a value that other middleware put into the request extensions
+/// for a verified token.
+pub(crate) struct Verified<C> {
+    token: VerifiedToken<C>,
+    by: AuthLayer<C>,
+}
+
+impl<C> Verified<C> {
+    pub(crate) fn new(token: VerifiedToken<C>, by: AuthLayer<C>) -> Self {
+        Self { token, by }
+    }
+}
 
 /// The verified token of the request, for actix-web handlers.
 ///
@@ -42,6 +51,16 @@ pub(crate) struct Verified<C>(pub(crate) VerifiedToken<C>);
 /// request extensions. With neither, extraction fails with
 /// [`MissingAuthMiddleware`] (500): a configuration mistake, never a
 /// client's.
+///
+/// With both, the nearest `app_data` always decides: if it holds another
+/// [`AuthMiddleware`] than the one that verified the token (the same one is
+/// that value or a clone of it, not a second one built from equal settings),
+/// `Auth` verifies the request again with it and answers with its refusal.
+/// So a scope that registers a stricter middleware as app data keeps its own
+/// audience, keys and scopes under an application-wide `.wrap(..)`, and the
+/// request has passed both. This compares middleware of the claims type `C`
+/// that the handler asks for: app data built with another claims type is not
+/// consulted.
 ///
 /// `Auth<T>` reads a token whose claims were deserialized into `T`; build
 /// the middleware with [`claims::<T>()`](crate::AuthMiddlewareBuilder::claims).
@@ -69,11 +88,15 @@ where
     type Future = LocalBoxFuture<Result<Self, Error>>;
 
     fn from_request(request: &HttpRequest, _payload: &mut Payload) -> Self::Future {
-        if let Some(Verified(token)) = request.extensions().get::<Verified<C>>() {
-            let token = token.clone();
-            return Box::pin(ready(Ok(Self(token))));
+        let configured = request.app_data::<AuthMiddleware<C>>();
+        if let Some(verified) = request.extensions().get::<Verified<C>>() {
+            // Another policy's token is not enough: the nearest app data decides.
+            if configured.is_none_or(|own| own.layer().is_same_layer(&verified.by)) {
+                let token = verified.token.clone();
+                return Box::pin(ready(Ok(Self(token))));
+            }
         }
-        let Some(middleware) = request.app_data::<AuthMiddleware<C>>() else {
+        let Some(middleware) = configured else {
             let missing = MissingAuthMiddleware {
                 claims_type: core::any::type_name::<C>(),
             };
@@ -85,7 +108,7 @@ where
             match authenticate(&layer, request.headers()).await {
                 Ok(token) => {
                     let mut extensions = request.extensions_mut();
-                    extensions.insert(Verified(token.clone()));
+                    extensions.insert(Verified::new(token.clone(), layer));
                     extensions.insert(token.clone());
                     Ok(Self(token))
                 }

@@ -145,6 +145,8 @@ RULES = {
         r"^examples/axum/",
         r"^bindings/",
         r"^tools/backend-unification/",
+        r"^tools/serde-json-unification/",
+        r"^tools/seed-wiping/",
         # The TLS servers the tests of `latticegate scan tls` start.
         r"^tools/tls-test-servers/",
         r"^Cargo\.(toml|lock)$",

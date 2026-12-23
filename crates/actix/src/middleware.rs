@@ -220,7 +220,7 @@ where
                         // What the `Auth` extractor trusts: a type only this
                         // crate can make, so a value other middleware put
                         // into the extensions is never taken as verified.
-                        extensions.insert(Verified(token.clone()));
+                        extensions.insert(Verified::new(token.clone(), layer.clone()));
                         // As `AuthLayer` does, for code that reads the
                         // extensions; it replaces any value planted before.
                         extensions.insert(token);

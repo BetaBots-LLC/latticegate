@@ -34,6 +34,7 @@ mod json;
 mod keys;
 mod output;
 mod scan;
+mod terminal;
 mod time;
 
 use std::process::ExitCode;

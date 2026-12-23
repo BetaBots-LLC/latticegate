@@ -144,6 +144,81 @@ runs it. The repository's [`examples/axum`](https://github.com/BetaBots-LLC/latt
 is a whole program with its own issuer, a test and a README: the
 [axum quick start](https://latticegate.dev/docs/start/axum).
 
+### Add the layer last
+
+axum's `.layer(..)` covers what the router has **at that moment**. A route, a
+merged or nested router or a fallback added after it is not behind the layer,
+and answers anyone:
+
+```rust
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::{Router, routing::get};
+use latticegate_tower::jose::{Algorithm, SigningKey};
+use latticegate_tower::{Auth, AuthLayer};
+use tower::ServiceExt as _;
+
+async fn open() -> &'static str {
+    "anyone can read this"
+}
+
+async fn orders(Auth(token): Auth) -> String {
+    format!("orders of {}", token.claims.sub.unwrap_or_default())
+}
+
+/// The status of a request without a token.
+async fn anonymous(app: &Router, path: &str) -> Result<StatusCode, Box<dyn std::error::Error>> {
+    let request = Request::get(path).body(Body::empty())?;
+    Ok(app.clone().oneshot(request).await?.status())
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let auth = AuthLayer::builder()
+        .issuer("https://id.example.com")
+        .audience("orders-api")
+        .key(SigningKey::generate(Algorithm::MlDsa65)?.verifying_key())
+        .build()?;
+    let more = || Router::new().route("/more", get(open));
+
+    // WRONG: everything added after .layer(..) is open.
+    let wrong = Router::new()
+        .layer(auth.clone())
+        .route("/route", get(open))
+        .merge(more())
+        .nest("/nested", more())
+        .fallback(open);
+    for path in ["/route", "/more", "/nested/more", "/anything"] {
+        assert_eq!(anonymous(&wrong, path).await?, StatusCode::OK);
+    }
+    // WRONG if there is a fallback: .route_layer(..) covers routes only.
+    let wrong = Router::new().route("/route", get(open)).fallback(open).route_layer(auth.clone());
+    assert_eq!(anonymous(&wrong, "/route").await?, StatusCode::UNAUTHORIZED);
+    assert_eq!(anonymous(&wrong, "/anything").await?, StatusCode::OK);
+
+    // RIGHT: routes, merged and nested routers and the fallback first, .layer(..) last.
+    let right = Router::new()
+        .route("/route", get(open))
+        .merge(more())
+        .nest("/nested", more())
+        .fallback(open)
+        .layer(auth.clone());
+    for path in ["/route", "/more", "/nested/more", "/anything"] {
+        assert_eq!(anonymous(&right, path).await?, StatusCode::UNAUTHORIZED);
+    }
+
+    // The safety net: a handler that takes `Auth` never runs without the layer.
+    let forgotten = Router::new().layer(auth).route("/orders", get(orders));
+    assert_eq!(anonymous(&forgotten, "/orders").await?, StatusCode::INTERNAL_SERVER_ERROR);
+    Ok(())
+}
+```
+
+Take `Auth` in every protected handler, also in one that does not use the
+token (`_: Auth`): in the wrong place it then answers 500, with
+`MissingAuthLayer` saying what to change, instead of serving the request. Put
+public routes into a router of their own and merge it after `.layer(..)`.
+
 ### Common additions
 
 ```rust
@@ -683,8 +758,8 @@ of this crate was run and its findings fixed; no human has reviewed it.
 | A failed, refused or panicked fetch starts the cool-down too; a successful routine fetch (first load, expiry, early refresh) does not | — | an issuer that is down is not hammered, and a rotation right after a routine fetch is picked up at once. At most one routine fetch per lifetime (two tries in the early-refresh window) plus one per cool-down for unknown key IDs |
 | One fetch, redirects included, may take | 5 s, at most the cool-down | a hanging issuer cannot hang requests |
 | When the cached set has expired and cannot be refreshed | every request gets 503 | a set the issuer may have changed is not trusted |
-| A `Timer` that goes back in time | the cached set is not trusted until the clock passes its fetch time again; a cool-down in progress still holds | a broken clock cannot extend trust or open the way to a burst of fetches (the JavaScript kit, on the wall clock, keeps using the set) |
-| URL | https only; http only to `localhost`, `127.0.0.0/8` or `::1`, or with `danger_allow_http()` | anyone on the path could replace the keys |
+| A `Timer` that goes back in time | the cached set is not trusted until the clock passes its fetch time again; a cool-down in progress still holds | a broken clock cannot extend trust or open the way to a burst of fetches (the JavaScript kit, on the wall clock, fetches the set again and ends a cool-down within one cool-down of the step) |
+| URL | https only; http only to `localhost`, `127.0.0.0/8` or `::1`, or with `danger_allow_http()`; no user name or password, and a port, if there is one, from 0 to 65535 | anyone on the path could replace the keys; a mistyped port would silently mean the default one |
 | Redirects | refused, unless `allow_redirects()`: then at most 5 hops, on the same origin (scheme, host and port), so never to http and never to another host | configure the final URL |
 | Document | at most 128 KiB and 32 keys (an ML-DSA-87 key is about 3.6 KB); with the built-in client, a response head of at most 16 KiB | |
 | Private (`priv`, `d` …) or symmetric (`k`) key material in the set | the whole set is refused | such a key is compromised |
@@ -818,7 +893,7 @@ without one, see [Key rotation](#key-rotation-and-what-happens-during-it).
 | `tests/issuer.rs` | Tokens of `AccessTokenIssuer` through a layer with the default settings, and plain JWTs refused; a rotation end to end with `RemoteJwks` (the next key published before use needs no refetch, old tokens verify until they expire, the retired key is refused after one refetch); `ServeJwks` (feature `axum`): headers, body, `HEAD`, 405, sets it refuses to serve (no ML-DSA key, duplicate key IDs, 33 keys), every set it serves accepted by `RemoteJwks`, and a real connection with a query string |
 | `tests/messages.rs` | Every rejection, key-set error and configuration error names the safe fix first; a setting that weakens a check appears only in a sentence that says "only"; an answer to a request never mentions switching a check off |
 | `tests/testing.rs`, `tests/example_testing.rs` (features `testing`, `axum`) | Every `TestIssuer` helper gets the status and rejection it documents; every token is marked; expired tokens stay expired at the largest leeway; tokens of another `TestIssuer` are refused; the README example runs, and its copy above matches the file |
-| `tests/axum.rs` (features `axum`, `fetch`) | `examples/axum_api.rs` through its router, with the JSON bodies of its refusals; the extractor without the layer (500 with the `server_error` body, the explanation in the response extensions); typed claims |
+| `tests/axum.rs` (features `axum`, `fetch`) | `examples/axum_api.rs` through its router, with the JSON bodies of its refusals; the extractor without the layer (500 with the `server_error` body, the explanation in the response extensions); typed claims; nested layers, which must all accept |
 | `tests/adapter_cases/` | No list of cases: the runner of the adapter kit's cases, read from `vectors/adapter-cases/cases.json` (the npm package's `adapterCases` as data, which the Go and Python middleware run too), with the keys made and the tokens signed when the tests run; each answer checked as the kit's `checkAdapter` checks it: status, `WWW-Authenticate`, `Retry-After`, `Cache-Control`, the JSON body, a refusal that says nothing about why and repeats nothing of the request, the code reported to `on_reject` once, the route run only with this request's token. `tests/adapters.rs`, `tests/grpc.rs` and `latticegate-actix`'s `tests/adapters.rs` run it |
 | `tests/adapters.rs` (features `axum`, `testing`) | Every case of the kit through axum, served by `axum::serve` on a loopback socket and sent byte for byte by an HTTP/1.1 client, and the 36 that are header lines alone through `authenticate_values` |
 | `tests/grpc.rs` (features `tonic`, `testing`) | The kit's 38 cases a gRPC client can send, through a real tonic server and client over a loopback socket, with `auth.grpc()` and with the interceptor (37: not the outage); binary `authorization-bin` metadata refused alone and next to a valid token; the interceptor refusing a `RemoteJwks`; the gRPC answer of each kind of refusal |
@@ -840,8 +915,9 @@ Every shared behaviour and every remaining difference is listed in
 [Rust and TypeScript: the same behaviour](https://latticegate.dev/docs/concepts/parity).
 For this crate:
 
-- A `Timer` that goes back makes a cached set untrusted here; the kit, on
-  the wall clock, keeps using it.
+- A `Timer` that goes back makes a cached set untrusted here and keeps a
+  cool-down in progress; the kit, on the wall clock, fetches the set again
+  and ends the cool-down within one cool-down of the step.
 - A refetch that fails while the cached set is still current is not
   reported here (the kit calls `onError`); the requests it affects reach
   `on_reject` as usual.

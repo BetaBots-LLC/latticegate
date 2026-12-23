@@ -64,13 +64,10 @@ impl<'de> Visitor<'de> for StrictVisitor {
         let mut object = Map::new();
         while let Some(name) = map.next_key::<String>()? {
             if object.contains_key(&name) {
-                let shown: String = name
-                    .chars()
-                    .take(64)
-                    .map(|c| if c.is_control() { '?' } else { c })
-                    .collect();
+                let shown: String = name.chars().take(64).collect();
                 return Err(de::Error::custom(format!(
-                    "the member name {shown:?} appears twice"
+                    "the member name \"{}\" appears twice",
+                    crate::terminal::line(&shown)
                 )));
             }
             let Strict(value) = map.next_value()?;
