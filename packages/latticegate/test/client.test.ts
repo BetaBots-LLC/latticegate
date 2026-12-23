@@ -635,7 +635,10 @@ describe("redirects never carry the token to another origin", () => {
   it("a redirect without Location is the answer; a Location that is not http(s), or has credentials, is refused", async () => {
     api.state.handle = (_req, res) => res.writeHead(302).end("no location");
     const { fetch } = client();
-    expect((await fetch(`${api.url}/start`)).status).toBe(302);
+    const answer = await fetch(`${api.url}/start`);
+    expect(answer.status).toBe(302);
+    expect(await answer.text()).toBe("no location"); // the answer, so its body can be read
+    await rejects(fetch(`${api.url}/start`, { redirect: "error" }), "ERR_CLIENT_REDIRECT_REFUSED");
     for (const location of ["javascript:alert(1)", "data:text/plain,x", `http://u:p@127.0.0.1:${api.port}/orders`]) {
       api.state.handle = (_req, res) => res.writeHead(302, { location }).end();
       await rejects(fetch(`${api.url}/start`), "ERR_CLIENT_REDIRECT_REFUSED");

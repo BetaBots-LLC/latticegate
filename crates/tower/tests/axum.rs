@@ -179,3 +179,45 @@ async fn deref_gives_the_token() {
     let response = app.oneshot(get_with("/", Some(&token))).await.expect("ok");
     assert_eq!(body(response).await, "ML-DSA-65 true");
 }
+
+/// Nested layers: each checks the request, so a stricter one inside or
+/// outside is never skipped, and `Auth` hands over the innermost one's
+/// token. (The extractor has no configuration of its own to skip, unlike
+/// latticegate-actix's, which can also verify by itself.)
+#[tokio::test]
+async fn nested_layers_must_all_accept() {
+    let strict = || {
+        AuthLayer::builder()
+            .issuer(ISSUER)
+            .audience(AUDIENCE)
+            .require_scopes(["admin"])
+            .key(issuer_key().verifying_key())
+            .build()
+            .expect("build")
+    };
+    async fn handler(Auth(_): Auth) -> &'static str {
+        "reached"
+    }
+    let route = || Router::new().route("/admin", get(handler));
+    for (name, app) in [
+        (
+            "strict inside",
+            Router::new()
+                .merge(route().layer(strict()))
+                .layer(example_layer()),
+        ),
+        (
+            "strict outside",
+            Router::new()
+                .merge(route().layer(example_layer()))
+                .layer(strict()),
+        ),
+    ] {
+        let token = valid_token();
+        let response = app
+            .oneshot(get_with("/admin", Some(&token)))
+            .await
+            .expect("infallible");
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{name}");
+    }
+}

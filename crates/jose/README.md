@@ -430,8 +430,11 @@ above the workspace minimum of 1.85, so the `classical` feature does too
   always used (RFC 9964, Section 5). There is no deterministic mode.
 - **Seeds.** `SigningKey` holds the 32-byte seed and its expansion, is
   zeroized on drop, is neither `Clone` nor `PartialEq`, and prints only its
-  algorithm and key ID. `to_jwk` returns a zeroizing string. Copies that
-  `serde_json` makes while parsing a private JWK, and copies the compiler
+  algorithm and key ID. `to_jwk` returns a zeroizing string. The
+  copies this crate makes of a private JWK's strings are wiped on every path,
+  also when the JWK is refused; `tools/seed-wiping` checks this by looking at
+  the memory they free. Copies that `serde_json` makes in its own buffer (of a
+  `priv` written with escapes), and copies the compiler
   makes when a key is moved, are not reachable from safe Rust; after
   building a key the crate overwrites the stack the builder used, which is a
   best-effort mitigation, not a measured guarantee.

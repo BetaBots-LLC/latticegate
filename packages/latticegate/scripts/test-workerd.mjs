@@ -7,7 +7,11 @@
 // WORKERD_MODERN_ALGORITHMS=1 to turn on its webcrypto_modern_algorithms
 // compatibility flag. The Worker also runs
 // latticegate/client: one refresh for refused requests, a body sent again,
-// no token to another origin, a redirect there refused.
+// no token to another origin, a redirect there refused; and latticegate/jwks
+// with workerd's own fetch, against an issuer this script serves: the set is
+// fetched and a token verified with it, a redirect is refused, and followed
+// with allowRedirects. (workerd rejects fetch's redirect: "error" unless a
+// compatibility flag is set; the remote JWK Set must not depend on it.)
 //
 // Wrangler is large and not a devDependency. Point WRANGLER at a wrangler
 // binary (for example one installed with `npm install wrangler` in a
@@ -17,9 +21,10 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const wrangler = process.env.WRANGLER;
@@ -51,6 +56,23 @@ writeFileSync(
   join(project, "worker.js"),
   `import { info, jwk, jwt, mlkem } from "latticegate";
 import { createAuthFetch } from "latticegate/client";
+import { createRemoteJwkSet } from "latticegate/jwks";
+// A token of the issuer at origin, verified with its JWK Set, fetched by workerd's own fetch.
+async function remote(origin, token) {
+  const subject = async (path, options) => {
+    try {
+      const keys = createRemoteJwkSet(origin + path, options);
+      return (await jwt.verify(token, keys, { algorithms: ["ML-DSA-65"], issuer: "https://id.example.com", audience: "api" })).claims.sub;
+    } catch (error) {
+      return error.code + ": " + error.message;
+    }
+  };
+  return {
+    fetched: await subject("/.well-known/jwks.json"),
+    moved: await subject("/moved"),
+    allowed: await subject("/moved", { allowRedirects: true }),
+  };
+}
 async function client() {
   const seen = [];
   const fake = async (request) => {
@@ -69,7 +91,9 @@ async function client() {
   return { statuses, refreshes, redirect, bodies: seen.filter((s) => s.includes("Bearer new")).map((s) => s.split(" ").at(-1)).sort(), elsewhere: seen.filter((s) => s.startsWith("https://elsewhere.example")) };
 }
 export default {
-  async fetch() {
+  async fetch(request) {
+    const asked = new URL(request.url).searchParams;
+    if (asked.has("issuer")) return Response.json(await remote(asked.get("issuer"), asked.get("token")));
     const privateKey = await jwk.generate("ML-DSA-65");
     const token = await jwt.sign({ iss: "https://id.example.com", sub: "worker", aud: "api" }, privateKey);
     const { claims } = await jwt.verify(token, await jwk.toPublic(privateKey), {
@@ -117,6 +141,29 @@ for (let attempt = 0; attempt < 60 && body === null; attempt++) {
     body = await response.text();
   } catch {}
 }
+// An issuer on a loopback port (http is accepted there): its JWK Set, and /moved, which redirects to it.
+const { createIssuer } = await import(pathToFileURL(join(packageDir, "dist/issuer.js")).href);
+const { jwk } = await import(pathToFileURL(join(packageDir, "dist/node.js")).href);
+const issuer = await createIssuer({ issuer: "https://id.example.com", key: await jwk.generate(), audience: "api" });
+const jwks = JSON.stringify(await issuer.jwks());
+const asked = [];
+const idp = createServer((req, res) => {
+  asked.push(req.url);
+  if (req.url === "/moved") res.writeHead(302, { location: "/.well-known/jwks.json" }).end();
+  else res.writeHead(200, { "content-type": "application/jwk-set+json" }).end(jwks);
+});
+await new Promise((done) => idp.listen(0, "127.0.0.1", done));
+let remote = null;
+try {
+  const query = new URLSearchParams({
+    issuer: `http://127.0.0.1:${idp.address().port}`,
+    token: await issuer.sign({ sub: "worker-remote" }),
+  });
+  remote = await (await fetch(`http://127.0.0.1:${port}/?${query}`)).json();
+} catch (error) {
+  remote = { failed: String(error) };
+}
+idp.close();
 dev.kill("SIGTERM");
 let result = null;
 try {
@@ -141,6 +188,14 @@ check(
       elsewhere: ["https://elsewhere.example - "],
     }),
   `workerd runs latticegate/client: one refresh, bodies sent again, no token elsewhere, a redirect refused (${JSON.stringify(result?.client)})`,
+);
+check(
+  remote?.fetched === "worker-remote" &&
+    /^ERR_JWKS_UNAVAILABLE: .*answered with a redirect/.test(remote.moved) &&
+    remote.allowed === "worker-remote" &&
+    // the set, the refused redirect (not followed), the allowed one and where it leads
+    JSON.stringify(asked) === JSON.stringify(["/.well-known/jwks.json", "/moved", "/moved", "/.well-known/jwks.json"]),
+  `workerd runs latticegate/jwks with its own fetch: the set is fetched, a redirect refused, and followed with allowRedirects (${JSON.stringify(remote)}; requests: ${asked.join(" ")})`,
 );
 const version = execFileSync(wrangler, ["--version"], { encoding: "utf8" }).trim();
 rmSync(work, { recursive: true, force: true });

@@ -16,6 +16,17 @@ refused request. ``@require_auth(auth)`` on a view and ``protect(blueprint,
 auth)`` (a ``before_request`` hook) run inside Flask, after the
 application's own ``before_request`` hooks, which may read the body first.
 
+``@require_auth(auth)`` goes *below* the route decorator, next to the
+function. Above it, Flask has already registered the unprotected function,
+and the route answers without a token:
+
+>>> @app.get("/api/orders")          # right                      # doctest: +SKIP
+... @require_auth(auth)
+... def orders(): ...
+>>> @require_auth(auth)              # WRONG: the route is open   # doctest: +SKIP
+... @app.get("/api/orders")
+... def orders(): ...
+
 The verified token is kept per request, in the request's WSGI environ (a
 key no client can set), and read with :func:`current_auth`: not in ``g``,
 which outlives a request when an application context is pushed by hand. A
@@ -75,7 +86,8 @@ def _check(auth: Authenticator[Any]) -> Response | None:
 
 def require_auth(auth: Authenticator[Any]) -> Callable[[V], V]:
     """A view decorator: the view runs only for a request with a valid token,
-    which it reads with :func:`current_auth`."""
+    which it reads with :func:`current_auth`. Put it below ``@app.get(...)``,
+    next to the function: above it, the route stays open."""
     checked = as_authenticator(auth, "require_auth")
 
     def decorate(view: V) -> V:

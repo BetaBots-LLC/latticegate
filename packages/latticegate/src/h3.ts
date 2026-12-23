@@ -31,6 +31,37 @@
  * `auth.protect(fn)` does the same for one handler: `fn(event, token)` runs
  * only for a verified request, with the token typed by the `claims` schema.
  *
+ * **WebSocket routes in H3 1 (Nitro 2, Nuxt 3 and 4) are not behind any
+ * middleware.** H3 1 finds the hooks of a `defineWebSocketHandler` route
+ * without running the middleware before it, this one included: behind
+ * `app.use(defineEventHandler(auth))` or a `server/middleware/` file,
+ * `GET /ws` is refused and a WebSocket upgrade of `/ws` is not. Check the
+ * token in the route's `upgrade` hook, which may refuse the upgrade with a
+ * `Response`, with `createAuthenticator` (`latticegate/auth`) and the same
+ * options:
+ *
+ * ```ts
+ * const authenticator = createAuthenticator({ issuer, audience: "orders-api", jwksUri });
+ *
+ * export default defineWebSocketHandler({
+ *   async upgrade(request) {
+ *     try {
+ *       request.context.auth = await authenticator.authenticate(request); // peer.context.auth in the other hooks
+ *     } catch (error) {
+ *       const refusal = authenticator.failure(error);
+ *       return new Response(JSON.stringify(refusal.body), { status: refusal.status, headers: refusal.headers });
+ *     }
+ *   },
+ *   message(peer, message) {},
+ * });
+ * ```
+ *
+ * In H3 2 an upgrade is a request like any other: `app.use(auth)` refuses it
+ * before the route's hooks are reached. Either way the token is read from
+ * the `Authorization` header, which a browser's `WebSocket` cannot send:
+ * that hook is for clients that can (servers, native apps, command-line
+ * tools).
+ *
  * Options and answers are those of `createAuthenticator` (`latticegate/auth`).
  * Imports nothing from `h3`: the types below describe the parts of an H3
  * event it uses, in H3 2 (Nitro 3) and H3 1 (Nitro 2, Nuxt 3 and 4). It

@@ -75,17 +75,26 @@ def int_option(value: object, name: str, low: int, high: int, code: str = "ERR_I
     return value
 
 
+def encodable(value: str) -> bool:
+    """Whether ``value`` can be written as UTF-8. The answer, not the
+    exception: a ``UnicodeEncodeError`` holds the whole text, and an error
+    raised while handling it would carry it along as its context."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def text_option(value: object, name: str, code: str = "ERR_CONFIGURATION") -> str:
     """A ``str`` that can be written as UTF-8 (no lone surrogates)."""
     kind = "configuration" if code == "ERR_CONFIGURATION" else "argument"
     if not isinstance(value, str):
         raise LatticegateError(code, f"{name} must be a str", kind)
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
+    if not encodable(value):
         raise LatticegateError(
             code, f"{name} contains a lone surrogate, which no UTF-8 text can hold; pass valid text", kind
-        ) from None
+        )
     return value
 
 
@@ -117,16 +126,26 @@ class SecretText:
         raise argument_error("private key text cannot be pickled")
 
 
+#: How a key's text that is not UTF-8 is refused, without showing it.
+_NOT_UTF8 = (
+    "is not valid UTF-8 text (it holds a lone surrogate, as an environment variable with a byte that is not "
+    "UTF-8 does); store the JWK's JSON text again, exactly as it was exported"
+)
+
+
 def private_text(value: object, what: str) -> SecretText:
     """The JSON text of a private JWK given as text or a dict, wrapped at once.
     On failure no frame of this function keeps the value."""
     if isinstance(value, str):
-        return SecretText(value)
+        if encodable(value):
+            return SecretText(value)
+        value = None
+        raise argument_error(f"{what} {_NOT_UTF8}")
     if isinstance(value, Mapping):
         failed = False
         try:
             text = json.dumps(dict(value), separators=(",", ":"), ensure_ascii=True, allow_nan=False)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, RecursionError):
             failed = True
         if not failed:
             return SecretText(text)
@@ -171,33 +190,60 @@ def to_json(value: object, what: str) -> str:
     encoding error."""
     try:
         return json.dumps(value, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
-    except (TypeError, ValueError) as error:
-        raise argument_error(
-            f"{what} cannot be written as JSON ({type(error).__name__}); pass dicts, lists, strings, "
-            "ints, floats (finite), booleans and None only"
-        ) from None
+    except (TypeError, ValueError, RecursionError) as error:
+        failure = type(error).__name__
+    raise argument_error(
+        f"{what} cannot be written as JSON ({failure}); pass dicts, lists, strings, "
+        "ints, floats (finite), booleans and None only"
+    )
 
 
 def jwk_text(value: object, what: str) -> str:
     """JSON text of a JWK given as a ``dict`` or as text."""
     if isinstance(value, str):
+        if not encodable(value):
+            raise argument_error(f"{what} {_NOT_UTF8}")
         return value
     if isinstance(value, Mapping):
         return to_json(dict(value), what)
     raise argument_error(f"{what} must be a JWK: a dict or its JSON text")
 
 
+def _is_json(text: str) -> bool:
+    """Whether ``text`` is one JSON value. The answer, not the exception: a
+    ``JSONDecodeError`` holds the whole text."""
+    try:
+        json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
 def keys_text(value: object, what: str) -> str:
-    """JSON text of verification keys: a public JWK, a list of them or a JWK Set."""
+    """JSON text of verification keys: a public JWK, a list of them or a JWK Set.
+    Text is handed on as it is, so that the core sees (and refuses) a
+    duplicate member name."""
     if isinstance(value, str):
+        if not encodable(value):
+            raise configuration_error(f"{what} {_NOT_UTF8}")
         return value
     if isinstance(value, Mapping):
         return to_json(dict(value), what)
     if isinstance(value, Iterable) and not isinstance(value, bytes | bytearray):
-        entries: list[Any] = []
-        for entry in value:
-            entries.append(json.loads(entry) if isinstance(entry, str) else entry)
-        return to_json(entries, what)
+        texts: list[str] = []
+        for index, entry in enumerate(value):
+            name = f"{what}[{index}]"
+            if not isinstance(entry, str):
+                texts.append(to_json(dict(entry) if isinstance(entry, Mapping) else entry, name))
+            elif not encodable(entry):
+                raise configuration_error(f"{name} {_NOT_UTF8}")
+            elif not _is_json(entry):
+                raise configuration_error(
+                    f"{name} is not JSON; pass a public JWK as a dict or as its JSON text"
+                )
+            else:
+                texts.append(entry)
+        return f"[{','.join(texts)}]"
     raise configuration_error(
         f"{what} must be a public JWK, a list of them, a JWK Set, or a remote set from create_remote_jwk_set"
     )

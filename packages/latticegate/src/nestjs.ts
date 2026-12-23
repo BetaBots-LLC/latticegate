@@ -22,9 +22,11 @@
  * platform's response, and the guard then returns `false`, so Nest stops
  * there: Nest's exception layer receives its usual `ForbiddenException`,
  * finds the answer already sent, and only ends the response. An exception
- * filter of your own that catches everything must do the same (check
- * `response.headersSent`, Fastify: `reply.sent`) or it will try to answer
- * twice.
+ * filter of your own that catches everything must do the same: return at
+ * once when `response.headersSent` is true (Fastify: `reply.sent`), or it
+ * will try to answer twice. The client still gets the guard's answer then,
+ * but on the Express platform the connection is closed after each refusal
+ * instead of being kept alive.
  *
  * **For routes that take a body, add `auth.middleware`.** Nest runs guards
  * inside the route handler, after the platform has parsed the body: with

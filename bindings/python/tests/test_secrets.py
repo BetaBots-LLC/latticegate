@@ -96,3 +96,59 @@ def test_errors_pickle_with_their_code() -> None:
         "the token expired; get a new one",
         "https://latticegate.dev/docs/reference/errors#err_jwt_expired",
     )
+
+
+def assert_no_trace(error: BaseException, secret: str) -> None:
+    """The secret is nowhere an error reporter looks: in the exception's
+    repr, arguments and attributes, nor in those of the exceptions it was
+    raised from or while handling."""
+    seen: list[BaseException] = []
+    todo: list[BaseException | None] = [error]
+    while todo:
+        one = todo.pop()
+        if one is None or one in seen:
+            continue
+        seen.append(one)
+        for shown in (repr(one), str(one), repr(one.args), repr(vars(one))):
+            assert_hidden(shown, secret)
+        for name in ("object", "doc"):  # UnicodeError's and JSONDecodeError's copy of the input
+            assert_hidden(repr(getattr(one, name, "")), secret)
+        todo += [one.__context__, one.__cause__]
+
+
+def test_key_text_that_cannot_be_read_is_not_in_the_exception(secret_key: tuple[jwk.PrivateJwk, str]) -> None:
+    """A lone surrogate is what ``os.environ`` makes of a byte that is not
+    UTF-8; the exceptions Python itself raises for it, and for text that is
+    not JSON, hold the whole text."""
+    key, secret = secret_key
+    text = key.export_private_jwk()
+    broken = {"surrogate": text + "\udce9", "cut": text[:-2], "nested": "[" * 200_000 + text}
+    verify: dict[str, Any] = {"algorithms": ["ML-DSA-65"], "issuer": ISSUER, "audience": "api"}
+    create: dict[str, Any] = {"issuer": ISSUER, "audience": "api"}
+    entry_points: dict[str, Any] = {
+        "load_private": jwk.load_private,
+        "to_public": jwk.to_public,
+        "thumbprint": jwk.thumbprint,
+        "key_set": lambda t: jwk.key_set([t]),
+        "sign": lambda t: jwt.sign({"sub": "u"}, t),
+        "create_issuer": lambda t: create_issuer(key=t, **create),
+        "next_keys": lambda t: create_issuer(key=key, next_keys=[t], **create),
+        "previous_keys": lambda t: create_issuer(key=key, previous_keys=[t], **create),
+        "verify text": lambda t: jwt.verify("a.b.c", t, **verify),
+        "verify list": lambda t: jwt.verify("a.b.c", [t], **verify),
+        "authenticator text": lambda t: create_authenticator(keys=t, **create),
+        "authenticator list": lambda t: create_authenticator(keys=[t], **create),
+    }
+    codes = {"ERR_INVALID_ARGUMENT", "ERR_CONFIGURATION", "ERR_JWK_INVALID"}
+    for name, call in entry_points.items():
+        for how, given in broken.items():
+            with pytest.raises(LatticegateError) as caught:
+                call(given)
+            assert caught.value.code in codes, (name, how)
+            assert_no_trace(caught.value, secret)
+        # A dict that JSON cannot hold, next to the seed.
+        for bad in (object(), float("nan"), "\udce9"):
+            with pytest.raises(LatticegateError) as caught:
+                call(dict(json.loads(text), extra=bad, kid="\udce9"))
+            assert caught.value.code in codes, (name, bad)
+            assert_no_trace(caught.value, secret)

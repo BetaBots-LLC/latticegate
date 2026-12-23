@@ -331,3 +331,70 @@ def test_info_states_what_this_build_is() -> None:
     assert about.audited is False and about.validated is False and about.constant_time is False
     assert "unaudited" in about.maturity
     assert about.algorithms == ("ML-DSA-44", "ML-DSA-65", "ML-DSA-87")
+
+
+def test_a_key_with_a_duplicate_member_is_refused_in_every_form() -> None:
+    """Two readers of such a key could see different keys (RFC 8259,
+    Section 4); the Go module and the npm package refuse it too."""
+    key, other = jwk.generate(), jwk.generate()
+    token = jwt.sign({"iss": ISSUER, "sub": "u", "aud": "api"}, key)
+    public, second = json.loads(key.public_jwk()), json.loads(other.public_jwk())
+
+    def twice(member: str) -> str:
+        plain = json.dumps(public)
+        return "{" + json.dumps(member) + ":" + json.dumps(second[member]) + "," + plain[1:]
+
+    good = json.dumps(public)
+    assert verify(token, f"[{good}]").claims["sub"] == "u"
+    for member in ("pub", "kid", "alg", "kty"):
+        text = twice(member)
+        assert json.loads(text) == public, "the last one is the real key's"
+        forms: dict[str, Any] = {
+            "text": text,
+            "array text": f"[{text}]",
+            "list of texts": [text],
+            "second of a list": [json.dumps(second), text],
+            "set text": '{"keys":[' + text + "]}",
+        }
+        for form, keys in forms.items():
+            assert code_of(lambda keys=keys: verify(token, keys)) == "ERR_JWK_INVALID", (member, form)
+            with pytest.raises(LatticegateError, match="duplicate member name") as caught:
+                create_authenticator(issuer=ISSUER, audience="api", keys=keys)
+            assert caught.value.code == "ERR_CONFIGURATION", (member, form)
+        for work in (
+            lambda text=text: jwk.to_public(text),
+            lambda text=text: jwk.thumbprint(text),
+            lambda text=text: jwk.key_set([text]),
+        ):
+            assert code_of(work) == "ERR_JWK_INVALID", member
+        assert (
+            code_of(lambda text=text: create_issuer(issuer=ISSUER, key=key, audience="api", next_keys=[text]))
+            == "ERR_CONFIGURATION"
+        )
+    # A list entry is one key: text that would add another is not JSON.
+    assert code_of(lambda: verify(token, [f"{good},{good}"])) == "ERR_CONFIGURATION"
+    assert code_of(lambda: verify(token, ["not json"])) == "ERR_CONFIGURATION"
+
+
+def test_a_set_to_publish_gives_each_key_its_own_kid() -> None:
+    small = dict(jwk.to_public(jwk.generate("ML-DSA-44")), kid="same")
+    large = dict(jwk.to_public(jwk.generate("ML-DSA-65")), kid="same")
+    # Verifiers that fetch a set refuse one kid under two algorithms, so no such set is made.
+    assert code_of(lambda: jwk.key_set([small, large])) == "ERR_INVALID_ARGUMENT"
+    assert len(jwk.key_set([small, dict(large, kid="other")])["keys"]) == 2
+
+
+def test_configured_keys_may_share_a_kid_across_algorithms_only() -> None:
+    """The rule of the Rust core and of the Go module: a kid picks one key of each algorithm."""
+    small = dict(jwk.to_public(jwk.generate("ML-DSA-44")), kid="same")
+    large = dict(jwk.to_public(jwk.generate("ML-DSA-65")), kid="same")
+    twin = dict(jwk.to_public(jwk.generate("ML-DSA-65")), kid="same")
+    algorithms = ["ML-DSA-44", "ML-DSA-65"]
+    for keys in ([small, large], {"keys": [small, large]}, json.dumps([small, large])):
+        create_authenticator(issuer=ISSUER, audience="api", algorithms=algorithms, keys=keys)
+        assert code_of(lambda keys=keys: verify("a.b.c", keys, algorithms=algorithms)) == "ERR_JWT_MALFORMED"
+    for keys in ([large, twin], {"keys": [large, twin]}, json.dumps([large, twin])):
+        with pytest.raises(LatticegateError, match="same kid") as caught:
+            create_authenticator(issuer=ISSUER, audience="api", keys=keys)
+        assert caught.value.code == "ERR_CONFIGURATION"
+        assert code_of(lambda keys=keys: verify("a.b.c", keys)) == "ERR_CONFIGURATION"

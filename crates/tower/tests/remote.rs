@@ -778,15 +778,43 @@ fn urls_and_limits_are_checked_when_built() {
         ),
         ("/.well-known/jwks.json", "no host"),
         ("not a url", "not a valid URL"),
+        // `http::Uri` parses these and reports no port, so the default one
+        // would be used in silence. The last ones are passwords.
+        ("https://id.example.com:notaport/jwks", "not a port"),
+        ("https://id.example.com:99999/jwks", "not a port"),
+        ("https://id.example.com:+443/jwks", "not a port"),
+        ("http://[::1]:x/jwks", "not a port"),
+        (
+            "https://user:secret/secret@id.example.com/jwks",
+            "not a port",
+        ),
+        (
+            "https://user:secret?secret@id.example.com/jwks",
+            "not a port",
+        ),
+        ("https://user:secret#secret@id.example.com/", "not a port"),
+        ("user:secret@id.example.com/jwks", "not a valid URL"),
+        ("https:/user:secret@id.example.com/jwks", "not a valid URL"),
+        (
+            "https:\\\\user:secret@id.example.com/jwks",
+            "not a valid URL",
+        ),
     ] {
+        let printed = format!("{:?}", with(url));
         let message = build_error(with(url));
         assert!(message.contains(expected), "{url}: {message}");
+        for text in [printed, message] {
+            assert!(!text.contains("secret"), "{url}: {text}");
+        }
     }
     for url in [
         "https://id.example.com/jwks",
         "http://localhost:3030/.well-known/jwks.json",
         "http://127.0.0.1:8080/jwks",
         "http://[::1]/jwks",
+        "http://[::1]:8080/jwks",
+        "https://id.example.com:8443/jwks",
+        "https://id.example.com:/jwks",
     ] {
         with(url).build().expect(url);
     }

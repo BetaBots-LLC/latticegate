@@ -243,6 +243,12 @@ describe("defaults", () => {
     f.time.advance(9.5);
     expect(auth.failure(later).headers["retry-after"]).toBe("1");
     expect(f.endpoint.calls).toBe(1);
+    // A clock set back does not stretch it: never more than one cool-down.
+    f.time.advance(-3600);
+    expect(auth.failure(later).headers["retry-after"]).toBe("30");
+    const afterStep = await auth.authenticate({ authorization: `Bearer ${token}` }).catch((e: unknown) => e);
+    expect(auth.failure(afterStep)).toMatchObject({ status: 503, headers: { "retry-after": "30" } });
+    expect(f.endpoint.calls).toBe(1);
   });
 
   it("names the required scopes in the 403 challenge, and only then", async () => {
@@ -427,6 +433,16 @@ describe("configuration errors are thrown at once, with what to change", () => {
       "optional authentication",
       async () => ({ issuer: ISSUER, audience: AUDIENCE, jwksUri: JWKS_URL, credentialsRequired: false }),
       /leave public routes out/,
+    ],
+    [
+      "paths to protect",
+      async () => ({ issuer: ISSUER, audience: AUDIENCE, jwksUri: JWKS_URL, paths: ["/api"] }),
+      /options\.paths.*framework's own routing.*under\("\/api"\)/,
+    ],
+    [
+      "paths to leave out",
+      async () => ({ issuer: ISSUER, audience: AUDIENCE, jwksUri: JWKS_URL, exclude: ["/health"] }),
+      /framework's own routing/,
     ],
     [
       "a misspelt option",

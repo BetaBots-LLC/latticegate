@@ -67,6 +67,15 @@ def orders(token=Depends(protected)):
 
 A dependency that a route's parameters list *before* `Depends(protected)`
 would run first, which is why the form above lists it in `dependencies`.
+
+`dependencies=[...]` on the application itself covers only the routes FastAPI
+adds to it. An application mounted under it (`app.mount("/sub", sub)`),
+`/docs`, `/redoc` and `/openapi.json` answer without a token. To protect
+those, use the middleware below. On a WebSocket route, `require_auth` refuses
+by closing before the handshake is accepted (code 1008; the server answers
+403), as the middleware does (not in 0.2.0, where `require_auth` fails on a
+WebSocket route: use the middleware there).
+
 FastAPI also parses a body the route declares before it resolves any
 dependency. To refuse a request before any body is read, protect the
 application (or a mounted sub-application) with the middleware, which runs
@@ -107,6 +116,9 @@ resolution and before any other middleware's view hook:
 MIDDLEWARE = ["latticegate.django.AuthMiddleware", ...]  # first: a refused request meets no other
 LATTICEGATE = {"AUTHENTICATOR": "orders.auth.auth", "PATHS": ["/api/"]}
 ```
+
+Leave `PATHS` out to protect every request. With it, latticegate decides as
+[described below](#which-paths-are-protected).
 
 CSRF: a request is exempt from Django's CSRF check only if its bearer token
 was verified **and** it carries no ambient credential: no cookie named in
@@ -156,6 +168,44 @@ def orders():
 `@require_auth(auth)` on a view and `protect(blueprint, auth)` check inside
 Flask instead, after the application's own `before_request` hooks (which,
 as Flask-WTF's CSRF protection does, may read the body first).
+
+The decorator goes below the route decorator, next to the function. Above
+it, Flask has already registered the unprotected function, and the route
+answers without a token:
+
+```python no-run
+@app.get("/api/orders")  # right: Flask registers the protected function
+@require_auth(auth)
+def orders(): ...
+
+
+@require_auth(auth)  # WRONG: the route is open
+@app.get("/api/orders")
+def orders(): ...
+```
+
+### Which paths are protected
+
+Without `paths` (WSGI) or `PATHS` (Django), every request needs a token.
+With them, a request needs one when its path starts with a prefix you list.
+`"/api/"` also covers `/api`. A list that is empty, or that holds a pattern
+such as `"/api/*"`, is refused at start-up.
+
+Servers and routers do not all read a path alike: gunicorn hands on
+`//api/orders` as it was sent, and Werkzeug routes that to `/api/orders`. So
+latticegate looks at every reading of the path: repeated or missing leading
+slashes, backslashes, `.` and `..` segments, percent-escapes (decoded again
+until nothing changes), and upper or lower case. If any reading falls under
+a prefix, the request needs a token. The cost is a 401 for a public path that
+only looks like a protected one, such as `/API/` next to `/api/`.
+
+> [!note] Not in 0.2.0
+> These rules are on `main` and come in 0.2.1. 0.2.0 compares the path as
+> the server hands it over: behind gunicorn, `//api/orders` gets past
+> `paths=["/api/"]`, and on waitress or Werkzeug's own server a request line
+> without a leading slash gets past the middleware even without `paths`.
+> With 0.2.0, read the token in every protected view (`current_auth()` in
+> Flask), which fails for a request the middleware did not check.
 
 What reaches a WSGI (or Django) application is the server's choice:
 gunicorn, Werkzeug, waitress and Django's ASGI handler join repeated

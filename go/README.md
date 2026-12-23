@@ -180,7 +180,9 @@ func EchoRouter(auth *middleware.Authenticator, orders http.Handler) http.Handle
 }
 ```
 
-gin:
+gin (call `r.Use(Gin(auth))` before you register routes: gin gives a route
+the middleware in place at that moment, so a route registered earlier stays
+open):
 
 <!-- tested by go/examples/gin.go: func Gin -->
 ```go

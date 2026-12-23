@@ -492,6 +492,15 @@ fn configurations_that_contradict_themselves_do_not_build() {
         ),
         (AuthLayer::builder().issuer(ISSUER).key(pk()), "no audience"),
         (
+            AuthLayer::builder().issuer("").audience(AUDIENCE).key(pk()),
+            "the issuer name is empty: pass the iss",
+        ),
+        (
+            AuthLayer::builder().issuer(ISSUER).audience("").key(pk()),
+            "the audience is empty: pass this service's name",
+        ),
+        (builder().audience(""), "the audience is empty"),
+        (
             builder().any_audience(),
             "both .audience(..) and .any_audience()",
         ),

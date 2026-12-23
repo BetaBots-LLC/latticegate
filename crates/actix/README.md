@@ -157,6 +157,22 @@ first in the handler's arguments, so that a refused request is answered
 before a body extractor reads the body. The middleware refuses before all
 of that, which is why it is the form to use for a scope of routes.
 
+With both forms on one route, the nearest app data always decides. If it
+holds another `AuthMiddleware` than the one in front of the route, `Auth`
+verifies the request again with it and answers with its refusal, so the
+request has passed both: a scope that registers a stricter middleware as app
+data keeps its own audience, keys and scopes under an application-wide
+`.wrap(..)`. The same value, or a clone of it, is not checked twice; a second
+one built from equal settings is another one. The comparison is between
+middleware of the claims type the handler asks for (`Auth<T>`): app data built
+with another claims type is not consulted.
+
+> [!note] Not in 0.2.0
+> This is on `main` and comes in 0.2.1. In 0.2.0, `Auth` takes the token that
+> the middleware in front of the route verified and does not look at the app
+> data: put the stricter middleware in front of its scope with `.wrap(..)`
+> as well.
+
 Neither form takes as verified a `VerifiedToken` that other middleware put
 into the request extensions: `Auth` reads a value only this crate can make.
 The middleware also inserts the `VerifiedToken` itself into the extensions,
@@ -286,7 +302,7 @@ later, so that no resolution can pick an affected release. The decision is
 
 | Suite | What it checks |
 | --- | --- |
-| `tests/adapters.rs` | Every case of the adapter kit (`vectors/adapter-cases/cases.json`, the npm package's cases as data, read by latticegate-tower's `tests/adapter_cases/`, which the axum and tonic tests use too), through an actix-web `HttpServer` on a loopback socket, with the middleware and with the extractor alone: status, `WWW-Authenticate`, `Retry-After`, `Cache-Control`, the JSON body, the handler not called on a refusal, the code reported to `on_reject` once. Then a refused `POST` with an unknown content type or malformed JSON (401, not the body extractor's answer), a body announced and never sent (answered without waiting for it), typed claims, and the extractor without any configuration (500 with the `server_error` body) |
+| `tests/adapters.rs` | Every case of the adapter kit (`vectors/adapter-cases/cases.json`, the npm package's cases as data, read by latticegate-tower's `tests/adapter_cases/`, which the axum and tonic tests use too), through an actix-web `HttpServer` on a loopback socket, with the middleware and with the extractor alone: status, `WWW-Authenticate`, `Retry-After`, `Cache-Control`, the JSON body, the handler not called on a refusal, the code reported to `on_reject` once. Then a refused `POST` with an unknown content type or malformed JSON (401, not the body extractor's answer), a body announced and never sent (answered without waiting for it), typed claims, and the extractor without any configuration (500 with the `server_error` body); and the nearest app data policy never skipped behind another middleware, in either nesting |
 | `tests/example_testing.rs`, `tests/readme.rs` | The README's `TestIssuer` example runs, and its copy above matches the file |
 | README | The other Rust blocks compile and run as doctests |
 

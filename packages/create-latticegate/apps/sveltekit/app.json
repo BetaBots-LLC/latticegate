@@ -8,7 +8,7 @@
   "gitignore": [".svelte-kit/", "build/"],
   "defaultPort": 5173,
   "describe": {
-    "src/hooks.server.ts": "runs requireAuth for /api/",
+    "src/hooks.server.ts": "runs requireAuth for /api and below",
     "src/routes/api/orders/+server.ts": "the protected route",
     "src/routes/.well-known/jwks.json/+server.ts": "the JWK Set route"
   },

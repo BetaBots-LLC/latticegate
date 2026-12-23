@@ -96,7 +96,13 @@ against each framework's own request handling: `requireAuth` from
 `latticegate/sveltekit` (a `handle` hook), `latticegate/h3` (middleware,
 or `auth.protect(fn)` around one handler), `latticegate/astro` (an
 `onRequest` middleware) and `latticegate/react-router` (`auth.protect(fn)`
-around a loader or an action, or `auth.middleware`).
+around a loader or an action, or `auth.middleware`). In SvelteKit and
+Astro, where one hook sees every request, `requireAuth(options).under("/api")`
+is the hook for `/api` and the routes below it only (not in 0.2.0: it comes
+in 0.2.1). The package's README says what such a prefix does not cover:
+a route with a required parameter in front of it, and what the framework
+serves at a path of its own or before any hook (Astro's actions and server
+islands, prerendered pages, a cache in front of the app).
 
 With a `claims` schema ([Typed claims](typed-claims.md)), the result has
 its type in each of these. The adapters are these calls with the details
@@ -114,6 +120,17 @@ requests every adapter here passes, see [Write an adapter](write-an-adapter.md).
 - **Protect by default.** Put the check where it covers every route under a
   prefix (a middleware, a hook, a guard), and leave public routes out
   explicitly. A check written into each handler is easy to forget in one.
+- **By the route, not by the path as you read it.** A framework decodes
+  and rewrites a path before it picks a route: `/%61pi/orders` is
+  `/api/orders` to SvelteKit, `//api/orders` is `/api/orders` to Flask, and
+  a base path or a rewrite changes it again. A condition of your own in
+  front of the check, such as `url.pathname.startsWith("/api/")`, lets such
+  a request past the check and on to the route. Put the check on the routes
+  with the framework's routing (a router's prefix, a route group, a guard),
+  or with what the adapter has for it (`under("/api")` in
+  `latticegate/sveltekit` and `latticegate/astro`). And read the token in
+  the route from what the adapter gives (`auth.from(...)`), which throws for
+  a request nobody checked, where a property read gives `undefined`.
 - **CORS before the check.** The check refuses every method, `OPTIONS`
   included; a browser's CORS preflight never carries the token.
 - **Before the body is parsed.** Run the check in the earliest hook that
@@ -138,4 +155,4 @@ requests every adapter here passes, see [Write an adapter](write-an-adapter.md).
 | Every request gets 500 | [`ERR_WASM_LOAD`](../errors.md#err_wasm_load) | The framework bundled the package without its `.wasm` file: keep it external (above). |
 | 401 for every token | [`ERR_JWT_TYPE_MISMATCH`](../errors.md#err_jwt_type_mismatch), [`ERR_JWT_AUDIENCE_MISMATCH`](../errors.md#err_jwt_audience_mismatch) | Issue tokens with `createIssuer`, for this API's `audience`. |
 | `authenticate` throws `ERR_INVALID_ARGUMENT` | [`ERR_INVALID_ARGUMENT`](../errors.md#err_invalid_argument) | Pass the request (a Fetch `Request`, a Node.js request) or its headers, not the token. |
-| A route answers although nobody sent a token | none | The route is outside the prefix the check covers. |
+| A route answers although nobody sent a token | none | The route is outside the prefix the check covers, or a condition of your own let the request past the check (above: by the route, not by the path). |

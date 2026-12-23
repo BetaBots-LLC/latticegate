@@ -1,0 +1,11 @@
+---
+// A page below /api whose component asks for the answer to be cached after the middleware has
+// returned (test/astro.test.ts, the built app).
+// biome-ignore lint/correctness/noUnusedImports: used in the markup below, which Biome does not read
+import Late from "../../components/Late.astro";
+
+export const prerender = false;
+---
+
+<p>user: {Astro.locals.auth?.claims.sub ?? "nobody"}</p>
+<Late />

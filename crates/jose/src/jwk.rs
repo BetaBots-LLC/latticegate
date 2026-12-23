@@ -120,12 +120,14 @@ impl VerifyingKey {
 
     pub(crate) fn from_jwk_map(mut map: Map<String, Value>) -> Result<Self, Error> {
         if map.contains_key("priv") {
+            json::wipe_members(&mut map);
             return Err(Error::InvalidKey(
                 "this JWK contains a private key (priv); publish and import only the public JWK, \
                  or use SigningKey::from_jwk",
             ));
         }
-        let parsed = parse_akp_common(&mut map, KeyUse::Verify)?;
+        let parsed = parse_akp_common(&mut map, KeyUse::Verify)
+            .inspect_err(|_| json::wipe_members(&mut map))?;
         let mut key = Self::from_bytes(parsed.alg, &parsed.public)?;
         if let Some(kid) = parsed.kid {
             key.kid = kid;
@@ -558,13 +560,20 @@ const MISMATCH_ERROR: Error = Error::InvalidKey(
 /// order: the parsed key and the `priv` text, zeroized when dropped.
 fn parse_private_jwk(jwk: &str) -> Result<(ParsedAkp, Zeroizing<String>), Error> {
     let mut map = parse_jwk_text(jwk)?;
-    // Take the secret out first, so that it is zeroized on every path.
+    // Take the secret out first, so that this crate's copy of it is zeroized
+    // on every path (`parse_object` does the same for a text it refuses). The
+    // exception is `serde_json`'s own scratch buffer, which holds `priv` if
+    // the JWK writes it with escapes and which this crate cannot reach.
     let private_text = match map.remove("priv") {
         Some(Value::String(text)) => Some(Zeroizing::new(text)),
-        Some(_) => return Err(Error::InvalidKey("priv must be a base64url string")),
+        Some(mut other) => {
+            json::wipe(&mut other);
+            return Err(Error::InvalidKey("priv must be a base64url string"));
+        }
         None => None,
     };
-    let parsed = parse_akp_common(&mut map, KeyUse::Sign)?;
+    let parsed =
+        parse_akp_common(&mut map, KeyUse::Sign).inspect_err(|_| json::wipe_members(&mut map))?;
     let private_text = private_text.ok_or(Error::InvalidKey(
         "this is a public JWK (no priv member); use VerifyingKey::from_jwk",
     ))?;
@@ -851,7 +860,11 @@ impl JwkSet {
                 JsonError::TooDeep => "the JWK Set is nested more than 127 levels deep",
             })
         })?;
-        let Some(Value::Array(entries)) = document.remove("keys") else {
+        let keys = document.remove("keys");
+        // Nothing else in the document is used, and a private JWK passed here
+        // by mistake has its seed there.
+        json::wipe_members(&mut document);
+        let Some(Value::Array(entries)) = keys else {
             return Err(Error::InvalidKey(
                 "a JWK Set has a keys member whose value is an array (RFC 7517, Section 5)",
             ));
@@ -859,6 +872,8 @@ impl JwkSet {
         let mut set = Self::new();
         for (index, entry) in entries.into_iter().enumerate() {
             let Value::Object(map) = entry else {
+                let mut entry = entry;
+                json::wipe(&mut entry);
                 set.skipped.push(SkippedKey {
                     index,
                     kid: None,
@@ -958,10 +973,7 @@ fn import_set_entry(
     default: Option<Algorithm>,
 ) -> Result<TrustedKey, &'static str> {
     if PRIVATE_MEMBERS.iter().any(|name| map.contains_key(*name)) {
-        // Remove a private seed before the map is dropped (best effort).
-        if let Some(Value::String(text)) = map.remove("priv") {
-            drop(Zeroizing::new(text));
-        }
+        json::wipe_members(&mut map);
         return Err("contains private key material; a published key set must not");
     }
     match map.get("kty") {

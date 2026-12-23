@@ -351,3 +351,37 @@ func TestNoProxyFromTheEnvironment(t *testing.T) {
 		t.Error("Options.Transport is not used")
 	}
 }
+
+// A set that holds no key of an allowed algorithm: a fixed set is refused when
+// the verifier is made, a fetched one when a token is verified, both as
+// ERR_CONFIGURATION (the middleware answers 500, as the npm package does;
+// latticegate-tower and the Python package answer 503, docs/parity.md).
+func TestASetWithNoKeyOfAnAllowedAlgorithm(t *testing.T) {
+	key, err := latticegate.GenerateKey(latticegate.MLDSA87)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := latticegate.VerifierConfig{Algorithms: []latticegate.Algorithm{latticegate.MLDSA65},
+		Issuer: "https://id.example.com", Audience: []string{"api"}}
+	config.Keys = latticegate.NewJWKSet(key.PublicKey())
+	if _, err := latticegate.NewVerifier(config); latticegate.CodeOf(err) != latticegate.CodeConfiguration {
+		t.Errorf("a fixed set: %v", err)
+	}
+	server := newIssuerServer(t, keySet(t, key))
+	set, err := New(server.URL+"/jwks.json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.Keys = set
+	verifier, err := latticegate.NewVerifier(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := latticegate.Sign(key, map[string]any{"iss": "https://id.example.com", "aud": "api", "sub": "u"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = verifier.Verify(context.Background(), token); latticegate.CodeOf(err) != latticegate.CodeConfiguration {
+		t.Errorf("a fetched set: %v", err)
+	}
+}

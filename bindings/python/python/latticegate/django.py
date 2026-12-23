@@ -15,9 +15,12 @@ before URL resolution and before any other middleware's view hook::
     LATTICEGATE = {"AUTHENTICATOR": "orders.auth.authenticator", "PATHS": ["/api/"]}
 
 ``AUTHENTICATOR`` is the dotted path of an :class:`~latticegate.Authenticator`
-(or the object itself); ``PATHS`` defaults to ``["/"]``, every request, and
-is compared with ``request.path_info`` exactly (case-sensitively, as Django
-resolves URLs).
+(or the object itself). Without ``PATHS``, every request needs a token. With
+it, a request does when any reading of ``request.path_info`` starts with one
+of the prefixes: without regard to case, and also after repeated slashes,
+backslashes, ``.`` and ``..`` segments and percent-escapes are resolved, so
+that no spelling of a protected path passes. A prefix also covers its own
+path without the last slash (``"/api/"`` covers ``/api``).
 
 The verified token goes in ``request.latticegate_auth``, an attribute no
 client can set and that nothing else uses (``request.auth`` belongs to
@@ -75,6 +78,7 @@ from django.http import HttpRequest, HttpResponse
 from django.middleware.csrf import CsrfViewMiddleware
 from django.utils.module_loading import import_string
 
+from ._paths import PathGate
 from ._util import latin1
 from .auth import Authenticator, AuthFailure, RequestInfo, as_authenticator
 from .errors import configuration_error
@@ -221,7 +225,7 @@ def require_auth(auth: Authenticator[Any]) -> Callable[[V], V]:
     return decorate
 
 
-def _configured() -> tuple[Authenticator[Any], tuple[str, ...]]:
+def _configured() -> tuple[Authenticator[Any], PathGate]:
     config = getattr(settings, "LATTICEGATE", None)
     if not isinstance(config, dict) or "AUTHENTICATOR" not in config:
         raise configuration_error(
@@ -244,12 +248,7 @@ def _configured() -> tuple[Authenticator[Any], tuple[str, ...]]:
             'settings.LATTICEGATE["AUTHENTICATOR"] must be an Authenticator (or its dotted path) made with '
             "latticegate.create_authenticator(...)"
         )
-    paths = config.get("PATHS", ["/"])
-    if isinstance(paths, str) or not all(isinstance(p, str) and p.startswith("/") for p in paths):
-        raise configuration_error(
-            'settings.LATTICEGATE["PATHS"] must be a list of path prefixes, such as ["/api/"]'
-        )
-    return auth, tuple(paths)
+    return auth, PathGate(config.get("PATHS"), 'settings.LATTICEGATE["PATHS"]')
 
 
 class AuthMiddleware:
@@ -264,13 +263,14 @@ class AuthMiddleware:
 
     def __init__(self, get_response: Callable[[HttpRequest], Any]) -> None:
         self.get_response = get_response
-        self.auth, self.paths = _configured()
+        self.auth, self._gate = _configured()
+        self.paths = self._gate.prefixes
         self.is_async = iscoroutinefunction(get_response)
         if self.is_async:
             markcoroutinefunction(self)
 
     def _protected(self, request: HttpRequest) -> bool:
-        return any(request.path_info.startswith(prefix) for prefix in self.paths)
+        return self._gate.covers(request.path_info)
 
     def __call__(self, request: HttpRequest) -> Any:
         if self.is_async:

@@ -136,7 +136,16 @@ Without the middleware, register it as app data and `Auth` verifies the
 request itself, with the same answers:
 `App::new().app_data(auth.clone()).route("/orders", web::get().to(orders))`.
 Put `Auth` first among the handler's arguments, so that a refused request is
-answered before a body extractor reads the body. Neither form takes a
+answered before a body extractor reads the body.
+
+With both on one route, the nearest app data always decides: if it holds
+another `AuthMiddleware` than the one in front of the route (not a clone of
+it), `Auth` verifies the request again with that one, and the request must
+pass both. A stricter scope therefore keeps its rules under an
+application-wide `.wrap(..)`, as long as both have the claims type the handler
+asks for.
+
+Neither form takes a
 `VerifiedToken` that other middleware put into the request extensions for a
 verified token.
 

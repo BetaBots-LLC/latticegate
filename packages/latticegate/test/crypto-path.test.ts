@@ -448,8 +448,12 @@ describe.skipIf(!has)(`the runtime path, ${process.version} crypto.subtle`, () =
     await rejects(lg.jwt.verify(token, publicJwk, options), "ERR_JWT_SIGNATURE_INVALID");
     refuse = false;
     // A signature of the wrong length is invalid without asking anyone: the runtime never sees it.
+    // An ML-DSA-44 signature is 3,227 base64url characters. Seven fewer leave whole groups of four,
+    // so the token is still canonical base64url and the refusal is about the signature; eight fewer
+    // leave stray bits in the last character, which are set in one signature in 100 (those with 79
+    // or 80 hints) and make the token malformed instead.
     const v1 = verifies;
-    const cut = token.slice(0, -8);
+    const cut = token.slice(0, -7);
     await rejects(lg.jwt.verify(cut, publicJwk, options), "ERR_JWT_SIGNATURE_INVALID");
     await rejects(
       lg.jwt.verify(`${token.slice(0, token.lastIndexOf(".") + 1)}`, publicJwk, options),

@@ -9,7 +9,12 @@
 ...     return {"user": token.claims["sub"]}
 
 Put ``Depends(require_auth(auth))`` in the route's (or the router's, or the
-application's) ``dependencies=[...]``: FastAPI resolves those first, before
+application's) ``dependencies=[...]``. The application's cover only the
+routes FastAPI itself adds to that application: an application mounted under
+it (``app.mount(...)``), ``/docs``, ``/redoc`` and ``/openapi.json`` answer
+without a token. To protect those too, use :class:`AuthMiddleware`.
+
+FastAPI resolves the dependencies in that list first, before
 the dependencies of the route's own parameters, so nothing of the route
 runs for a request it refuses. A dependency listed in the parameters before
 ``Depends(require_auth(auth))``, and its sub-dependencies, would run first.
@@ -31,6 +36,10 @@ before any body is read, protect the application (or a mounted
 sub-application) with :class:`AuthMiddleware` instead, which runs before
 routing; the route then reads the token from ``request.auth``.
 
+On a WebSocket route, ``require_auth(auth)`` refuses by closing before the
+handshake is accepted (code 1008; the server answers 403), as the middleware
+does.
+
 Requires ``pip install 'latticegate[fastapi]'``.
 """
 
@@ -39,7 +48,8 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any, TypeVar
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocketException
+from fastapi.requests import HTTPConnection
 from fastapi.responses import Response
 
 from ._util import asgi_authorization
@@ -93,20 +103,25 @@ def add_exception_handler(app: FastAPI) -> None:
     app.add_exception_handler(AuthRefused, refused_handler)
 
 
-def require_auth(auth: Authenticator[C]) -> Callable[[Request], Awaitable[AuthResult[C]]]:
+def require_auth(auth: Authenticator[C]) -> Callable[[HTTPConnection], Awaitable[AuthResult[C]]]:
     """A FastAPI dependency that authenticates the request with ``auth`` and
-    returns the verified token, or raises :class:`AuthRefused`. Use it in
+    returns the verified token, or raises :class:`AuthRefused` (on a WebSocket
+    route, ``WebSocketException`` with code 1008). Use it in
     ``dependencies=[Depends(...)]`` of the route, router or application (see
     the module documentation for why), and declare the same object again as
     a parameter to receive the token. For other scopes on some routes, make another
     authenticator with them (it can share the remote JWK Set: ``keys=``)."""
     checked: Authenticator[C] = as_authenticator(auth, "require_auth")
 
-    async def latticegate_auth(request: Request) -> AuthResult[C]:
-        info = RequestInfo(request.method, request.url.path, request)
+    async def latticegate_auth(request: HTTPConnection) -> AuthResult[C]:
+        websocket = request.scope["type"] == "websocket"
+        method = "WEBSOCKET" if websocket else str(request.scope["method"])
+        info = RequestInfo(method, request.url.path, request)
         outcome = await checked.check_async(asgi_authorization(request.scope), info)
         if isinstance(outcome, AuthFailure):
             request.scope.pop("auth", None)
+            if websocket:
+                raise WebSocketException(code=1008)
             raise AuthRefused(outcome)
         request.scope["auth"] = outcome
         return outcome

@@ -13,12 +13,294 @@ maturity label means.
 
 ## [Unreleased]
 
+Fixes for 0.2.0. Some of them close ways past the middleware, so read
+"Security" first: some of its entries need an edit in your own code or a
+look at your configuration, and the list below names those. Every finding
+came from an automated adversarial review of all packages. The fixes went
+through five more such reviews. Each of the first four found more, which
+is fixed here too or named below as something the fix does not cover; the
+fifth found a gap in the documentation. No human has reviewed the findings
+or the fixes. Still experimental and unaudited.
+
+**After 0.2.0, check these.**
+
+- A SvelteKit or Astro app made with `npm create latticegate` 0.2.0, or
+  written after the 0.2.0 quick start: its hook compares the request path
+  itself. Change `src/hooks.server.ts` to
+  `export const handle = requireToken.under("/api");` (Astro:
+  `export const onRequest = requireToken.under("/api");` in
+  `src/middleware.ts`). Upgrading the package alone does not change your
+  file. Until you can upgrade, export the hook itself, which asks every
+  request for a token, or read the token in each protected route with
+  `auth.from(event)`, which throws when the hook did not check the request.
+  **An Astro site with a `base` is open with the 0.2.0 file: change it now.**
+- An Astro site with a route cache (`cache` in its configuration) and a
+  cached route behind the middleware: upgrade. Until then, take `cache.set`,
+  the route rule and any `CDN-Cache-Control` field away from every route
+  that needs a token.
+- Python, `AuthMiddleware(paths=[...])` and Django's `LATTICEGATE["PATHS"]`:
+  upgrade. Prefixes are now compared without regard to case, `"/api/"` also
+  covers `/api`, and an empty list or a pattern such as `"/api/*"` is refused
+  at start-up.
+- `latticegate-actix` with an `AuthMiddleware` in a scope's app data under an
+  application-wide `.wrap(..)`: upgrade; the scope's own rules were not
+  applied.
+- `latticegate-tower` and `latticegate-actix`: a layer with an empty issuer
+  or audience, and a JWK Set URL whose port is not a number from 0 to 65535,
+  no longer build. Both were mistakes that 0.2.0 let through.
+
+### Security
+
+- `latticegate/sveltekit` 0.2.0, set up as its documentation and
+  `npm create latticegate` set it up: the hook protected `/api` by comparing
+  `event.url.pathname` with `"/api/"`. SvelteKit matches a route on the
+  decoded path and leaves `event.url.pathname` as the client wrote it, so
+  `GET /%61pi/orders` reached the route `/api/orders` and the hook let it
+  through without a token. The generated route read
+  `locals.auth?.claims.sub` and answered 200; a route that reads the token
+  with `auth.from(event)` fails with a 500 instead of answering. The new
+  `requireAuth(options).under("/api")` (under Added) decides by the route
+  SvelteKit matched and by the path at every level of percent-decoding, and
+  the starter, the example and the documentation use it. The same
+  comparison missed a route with an optional or a rest parameter in front
+  (`[[lang]]/api/orders` asked for as `/en/api/orders`), which `under`
+  covers. **An app that exists keeps its hook: see the list above.**
+- `latticegate/astro` 0.2.0, set up as its documentation and
+  `npm create latticegate` set it up: the middleware compared
+  `context.url.pathname` with `"/api/"`. On a site with a `base`, that path
+  starts with the base (`/app/api/orders`), the comparison never holds, and
+  **every route is served without a token**. Without a `base`, no spelling
+  of a path was found that passes the comparison (4,800 tried on a
+  production build of Astro 7.4, which decodes the path before the
+  middleware runs), but a route with a rest parameter in front
+  (`[...locale]/api/orders` asked for as `/en/api/orders`) does. The
+  starter and the documentation use `requireAuth(options).under("/api")`
+  now, which goes by the route Astro matched. **A site that exists keeps
+  its middleware: see the list above.**
+- `latticegate/astro` 0.2.0 on a site with Astro's route cache on (a
+  `cache` provider in the configuration): Astro answers a cached address
+  before any middleware runs. A route behind the middleware that asked for
+  its answer to be cached (`cache.set(...)`, a rule in the configuration,
+  or a `CDN-Cache-Control` field of its own) answered the first valid
+  request, and then every request for that address from the cache: without
+  a token, and with the first user's data. A refusal was stored in the same
+  way where a rule cached the route, and then answered clients with a valid
+  token. Where the route cache is on, the middleware now works against a
+  stored answer for each request it asks for a token, the ones it refuses
+  included: it turns the cache off for the request, makes a later
+  `cache.set(...)` for that request do nothing (a page's component can
+  call it after the middleware has returned), and takes `CDN-Cache-Control`
+  and `Cache-Tag` off the answer that passes through it. That holds through
+  a rewrite and the i18n fallback. It does not cover an answer that is made
+  or stored where the middleware cannot reach it, and the package's README
+  lists the cases: a public cached page or endpoint that rewrites to a
+  route behind the token while its answer streams, a `src/fetch.ts` of
+  your own that runs `middleware()` outside `cache()`, a middleware in
+  front that adds the fields afterwards, a cache provider that stores by
+  anything but those fields, and any cache outside Astro. The rule that
+  needs none of this: do not ask for the cache on a route behind a token.
+- `latticegate/sveltekit` 0.2.0 on adapter-node: a request the app makes to
+  itself (`event.fetch` in a `load` function or a route) was judged by the
+  `Authorization` field of the request it was made in. A route called that
+  way with another user's token, an expired token or no bearer token at all
+  ran as the user of the outer request, and a page loaded without a token
+  whose server code called the API with a valid one got 401. A sub-request
+  is now judged by its own `Authorization` field (SvelteKit copies the outer
+  one only into a sub-request that sets none).
+- Python package 0.2.0, `latticegate.wsgi.AuthMiddleware(paths=[...])`, the
+  documented way to protect a Flask application: the path was compared as
+  the server handed it over, and servers and routers do not read a path
+  alike. Behind gunicorn, `GET //api/orders`, `///api/orders` and
+  `/%2Fapi/orders` reached a Flask view under `paths=["/api/"]` without a
+  token, because Werkzeug routes them to `/api/orders`; Werkzeug's own
+  server let `/%2Fapi/orders` through. Without `paths`, where every request
+  is to be protected, a request line without a leading slash
+  (`GET api/orders HTTP/1.1`) passed on waitress and on Werkzeug's server. A
+  view that calls `current_auth()` then failed with a 500; any other view
+  ran. Now no path is compared when there is no `paths`, and with it a
+  request needs a token when any reading of its path falls under a prefix:
+  repeated or missing leading slashes, backslashes, `.` and `..` segments,
+  percent-escapes decoded until nothing changes, and letter case. Django's
+  `LATTICEGATE["PATHS"]` used the same comparison and follows the same rule
+  now; no request was found that passes it through Django's URL resolver.
+  The price is a 401 for a public path that only looks like a protected one
+  (`/API/` next to `/api/`).
+- `latticegate-actix` 0.2.0: the `Auth` extractor took the token that an
+  `AuthMiddleware` in front of the route had verified, without looking at
+  the `AuthMiddleware` registered as app data for the route's scope. A scope
+  with stricter rules in its app data (another audience, other keys,
+  required scopes) under an application-wide `.wrap(..)` was not enforced: a
+  token good for the application was enough. `Auth` now verifies the request
+  again with the nearest app data when that is another middleware than the
+  one that ran, and answers with its refusal. A clone of the same middleware
+  is not checked twice. App data built for another claims type than the
+  handler's `Auth<T>` is not consulted, as before.
+- Python package 0.2.0, remote JWK Set (`create_remote_jwk_set`, an
+  authenticator with `jwks_uri`): a request cancelled while its key fetch
+  waited for a thread left the cache waiting for a fetch that nobody ran,
+  and every later request got 503 until the process restarted. With Django's
+  ASGI handler, which cancels a request when its client disconnects, a
+  client without a valid token could cause this while the thread pool was
+  busy. The same state followed a thread that could not be started (a
+  thread limit) and, in a pre-fork server, a `fork` during a fetch. A fetch
+  now goes on when the request that started it is cancelled, a thread that
+  cannot start is a failed fetch, and a forked child starts with the cached
+  set and no fetch of its parent's.
+- The npm package and the Python package: a clock that goes back no longer
+  keeps a cached JWK Set, and so a key the issuer has withdrawn, trusted
+  past `maxAge`. A set fetched while the clock was ahead was used until the
+  corrected clock caught up (the npm package times its cache with
+  `Date.now`; in Python only a `now` of your own that goes back is
+  affected). A set whose fetch time is in the future is now fetched again,
+  and a cool-down in progress ends at most one cool-down after the step.
+- Python package 0.2.0: an error about key text that cannot be read could
+  carry the text. A private JWK with a lone surrogate (what `os.environ`
+  gives for a variable with a byte that is not UTF-8) raised a
+  `UnicodeEncodeError`, and a list entry that is not JSON a
+  `JSONDecodeError`; both hold the whole input, so the seed appeared in the
+  exception's `repr`, which loggers and error trackers record. These are now
+  `LatticegateError`s that do not hold the text, also not as their context.
+- Go module 0.2.0: a `PrivateKey` held by value (a dereferenced key, or a
+  struct with a `PrivateKey` field) printed its seed with the `fmt` verbs
+  `%s`, `%q` and `%t`. The functions of the module return pointers, whose
+  output was and is redacted. No verb or flag shows the seed now, for a key
+  held by value, by pointer or inside another value, and neither does
+  `log/slog` or `encoding/json`.
+- Command-line tool 0.2.0, `latticegate jwt inspect` and `jwt verify`:
+  strings from the token were written to the terminal as they were. A token
+  (which `inspect` does not verify) could carry escape sequences that act on
+  the terminal, and bidirectional or invisible characters that make one
+  value read as another. In what is printed for people, such characters are
+  now written as `\uXXXX`. With `--json` the strings stay the token's own
+  (JSON escapes ASCII control characters, nothing else): escape them before
+  you show them to anyone.
+- `latticegate-jose`: every copy this crate makes of a private JWK's strings
+  is wiped before it is freed, also when the JWK is refused (a duplicate
+  member, text cut short, a private key given where a public one belongs, a
+  private key in a JWK Set). 0.2.0 freed those copies as they were. What
+  `serde_json` keeps in its own buffer for a `priv` written with escapes is
+  out of reach; `tools/seed-wiping` checks the rest by looking at the memory
+  that is freed.
+- `latticegate-tower`: an error message or `Debug` output no longer shows a
+  password from a JWK Set URL that is not the URL that was meant
+  (`https://user:pass/word@host/`, a missing scheme or slash). A valid URL
+  is shown as before, without its query.
+
+### Added
+
+- `latticegate/sveltekit` and `latticegate/astro`:
+  `requireAuth(options).under("/api", ...)` returns a hook (a middleware in
+  Astro) that asks for a token at or below the given path prefixes and lets
+  every other request through without a check and without `locals.auth`. It
+  decides by the route the framework matched, with the request's parameters
+  filled in, and by the request path at every level of percent-decoding, so
+  that a base path, a `reroute` hook, a rewrite from a page or an endpoint,
+  a route group, an optional or a rest parameter in front of the prefix, or
+  another spelling of the path does not get around it; what it cannot read,
+  it protects. A prefix covers whole segments, without regard to case; a
+  prefix that is a pattern, or that would cover nothing, is refused when the
+  hook is made. Two hooks in one `sequence()`, each for its own prefixes,
+  leave each other's token in `locals.auth`, and a request that a rewrite
+  takes out of the prefix keeps the token that was verified for it. What a
+  prefix does not cover is in the package's README, and it is not nothing:
+  - a route with a required parameter in front of the prefix:
+    `[lang]/api/orders` is never below `/api`, and naming `/en/api` covers
+    that value only (`/fr/api/orders` reaches the same route). Put the
+    fixed part in front, or use the hook for every request. And a
+    prerendered page, which is a file;
+  - SvelteKit: with a `reroute` hook, a parameter whose matcher returns
+    another value than the text it matched. With remote functions on,
+    `under` asks every remote function call a client makes for a token,
+    whatever the prefixes, also a form posted to a page with `?/remote=`
+    in its address; a remote function that server code calls itself is
+    not a request;
+  - Astro: actions and server islands, which have paths of their own
+    (`under("/api", "/_actions", "/_server-islands")` covers every action
+    call, in both ways Astro takes one, and every island; `"/_actions/admin"`
+    covers the actions of that group, and a group in a group is named with
+    dots or as a path), and a rewrite that a later middleware of yours
+    makes with `next("/api/...")`.
+- `latticegate-tower`: `AuthLayer::is_same_layer`, which says whether two
+  layers are one (a layer and its clones). `latticegate-actix` uses it.
+- Python package: `require_auth` of `latticegate.fastapi` works on WebSocket
+  routes (0.2.0 failed there with a `TypeError`, with a valid token too): it
+  refuses by closing before the handshake is accepted, with code 1008, as
+  the ASGI middleware does.
+- An option that would exempt paths (`paths`, `path`, `only`, `exclude`,
+  `unless`, `publicPaths`) given to an npm `requireAuth` or
+  `createAuthenticator` is refused with what to do instead (the framework's
+  own routing, or `under` in SvelteKit and Astro), as every unknown option
+  is.
+
 ### Fixed
 
+- The npm package on Cloudflare Workers: `createRemoteJwkSet`,
+  `createAuthenticator({ jwksUri })` and `createTokenExchange` answered 503
+  `ERR_JWKS_UNAVAILABLE` to every request, because workerd refuses
+  `fetch(..., { redirect: "error" })` unless the `fetch_redirect_error`
+  compatibility flag is set. The key fetch asks for `redirect: "manual"`
+  now and refuses a redirect itself, as it did when redirects are allowed;
+  `scripts/test-workerd.mjs` runs it on workerd. The hint about a redirect
+  no longer appears for failures that are not one.
+- `latticegate/client`: a 3xx answer without a `Location` field is returned
+  with its body readable (0.2.0 returned it with the body already
+  discarded).
+- `latticegate-jose` in a build where some crate enables `serde_json`'s
+  `arbitrary_precision` feature (Cargo then builds this crate with it too):
+  `verify_as::<T>` refused a claim with a fraction or an exponent for a
+  typed field, and a claim outside the range of an `f64` (`1e400`) was
+  accepted where it is refused otherwise. Tokens are read alike with and
+  without the feature now (`tools/serde-json-unification`). `exp`, `nbf`
+  and `iat` were not affected.
+- `latticegate-tower`: a JWK Set URL whose port is not a number from 0 to
+  65535 (`https://id.example.com:notaport/jwks`) is refused when the set is
+  built, and so is such a redirect target. 0.2.0 fetched from the default
+  port without a word.
+- `latticegate-tower` and `latticegate-actix`: an empty issuer or audience
+  is a configuration error when the layer is built, as in
+  `AccessTokenIssuer` and the npm package. 0.2.0 built a layer that refused
+  every ordinary token.
+- Python package: a JWK Set URL with text around the brackets of an IPv6
+  address (`https://[::1]x/`) is a configuration error on every Python.
+  Releases without CPython's fix gh-105704 (3.11.9 and 3.12.3, for example)
+  dropped the extra text and used the address.
+- Python package: a JWK with a duplicate member name is refused in every
+  form a key is given in (0.2.0 took the last value when the key was
+  configured, and refused the same key in a fetched set); a fetched set with
+  one `kid` under two algorithms is refused (`ERR_JWKS_INVALID`), as the npm
+  package and the Go module refuse it, and `jwk.key_set` does not make such
+  a set; a URL or key text that cannot be read raises a `LatticegateError`
+  (0.2.0: `ValueError`, `JSONDecodeError`, `UnicodeEncodeError`); the ASGI
+  middleware refuses a scope type other than `http`, `websocket` and
+  `lifespan` instead of passing it on.
 - The workspace's lockfile no longer names `ecdsa` 0.17.0, which crates.io
   yanked after it was locked (`cargo install latticegate-cli --locked`
   warned about it); it takes 0.17.1, and `elliptic-curve` 0.14.3 with it.
   Both are used only by the `classical` feature.
+
+### Documentation
+
+- axum: `.layer(auth)` covers what the router has at that moment. A route,
+  a merged or nested router or a fallback added after it answers anyone,
+  and `.route_layer(auth)` never covers the fallback. The crate's README
+  and the axum recipe show it, with the `Auth` extractor as the safety net.
+- H3 1 (Nitro 2, Nuxt 3 and 4): WebSocket routes are not behind any
+  middleware. `latticegate/h3` shows the check to put in the route's
+  `upgrade` hook; H3 2 runs the middleware for the upgrade request.
+- NestJS on Express: a catch-all exception filter must return at once when
+  the response has been sent, or the connection is closed after each
+  refusal.
+- FastAPI: `dependencies=[...]` on the application does not cover mounted
+  applications, `/docs`, `/redoc` and `/openapi.json`. Flask:
+  `@require_auth(auth)` goes below the route decorator; above it, the route
+  is open. gin: call `r.Use(...)` before the routes are registered.
+- `latticegate-tower`: on a host that is suspended (a laptop, a paused
+  virtual machine), the time asleep does not count for the cache's
+  lifetime on platforms whose monotonic clock stops, so a cached set may be
+  used for the rest of its lifetime after waking ([parity](docs/parity.md)).
+- The answer for a fetched JWK Set that holds no key of an accepted
+  algorithm differs between the packages (500 in the npm package and Go,
+  503 in Rust and Python); [parity](docs/parity.md) lists it.
 
 ## [0.2.0] - 2026-12-11
 

@@ -1060,6 +1060,9 @@ async fn fetch_document(
 /// case-insensitively) and port: no downgrade from https to http, and no
 /// other host or port, loopback included.
 fn same_origin(configured: &Uri, target: &Uri) -> Result<(), &'static str> {
+    if !target.authority().is_some_and(has_valid_port) {
+        return Err("its port is not a number from 0 to 65535");
+    }
     let port = |uri: &Uri| {
         uri.port_u16().or_else(|| match uri.scheme_str() {
             Some("https") => Some(443),
@@ -1087,28 +1090,61 @@ fn same_origin(configured: &Uri, target: &Uri) -> Result<(), &'static str> {
 
 /// A URL for logs and error messages: no user information, no query, no
 /// fragment (any of which may carry a secret), sanitized.
+///
+/// A valid `https` or `http` URL without user information is shown as it is
+/// up to its query: what precedes the first `/` is then the host that
+/// requests go to, and an `@` after it belongs to the path (Google publishes
+/// a service account's keys at `.../jwk/NAME@PROJECT.iam.gserviceaccount.com`).
+/// So is an absolute path, which has no authority at all.
+///
+/// Anything else is text that was meant to be a URL and may hold a password
+/// where a parser does not expect one (`https://user:pass/word@host/`, a
+/// missing scheme or slash), so its structure is not trusted: nothing that
+/// precedes the last `@` is copied, wherever that `@` is (only the scheme,
+/// `https://` or `http://`, is written again). If a `?` or `#` precedes it,
+/// the rest is either the host after a password with such a character or
+/// the end of a query, and none of it is shown.
 pub(crate) fn redact(url: &str) -> String {
-    let cut = url.find(['?', '#']).unwrap_or(url.len());
-    let (base, rest) = url.split_at(cut);
-    let base = match base.find("://") {
-        Some(scheme_end) => {
-            let authority_start = scheme_end + 3;
-            let authority_end = base[authority_start..]
-                .find('/')
-                .map_or(base.len(), |end| authority_start + end);
-            match base[authority_start..authority_end].rfind('@') {
-                Some(at) => format!(
-                    "{}{}",
-                    &base[..authority_start],
-                    &base[authority_start + at + 1..]
-                ),
-                None => base.to_owned(),
-            }
+    if has_plain_structure(url) {
+        return match url.find(['?', '#']) {
+            Some(cut) => format!("{}?<redacted>", sanitize(&url[..cut])),
+            None => sanitize(url),
+        };
+    }
+    let scheme = ["https://", "http://"]
+        .into_iter()
+        .find(|scheme| url.starts_with(scheme))
+        .unwrap_or("");
+    let shown = match url.rsplit_once('@') {
+        Some((before, _)) if before.contains(['?', '#']) => {
+            return format!("{scheme}<redacted>");
         }
-        None => base.to_owned(),
+        Some((_, after)) => format!("{scheme}{after}"),
+        None => url.to_owned(),
     };
-    let marker = if rest.is_empty() { "" } else { "?<redacted>" };
-    format!("{}{marker}", sanitize(&base))
+    match shown.find(['?', '#']) {
+        Some(cut) => format!("{}?<redacted>", sanitize(&shown[..cut])),
+        None => sanitize(&shown),
+    }
+}
+
+/// Whether `url` is an absolute path, or a valid `https` or `http` URL whose
+/// authority is a host and at most a port. What such a URL has before its
+/// first `/` is where a request to it goes, never a credential that this
+/// crate would send.
+fn has_plain_structure(url: &str) -> bool {
+    if url.starts_with('/') {
+        return !url.starts_with("//");
+    }
+    let Ok(uri) = url.parse::<Uri>() else {
+        return false;
+    };
+    matches!(uri.scheme_str(), Some("https" | "http"))
+        && uri.authority().is_some_and(|authority| {
+            !authority.as_str().contains('@')
+                && !authority.host().is_empty()
+                && has_valid_port(authority)
+        })
 }
 
 /// Members whose presence marks a JWK as private or symmetric (RFC 7518,
@@ -1175,7 +1211,7 @@ fn resolve_redirect(base: &Uri, location: &str) -> Result<Uri, &'static str> {
 }
 
 /// The URL rules: `https`, or `http` to a loopback address (or with the
-/// explicit opt-in); a host; no user information.
+/// explicit opt-in); a host; no user information; a valid port or none.
 fn check_url(uri: &Uri, allow_http: bool) -> Result<(), &'static str> {
     let authority = uri
         .authority()
@@ -1188,6 +1224,13 @@ fn check_url(uri: &Uri, allow_http: bool) -> Result<(), &'static str> {
     }
     if authority.host().is_empty() {
         return Err("the URL has no host; use an absolute https:// URL");
+    }
+    if !has_valid_port(authority) {
+        return Err(
+            "what follows the host is not a port (a number from 0 to 65535); correct the port or \
+             remove it, and if the URL has a user name or password, remove them too (a JWK Set is \
+             public and needs no credentials)",
+        );
     }
     match uri.scheme() {
         Some(scheme) if *scheme == Scheme::HTTPS => Ok(()),
@@ -1204,6 +1247,22 @@ fn check_url(uri: &Uri, allow_http: bool) -> Result<(), &'static str> {
             }
         }
         _ => Err("only https:// URLs are supported; use the issuer's https:// jwks_uri"),
+    }
+}
+
+/// Whether nothing follows the host, or `:` and a port: digits that fit a
+/// `u16`, or none (RFC 3986, Section 3.2.3: the scheme's default port).
+/// `http::Uri` parses `host:anything` and then reports no port, which would
+/// silently stand for the default one.
+fn has_valid_port(authority: &Authority) -> bool {
+    let text = authority.as_str();
+    let host_and_port = text.rsplit_once('@').map_or(text, |(_, after)| after);
+    match host_and_port.strip_prefix(authority.host()) {
+        Some("" | ":") => true,
+        Some(rest) => rest.strip_prefix(':').is_some_and(|port| {
+            port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+        }),
+        None => false,
     }
 }
 
@@ -1550,6 +1609,45 @@ mod tests {
             ),
             ("/next?SECRET", "/next?<redacted>"),
             ("https://a@b@id.example.com", "https://id.example.com"),
+            // Not URLs, or not the ones that were meant: a password with a
+            // character that ends the authority, a missing scheme or slash.
+            (
+                "https://user:SECRET/SECRET@id.example.com/jwks",
+                "https://id.example.com/jwks",
+            ),
+            (
+                "https://user:SECRET?SECRET@id.example.com/jwks",
+                "https://<redacted>",
+            ),
+            (
+                "https://user:SECRET#SECRET@id.example.com/",
+                "https://<redacted>",
+            ),
+            ("user:SECRET@id.example.com/jwks", "id.example.com/jwks"),
+            (
+                "https:/user:SECRET@id.example.com/jwks",
+                "id.example.com/jwks",
+            ),
+            ("https:\\\\user:SECRET@id.example.com/", "id.example.com/"),
+            // A valid URL: an `@` after its host is in the path or the query.
+            (
+                "https://id.example.com/jwks?mail=SECRET@SECRET",
+                "https://id.example.com/jwks?<redacted>",
+            ),
+            (
+                "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
+                "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
+            ),
+            (
+                "http://127.0.0.1:8080/jwk/a@b?key=SECRET#SECRET",
+                "http://127.0.0.1:8080/jwk/a@b?<redacted>",
+            ),
+            ("/jwk/a@b.example?SECRET", "/jwk/a@b.example?<redacted>"),
+            ("//user:SECRET@id.example.com/jwks", "id.example.com/jwks"),
+            (
+                "SECRET@id.example.com/?SECRET",
+                "id.example.com/?<redacted>",
+            ),
         ] {
             assert_eq!(redact(url), shown);
         }
@@ -1565,6 +1663,8 @@ mod tests {
             assert_eq!(same_origin(&configured, &uri(ok)), Ok(()), "{ok}");
         }
         for refused in [
+            "https://id.example.com:notaport/jwks",
+            "https://id.example.com:99999/jwks",
             "http://id.example.com/jwks",
             "http://id.example.com:443/jwks",
             "http://127.0.0.1:6379/jwks",
@@ -1603,6 +1703,8 @@ mod tests {
             assert_eq!(check_url(&uri(ok), false), Ok(()), "{ok}");
         }
         for refused in [
+            "https://id.example.com:notaport/jwks",
+            "https://id.example.com:99999/jwks",
             "http://id.example.com/jwks",
             "http://10.0.0.7/jwks",
             "http://[::2]/jwks",

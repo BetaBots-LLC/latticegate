@@ -1,0 +1,19 @@
+# An application in which some crate enables serde_json's
+# `arbitrary_precision` feature. Cargo unifies features, so latticegate-jose
+# and latticegate-tower then parse with it too: tokens must be read as
+# without it, no more and no less strictly. Not a workspace member (a member
+# would turn the feature on for the whole workspace) and never published.
+# `cargo test --locked --manifest-path tools/serde-json-unification/Cargo.toml`
+[package]
+name = "serde-json-unification"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+latticegate-jose = { path = "../../crates/jose" }
+latticegate-tower = { path = "../../crates/tower" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["arbitrary_precision"] }
+
+[workspace]

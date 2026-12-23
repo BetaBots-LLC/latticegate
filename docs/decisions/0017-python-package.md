@@ -143,8 +143,12 @@ What exists today (looked up on 2026-12-09):
    so code that changes the `ssl` module's defaults (a common certificate
    workaround) changes nothing here. It is thread-safe; its async form runs
    the fetch in a worker thread, off the event loop, and its waiters are
-   bounded by the same deadline and removed when cancelled. The clock is
-   monotonic, as in Rust.
+   bounded by the same deadline and removed when cancelled. The fetch is not
+   cancelled with the request that started it, a thread that cannot start is
+   a failed fetch, and a forked child drops its parent's fetch and lock
+   (`os.register_at_fork`, which takes no lock; a process ID check would need
+   one). The clock is monotonic, as in Rust; with a `now` that goes back, a
+   set of negative age is fetched again.
 5. **The GIL is released** while keys are generated and while signatures
    are made or checked (`jwt.sign`, `jwt.verify`, the issuer, the
    authenticator's check). A `PrivateJwk` holds the seed in Rust memory
@@ -225,6 +229,14 @@ What exists today (looked up on 2026-12-09):
    adapter's 401, and with an ambient cookie it runs the installed CSRF
    middleware itself, as Django REST framework does (issue 68, and its
    security review).
+   **Path prefixes** (`paths`, `PATHS`; changed after 0.2.0): the first
+   release compared the raw path with `startswith`, and `//api/orders`,
+   which gunicorn hands on and Werkzeug routes to `/api/orders`, passed
+   without a token. Without the option, no path is compared: every request
+   needs a token. With it, a request is protected when any reading of its
+   path falls under a prefix (`latticegate/_paths.py`: slashes,
+   backslashes, dot segments, percent-escapes decoded until stable, ASCII
+   case). A needless 401 is accepted; a missed spelling is not.
 8. **Test helpers**: `latticegate.testing.create_test_issuer` signs real
    tokens with a key that exists only in the test process, marked with
    `latticegate_test_token`, with the faults of the npm package (expired,

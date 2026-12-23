@@ -251,14 +251,28 @@ func (k *PublicKey) verify(message, signature []byte) bool {
 //
 // It never prints its seed: fmt, log/slog and encoding/json show only the
 // algorithm and the key ID (MarshalJSON refuses; export it with
-// MarshalPrivateJWK, deliberately). Go cannot promise that the seed is
+// MarshalPrivateJWK, deliberately). That holds for a *PrivateKey, for a
+// PrivateKey copied by value, and for a struct that has either as a field,
+// exported or not. Go cannot promise that the seed is
 // wiped from memory when the key is no longer used: crypto/mldsa keeps it,
 // and the garbage collector may have copied it.
 type PrivateKey struct {
 	alg    Algorithm
-	key    *mldsa.PrivateKey
+	key    *sealedKey
 	kid    string
 	public *PublicKey
+}
+
+// sealedKey keeps a crypto/mldsa key where reflection cannot follow it: in
+// a function. Methods are not enough: fmt calls none on an unexported field,
+// nor a pointer method on a value, and then prints what the field points to,
+// seed included.
+type sealedKey struct {
+	open func() *mldsa.PrivateKey
+}
+
+func seal(key *mldsa.PrivateKey) *sealedKey {
+	return &sealedKey{open: func() *mldsa.PrivateKey { return key }}
 }
 
 // GenerateKey makes a new private key from the system's random source.
@@ -326,7 +340,7 @@ func newPrivateKey(alg Algorithm, key *mldsa.PrivateKey) (*PrivateKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &PrivateKey{alg: alg, key: key, kid: public.kid, public: public}, nil
+	return &PrivateKey{alg: alg, key: seal(key), kid: public.kid, public: public}, nil
 }
 
 // ParsePrivateJWK imports a private AKP JWK (RFC 9964, Sections 3, 4 and
@@ -412,7 +426,7 @@ func (k *PrivateKey) MarshalPrivateJWK() ([]byte, error) {
 	if !k.usable() {
 		return nil, errZeroPrivateKey
 	}
-	seed := k.key.Bytes()
+	seed := k.key.open().Bytes()
 	defer clear(seed)
 	kid, err := marshalJSON(k.kid)
 	if err != nil {
@@ -434,7 +448,7 @@ func (k *PrivateKey) MarshalPrivateJWK() ([]byte, error) {
 
 // MarshalJSON refuses: a private key is not written as JSON by accident
 // (in a log line or an API response). Use MarshalPrivateJWK.
-func (k *PrivateKey) MarshalJSON() ([]byte, error) {
+func (PrivateKey) MarshalJSON() ([]byte, error) {
 	return nil, errors.New("latticegate: a PrivateKey is not marshalled to JSON; export it deliberately with " +
 		"MarshalPrivateJWK, or marshal PublicKey() for the public JWK")
 }
@@ -450,13 +464,17 @@ func (k *PrivateKey) String() string {
 	return "latticegate.PrivateKey{" + string(k.alg) + ", kid " + k.kid + ", seed redacted}"
 }
 
-// Format prints String for every verb, so that no fmt verb shows the seed.
-func (k *PrivateKey) Format(f fmt.State, _ rune) {
+// Format prints String for every verb, so that no fmt verb shows the seed,
+// for a key held by value too (fmt prints a nil *PrivateKey as <nil>).
+func (k PrivateKey) Format(f fmt.State, _ rune) {
 	_, _ = f.Write([]byte(k.String()))
 }
 
 // LogValue is what log/slog records for the key: its algorithm and key ID.
 func (k *PrivateKey) LogValue() slog.Value {
+	if k == nil {
+		return slog.StringValue(k.String())
+	}
 	return slog.GroupValue(slog.String("alg", string(k.alg)), slog.String("kid", k.kid))
 }
 
@@ -466,7 +484,7 @@ func (k *PrivateKey) sign(message []byte) ([]byte, error) {
 	if !k.usable() {
 		return nil, errZeroPrivateKey
 	}
-	signature, err := k.key.Sign(nil, message, nil)
+	signature, err := k.key.open().Sign(nil, message, nil)
 	if err != nil {
 		return nil, &Error{Code: CodeRandomSource, Kind: KindRandom, Err: err, Message: "nothing was signed (" +
 			err.Error() + "); retry, and check the system's random source if it keeps failing"}

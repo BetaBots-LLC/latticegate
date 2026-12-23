@@ -4,6 +4,7 @@
 use latticegate_jose::{Algorithm, JwkSet, SigningKey, VerifyingKey};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyString};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
@@ -79,7 +80,9 @@ fn jwk_map(text: &str) -> Result<Map<String, Value>, BindingError> {
     }
 }
 
-/// Imports a public JWK; a JWK with private material is refused.
+/// Imports a public JWK; a JWK with private material is refused. The text
+/// goes to `latticegate-jose` as it was given: a `serde_json::Value` keeps
+/// the last of two members of one name, where the strict parse refuses them.
 pub(crate) fn verifying_key(text: &str) -> Result<VerifyingKey, BindingError> {
     let map = jwk_map(text)?;
     if SECRET_MEMBERS.iter().any(|name| map.contains_key(*name)) {
@@ -90,7 +93,18 @@ pub(crate) fn verifying_key(text: &str) -> Result<VerifyingKey, BindingError> {
              services that verify",
         ));
     }
-    Ok(VerifyingKey::from_jwk(&Value::Object(map).to_string())?)
+    Ok(VerifyingKey::from_jwk(text)?)
+}
+
+/// The index of the first key whose `kid` an earlier key has. In a set that
+/// is published or fetched, a key ID must name one key, whatever the
+/// algorithms: the rule of the npm package's and the Go module's remote sets.
+pub(crate) fn repeated_kid(keys: &[VerifyingKey]) -> Option<usize> {
+    (1..keys.len()).find(|&index| {
+        keys[..index]
+            .iter()
+            .any(|earlier| earlier.kid() == keys[index].kid())
+    })
 }
 
 fn signing_key(text: &str) -> Result<SigningKey, BindingError> {
@@ -247,29 +261,32 @@ pub(crate) fn thumbprint(text: &str) -> PyResult<String> {
 /// refused.
 #[pyfunction]
 pub(crate) fn key_set(keys: Vec<String>) -> PyResult<String> {
-    let mut set = JwkSet::new();
-    let mut seen: Vec<(Algorithm, String)> = Vec::new();
+    let mut checked: Vec<VerifyingKey> = Vec::with_capacity(keys.len());
     for (index, text) in keys.iter().enumerate() {
         let key = verifying_key(text).map_err(|mut error| {
             error.message = format!("keys[{index}]: {}", error.message);
             error
         })?;
-        let id = (key.algorithm(), key.kid().to_owned());
-        if seen.contains(&id) {
-            return Err(BindingError::argument(format!(
-                "keys[{index}] has the kid \"{}\" of another key; a key ID must name one key",
-                truncate(key.kid())
-            ))
-            .into());
-        }
-        seen.push(id);
-        set = set.with_key(key);
+        checked.push(key);
     }
-    Ok(set.to_json())
+    if let Some(index) = repeated_kid(&checked) {
+        return Err(BindingError::argument(format!(
+            "keys[{index}] has the kid \"{}\" of another key; a key ID must name one key: leave \
+             the kid out (the thumbprint is then used) or give each key its own",
+            truncate(checked[index].kid())
+        ))
+        .into());
+    }
+    Ok(checked
+        .into_iter()
+        .fold(JwkSet::new(), JwkSet::with_key)
+        .to_json())
 }
 
 /// The keys a verifier trusts: one public JWK, a JWK Set, or a JSON array of
-/// public JWKs.
+/// public JWKs. Duplicate member names are refused in every form. Whether
+/// two of the keys may share a `kid` is the verifier's rule (one key of each
+/// algorithm, as in `latticegate-jose`), not this function's.
 pub(crate) fn trusted_keys(text: &str) -> Result<Vec<VerifyingKey>, BindingError> {
     let value: Value = serde_json::from_str(text).map_err(|_| {
         BindingError::configuration(
@@ -303,10 +320,8 @@ pub(crate) fn trusted_keys(text: &str) -> Result<Vec<VerifyingKey>, BindingError
             Ok(keys)
         }
         Value::Object(map) => {
-            // The text again, in a buffer that is wiped: the map may hold a
-            // private member, which verifying_key refuses.
-            let text = Zeroizing::new(Value::Object(map).to_string());
-            Ok(vec![verifying_key(&text)?])
+            scrub(map);
+            Ok(vec![verifying_key(text)?])
         }
         Value::Array(entries) => {
             if entries.is_empty() {
@@ -314,18 +329,27 @@ pub(crate) fn trusted_keys(text: &str) -> Result<Vec<VerifyingKey>, BindingError
                     "the list of keys is empty; pass the issuer's public JWKs",
                 ));
             }
+            // The same entries as they were written, for the strict parse.
+            let texts: Vec<&RawValue> = serde_json::from_str(text).map_err(|_| {
+                BindingError::configuration(
+                    "the keys are not valid JSON; pass a public JWK, a list of them or a JWK Set",
+                )
+            })?;
             entries
                 .into_iter()
+                .zip(texts)
                 .enumerate()
-                .map(|(index, entry)| match entry {
+                .map(|(index, (entry, text))| match entry {
                     Value::Object(map) => {
-                        verifying_key(&Value::Object(map).to_string()).map_err(|mut error| {
+                        scrub(map);
+                        verifying_key(text.get()).map_err(|mut error| {
                             error.message = format!("keys[{index}]: {}", error.message);
                             error
                         })
                     }
                     _ => Err(BindingError::configuration(format!(
-                        "keys[{index}] is not a JWK object"
+                        "keys[{index}] is not a JWK object; pass public JWKs, as \
+                         latticegate.jwk.to_public(key) returns them"
                     ))),
                 })
                 .collect()

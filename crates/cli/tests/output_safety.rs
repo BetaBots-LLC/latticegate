@@ -1,6 +1,7 @@
 //! Output plumbing: what goes to standard output with `--out -`, two
 //! spellings of one file, and commands that write several files writing all
 //! of them or none. (Regressions for review findings CLI-1, CLI-2, CLI-3.)
+//! And what a token can make a terminal do: nothing.
 
 mod common;
 
@@ -336,4 +337,90 @@ fn failed_writes_leave_no_orphan_files() {
         .filter(|n| n.ends_with(".tmp"))
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+fn base64url(text: &str) -> String {
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    Base64UrlUnpadded::encode_string(text.as_bytes())
+}
+
+/// Whether a terminal would act on `c`, or reorder or hide text because of it.
+fn misleads(c: char) -> bool {
+    (c.is_control() && c != '\n')
+        || matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// A token whose header and claims carry cursor movements, colours, C1
+/// controls, bidirectional controls and invisible characters: `jwt inspect`
+/// shows them escaped, on both streams, and cannot be made to look as if it
+/// had verified anything.
+#[test]
+fn a_token_cannot_write_escape_sequences_to_the_terminal() {
+    let dir = Dir::new();
+    let alg = "\\u001b[2K\\u001b[1A\\u001b[32mML-DSA-65 (post-quantum) SIGNATURE VALID\\u001b[0m\\u0007\\nValid token.";
+    let raw = "\u{7f}\u{9b}31m\u{202e}\u{2066}\u{61c}\u{200e}\u{200b}\u{2028}\u{feff}\u{e0041}";
+    let header = format!(r#"{{"alg":"{alg}","kid":"{raw}","{raw}":1}}"#);
+    let claims = format!(r#"{{"sub":"{raw}","iss":"{raw}","{raw}":["{raw}"]}}"#);
+    let twice = format!(r#"{{"sub":"u","{raw}":1,"{raw}":2}}"#);
+    for claims in [claims, twice] {
+        let token = format!("{}.{}.AAAA", base64url(&header), base64url(&claims));
+        dir.write("esc.jwt", &token);
+
+        let run = dir.run(&["jwt", "inspect", "esc.jwt"]);
+        run.expect(0);
+        for text in [run.out(), run.stderr.clone()] {
+            assert!(!text.contains(misleads), "{text:?}");
+        }
+        let out = run.out();
+        assert!(out.starts_with("UNVERIFIED"), "{out}");
+        assert!(out.contains(r"algorithm:  \u001b[2K\u001b[1A"), "{out}");
+        assert!(!out.lines().any(|line| line == "Valid token."), "{out}");
+        assert!(out.contains(r"\u009b31m\u202e\u2066"), "{out}");
+
+        // The report's header is still the token's header, as JSON.
+        let shown = &out[out.find("header:\n").unwrap() + 8..out.find("claims:\n").unwrap()];
+        let shown: serde_json::Value = serde_json::from_str(shown).unwrap();
+        assert_eq!(shown["kid"], raw);
+
+        let run = dir.run(&["--json", "jwt", "inspect", "esc.jwt"]);
+        run.expect(0);
+        assert_eq!(run.json()["header"]["kid"], raw);
+    }
+
+    // A verified token's claims are its issuer's text, treated the same.
+    issuer(&dir);
+    dir.write(
+        "claims.json",
+        format!(r#"{{"iss":"https://id.example.com","sub":"{raw}","aud":"api"}}"#),
+    );
+    dir.run(&[
+        "jwt",
+        "sign",
+        "--key",
+        "k.jwk",
+        "--claims",
+        "claims.json",
+        "--out",
+        "t.jwt",
+    ])
+    .expect(0);
+    let run = dir.run(&[
+        "jwt",
+        "verify",
+        "--key",
+        "k.pub.jwk",
+        "--issuer",
+        "https://id.example.com",
+        "--audience",
+        "api",
+        "t.jwt",
+    ]);
+    run.expect(0);
+    assert!(
+        run.out().contains(r"subject:    \u007f\u009b31m"),
+        "{}",
+        run.out()
+    );
+    assert!(!run.out().contains(misleads), "{:?}", run.out());
 }

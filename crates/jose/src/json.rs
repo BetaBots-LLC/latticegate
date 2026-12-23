@@ -6,10 +6,12 @@
 //! token says, so this crate rejects them. `serde_json` itself keeps the
 //! last value, hence this wrapper.
 
+use core::cell::Cell;
 use core::fmt;
 
-use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
+use zeroize::Zeroize as _;
 
 /// How deeply arrays and objects may nest: 127 levels, the most
 /// `serde_json`'s recursion limit (128) lets through.
@@ -29,10 +31,20 @@ pub(crate) enum JsonError {
 }
 
 /// Parses `bytes` as a JSON object, rejecting duplicate member names.
+///
+/// On an error, the text of every string parsed until then is wiped before
+/// it is freed: the text may be a private JWK. What `serde_json` itself
+/// allocates (its scratch buffer for strings written with escapes) is out of
+/// reach.
 pub(crate) fn parse_object(bytes: &[u8]) -> Result<Map<String, Value>, JsonError> {
     match serde_json::from_slice::<Strict>(bytes) {
-        Ok(Strict(Value::Object(map))) => Ok(map),
-        Ok(_) => Err(JsonError::NotObject),
+        Ok(mut strict) => match strict.take() {
+            Value::Object(map) => Ok(map),
+            mut other => {
+                wipe(&mut other);
+                Err(JsonError::NotObject)
+            }
+        },
         Err(error) => {
             let text = error.to_string();
             if text.starts_with(DUPLICATE_MARKER) {
@@ -46,21 +58,105 @@ pub(crate) fn parse_object(bytes: &[u8]) -> Result<Map<String, Value>, JsonError
     }
 }
 
-/// Prefix of the custom error raised for duplicates.
-const DUPLICATE_MARKER: &str = "latticegate-jose: duplicate member";
-
-/// A `Value` whose `Deserialize` implementation rejects duplicate members.
-struct Strict(Value);
-
-impl<'de> Deserialize<'de> for Strict {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(StrictVisitor).map(Strict)
+/// Overwrites the text of every string in `value`, at every depth. Member
+/// names are not secret and are left alone.
+pub(crate) fn wipe(value: &mut Value) {
+    match value {
+        Value::String(text) => text.zeroize(),
+        Value::Array(items) => items.iter_mut().for_each(wipe),
+        Value::Object(map) => wipe_members(map),
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
 }
 
-struct StrictVisitor;
+/// [`wipe`] for every member of an object.
+pub(crate) fn wipe_members(map: &mut Map<String, Value>) {
+    map.values_mut().for_each(wipe);
+}
 
-impl<'de> Visitor<'de> for StrictVisitor {
+/// Prefix of the custom error raised for duplicates.
+const DUPLICATE_MARKER: &str = "latticegate-jose: duplicate member";
+
+/// The member name under which `serde_json` hands over a number it keeps as
+/// text, when any crate of the build enables its `arbitrary_precision`
+/// feature: a fraction, a number with an exponent, `-0`, or an integer that
+/// fits neither `u64` nor `i64`.
+const NUMBER_MEMBER: &str = "$serde_json::private::Number";
+
+/// A `Value` whose `Deserialize` implementation rejects duplicate members.
+/// What it still holds when it is dropped (because the parser failed after
+/// it was built) is wiped.
+struct Strict(Value);
+
+impl Strict {
+    fn take(&mut self) -> Value {
+        core::mem::take(&mut self.0)
+    }
+}
+
+impl Drop for Strict {
+    fn drop(&mut self) {
+        wipe(&mut self.0);
+    }
+}
+
+impl<'de> Deserialize<'de> for Strict {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer
+            .deserialize_any(StrictVisitor { owned_text: None })
+            .map(Strict)
+    }
+}
+
+/// The value of a member named [`NUMBER_MEMBER`]. `serde_json` passes the
+/// text of a number as an owned `String` and the text of a JSON string as a
+/// `&str`, whatever its features, which is what tells a number from an
+/// object in the token that merely has a member of that name. If a later
+/// version changed that, such numbers would become objects again, which no
+/// check here accepts; `tools/serde-json-unification` would show it.
+struct MaybeNumber<'a>(&'a Cell<bool>);
+
+impl<'de> DeserializeSeed<'de> for MaybeNumber<'_> {
+    type Value = Strict;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Strict, D::Error> {
+        deserializer
+            .deserialize_any(StrictVisitor {
+                owned_text: Some(self.0),
+            })
+            .map(Strict)
+    }
+}
+
+/// The number `text` stands for, as `serde_json` reads it without
+/// `arbitrary_precision`: an integer if it is one that fits, otherwise a
+/// finite `f64`. `None` if it is out of range.
+fn number(text: &str) -> Option<Number> {
+    if let Ok(unsigned) = text.parse::<u64>() {
+        return Some(unsigned.into());
+    }
+    // "-0" is a floating-point zero, not the integer 0.
+    if let Some(signed) = text.parse::<i64>().ok().filter(|value| *value != 0) {
+        return Some(signed.into());
+    }
+    text.parse::<f64>().ok().and_then(Number::from_f64)
+}
+
+/// An object being read: wiped if the parser fails before it is complete.
+struct PartialObject(Map<String, Value>);
+
+impl Drop for PartialObject {
+    fn drop(&mut self) {
+        wipe_members(&mut self.0);
+    }
+}
+
+struct StrictVisitor<'a> {
+    /// Set when the value is a string that arrives as an owned `String`.
+    owned_text: Option<&'a Cell<bool>>,
+}
+
+impl<'de> Visitor<'de> for StrictVisitor<'_> {
     type Value = Value;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -90,6 +186,9 @@ impl<'de> Visitor<'de> for StrictVisitor {
     }
 
     fn visit_string<E>(self, v: String) -> Result<Value, E> {
+        if let Some(owned_text) = self.owned_text {
+            owned_text.set(true);
+        }
         Ok(Value::String(v))
     }
 
@@ -98,23 +197,35 @@ impl<'de> Visitor<'de> for StrictVisitor {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
-        let mut items = Vec::new();
-        while let Some(Strict(item)) = seq.next_element::<Strict>()? {
+        // `Strict` values wipe themselves if a later element fails.
+        let mut items: Vec<Strict> = Vec::new();
+        while let Some(item) = seq.next_element::<Strict>()? {
             items.push(item);
         }
-        Ok(Value::Array(items))
+        Ok(Value::Array(items.iter_mut().map(Strict::take).collect()))
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Value, A::Error> {
-        let mut map = Map::new();
+        let mut object = PartialObject(Map::new());
         while let Some(name) = access.next_key::<String>()? {
-            if map.contains_key(&name) {
+            if object.0.contains_key(&name) {
                 return Err(de::Error::custom(DUPLICATE_MARKER));
             }
-            let Strict(value) = access.next_value::<Strict>()?;
-            map.insert(name, value);
+            let value = if name == NUMBER_MEMBER && object.0.is_empty() {
+                let is_number = Cell::new(false);
+                let value = access.next_value_seed(MaybeNumber(&is_number))?.take();
+                if let (true, Value::String(text)) = (is_number.get(), &value) {
+                    return number(text)
+                        .map(Value::Number)
+                        .ok_or_else(|| de::Error::custom("number out of range"));
+                }
+                value
+            } else {
+                access.next_value::<Strict>()?.take()
+            };
+            object.0.insert(name, value);
         }
-        Ok(Value::Object(map))
+        Ok(Value::Object(core::mem::take(&mut object.0)))
     }
 }
 
@@ -185,6 +296,71 @@ mod tests {
             Value::String(r#"1,"role":"admin""#.to_owned())
         );
         assert!(!parsed.contains_key("role"));
+    }
+
+    /// The same for the name `serde_json`'s `arbitrary_precision` feature
+    /// uses: in a token it is an ordinary member, with the feature
+    /// (`tools/serde-json-unification` runs this case with it) or without.
+    #[test]
+    fn the_number_member_name_is_an_ordinary_name() {
+        for text in [
+            r#"{"exp":{"$serde_json::private::Number":"1.5"}}"#,
+            r#"{"exp":{"\u0024serde_json::private::Number":"1\u002e5"}}"#,
+        ] {
+            let parsed = parse_object(text.as_bytes()).expect("an object");
+            assert_eq!(parsed["exp"][NUMBER_MEMBER], "1.5", "{text}");
+            assert!(parsed["exp"].is_object(), "{text}");
+        }
+        let two = r#"{"$serde_json::private::Number":"1","a":2}"#;
+        assert_eq!(parse_object(two.as_bytes()).expect("an object").len(), 2);
+        let twice = format!(r#"{{"{NUMBER_MEMBER}":"1","{NUMBER_MEMBER}":"1"}}"#);
+        assert_eq!(parse_object(twice.as_bytes()), Err(JsonError::Duplicate));
+    }
+
+    /// The numbers `arbitrary_precision` hands over as text mean what they
+    /// mean without it.
+    #[test]
+    fn numbers_kept_as_text_are_read_as_without_the_feature() {
+        for text in [
+            "0",
+            "-0",
+            "7",
+            "-7",
+            "1.5",
+            "-1.5e3",
+            "1e3",
+            "0e9999999999",
+            "1e-999",
+            "18446744073709551615",
+            "18446744073709551616",
+            "-9223372036854775808",
+            "-9223372036854775809",
+            "99999999999999999999",
+        ] {
+            let read = parse_object(format!(r#"{{"n":{text}}}"#).as_bytes()).expect(text);
+            assert_eq!(
+                number(text).map(Value::Number).as_ref(),
+                read.get("n"),
+                "{text}"
+            );
+        }
+        assert_eq!(number("-0").and_then(|n| n.as_i64()), None);
+        for text in ["1e400", "-1e400", "1e99999999999"] {
+            assert_eq!(number(text), None, "{text}");
+            let whole = format!(r#"{{"n":{text}}}"#);
+            assert_eq!(parse_object(whole.as_bytes()), Err(JsonError::Syntax));
+        }
+    }
+
+    /// `wipe` reaches every string. That the error paths call it is checked
+    /// by `tools/seed-wiping`, which looks at the memory they free (a global
+    /// allocator needs `unsafe`, which this workspace forbids).
+    #[test]
+    fn wipe_empties_strings_at_every_depth() {
+        let mut map = parse_object(br#"{"priv":"s","a":[{"d":"s"},["s"]],"n":1}"#).expect("object");
+        wipe_members(&mut map);
+        let expected = parse_object(br#"{"priv":"","a":[{"d":""},[""]],"n":1}"#).expect("object");
+        assert_eq!(map, expected);
     }
 
     #[test]

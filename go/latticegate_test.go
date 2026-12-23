@@ -78,7 +78,7 @@ func TestRFC9964AppendixA(t *testing.T) {
 		}
 		// The RFC's examples are deterministic signatures with the empty
 		// context: crypto/mldsa reproduces them byte for byte.
-		signature, err := key.key.SignDeterministic(toSign, nil)
+		signature, err := key.key.open().SignDeterministic(toSign, nil)
 		if err != nil || hex.EncodeToString(signature) != v.RawSignature {
 			t.Errorf("%s: crypto/mldsa's deterministic signature is not the RFC's (%v)", name, err)
 		}
@@ -437,8 +437,8 @@ func TestPrivateKeysNeverPrintTheirSeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedHex := hex.EncodeToString(key.key.Bytes())
-	seed64 := EncodeBase64URL(key.key.Bytes())
+	seedHex := hex.EncodeToString(key.key.open().Bytes())
+	seed64 := EncodeBase64URL(key.key.open().Bytes())
 	var logged strings.Builder
 	slog.New(slog.NewJSONHandler(&logged, nil)).Info("key", "key", key)
 	_, jsonErr := json.Marshal(key)
@@ -452,6 +452,89 @@ func TestPrivateKeysNeverPrintTheirSeed(t *testing.T) {
 	}
 	if jsonErr == nil {
 		t.Error("json.Marshal of a private key succeeded")
+	}
+}
+
+// Every fmt verb and flag, log/slog and encoding/json, over a key held in
+// every way: fmt calls no method on an unexported field, nor a pointer
+// method on a value.
+func TestNoFormOfAPrivateKeyShowsItsSeed(t *testing.T) {
+	key, err := GenerateKey(MLDSA44)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := key.key.open().Bytes()
+	private, err := key.MarshalPrivateJWK()
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := [4]byte(seed[8:12])
+	type exported struct{ Key PrivateKey }
+	type unexported struct{ key PrivateKey }
+	type pointer struct{ key *PrivateKey }
+	var none *PrivateKey
+	holders := map[string]any{
+		"k": key, "*k": *key, "a struct by value": exported{*key}, "an unexported field": unexported{*key},
+		"a pointer to it": &unexported{*key}, "a pointer field": pointer{key}, "a slice": []PrivateKey{*key},
+		"a map": map[string]PrivateKey{"k": *key}, "an any": struct{ k any }{*key}, "nil": none, "a nil field": pointer{},
+		"a zero value": PrivateKey{},
+	}
+	// Inside a value of another type, fmt may render the bytes under another
+	// verb than the one asked for (%s of a pointer to a struct prints decimals).
+	shows := func(verb, text string) bool {
+		for _, rendering := range []string{verb, "%d", "%x", "%#x", "% x", "%q", "%b", "%o"} {
+			for _, bytes := range []any{part, [4]any{part[0], part[1], part[2], part[3]}} {
+				if strings.Contains(text, strings.Trim(fmt.Sprintf(rendering, bytes), "[]{}")) {
+					return true
+				}
+			}
+		}
+		return strings.Contains(text, encodeB64(seed)) || strings.Contains(strings.ToLower(text), hex.EncodeToString(part[:]))
+	}
+	bare := struct{ key *struct{ seed []byte } }{&struct{ seed []byte }{seed}}
+	verb := "%s" // a variable: go vet refuses the constant, which is what this checks
+	//lint:ignore SA5009 the verb that does not fit the value is what this checks
+	if !shows(verb, fmt.Sprintf(verb, bare)) || !shows("%d", fmt.Sprint(seed)) ||
+		!shows("%v", string(private)) {
+		t.Fatal("this test does not see a seed that is shown")
+	}
+	for name, holder := range holders {
+		for _, flags := range []string{"", "+", "#", " ", "0", "-", "40", ".3", "# "} {
+			for verb := 'A'; verb <= 'z'; verb++ {
+				if verb > 'Z' && verb < 'a' {
+					continue
+				}
+				format := "%" + flags + string(verb)
+				if text := fmt.Sprintf(format, holder); shows(format, text) {
+					t.Errorf("%s with %s shows the seed: %.200s", name, format, text)
+				}
+			}
+		}
+		var text, asJSON strings.Builder
+		slog.New(slog.NewTextHandler(&text, nil)).Info("key", "key", holder)
+		slog.New(slog.NewJSONHandler(&asJSON, nil)).Info("key", "key", holder)
+		marshalled, _ := json.Marshal(holder)
+		for _, out := range []string{text.String(), asJSON.String(), string(marshalled), fmt.Sprint(holder), fmt.Sprintln(holder)} {
+			if shows("%v", out) || shows("%d", out) {
+				t.Errorf("%s shows the seed: %.200s", name, out)
+			}
+			if strings.Contains(out, "panicked") {
+				t.Errorf("%s: %.200s", name, out)
+			}
+		}
+	}
+	for name, text := range map[string]string{
+		"k": fmt.Sprintf("%v", key), "*k": fmt.Sprintf("%s", *key), "a field": fmt.Sprintf("%v", exported{*key}),
+	} {
+		if !strings.Contains(text, "ML-DSA-44, kid "+key.KeyID()+", seed redacted") {
+			t.Errorf("%s does not name the key: %s", name, text)
+		}
+	}
+	if _, err := json.Marshal(*key); err == nil {
+		t.Error("json.Marshal of a private key held by value succeeded")
+	}
+	if none.String() != "latticegate.PrivateKey(nil)" {
+		t.Errorf("nil: %s", none)
 	}
 }
 

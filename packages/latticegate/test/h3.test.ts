@@ -6,11 +6,18 @@
 
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { defineHandler, H3, type H3Event, toNodeHandler } from "h3";
-import { createApp, createRouter, defineEventHandler, type H3Event as H3EventV1, toNodeListener } from "h3v1";
+import { defineHandler, defineWebSocketHandler, H3, type H3Event, toNodeHandler } from "h3";
+import {
+  createApp,
+  createRouter,
+  defineEventHandler,
+  defineWebSocketHandler as defineWebSocketHandlerV1,
+  type H3Event as H3EventV1,
+  toNodeListener,
+} from "h3v1";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import type { AuthenticatorOptions, AuthResult } from "../dist/auth.js";
+import { type AuthenticatorOptions, type AuthResult, createAuthenticator } from "../dist/auth.js";
 import { requireAuth } from "../dist/h3.js";
 import { jwk } from "../dist/node.js";
 import { createTestIssuer } from "../dist/testing.js";
@@ -140,6 +147,58 @@ describe("latticegate/h3", () => {
     // A token someone put in event.context.auth is not one the middleware verified.
     const planted = { claims: { sub: "mallory", orgId: "evil" }, scopes: [] };
     expect(() => auth.from({ context: { auth: planted } })).toThrow(/did not authenticate/);
+  });
+
+  it("WebSocket routes: H3 2 runs the middleware for the upgrade; H3 1 does not, so the route's upgrade hook checks the token", async () => {
+    const issuer = await createTestIssuer({ audience: AUDIENCE });
+    const options = issuer.authenticatorOptions();
+    const token = await issuer.tokenFor({ sub: "alice" });
+    const upgrade = (authorization?: string) =>
+      new Request("http://localhost/ws", {
+        headers: { upgrade: "websocket", ...(authorization === undefined ? {} : { authorization }) },
+      });
+    type Hooks = { upgrade?: (request: Request & { context: { auth?: AuthResult } }) => Promise<Response | undefined> };
+
+    // H3 2: the upgrade is a request like any other, and the route's answer carries the hooks.
+    const v2 = new H3().use(requireAuth(options)).get("/ws", defineWebSocketHandler({ message() {} }));
+    const refused = await v2.fetch(upgrade());
+    expect(refused.status).toBe(401);
+    expect((refused as { crossws?: unknown }).crossws).toBeUndefined();
+    const upgraded = await v2.fetch(upgrade(`Bearer ${token}`));
+    expect((upgraded as { crossws?: unknown }).crossws).toBeDefined();
+
+    // H3 1 finds a WebSocket route's hooks without running the middleware before it. The route
+    // checks the token itself, in the hook that may refuse the upgrade (the module documentation).
+    const authenticator = createAuthenticator(options);
+    const v1 = createApp();
+    v1.use(defineEventHandler(requireAuth(options)));
+    v1.use(
+      "/ws",
+      defineWebSocketHandlerV1({
+        async upgrade(request) {
+          try {
+            (request.context as { auth?: AuthResult }).auth = await authenticator.authenticate(request);
+          } catch (error) {
+            const refusal = authenticator.failure(error);
+            return new Response(JSON.stringify(refusal.body), { status: refusal.status, headers: refusal.headers });
+          }
+        },
+      }),
+    );
+    const port = await listen(toNodeListener(v1) as RequestListener);
+    // A request that is not an upgrade meets the middleware,
+    expect((await overHttp(port, { method: "GET", path: "/ws", headers: [] })).status).toBe(401);
+    // and an upgrade does not: this is the call crossws makes for one, and no token was asked for.
+    const hooks = (await v1.websocket.resolve?.({ url: "/ws" } as never)) as Hooks;
+    expect(typeof hooks.upgrade).toBe("function");
+    const anonymous = await hooks.upgrade?.(Object.assign(upgrade(), { context: {} }));
+    expect(anonymous?.status).toBe(401);
+    expect(anonymous?.headers.get("www-authenticate")).toBe("Bearer");
+    expect(await anonymous?.json()).toEqual({ error: "unauthorized", message: "Authentication required." });
+    expect((await hooks.upgrade?.(Object.assign(upgrade("Bearer junk"), { context: {} })))?.status).toBe(401);
+    const request = Object.assign(upgrade(`Bearer ${token}`), { context: {} as { auth?: AuthResult } });
+    expect(await hooks.upgrade?.(request)).toBeUndefined(); // the upgrade goes on
+    expect(request.context.auth?.claims.sub).toBe("alice"); // peer.context.auth in the other hooks
   });
 
   it("refuses bad options when created; ready() rejects a configuration that refuses every request", async () => {
