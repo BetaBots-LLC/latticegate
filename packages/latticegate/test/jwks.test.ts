@@ -413,6 +413,73 @@ describe("failures fail closed and are rate-limited", () => {
     expect(f.endpoint.calls).toBe(2);
   });
 
+  it("a clock set back does not keep a set past maxAge: a set fetched after now is fetched again", async () => {
+    const f = await fixture();
+    const token = await f.issuer.sign({ sub: "alice" });
+    await f.verify(token);
+    expect(f.endpoint.calls).toBe(1);
+    // The clock was an hour ahead when the set was fetched, and is corrected. Without the rule the
+    // set would count as fresh for an hour and maxAge: a withdrawn key would stay trusted that long.
+    f.time.advance(-3600);
+    expect((await f.verify(token)).claims.sub).toBe("alice");
+    expect(f.endpoint.calls).toBe(2);
+    // From then on its age is counted from the new fetch.
+    f.time.advance(200);
+    await f.verify(token);
+    expect(f.endpoint.calls).toBe(2);
+    f.time.advance(101); // 301 s
+    await f.verify(token);
+    expect(f.endpoint.calls).toBe(3);
+
+    // Set back while the issuer is down: no keys (not the old set), and one try per cool-down.
+    f.time.advance(-3600);
+    f.endpoint.answer = () => json("down", { status: 503 });
+    await rejects(f.verify(token), "ERR_JWKS_UNAVAILABLE");
+    expect(f.endpoint.calls).toBe(4);
+    f.time.advance(10);
+    expect((await rejects(f.verify(token), "ERR_JWKS_UNAVAILABLE")).message).toMatch(/not retried for another 20 s/);
+    expect(f.endpoint.calls).toBe(4);
+    f.time.advance(21);
+    f.endpoint.answer = undefined;
+    expect((await f.verify(token)).claims.sub).toBe("alice");
+    expect(f.endpoint.calls).toBe(5);
+  });
+
+  it("a clock set back does not stretch a cool-down: the wait is never more than one cool-down", async () => {
+    // After a failure: the next try is one cool-down from the new time, not an hour and 30 s away.
+    const f = await fixture();
+    const token = await f.issuer.sign({ sub: "alice" });
+    f.endpoint.answer = () => json("down", { status: 503 });
+    await rejects(f.verify(token), "ERR_JWKS_UNAVAILABLE");
+    expect(f.endpoint.calls).toBe(1);
+    f.time.advance(-3600);
+    expect((await rejects(f.verify(token), "ERR_JWKS_UNAVAILABLE")).message).toMatch(/not retried for another 30 s/);
+    f.time.advance(29);
+    await rejects(f.verify(token), "ERR_JWKS_UNAVAILABLE");
+    expect(f.endpoint.calls).toBe(1);
+    f.time.advance(2);
+    f.endpoint.answer = undefined;
+    expect((await f.verify(token)).claims.sub).toBe("alice");
+    expect(f.endpoint.calls).toBe(2);
+
+    // After a fetch for an unknown key ID: a rotated key is picked up one cool-down later at most.
+    const g = await fixture();
+    await g.verify(await g.issuer.sign({ sub: "alice" }));
+    await rejects(g.verify(await unknownKidToken()), "ERR_JWT_KEY_NOT_FOUND");
+    expect(g.endpoint.calls).toBe(2);
+    g.time.advance(-3600); // the set is fetched again (it was fetched after now) ...
+    await g.verify(await g.issuer.sign({ sub: "alice" }));
+    expect(g.endpoint.calls).toBe(3);
+    const nextKey = await jwk.generate("ML-DSA-65");
+    g.serve(await createIssuer({ issuer: ISSUER, key: nextKey, audience: AUDIENCE }));
+    const rotated = await g.issuer.sign({ sub: "bob" });
+    await rejects(g.verify(rotated), "ERR_JWT_KEY_NOT_FOUND"); // ... and the cool-down still holds,
+    expect(g.endpoint.calls).toBe(3);
+    g.time.advance(31); // for 30 s from the new time, not for an hour
+    expect((await g.verify(rotated)).keyId).toBe(nextKey.kid);
+    expect(g.endpoint.calls).toBe(4);
+  });
+
   it("fetches again once maxAge is over", async () => {
     const f = await fixture({ maxAge: 60, cooldown: 10 });
     const token = await f.issuer.sign({ sub: "alice" });
@@ -658,21 +725,49 @@ describe("transport rules", () => {
   it("refuses redirects unless allowed, in every form they can arrive", async () => {
     const f = await fixture();
     expect(f.endpoint.calls).toBe(0);
-    f.endpoint.answer = (init) => {
-      expect(init.redirect).toBe("error");
-      throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") });
-    };
-    const viaFetch = await rejects(f.keys.current(), "ERR_JWKS_UNAVAILABLE");
-    expect(viaFetch.message).toContain("allowRedirects: true");
+    f.endpoint.answer = () => new Response(null, { status: 302, headers: { location: "https://evil.example/jwks" } });
+    const refused = await rejects(f.keys.current(), "ERR_JWKS_UNAVAILABLE");
+    expect(refused.message).toContain("answered with a redirect");
+    expect(refused.message).toContain("allowRedirects: true");
+    // The redirect is refused here, from the response. The runtime is asked not to follow it with
+    // "manual", never with "error": Cloudflare Workers rejects that value unless a compatibility
+    // flag is set, so that every fetch of the set failed there (scripts/test-workerd.mjs runs it).
+    expect(f.endpoint.inits.map((init) => init.redirect)).toEqual(["manual"]);
+    expect(f.endpoint.urls).toEqual([JWKS_URL]); // where it leads was not fetched
 
-    for (const answer of [
-      () => new Response(null, { status: 302, headers: { location: "https://evil.example/jwks" } }),
+    const answers: (() => Response)[] = [
+      ...[301, 302, 303, 307, 308].map(
+        (status) => () =>
+          new Response(JSON.stringify(setOf(f.issuer.publicKey)), { status, headers: { location: "/k" } }),
+      ),
+      // What a browser gives for "manual": status 0, nothing to read.
+      () => Object.defineProperties(new Response(null), { type: { value: "opaqueredirect" }, status: { value: 0 } }),
+      // A fetch that followed the redirect all the same.
       () => Object.defineProperty(json(setOf(f.issuer.publicKey)), "redirected", { value: true }),
-    ]) {
+    ];
+    for (const answer of answers) {
       const g = await fixture();
       g.endpoint.answer = answer;
-      expect((await rejects(g.keys.current(), "ERR_JWKS_UNAVAILABLE")).message).toContain("redirect");
+      const error = await rejects(g.keys.current(), "ERR_JWKS_UNAVAILABLE");
+      expect(error.message).toContain("answered with a redirect");
+      expect(g.endpoint.urls).toEqual([JWKS_URL]);
+      // Nothing of the refused answer is kept: the next request has no keys either.
+      g.time.advance(31);
+      g.endpoint.answer = () => json("down", { status: 503 });
+      await rejects(g.verify(await g.issuer.sign({ sub: "alice" })), "ERR_JWKS_UNAVAILABLE");
     }
+
+    // A fetch passed in that fails for a redirect by itself: the same advice. Any other failure: none of it.
+    const own = await fixture();
+    own.endpoint.answer = () => {
+      throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") });
+    };
+    expect((await rejects(own.keys.current(), "ERR_JWKS_UNAVAILABLE")).message).toContain("allowRedirects: true");
+    const down = await fixture();
+    down.endpoint.answer = () => {
+      throw new TypeError("fetch failed: connect ECONNREFUSED 10.0.0.7:8443");
+    };
+    expect((await rejects(down.keys.current(), "ERR_JWKS_UNAVAILABLE")).message).not.toContain("allowRedirects");
   });
 
   it("with allowRedirects, follows redirects one hop at a time, on the configured origin only", async () => {

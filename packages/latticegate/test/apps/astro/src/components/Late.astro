@@ -1,0 +1,8 @@
+---
+// Asks for the page's answer to be cached while the page is being sent: after the page's own code
+// has run, and after next() has resolved in every middleware.
+await new Promise((resolve) => setTimeout(resolve, 5));
+Astro.cache.set({ maxAge: 300 });
+---
+
+<p>late</p>

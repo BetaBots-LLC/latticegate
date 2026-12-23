@@ -1,0 +1,9 @@
+---
+// A public page that asks for its answer to be cached and shows who asked. The built app's i18n
+// configuration answers /es/shop with this page (a fallback by rewrite, which Astro makes after
+// the middleware has returned for /es/shop).
+export const prerender = false;
+Astro.cache.set({ maxAge: 300 });
+---
+
+<p>shop for {Astro.locals.auth?.claims.sub ?? "nobody"}</p>

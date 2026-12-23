@@ -18,11 +18,17 @@ export interface LatticegateTest extends Partial<ReactRouterHooks> {
   /** SvelteKit: a hook before it (planting the kit's value), and one after it. */
   before?: SvelteKitHandle;
   after?: SvelteKitHandle;
+  /** SvelteKit: the app's `reroute` hook, which maps a path to the path of another route. */
+  reroute?: (pathname: string) => string | undefined;
+  /** SvelteKit: what the app's remote form function (src/routes/api/account/notes.remote.ts) records for each run. */
+  remoteRan?: unknown[];
   /** Astro: the middleware under test, in the app's sequence(beforeRequest, onRequest, afterRequest). */
   onRequest?: AstroMiddleware;
   /** Astro: a middleware before it (planting the kit's value), and one after it. */
   beforeRequest?: AstroMiddleware;
   afterRequest?: AstroMiddleware;
+  /** Astro: what the app's action (src/actions/index.ts) records for each run. */
+  actionRan?: unknown[];
 }
 
 /** React Router: what the test app's route module takes from the test process. */
@@ -45,12 +51,28 @@ export type ReactRouterMiddleware = (
 
 /** An Astro middleware, as the test app's sequence() calls it. */
 export type AstroMiddleware = (
-  context: { locals: Record<string, unknown>; request: Request },
+  context: {
+    locals: Record<string, unknown>;
+    request: Request;
+    url?: URL;
+    routePattern?: string;
+    params?: Record<string, string | undefined>;
+    cache?: { readonly enabled?: boolean; set?(input: false): void };
+  },
   next: () => Promise<Response>,
 ) => Promise<Response>;
 
 /** A SvelteKit request event, as far as the tests use it. */
-export type SvelteKitEvent = { locals: Record<string, unknown>; request: Request; platform?: unknown };
+export type SvelteKitEvent = {
+  locals: Record<string, unknown>;
+  request: Request;
+  platform?: unknown;
+  url?: URL;
+  route?: { id: string | null };
+  params?: Record<string, string | undefined>;
+  isSubRequest?: boolean;
+  isRemoteRequest?: boolean;
+};
 
 /** A SvelteKit `handle` hook, as the test app's sequence() calls it. */
 export type SvelteKitHandle = (input: {
@@ -73,12 +95,17 @@ const untyped = (specifier: string): Promise<Record<string, unknown>> => import(
 
 /**
  * Builds the app of `framework` (test/apps/build.mjs) into a directory of its own under the app's
- * ignored output directory, and returns that directory and a function that removes it.
+ * ignored output directory, and returns that directory and a function that removes it. `base` is
+ * the base path to build the SvelteKit app under (`paths.base`), such as "/app".
  */
-export function buildApp(framework: "sveltekit" | "react-router") {
+export function buildApp(framework: "sveltekit" | "react-router", base = "") {
   const cwd = `${appsDir}${framework}`;
   const out = `${framework === "sveltekit" ? ".svelte-kit" : "build"}/run-${process.pid}-${randomUUID()}`;
-  const run = spawnSync(process.execPath, [`${appsDir}build.mjs`, out], { cwd, encoding: "utf8" });
+  const run = spawnSync(process.execPath, [`${appsDir}build.mjs`, out], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, LATTICEGATE_TEST_BASE: base },
+  });
   if (run.status !== 0) throw new Error(`building test/apps/${framework} failed:\n${run.stdout}\n${run.stderr}`);
   const dir = `${cwd}/${out}`;
   return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
@@ -98,15 +125,18 @@ async function listen(server: Server): Promise<{ port: number; close: () => Prom
  * serves it: `getRequest` and `setResponse` of `@sveltejs/kit/node`, and the Node.js request as
  * `platform.req`. `respond` answers a Fetch Request in-process, through the same server.
  */
-export async function sveltekitApp() {
-  const build = buildApp("sveltekit");
+export async function sveltekitApp(options: { base?: string } = {}) {
+  const build = buildApp("sveltekit", options.base);
   const output = `${build.dir}/output/server/`;
   const { Server: KitServer } = (await import(pathToFileURL(`${output}index.js`).href)) as {
     Server: new (
       manifest: unknown,
     ) => {
       init(options: { env: Record<string, string> }): Promise<void>;
-      respond(request: Request, options: { getClientAddress: () => string; platform?: unknown }): Promise<Response>;
+      respond(
+        request: Request,
+        options: { getClientAddress: () => string; platform?: unknown; prerendering?: object },
+      ): Promise<Response>;
     };
   };
   const { manifest } = (await import(pathToFileURL(`${output}manifest.js`).href)) as { manifest: unknown };
@@ -114,6 +144,13 @@ export async function sveltekitApp() {
   await server.init({ env: {} });
   const respond = (request: Request, platform?: unknown) =>
     server.respond(request, { getClientAddress: () => "127.0.0.1", platform });
+  // As SvelteKit's prerenderer asks for a path at build time (prerender in its core/postbuild/prerender.js): the
+  // server then lets nothing read the query of event.url.
+  const prerender = (request: Request) =>
+    server.respond(request, {
+      getClientAddress: () => "127.0.0.1",
+      prerendering: { dependencies: new Map(), remote_responses: new Map(), resolved_route_ids: new Set() },
+    });
   const { getRequest, setResponse } = (await untyped("@sveltejs/kit/node")) as {
     getRequest(options: { request: IncomingMessage; base: string }): Request;
     setResponse(res: ServerResponse, response: Response): Promise<void>;
@@ -127,6 +164,7 @@ export async function sveltekitApp() {
   );
   return {
     respond,
+    prerender,
     port: http.port,
     close: async () => {
       await http.close();
@@ -166,7 +204,7 @@ async function astroLock(): Promise<() => void> {
   }
 }
 
-export async function astroApp() {
+export async function astroApp(options: { base?: string } = {}) {
   const unlock = await astroLock();
   const { dev } = (await untyped("astro")) as {
     dev(config: object): Promise<{ address: AddressInfo; stop(): Promise<void> }>;
@@ -183,6 +221,7 @@ export async function astroApp() {
     server = await dev({
       root: `${appsDir}astro`,
       configFile: false,
+      ...(options.base === undefined ? {} : { base: options.base }),
       // Caches of their own, so that test files that run at the same time do not share one.
       cacheDir: join(cache, "astro"),
       logLevel: "silent",
@@ -211,6 +250,41 @@ export async function astroApp() {
         unlock();
       }
     },
+  };
+}
+
+/**
+ * The Astro app built for production (test/apps/astro-build.mjs), with Astro's route cache on, and
+ * its server run in this process: `fetch` answers a Fetch Request through Astro's own app
+ * (`createApp()` of "astro/app/entrypoint"), as an adapter's server does. The development server
+ * of `astroApp` never caches, so what the middleware keeps out of the cache is tested here.
+ */
+export async function astroBuiltApp() {
+  const out = `${appsDir}astro/dist/run-${process.pid}-${randomUUID()}`;
+  // The build writes the app's .astro folder, as a development server does: one at a time.
+  const unlock = await astroLock();
+  try {
+    // A production build, whatever this process runs as: not Vitest's NODE_ENV, and not its marker,
+    // which Astro reads.
+    const { VITEST: _vitest, VITEST_WORKER_ID: _worker, VITEST_POOL_ID: _pool, ...env } = process.env;
+    const run = spawnSync(process.execPath, [`${appsDir}astro-build.mjs`, out], {
+      encoding: "utf8",
+      env: { ...env, NODE_ENV: "production" },
+    });
+    if (run.status !== 0) {
+      rmSync(out, { recursive: true, force: true });
+      throw new Error(`building test/apps/astro failed:\n${run.stdout}\n${run.stderr}`);
+    }
+  } finally {
+    unlock();
+  }
+  const entry = (await import(pathToFileURL(`${out}/server/entry.mjs`).href)) as {
+    createApp(): { render(request: Request): Promise<Response> };
+  };
+  const server = entry.createApp();
+  return {
+    fetch: (request: Request) => server.render(request),
+    close: () => rmSync(out, { recursive: true, force: true }),
   };
 }
 

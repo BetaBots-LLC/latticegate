@@ -7,7 +7,7 @@
   "gitignore": ["dist/", ".astro/"],
   "defaultPort": 4321,
   "describe": {
-    "src/middleware.ts": "runs requireAuth for /api/",
+    "src/middleware.ts": "runs requireAuth for /api and below",
     "src/pages/api/orders.ts": "the protected route",
     "src/pages/.well-known/jwks.json.ts": "the JWK Set route"
   }

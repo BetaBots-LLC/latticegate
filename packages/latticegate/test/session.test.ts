@@ -67,6 +67,29 @@ const mapStore = (hooks: Partial<Record<"get" | "add" | "replace" | "delete", (i
   return { store, records, calls };
 };
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * Holds one store operation open: `entered` resolves when the operation has
+ * begun, and it goes on after `release()`. The order of two calls is then
+ * decided by the test, not by timers (which a busy machine delays).
+ */
+const latch = () => {
+  let release = () => {};
+  let enter = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const entered = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  return {
+    entered,
+    release,
+    hook: () => {
+      enter();
+      return released;
+    },
+  };
+};
 const pairOf = (setCookie: string) => setCookie.split(";")[0] ?? "";
 const cookieValueOfPair = (pair: string) => pair.slice(pair.indexOf("=") + 1);
 const trimWsp = (text: string) => text.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "");
@@ -453,25 +476,29 @@ describe("cookie parsing against sibling cookies (finding F1)", () => {
 
 describe("store races and failures (finding F3)", () => {
   it("an update that races a sign-out does not bring the session back (store with latency)", async () => {
-    const { store } = mapStore({ get: () => sleep(20) });
+    const reading = latch();
+    const { store } = mapStore({ get: reading.hook });
     const sessions = manager<{ refreshed?: boolean }>({ store });
     const { session, setCookie } = await sessions.create({});
     const request = withCookie(pairOf(setCookie));
     const update = sessions.update(session, { refreshed: true }).catch((error: unknown) => error);
-    await sleep(5); // the update is waiting for its read
+    await reading.entered; // the update is waiting for its read, which already holds the record
     await sessions.destroy(request);
+    reading.release();
     expect(((await update) as LatticegateError).code).toBe("ERR_SESSION_GONE");
     expect(await sessions.read(request)).toBeNull();
   });
 
   it("a sign-out between update's read and its write: the conditional write stores nothing", async () => {
-    const { store, records } = mapStore({ replace: () => sleep(20) });
+    const writing = latch();
+    const { store, records } = mapStore({ replace: writing.hook });
     const sessions = manager<{ refreshed?: boolean }>({ store });
     const { session, setCookie } = await sessions.create({});
     const request = withCookie(pairOf(setCookie));
     const update = sessions.update(session, { refreshed: true }).catch((error: unknown) => error);
-    await sleep(5); // the read is done; the write is in flight
+    await writing.entered; // the read is done; the write is in flight
     await sessions.destroy(request);
+    writing.release();
     expect(((await update) as LatticegateError).code).toBe("ERR_SESSION_GONE");
     expect(records.size).toBe(0);
     expect(await sessions.read(request)).toBeNull();

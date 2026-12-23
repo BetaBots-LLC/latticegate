@@ -257,20 +257,23 @@ export function createAuthFetch(options: AuthFetchOptions): AuthFetch {
     for (let hops = 0; ; hops++) {
       const response = await send(request);
       if (!isRedirect(response) || base.redirect === "manual") return response;
-      discard(response);
       const from = new URL(request.url).origin;
       if (response.type === "opaqueredirect") {
+        discard(response);
         throw redirectRefused(
           `${from} answered with a redirect whose target this runtime hides (a browser's redirect: "manual"), so it ` +
             'was not followed with the token. Call the final URL, or pass redirect: "manual" to get the redirect',
         );
       }
       if (base.redirect === "error") {
+        discard(response);
         throw redirectRefused(`${from} answered with a redirect, and the request was made with redirect: "error"`);
       }
       const location = response.headers.get("location");
-      // As fetch: a redirect status without a Location is the answer.
+      // As fetch: a redirect status without a Location is the answer. It is returned as it came,
+      // so that its body can be read; the body of a redirect that is followed or refused is not.
       if (location === null) return response;
+      discard(response);
       let next: URL;
       try {
         next = new URL(location, request.url);

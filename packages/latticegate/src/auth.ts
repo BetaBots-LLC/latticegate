@@ -207,6 +207,11 @@ const OPTIONS = [
   "claims",
   "telemetry",
 ] as const;
+/** For an option that would say which paths need a token: that is the routing's job, never a comparison of paths here. */
+const SCOPE_HINT =
+  "every request the middleware is given must carry a valid token: put it on the routes to protect with the " +
+  'framework\'s own routing (app.use("/api", auth), a route group, a guard). In latticegate/sveltekit and ' +
+  'latticegate/astro, requireAuth(options).under("/api")';
 const HINTS: Readonly<Record<string, string>> = {
   iss: "did you mean issuer?",
   aud: "did you mean audience?",
@@ -222,6 +227,12 @@ const HINTS: Readonly<Record<string, string>> = {
   credentialsRequired: "every request must carry a valid token; leave public routes out of the middleware instead",
   optional: "every request must carry a valid token; leave public routes out of the middleware instead",
   getToken: "tokens are read from the Authorization header only (RFC 6750); never from the URL, cookies or the body",
+  paths: SCOPE_HINT,
+  path: SCOPE_HINT,
+  only: SCOPE_HINT,
+  exclude: SCOPE_HINT,
+  unless: SCOPE_HINT,
+  publicPaths: SCOPE_HINT,
   subject:
     "check claims.sub yourself after authentication, or describe it in the claims schema (claims: z.object({ ... }))",
   requiredClaims: "describe the claims you require with a schema: claims: z.object({ ... }) (any Standard Schema)",

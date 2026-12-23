@@ -150,6 +150,28 @@ export function createKeyCache<S>(
   let blockedUntil = Number.NEGATIVE_INFINITY;
   let lastFailure: LatticegateError | undefined;
 
+  /**
+   * The cached set, if it may be used at time `t`: fetched at most `maxAge`
+   * ago, and not after `t`. A set fetched "after now" means the clock was set
+   * back since the fetch, so how old the set is cannot be known any more: it
+   * counts as expired and is fetched again, never trusted for as long as the
+   * clock was wrong by.
+   */
+  const usable = (t: number) => {
+    if (cached === undefined) return undefined;
+    const age = t - cached.fetchedAt;
+    return age >= 0 && age < maxAgeMs ? cached : undefined;
+  };
+  /**
+   * `blockedUntil` as seen at time `t`: never more than one cool-down away.
+   * Further away, the clock was set back since the block was set, and the
+   * wait would be as long as the clock was wrong by.
+   */
+  const blockedAt = (t: number): number => {
+    if (blockedUntil - t > cooldownMs) blockedUntil = t + cooldownMs;
+    return blockedUntil;
+  };
+
   const start = (unknownKid: boolean, early = false): Promise<S> => {
     const startedAt = now();
     if (unknownKid) blockedUntil = startedAt + cooldownMs;
@@ -173,7 +195,7 @@ export function createKeyCache<S>(
         blockedUntil = Math.max(blockedUntil, startedAt + cooldownMs);
         lastFailure = asJwksError(error, shown);
         fetched?.(lastFailure.code === "ERR_JWKS_INVALID" ? "refused" : "failed");
-        if (onError !== undefined && cached !== undefined && now() - cached.fetchedAt < maxAgeMs) {
+        if (onError !== undefined && usable(now()) !== undefined) {
           try {
             const result = onError(lastFailure) as unknown;
             if (result instanceof Promise) result.catch(() => undefined);
@@ -194,20 +216,22 @@ export function createKeyCache<S>(
 
   const current = (): Promise<S> => {
     const t = now();
-    if (cached !== undefined && t - cached.fetchedAt < maxAgeMs) {
-      if (inflight === undefined && t - cached.fetchedAt >= refreshAfterMs && t >= blockedUntil) {
+    const held = usable(t);
+    if (held !== undefined) {
+      if (inflight === undefined && t - held.fetchedAt >= refreshAfterMs && t >= blockedAt(t)) {
         // This one request waits for the early refresh (at most `timeout`); the
         // others keep using the set. If the refresh fails, the set is used only
         // if it is still current now, after the wait: never past maxAge.
         return start(false, true).catch((error: unknown) => {
-          if (cached !== undefined && now() - cached.fetchedAt < maxAgeMs) return cached.snapshot;
+          const still = usable(now());
+          if (still !== undefined) return still.snapshot;
           throw error;
         });
       }
-      return Promise.resolve(cached.snapshot);
+      return Promise.resolve(held.snapshot);
     }
     if (inflight !== undefined) return inflight;
-    if (lastFailure !== undefined && t < blockedUntil) {
+    if (lastFailure !== undefined && t < blockedAt(t)) {
       const wait = Math.ceil((blockedUntil - t) / 1000);
       return Promise.reject(
         new LatticegateError(
@@ -224,14 +248,16 @@ export function createKeyCache<S>(
   const refresh = (seen: S): Promise<S> => {
     if (cached !== undefined && cached.snapshot !== seen) return Promise.resolve(cached.snapshot);
     if (inflight !== undefined) return inflight;
-    if (now() < blockedUntil) return Promise.resolve(seen);
+    const t = now();
+    if (t < blockedAt(t)) return Promise.resolve(seen);
     return start(true);
   };
 
-  const retryAfter = (): number =>
-    blockedUntil === Number.NEGATIVE_INFINITY
-      ? Math.ceil(cooldown)
-      : Math.max(1, Math.ceil((blockedUntil - now()) / 1000));
+  const retryAfter = (): number => {
+    if (blockedUntil === Number.NEGATIVE_INFINITY) return Math.ceil(cooldown);
+    const t = now();
+    return Math.max(1, Math.ceil((blockedAt(t) - t) / 1000));
+  };
 
   return Object.freeze({ href, shown, cooldown, current, refresh, retryAfter });
 }
@@ -367,8 +393,12 @@ async function fetchAndParse<S>(
       response = await fetchImpl(url.href, {
         method: "GET",
         headers: { accept: "application/jwk-set+json, application/json" },
-        // Redirects are followed here, one hop at a time, so that each target is checked.
-        redirect: options.allowRedirects ? "manual" : "error",
+        // Never followed by the runtime: a redirect comes back as a response, and is refused below
+        // or, with allowRedirects, followed here one hop at a time, so that each target is checked.
+        // "manual" in both cases, and not "error" to have the runtime refuse: Cloudflare Workers
+        // rejects "error" as a value unless a compatibility flag is set, so that every fetch of
+        // the set failed there.
+        redirect: "manual",
         signal,
       });
     } catch (error) {
@@ -376,8 +406,9 @@ async function fetchAndParse<S>(
       throw new LatticegateError(
         "ERR_JWKS_UNAVAILABLE",
         `GET ${displayUrl(url)} failed (${redact(reason)}); check that the issuer is reachable from this server` +
+          // Only a fetch passed in can fail for a redirect (it was asked not to follow one).
           (/redirect/i.test(reason)
-            ? ". The issuer answered with a redirect: configure the final URL of the JWK Set (where the redirect leads). " +
+            ? ". If the issuer answered with a redirect, configure the final URL of the JWK Set (where the redirect leads). " +
               "Only if this issuer must be reached through a redirect on its own origin, set allowRedirects: true"
             : ""),
         "unavailable",

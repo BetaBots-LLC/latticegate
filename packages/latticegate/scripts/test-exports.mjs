@@ -126,6 +126,7 @@ const expected = [
     "mlkem",
     "nestjs",
     "node",
+    "paths",
     "policy",
     "primitives",
     "private-key",
@@ -237,7 +238,7 @@ for (const subpath of KIT) {
     );
   }
 }
-for (const internal of ["http", "keycache", "classical", "exchange-preset", "exchange-presets", "telemetry"]) {
+for (const internal of ["http", "keycache", "paths", "classical", "exchange-preset", "exchange-presets", "telemetry"]) {
   check(
     resolveWith(`latticegate/${internal}`, []).includes("ERR_PACKAGE_PATH_NOT_EXPORTED"),
     `the internal module ${internal} is not exported`,
@@ -260,7 +261,7 @@ const walk = (file) => {
 };
 for (const entry of ["node.js", "browser.js", "workerd.js"]) walk(entry);
 const loadedKit = [...reachable].filter((f) =>
-  [...KIT, "http", "keycache", "classical", "exchange-preset", "exchange-presets", "telemetry"].includes(
+  [...KIT, "http", "keycache", "paths", "classical", "exchange-preset", "exchange-presets", "telemetry"].includes(
     f.replace(/\.js$/, ""),
   ),
 );
