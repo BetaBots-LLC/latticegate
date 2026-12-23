@@ -47,7 +47,7 @@ side really is independent.
 
 Called in-process. Every case `i` of suite `mlkem768` (and so on) draws its
 inputs from `SHAKE256("latticegate-interop/v1" ‖ 0 ‖ suite ‖ 0 ‖ LE64(i))`
-(RustCrypto `sha3`, not latticegate's own Keccak), so a failure can be re-run
+(RustCrypto `shake`, not latticegate's own Keccak), so a failure can be re-run
 alone from the line it prints:
 
 ```sh
@@ -102,7 +102,7 @@ checks (computed by the harness)").
 | verify verdict, mutated public key | one bit flipped (this changes `tr = H(pk)`, so every verifier rejects) |
 | verify verdict, Wycheproof ML-DSA verify vectors | every C2SP Wycheproof `mldsa_*_verify_test.json` vector (`vectors/wycheproof/`, pinned in [vectors/README.md](../vectors/README.md)): z at and beyond `γ1 − β` with a matching c̃, hint encodings at and beyond ω, 256-byte contexts, wrong lengths. latticegate must give the file's expected result and every oracle latticegate's verdict |
 | context longer than 255 bytes | 256–555-byte contexts: signing (pure and HashML-DSA) must fail on every side, and every verifier must reject a signature (made by fips204) of `ctx[w..] ‖ M` under `ctx[..w]`, `w = |ctx| mod 256`, which a verifier that truncates the context length to one byte would accept |
-| HashML-DSA | signature with injected rnd and verification both ways; fips204 over all 12 pre-hash functions (rotating), libcrux over SHAKE128. The OID and the digest of a real message come from the harness's own table (`harness_prehash` in `src/mldsa.rs`: RustCrypto `sha2`/`sha3`, OIDs from RFC 5754, RFC 8702 and the NIST object register, checked against `fips204::pre_hash`), never from latticegate; row "HashML-DSA OID and digest length" compares latticegate's with them. latticegate signs and verifies through its `hazmat` `sign_prehashed_unchecked` and `verify_prehashed_unchecked`, because its default API refuses a function weaker than the parameter set (FIPS 204, Section 5.4) and the comparison pairs every function, and SHAKE128, with every set |
+| HashML-DSA | signature with injected rnd and verification both ways; fips204 over all 12 pre-hash functions (rotating), libcrux over SHAKE128. The OID and the digest of a real message come from the harness's own table (`harness_prehash` in `src/mldsa.rs`: RustCrypto `sha2`, `sha3` and `shake`, OIDs from RFC 5754, RFC 8702 and the NIST object register, checked against `fips204::pre_hash`), never from latticegate; row "HashML-DSA OID and digest length" compares latticegate's with them. latticegate signs and verifies through its `hazmat` `sign_prehashed_unchecked` and `verify_prehashed_unchecked`, because its default API refuses a function weaker than the parameter set (FIPS 204, Section 5.4) and the comparison pairs every function, and SHAKE128, with every set |
 | external μ | signature on a μ computed by latticegate and verification of it |
 
 Row "FIPS 204 expectation (checked by the harness)" records that latticegate
@@ -296,16 +296,16 @@ backend, 15000 agreeing cases in 75 rows with the first-party backend and
 
 | Implementation | Version | Notes |
 | --- | --- | --- |
-| RustCrypto `ml-kem` | 0.3.4 | feature `hazmat` (deterministic encapsulation) |
-| RustCrypto `ml-dsa` | 0.1.2 | default features |
+| RustCrypto `ml-kem` | 0.3.5 | feature `hazmat` (deterministic encapsulation) |
+| RustCrypto `ml-dsa` | 0.1.3 | default features |
 | Cryspen `libcrux-ml-kem` | 0.0.12 | portable code only (no `simd128`/`simd256` feature) |
 | Cryspen `libcrux-ml-dsa` | 0.0.12 | feature `acvp` (Sign_internal); portable code only |
 | integritychain `fips203` | 0.5.0 | |
-| integritychain `fips204` | 0.5.0 | feature `acvp-internal` |
+| integritychain `fips204` | 0.5.2 | feature `acvp-internal` |
 | RustCrypto `slh-dsa` | 0.2.0 | default features; `slh_keygen_internal`, `slh_sign_internal` and `slh_verify_internal` are public but `doc(hidden)` ("for KAT validation") |
 | integritychain `fips205` | 0.5.0 | feature `acvp-internal` (`sign_internal`, `verify_internal`) |
 | Cloudflare circl | v1.6.5 | Go module, `sign/slhdsa`; pinned in `go/go.mod` and `go/go.sum`, with golang.org/x/crypto v0.54.0 and golang.org/x/sys v0.47.0 as indirect dependencies |
-| `aws-lc-rs` | 1.19.0, `aws-lc-sys` 0.47.0 | ML-DSA through the now-stable `aws_lc_rs::signature` API (the `unstable::signature` module is a deprecated alias in 1.19.0; the `unstable` feature is not enabled) |
+| `aws-lc-rs` | 1.20.0, `aws-lc-sys` 0.48.0 | ML-DSA through the now-stable `aws_lc_rs::signature` API (the `unstable::signature` module is a deprecated alias in 1.20.0; the `unstable` feature is not enabled) |
 | Go | go1.26.0 darwin/arm64 | `crypto/mlkem`, `crypto/mlkem/mlkemtest`; `crypto/sha256`, `crypto/sha512`, `crypto/sha3` for the HashSLH-DSA pre-hashes |
 | Node.js | v26.13.0 with OpenSSL 3.5.9 | `node:crypto` (ML-KEM, ML-DSA, SLH-DSA) |
 
@@ -360,7 +360,7 @@ itself. Before this harness, the programs in `crates/mlkem/cross-check/` had
 reproduced the ML-KEM-1024 values with Go 1.26.0 and OpenSSL 3.6.5, and the
 ML-KEM-512 values with OpenSSL 3.6.5 only (Go has no ML-KEM-512).
 `src/accumulated.rs` runs the same procedure, with SHAKE128 from RustCrypto
-`sha3`, through RustCrypto `ml-kem`, libcrux and `fips203`. All three
+`shake`, through RustCrypto `ml-kem`, libcrux and `fips203`. All three
 reproduce every pinned digest, which adds three implementations to both
 sets; for ML-KEM-512 it is the first confirmation beyond OpenSSL:
 

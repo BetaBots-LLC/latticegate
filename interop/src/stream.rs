@@ -8,18 +8,17 @@
 //!
 //! so that one failing case can be re-run on its own from the suite name and
 //! the case index printed with the failure, without replaying the cases
-//! before it. SHAKE256 comes from RustCrypto `sha3`, not from
+//! before it. SHAKE256 comes from RustCrypto `shake`, not from
 //! `latticegate-keccak`, so the inputs do not depend on the code under test.
 
-use sha3::Shake256;
-use sha3::digest::{ExtendableOutput, Update, XofReader};
+use shake::{ExtendableOutput, Shake256, Update, XofReader};
 
 /// Domain separator of the input streams. Changing it changes every input.
 const DOMAIN: &[u8] = b"latticegate-interop/v1";
 
 /// The input stream of one case.
 pub struct CaseRng {
-    reader: sha3::Shake256Reader,
+    reader: shake::Shake256Reader,
 }
 
 impl CaseRng {

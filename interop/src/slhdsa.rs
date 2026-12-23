@@ -430,7 +430,7 @@ pub fn prehash_by_name(name: &str) -> Option<PreHash> {
 }
 
 /// The DER-encoded OID and the digest of `message` for `prehash`, from the
-/// harness's own table ([`harness_prehash`]: RustCrypto `sha2`/`sha3`, OIDs
+/// harness's own table ([`harness_prehash`]: RustCrypto `sha2`, `sha3` and `shake`, OIDs
 /// from RFC 5754, RFC 8702 and the NIST register), never from latticegate.
 /// Only the choice of function comes from latticegate's variant.
 #[must_use]
@@ -773,11 +773,11 @@ impl rand_core_06::RngCore for Fixed06 {
 
 impl rand_core_06::CryptoRng for Fixed06 {}
 
-/// SHAKE256 with a 64-byte output (RustCrypto `sha3`), the digest of the
+/// SHAKE256 with a 64-byte output (RustCrypto `shake`), the digest of the
 /// long-context HashSLH-DSA check.
 fn shake256_64(message: &[u8]) -> [u8; 64] {
-    use sha3::digest::{ExtendableOutput, Update, XofReader};
-    let mut shake = sha3::Shake256::default();
+    use shake::{ExtendableOutput, Update, XofReader};
+    let mut shake = shake::Shake256::default();
     shake.update(message);
     let mut out = [0u8; 64];
     shake.finalize_xof().read(&mut out);

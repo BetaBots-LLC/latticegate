@@ -19,11 +19,10 @@
 //! the shared secret to `o` (decapsulation must return the same secret);
 //! read one ciphertext's worth of bytes from `s`, decapsulate it (implicit
 //! rejection) and write that secret to `o`. The digest is the first 32 bytes
-//! of `o`. SHAKE128 comes from RustCrypto `sha3`, so neither the stream nor
+//! of `o`. SHAKE128 comes from RustCrypto `shake`, so neither the stream nor
 //! the accumulator uses latticegate code.
 
-use sha3::Shake128;
-use sha3::digest::{ExtendableOutput, Update, XofReader};
+use shake::{ExtendableOutput, Shake128, Update, XofReader};
 
 use crate::report::Report;
 

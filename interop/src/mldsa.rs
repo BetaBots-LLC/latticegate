@@ -27,18 +27,18 @@
 use std::convert::Infallible;
 
 use latticegate_mldsa::{PreHash, RandomError, SecureRandom};
-use sha3::digest::{ExtendableOutput, Update, XofReader};
+use shake::{ExtendableOutput, Update, XofReader};
 
 use crate::mlkem::{AWS_LC, repro, repro_bytes_only};
 use crate::report::Report;
 use crate::stream::{CaseRng, Cases};
 
 /// RustCrypto `ml-dsa`.
-pub const RUSTCRYPTO: &str = "RustCrypto ml-dsa 0.1.2";
+pub const RUSTCRYPTO: &str = "RustCrypto ml-dsa 0.1.3";
 /// Cryspen `libcrux-ml-dsa` (portable code; no SIMD feature enabled).
 pub const LIBCRUX: &str = "libcrux-ml-dsa 0.0.12";
 /// integritychain `fips204`.
-pub const FIPS204: &str = "fips204 0.5.0";
+pub const FIPS204: &str = "fips204 0.5.2";
 /// What FIPS 204 requires of every implementation, checked on latticegate.
 pub const HARNESS_SPEC: &str = "FIPS 204 expectation (checked by the harness)";
 
@@ -90,7 +90,7 @@ pub mod op {
 
 /// The harness's own table of HashML-DSA pre-hash functions: the DER
 /// encoding of each object identifier and the digest of `message`, computed
-/// with RustCrypto `sha2`/`sha3` at the output length FIPS 204, Section
+/// with RustCrypto `sha2`, `sha3` and `shake` at the output length FIPS 204, Section
 /// 5.4.1 uses (SHAKE128: 256 bits, SHAKE256: 512 bits). The last arcs under
 /// 2.16.840.1.101.3.4.2 are those of RFC 5754, Section 2 (SHA-224/256/384/
 /// 512), RFC 8702, Section 2 (SHAKE128/256) and the NIST Computer Security
@@ -119,8 +119,8 @@ pub fn harness_prehash(prehash: PreHash, message: &[u8]) -> Option<([u8; 11], Ve
         PreHash::Sha3_256 => (8, sha3::Sha3_256::digest(message).to_vec()),
         PreHash::Sha3_384 => (9, sha3::Sha3_384::digest(message).to_vec()),
         PreHash::Sha3_512 => (10, sha3::Sha3_512::digest(message).to_vec()),
-        PreHash::Shake128 => (11, xof::<sha3::Shake128>(message, 32)),
-        PreHash::Shake256 => (12, xof::<sha3::Shake256>(message, 64)),
+        PreHash::Shake128 => (11, xof::<shake::Shake128>(message, 32)),
+        PreHash::Shake256 => (12, xof::<shake::Shake256>(message, 64)),
         _ => return None,
     };
     Some((
@@ -213,10 +213,10 @@ impl rand_core_06::RngCore for Fixed06 {
 
 impl rand_core_06::CryptoRng for Fixed06 {}
 
-/// SHAKE128 with a 32-byte output (RustCrypto `sha3`), the HashML-DSA
+/// SHAKE128 with a 32-byte output (RustCrypto `shake`), the HashML-DSA
 /// pre-hash that libcrux computes itself.
 fn shake128_32(message: &[u8]) -> [u8; 32] {
-    let mut shake = sha3::Shake128::default();
+    let mut shake = shake::Shake128::default();
     shake.update(message);
     let mut out = [0u8; 32];
     shake.finalize_xof().read(&mut out);
@@ -720,8 +720,8 @@ macro_rules! mldsa_suite {
             report.unsupported(AWS_LC, op::PREHASH_VERIFY, PS, "aws-lc-rs exposes no HashML-DSA");
             report.unsupported(AWS_LC, op::MU_SIGN, PS, "aws-lc-rs exposes no external-mu interface");
             report.unsupported(AWS_LC, op::MU_VERIFY, PS, "aws-lc-rs exposes no external-mu interface");
-            report.unsupported(RUSTCRYPTO, op::PREHASH_SIGN, PS, "RustCrypto ml-dsa 0.1.2 has no HashML-DSA");
-            report.unsupported(RUSTCRYPTO, op::PREHASH_VERIFY, PS, "RustCrypto ml-dsa 0.1.2 has no HashML-DSA");
+            report.unsupported(RUSTCRYPTO, op::PREHASH_SIGN, PS, "RustCrypto ml-dsa 0.1.3 has no HashML-DSA");
+            report.unsupported(RUSTCRYPTO, op::PREHASH_VERIFY, PS, "RustCrypto ml-dsa 0.1.3 has no HashML-DSA");
             report.unsupported(LIBCRUX, op::MU_SIGN, PS, "libcrux-ml-dsa 0.0.12 has no external-mu interface");
             report.unsupported(LIBCRUX, op::MU_VERIFY, PS, "libcrux-ml-dsa 0.0.12 has no external-mu interface");
             report.note(LIBCRUX, op::PREHASH_SIGN, PS, "libcrux offers HashML-DSA with SHAKE128 only (it computes PH(M) and builds the OID itself); fips204 covers all 12 pre-hash functions with the OID and digest from the harness's own table");
