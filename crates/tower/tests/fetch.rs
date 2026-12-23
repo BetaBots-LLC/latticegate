@@ -324,6 +324,93 @@ fn negotiated(seen: &Seen) -> Vec<String> {
     seen.groups.lock().expect("lock").clone()
 }
 
+/// The groups of one extension of a TLS 1.3 ClientHello record: the
+/// `supported_groups` list (extension 10), or the groups of the `key_share`
+/// entries (extension 51). RFC 8446, Sections 4.1.2, 4.2.7 and 4.2.8.
+fn client_hello_groups(record: &[u8], extension: u16) -> Vec<u16> {
+    fn take<'a>(input: &mut &'a [u8], n: usize) -> &'a [u8] {
+        let (head, rest) = input.split_at(n);
+        *input = rest;
+        head
+    }
+    fn u16_of(input: &mut &[u8]) -> u16 {
+        let bytes = take(input, 2);
+        u16::from_be_bytes([bytes[0], bytes[1]])
+    }
+    let mut input = record;
+    // Record header: handshake (22), version, length.
+    assert_eq!(take(&mut input, 5)[0], 22, "a handshake record");
+    // Handshake header: ClientHello (1) and a 24-bit length.
+    assert_eq!(take(&mut input, 4)[0], 1, "a ClientHello");
+    // legacy_version and random.
+    take(&mut input, 2 + 32);
+    let session_id = usize::from(take(&mut input, 1)[0]);
+    take(&mut input, session_id);
+    let cipher_suites = usize::from(u16_of(&mut input));
+    take(&mut input, cipher_suites);
+    let compression = usize::from(take(&mut input, 1)[0]);
+    take(&mut input, compression);
+    let extensions = usize::from(u16_of(&mut input));
+    let mut extensions = take(&mut input, extensions);
+    let mut groups = Vec::new();
+    while !extensions.is_empty() {
+        let kind = u16_of(&mut extensions);
+        let length = usize::from(u16_of(&mut extensions));
+        let mut body = take(&mut extensions, length);
+        if kind != extension {
+            continue;
+        }
+        let list = usize::from(u16_of(&mut body));
+        let mut list = take(&mut body, list);
+        while !list.is_empty() {
+            groups.push(u16_of(&mut list));
+            if extension == 51 {
+                let share = usize::from(u16_of(&mut list));
+                take(&mut list, share);
+            }
+        }
+    }
+    groups
+}
+
+/// What the README says of the ClientHello, read off the wire: the groups
+/// offered, in order, and the two key shares. rustls chose the shares by
+/// itself until 0.23.48; from 0.23.49 its default is the hybrid and the
+/// first classical group, which is P-384 here, so the fetcher says which.
+#[tokio::test]
+async fn the_client_hello_carries_the_hybrid_and_its_x25519_half() {
+    const X25519MLKEM768: u16 = 0x11EC;
+    const SECP384R1: u16 = 0x0018;
+    const X25519: u16 = 0x001D;
+    const SECP256R1: u16 = 0x0017;
+    for _ in 0..2 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let record = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut header = [0_u8; 5];
+            stream.read_exact(&mut header).await.expect("record header");
+            let length = usize::from(u16::from_be_bytes([header[3], header[4]]));
+            let mut record = header.to_vec();
+            record.resize(5 + length, 0);
+            stream
+                .read_exact(&mut record[5..])
+                .await
+                .expect("record body");
+            record
+        });
+        let uri = format!("https://localhost:{port}/").parse().expect("uri");
+        // The server closes without an answer: the fetch fails, as it must.
+        assert!(trusting_test_ca().fetch(&uri, 1 << 20).await.is_err());
+        let record = record.await.expect("server task");
+        assert_eq!(
+            client_hello_groups(&record, 10),
+            [X25519MLKEM768, SECP384R1, X25519, SECP256R1]
+        );
+        assert_eq!(client_hello_groups(&record, 51), [X25519MLKEM768, X25519]);
+    }
+}
+
 #[tokio::test]
 async fn https_negotiates_x25519mlkem768_with_a_server_that_supports_it() {
     let default = tls_config(

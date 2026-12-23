@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use latticegate_policy::{QuantumStatus, Role, TlsVersion};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::client::{Resumption, WebPkiServerVerifier};
+use rustls::client::{KeyShareSelection, KeyShareSelector, Resumption, WebPkiServerVerifier};
+use rustls::crypto::SupportedKxGroup;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{
@@ -27,7 +28,7 @@ use rustls::{
 use serde_json::{Value, json};
 
 use self::der::CertificateInfo;
-use self::provider::{ALL_GROUPS, Group, POST_QUANTUM_GROUPS};
+use self::provider::{ALL_GROUPS, Group, POST_QUANTUM_GROUPS, classical_half};
 use super::TLS_NOTE;
 use super::cbom;
 use super::judge::{Judgement, judge};
@@ -162,6 +163,33 @@ impl ServerCertVerifier for Recorder {
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         provider::offered_schemes()
+    }
+}
+
+/// The key shares of the scan's ClientHello: one for the first group offered
+/// and, when that group is a hybrid whose classical half is offered too, one
+/// for the half. rustls takes the half's share from the hybrid's, so it costs
+/// no second key exchange.
+///
+/// The choice is made here, not left to rustls's default, because the
+/// documentation says which shares a scan sends (decision record 0020).
+#[derive(Debug)]
+struct FirstGroupAndItsHalf;
+
+impl KeyShareSelector for FirstGroupAndItsHalf {
+    fn select_key_shares(
+        &self,
+        // The scan keeps no sessions, so there is no earlier group to repeat.
+        _hint: Option<usize>,
+        supported: &[&'static dyn SupportedKxGroup],
+    ) -> KeyShareSelection {
+        let Some(first) = supported.first() else {
+            return KeyShareSelection::new();
+        };
+        let selection = KeyShareSelection::new().with(0);
+        classical_half(first.name())
+            .and_then(|half| supported.iter().position(|g| g.name() == half))
+            .map_or(selection, |index| selection.with(index))
     }
 }
 
@@ -638,6 +666,7 @@ fn handshake_on(
         .with_custom_certificate_verifier(recorder.clone())
         .with_no_client_auth();
     config.resumption = Resumption::disabled();
+    config.kx_selector = &FirstGroupAndItsHalf;
     let mut conn =
         ClientConnection::new(Arc::new(config), server_name.clone()).map_err(internal)?;
     let duration = Duration::from_secs(timeout);
@@ -1499,7 +1528,54 @@ fn tls_components(
 
 #[cfg(test)]
 mod tests {
+    use rustls::NamedGroup;
+
+    use super::provider::{SECP384R1, SECP384R1MLKEM1024, X25519, X25519MLKEM768};
     use super::*;
+
+    fn selected(groups: &[&'static Group], hint: Option<usize>) -> KeyShareSelection {
+        let supported = provider::provider(groups).kx_groups;
+        FirstGroupAndItsHalf.select_key_shares(hint, &supported)
+    }
+
+    #[test]
+    fn key_shares_of_the_first_group_and_its_half() {
+        let none = KeyShareSelection::new;
+        assert_eq!(selected(&ALL_GROUPS, None), none().with(0).with(6));
+        assert_eq!(selected(&POST_QUANTUM_GROUPS, None), none().with(0));
+        assert_eq!(
+            selected(&[&SECP384R1MLKEM1024, &X25519, &SECP384R1], None),
+            none().with(0).with(2)
+        );
+        assert_eq!(selected(&[&X25519, &X25519MLKEM768], None), none().with(0));
+        assert_eq!(selected(&[], None), none());
+        // A hint changes nothing.
+        assert_eq!(selected(&ALL_GROUPS, Some(3)), none().with(0).with(6));
+    }
+
+    #[test]
+    fn classical_halves() {
+        let halves: Vec<Option<NamedGroup>> = ALL_GROUPS
+            .iter()
+            .map(|g| classical_half(NamedGroup::from(g.code())))
+            .collect();
+        assert_eq!(
+            halves,
+            [
+                Some(NamedGroup::X25519),
+                Some(NamedGroup::secp256r1),
+                Some(NamedGroup::secp384r1),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ]
+        );
+        // A group that is not in the table.
+        assert_eq!(classical_half(NamedGroup::secp521r1), None);
+    }
 
     #[test]
     fn targets() {

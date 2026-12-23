@@ -46,7 +46,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 hex = { workspace = true }
 # SHA-2 pre-hashes for the HashSLH-DSA ACVP cases (test-only).
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 
 [lints]
 workspace = true

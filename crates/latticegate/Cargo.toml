@@ -69,7 +69,7 @@ x25519-dalek = { version = "3", default-features = false, features = ["static_se
 # compute HashML-DSA pre-hashes with SHA-2 (SHA-3 comes from
 # latticegate-keccak), under either backend.
 serde_json = { workspace = true }
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 
 [[example]]
 name = "hybrid_key_exchange"

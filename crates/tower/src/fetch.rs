@@ -10,9 +10,11 @@ use http::{Request, Response, Uri};
 use http_body_util::{BodyExt as _, Empty, LengthLimitError, Limited};
 use hyper::body::Bytes;
 use hyper_util::rt::TokioIo;
+use rustls::client::{KeyShareSelection, KeyShareSelector};
+use rustls::crypto::SupportedKxGroup;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
-use rustls::{ClientConfig, RootCertStore};
+use rustls::{ClientConfig, NamedGroup, RootCertStore};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
@@ -26,12 +28,14 @@ pub const MAX_RESPONSE_HEAD_LEN: usize = 16 * 1024;
 /// with rustls and its aws-lc-rs provider.
 ///
 /// * TLS 1.3 only. The key exchange groups are the aws-lc-rs provider's
-///   defaults (rustls 0.23.48): X25519MLKEM768, the post-quantum hybrid,
+///   defaults (rustls 0.23.49): X25519MLKEM768, the post-quantum hybrid,
 ///   first, then P-384, X25519 and P-256. The first ClientHello carries a
 ///   key share for X25519MLKEM768 and one for its X25519 component, so a
 ///   server that supports the hybrid negotiates it and one that does not
 ///   falls back to a classical group; see
-///   [`key_exchange_groups`](Self::key_exchange_groups).
+///   [`key_exchange_groups`](Self::key_exchange_groups). The two key
+///   shares are this fetcher's choice, whatever a later rustls sends by
+///   default.
 /// * Server certificates are verified against the operating system's root
 ///   certificates (`rustls-native-certs`), or only against the roots you
 ///   give to [`with_root_certificates_pem`](Self::with_root_certificates_pem).
@@ -99,6 +103,7 @@ impl HttpsFetcher {
             .with_root_certificates(roots)
             .with_no_client_auth();
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        config.kx_selector = &PreferredGroupAndItsHalf;
         Ok(Self {
             tls: TlsConnector::from(Arc::new(config)),
         })
@@ -115,6 +120,42 @@ impl HttpsFetcher {
             .iter()
             .map(|group| format!("{:?}", group.name()))
             .collect()
+    }
+}
+
+/// The key shares of a ClientHello: one for the most preferred group (or
+/// for the group the server chose the last time, which rustls remembers)
+/// and, when that group is a hybrid, one for its classical half, which
+/// rustls takes from the hybrid's own share, so no second key is generated.
+///
+/// rustls made this choice by itself up to 0.23.48. From 0.23.49 its
+/// default is the first post-quantum group and the first classical one,
+/// which among this fetcher's groups is P-384: a second key generation for
+/// every connection, and no X25519 share for a server without the hybrid.
+#[derive(Debug)]
+struct PreferredGroupAndItsHalf;
+
+impl KeyShareSelector for PreferredGroupAndItsHalf {
+    fn select_key_shares(
+        &self,
+        hint: Option<usize>,
+        supported: &[&'static dyn SupportedKxGroup],
+    ) -> KeyShareSelection {
+        let first = hint.unwrap_or(0);
+        let Some(group) = supported.get(first) else {
+            return KeyShareSelection::new();
+        };
+        let selection = KeyShareSelection::new().with(first);
+        let half = match group.name() {
+            NamedGroup::X25519MLKEM768 => NamedGroup::X25519,
+            NamedGroup::secp256r1MLKEM768 => NamedGroup::secp256r1,
+            NamedGroup::secp384r1MLKEM1024 => NamedGroup::secp384r1,
+            _ => return selection,
+        };
+        supported
+            .iter()
+            .position(|group| group.name() == half)
+            .map_or(selection, |index| selection.with(index))
     }
 }
 
@@ -217,5 +258,42 @@ where
         // The connection ended first (the server closed it after the
         // response, or it failed): whatever was received is in the body.
         Either::Right((_closed, exchange)) => exchange.await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
+
+    use super::*;
+
+    #[test]
+    fn key_shares_are_the_preferred_group_and_its_half() {
+        let none = KeyShareSelection::new;
+        let choose = |hint, groups: &[&'static dyn SupportedKxGroup]| {
+            PreferredGroupAndItsHalf.select_key_shares(hint, groups)
+        };
+        // X25519MLKEM768, P-384, X25519, P-256.
+        let groups = default_provider().kx_groups;
+        assert_eq!(choose(None, &groups), none().with(0).with(2));
+        // The group of the last connection to the server: with its half if
+        // it is the hybrid, alone if not.
+        assert_eq!(choose(Some(0), &groups), none().with(0).with(2));
+        assert_eq!(choose(Some(1), &groups), none().with(1));
+        assert_eq!(choose(Some(2), &groups), none().with(2));
+        assert_eq!(choose(Some(3), &groups), none().with(3));
+        // A hybrid without its half among the groups, and the other hybrid.
+        let hybrid_alone = [kx_group::X25519MLKEM768, kx_group::SECP256R1];
+        assert_eq!(choose(None, &hybrid_alone), none().with(0));
+        let p256 = [
+            kx_group::X25519,
+            kx_group::SECP256R1MLKEM768,
+            kx_group::SECP256R1,
+        ];
+        assert_eq!(choose(None, &p256), none().with(0));
+        assert_eq!(choose(Some(1), &p256), none().with(1).with(2));
+        // Nothing to choose from, and an index that names no group.
+        assert_eq!(choose(None, &[]), none());
+        assert_eq!(choose(Some(4), &groups), none());
     }
 }
