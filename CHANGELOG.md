@@ -273,9 +273,45 @@ or the fixes. Still experimental and unaudited.
   yanked after it was locked (`cargo install latticegate-cli --locked`
   warned about it); it takes 0.17.1, and `elliptic-curve` 0.14.3 with it.
   Both are used only by the `classical` feature.
+- `latticegate-tower`, feature `fetch`, built with rustls 0.23.49 or later
+  (which Cargo selects for a new application, also with 0.2.0): the JWK Set
+  fetcher sent key shares for X25519MLKEM768 and P-384, where the
+  documentation says X25519MLKEM768 and its X25519 half. rustls 0.23.49
+  changed which key shares a client sends by default. Nothing was less
+  protected; every connection made a P-384 key it did not need, and a
+  server without the hybrid that prefers X25519 had to ask again. The
+  fetcher now says which key shares it sends, and a test reads them off
+  the wire. The crate requires rustls 0.23.49.
+- `latticegate scan tls` built with rustls 0.23.49: the scan chooses its
+  key shares itself, so the first handshake goes on sending the two the
+  documentation names, for X25519MLKEM768 and X25519. With that release's
+  default it would send one for SecP384r1MLKEM1024 in place of X25519, and
+  a classical server would answer with a HelloRetryRequest, which the
+  report shows. The released binaries of 0.2.0, and an installation with
+  `--locked`, hold rustls 0.23.48 and are not affected.
+
+### Changed
+
+- Dependencies are brought up to date in every lockfile: rustls 0.23.49,
+  `aws-lc-rs` 1.20.0 with AWS-LC 5.16.0 (the `aws-lc` backend's tests, its
+  self-test and the differential tests pass with it; its refusals are
+  unchanged, though that release can sign with a context), `serde` 1.0.230
+  in place of the yanked 1.0.229 in five more lockfiles, and the test
+  oracles `ml-kem` 0.3.5, `ml-dsa` 0.1.3 and `fips204` 0.5.2 (0.5.0 has
+  RUSTSEC-2026-0682 and RUSTSEC-2026-0707; it is an oracle of the tests
+  only, never part of a build of this project). The primitives are
+  unchanged.
 
 ### Documentation
 
+- `latticegate-rng` and the threat model said that the system random source
+  keeps no state in the process, and is therefore safe across `fork` and
+  virtual-machine snapshots. That is true of this project's code, not of
+  every operating system's interface: Windows, browsers and Apple's systems
+  run their generator inside the process and reseed it themselves (macOS
+  from `getrandom` 0.4.4, which calls `CCRandomGenerateBytes` and which
+  Cargo selects for a new application). The texts say whose state it is
+  now. No code changed.
 - axum: `.layer(auth)` covers what the router has at that moment. A route,
   a merged or nested router or a fallback added after it answers anyone,
   and `.route_layer(auth)` never covers the fallback. The crate's README
