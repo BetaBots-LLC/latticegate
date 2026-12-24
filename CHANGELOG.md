@@ -15,12 +15,15 @@ maturity label means.
 
 Fixes for 0.2.0. Some of them close ways past the middleware, so read
 "Security" first: some of its entries need an edit in your own code or a
-look at your configuration, and the list below names those. Every finding
-came from an automated adversarial review of all packages. The fixes went
-through five more such reviews. Each of the first four found more, which
-is fixed here too or named below as something the fix does not cover; the
-fifth found a gap in the documentation. No human has reviewed the findings
-or the fixes. Still experimental and unaudited.
+look at your configuration, and the list below names those. Almost every
+finding came from an automated adversarial review of all packages. The
+fixes went through five more such reviews. Each of the first four found
+more, which is fixed here too or named below as something the fix does not
+cover; the fifth found a gap in the documentation. The entry about byte
+arrays came from a later automated review, of code that is not released
+yet, and the two about rustls 0.23.49 from the check of the dependency
+updates. No human has reviewed the findings or the fixes. Still
+experimental and unaudited.
 
 **After 0.2.0, check these.**
 
@@ -48,6 +51,14 @@ or the fixes. Still experimental and unaudited.
 - `latticegate-tower` and `latticegate-actix`: a layer with an empty issuer
   or audience, and a JWK Set URL whose port is not a number from 0 to 65535,
   no longer build. Both were mistakes that 0.2.0 let through.
+- npm, `mldsa`, `mlkem`, `jwk.fromKeyPair`: code that wipes or reuses a
+  `Uint8Array` after calling one of them and before awaiting it, for example
+  `try { return mldsa.sign(alg, seed, message); } finally { seed.fill(0); }`.
+  Such a call used the wiped bytes: **what it returned was made with the
+  all-zero seed, which anyone can compute**, and `jwk.fromKeyPair` given a
+  seed without its public key returned that seed's private JWK. Upgrade and
+  make those keys again; the entry under "Security" says how to recognise
+  one. Code that awaits each call first was never affected.
 
 ### Security
 
@@ -174,6 +185,31 @@ or the fixes. Still experimental and unaudited.
   now written as `\uXXXX`. With `--json` the strings stay the token's own
   (JSON escapes ASCII control characters, nothing else): escape them before
   you show them to anyone.
+- The npm package, every release up to 0.2.0: `mldsa.getPublicKey`,
+  `mldsa.sign`, `mldsa.verify`, `mlkem.getPublicKey`, `mlkem.encapsulate`,
+  `mlkem.decapsulate`, `jwk.fromKeyPair` and `jwk.fromPublicKey` read their
+  `Uint8Array` arguments only after they had returned their promise. An
+  array the caller changed or wiped before the promise settled was used as
+  changed, without an error. With `seed.fill(0)` right after the call,
+  `mldsa.sign` signed with the all-zero seed, `mlkem.decapsulate` returned
+  the secret that seed gives, and `jwk.fromKeyPair({ algorithm, privateKey })`
+  returned the private JWK of the all-zero seed, whose tokens verify under
+  the public key it publishes (given the public key as well, it refused the
+  pair with `ERR_INVALID_PRIVATE_KEY`). Careful code does this by accident:
+  `try { return mldsa.sign(alg, seed, message); } finally { seed.fill(0); }`
+  runs the `finally` before the promise settles, and so does starting two
+  calls, wiping the seed and awaiting both. Where the runtime's own ML-KEM
+  runs, `mlkem.encapsulate` also checked the public key and then read the
+  array a second time to use it. Each function now copies its byte
+  arguments when it is called, as WebCrypto does, uses the copies on every
+  implementation it tries, and zeroes them when it settles. Code that
+  awaits each call before it touches the arrays was never affected.
+  **To recognise an affected key:** an ML-DSA public key equal to
+  `await mldsa.getPublicKey(alg, new Uint8Array(32))`, an ML-KEM public key
+  equal to `await mlkem.getPublicKey(alg, new Uint8Array(64))`. Replace such
+  a key and whatever it signed or protected. An array whose buffer was
+  transferred is now refused as the empty input it is (`ERR_INVALID_LENGTH`,
+  where it was `ERR_INTERNAL`).
 - `latticegate-jose`: every copy this crate makes of a private JWK's strings
   is wiped before it is freed, also when the JWK is refused (a duplicate
   member, text cut short, a private key given where a public one belongs, a

@@ -2220,6 +2220,55 @@ const MUTANTS = [
     "        copy = new Uint8Array(result);",
     "test/signer.test.ts",
   ],
+  [
+    "byte arguments: a function works on its own copy of an array, made at the call",
+    "util.js",
+    "const copy = value.length === 0 ? new Uint8Array(0) : new Uint8Array(value);",
+    "const copy = value;",
+    "test/inputs.test.ts",
+  ],
+  [
+    "byte arguments: the copies are zeroed",
+    "util.js",
+    "    for (const copy of own)\n        copy.fill(0);",
+    "",
+    "test/inputs.test.ts",
+  ],
+  [
+    "byte arguments: mldsa.getPublicKey zeroes its copy of the seed",
+    "mldsa.js",
+    "() => run(() => mldsaPublicKey(name, seed)));\n    }\n    finally {\n        wipe(own);",
+    "() => run(() => mldsaPublicKey(name, seed)));\n    }\n    finally {\n        void own;",
+    "test/inputs.test.ts",
+  ],
+  [
+    "byte arguments: mldsa.sign zeroes its copy of the seed, also when it refuses",
+    "mldsa.js",
+    "{ context });\n    }\n    finally {\n        wipe(own);",
+    "{ context });\n    }\n    finally {\n        void own;",
+    "test/inputs.test.ts",
+  ],
+  [
+    "byte arguments: mlkem.getPublicKey zeroes its copy of the seed",
+    "mlkem.js",
+    "() => run(() => mlkemPublicKey(name, seed)));\n    }\n    finally {\n        wipe(own);",
+    "() => run(() => mlkemPublicKey(name, seed)));\n    }\n    finally {\n        void own;",
+    "test/inputs.test.ts",
+  ],
+  [
+    "byte arguments: mlkem.decapsulate zeroes its copy of the seed",
+    "mlkem.js",
+    "() => run(() => mlkemDecapsulate(name, seed, ct)));\n    }\n    finally {\n        wipe(own);",
+    "() => run(() => mlkemDecapsulate(name, seed, ct)));\n    }\n    finally {\n        void own;",
+    "test/inputs.test.ts",
+  ],
+  [
+    "byte arguments: jwk.fromKeyPair zeroes its copy of the seed",
+    "jwk.js",
+    "() => run(() => parse(jwkFromKeyPair(name, seed, publicKey, kid))));\n    }\n    finally {\n        wipe(own);",
+    "() => run(() => parse(jwkFromKeyPair(name, seed, publicKey, kid))));\n    }\n    finally {\n        void own;",
+    "test/inputs.test.ts",
+  ],
 ];
 
 const usage = "usage: node scripts/mutate-kit.mjs [--shard i/n] [--list] [text]";

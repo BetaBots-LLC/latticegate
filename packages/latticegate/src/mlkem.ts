@@ -12,11 +12,15 @@
  * latticegate's WebAssembly build otherwise, with the same results and the
  * same errors; `info().primitives` says which (decision record 0014).
  *
+ * Byte arguments are read when a function is called. It works on copies of
+ * its own, which it zeroes when its promise settles: an array you change or
+ * wipe after the call changes nothing.
+ *
  * @module
  */
 
 import { onPath, runtimeCrypto } from "./primitives.js";
-import { bytes, run, text } from "./util.js";
+import { bytes, run, text, wipe } from "./util.js";
 import {
   mlkemCheckPublicKey,
   mlkemDecapsulate,
@@ -97,13 +101,18 @@ export async function generateKeyPair(algorithm: MlKemAlgorithm = defaultAlgorit
 
 /** Derives the public (encapsulation) key from a 64-byte seed. */
 export async function getPublicKey(algorithm: MlKemAlgorithm, privateKey: Uint8Array): Promise<Uint8Array> {
-  const name = text(algorithm, "algorithm");
-  const seed = bytes(privateKey, "privateKey");
-  return onPath(
-    name,
-    sized(name, "privateKey", seed) ? (api) => runtimeCrypto.mlkemPublicKey(api, name, seed) : undefined,
-    () => run(() => mlkemPublicKey(name, seed)),
-  );
+  const own: Uint8Array[] = [];
+  try {
+    const name = text(algorithm, "algorithm");
+    const seed = bytes(privateKey, "privateKey", own);
+    return await onPath(
+      name,
+      sized(name, "privateKey", seed) ? (api) => runtimeCrypto.mlkemPublicKey(api, name, seed) : undefined,
+      () => run(() => mlkemPublicKey(name, seed)),
+    );
+  } finally {
+    wipe(own);
+  }
 }
 
 /**
@@ -111,15 +120,21 @@ export async function getPublicKey(algorithm: MlKemAlgorithm, privateKey: Uint8A
  * Rejects with `ERR_INVALID_PUBLIC_KEY` if the key fails that check.
  */
 export async function encapsulate(algorithm: MlKemAlgorithm, publicKey: Uint8Array): Promise<Encapsulation> {
-  const name = text(algorithm, "algorithm");
-  const key = bytes(publicKey, "publicKey");
-  return onPath(
-    name,
-    sized(name, "publicKey", key) ? (api) => runtimeCrypto.mlkemEncapsulate(api, name, key) : undefined,
-    () => run(() => mlkemEncapsulate(name, key) as Encapsulation),
-    // The core checks the key (FIPS 203, Section 7.2) before the runtime sees it, so that its refusal is the core's.
-    { check: () => run(() => mlkemCheckPublicKey(name, key)) },
-  );
+  const own: Uint8Array[] = [];
+  try {
+    const name = text(algorithm, "algorithm");
+    const key = bytes(publicKey, "publicKey", own);
+    return await onPath(
+      name,
+      sized(name, "publicKey", key) ? (api) => runtimeCrypto.mlkemEncapsulate(api, name, key) : undefined,
+      () => run(() => mlkemEncapsulate(name, key) as Encapsulation),
+      // The core checks the key (FIPS 203, Section 7.2) before the runtime sees it, so that its refusal is the
+      // core's. Both read the copy made at the call: the key that is checked is the key that is used.
+      { check: () => run(() => mlkemCheckPublicKey(name, key)) },
+    );
+  } finally {
+    wipe(own);
+  }
 }
 
 /**
@@ -133,14 +148,19 @@ export async function decapsulate(
   privateKey: Uint8Array,
   ciphertext: Uint8Array,
 ): Promise<Uint8Array> {
-  const name = text(algorithm, "algorithm");
-  const seed = bytes(privateKey, "privateKey");
-  const ct = bytes(ciphertext, "ciphertext");
-  return onPath(
-    name,
-    sized(name, "privateKey", seed) && sized(name, "ciphertext", ct)
-      ? (api) => runtimeCrypto.mlkemDecapsulate(api, name, seed, ct)
-      : undefined,
-    () => run(() => mlkemDecapsulate(name, seed, ct)),
-  );
+  const own: Uint8Array[] = [];
+  try {
+    const name = text(algorithm, "algorithm");
+    const seed = bytes(privateKey, "privateKey", own);
+    const ct = bytes(ciphertext, "ciphertext", own);
+    return await onPath(
+      name,
+      sized(name, "privateKey", seed) && sized(name, "ciphertext", ct)
+        ? (api) => runtimeCrypto.mlkemDecapsulate(api, name, seed, ct)
+        : undefined,
+      () => run(() => mlkemDecapsulate(name, seed, ct)),
+    );
+  } finally {
+    wipe(own);
+  }
 }
