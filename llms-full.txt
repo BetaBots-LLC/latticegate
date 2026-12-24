@@ -635,8 +635,8 @@ page can be requested with that parameter. A remote function that your
 server code calls itself, in a `load` function or while a page renders, is
 not a request: it runs for whoever may load that page.
 
-> [!note] Not in 0.2.0
-> `under(...)` is on `main` and comes in 0.2.1. With 0.2.0, export the hook
+> [!note] New in 0.2.1
+> With 0.2.0, which has no `under(...)`, export the hook
 > for every request, or keep your own condition and read the token in each
 > protected route with `auth.from(event)` (never `event.locals.auth` alone),
 > so that a request the condition let past the hook is refused there.
@@ -742,8 +742,8 @@ middleware cannot reach it:
 The rule that needs none of this: do not ask for the cache on a route
 behind a token.
 
-> [!note] Not in 0.2.0
-> `under(...)` is on `main` and comes in 0.2.1. With 0.2.0, export the
+> [!note] New in 0.2.1
+> With 0.2.0, which has no `under(...)`, export the
 > middleware for every request, or keep your own condition and read the
 > token in each protected endpoint with `auth.from(context)` (never
 > `context.locals.auth` alone). The 0.2.0 middleware leaves the route cache
@@ -2460,7 +2460,7 @@ kit (`vectors/adapter-cases/cases.json`). What still differs:
   kit, on the wall clock, ends it within one cool-down of the step, so that a
   time correction cannot block the next fetch for longer. A clock that
   goes back again and again costs the kit one fetch each time; nothing a
-  client sends causes one. (Not in 0.2.0, where the kit goes on using such
+  client sends causes one. (In 0.2.0 the kit goes on using such
   a set until the clock has caught up.)
 - A refetch that fails while the cached set is still current is reported to
   `onError` here; the Rust layer reports only the requests it affects.
@@ -2675,37 +2675,40 @@ is served from another origin, that origin must also be allowed by
 
 ## Sizes and speed
 
-Shipped files of version 0.2.0 (`node scripts/size.mjs`):
+Files of version 0.2.1 as built on one machine (`node scripts/size.mjs`).
+The published files differ a little: the module holds the paths of the
+source files it was built from, and the published one of 0.2.0 has 934,321
+bytes where this table said 933,972.
 
 | File | Bytes | gzip -9 |
 | --- | ---: | ---: |
-| WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 933,972 | 334,365 |
+| WebAssembly module (`dist/wasm/latticegate_bg.wasm`) | 936,349 | 335,094 |
 | wasm-bindgen glue (`dist/wasm/latticegate.js`) | 36,092 | 5,673 |
-| TypeScript wrapper (`dist/*.js`, 46 files, unminified) | 579,463 | 178,212 |
+| TypeScript wrapper (`dist/*.js`, 47 files, unminified) | 619,280 | 191,612 |
 
 | Entry point (Node.js) | JavaScript it loads | gzip -9 |
 | --- | ---: | ---: |
-| `latticegate` (18 modules, plus the glue and the module above) | 120,061 | 33,284 |
-| `latticegate/jwks`: in addition (jwks.js, http.js, keycache.js, telemetry.js) | +52,093 | +15,897 |
+| `latticegate` (18 modules, plus the glue and the module above) | 122,849 | 34,034 |
+| `latticegate/jwks`: in addition (jwks.js, http.js, keycache.js, telemetry.js) | +53,526 | +16,360 |
 | `latticegate/issuer`: in addition (issuer.js, http.js) | +46,114 | +13,860 |
 | `latticegate/session`: in addition (session.js, http.js) | +34,785 | +11,203 |
-| `latticegate/auth`: in addition (auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +72,583 | +21,362 |
-| `latticegate/hono`: in addition (hono.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +74,240 | +21,837 |
-| `latticegate/express`: in addition (express.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +75,198 | +22,134 |
-| `latticegate/fastify`: in addition (fastify.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +77,551 | +22,868 |
-| `latticegate/tanstack-start`: in addition (tanstack-start.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +76,998 | +22,622 |
-| `latticegate/koa`: in addition (koa.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +75,273 | +22,161 |
-| `latticegate/elysia`: in addition (elysia.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +78,722 | +23,130 |
-| `latticegate/nestjs`: in addition (nestjs.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +82,511 | +24,203 |
-| `latticegate/sveltekit`: in addition (sveltekit.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +77,900 | +22,916 |
-| `latticegate/h3`: in addition (h3.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +78,194 | +22,852 |
-| `latticegate/astro`: in addition (astro.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +77,017 | +22,618 |
-| `latticegate/react-router`: in addition (react-router.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +78,801 | +22,975 |
-| `latticegate/exchange`: in addition (exchange.js, classical.js, http.js, keycache.js, exchange-preset.js, issuer.js, exchange-presets.js) | +204,631 | +53,969 |
+| `latticegate/auth`: in addition (auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +74,586 | +22,048 |
+| `latticegate/hono`: in addition (hono.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +76,243 | +22,512 |
+| `latticegate/express`: in addition (express.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +77,201 | +22,798 |
+| `latticegate/fastify`: in addition (fastify.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +79,554 | +23,532 |
+| `latticegate/tanstack-start`: in addition (tanstack-start.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +79,001 | +23,292 |
+| `latticegate/koa`: in addition (koa.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +77,276 | +22,830 |
+| `latticegate/elysia`: in addition (elysia.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +80,725 | +23,802 |
+| `latticegate/nestjs`: in addition (nestjs.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +84,691 | +24,932 |
+| `latticegate/sveltekit`: in addition (sveltekit.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js, paths.js) | +98,683 | +29,407 |
+| `latticegate/h3`: in addition (h3.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +81,606 | +23,900 |
+| `latticegate/astro`: in addition (astro.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js, paths.js) | +105,061 | +31,404 |
+| `latticegate/react-router`: in addition (react-router.js, auth.js, http.js, jwks.js, keycache.js, telemetry.js) | +80,804 | +23,648 |
+| `latticegate/exchange`: in addition (exchange.js, classical.js, http.js, keycache.js, exchange-preset.js, issuer.js, exchange-presets.js) | +206,064 | +54,425 |
 | `latticegate/better-auth`: in addition (better-auth.js, http.js, issuer.js) | +56,042 | +16,385 |
-| `latticegate/testing`: in addition (testing.js, http.js, issuer.js, jwks.js, keycache.js, telemetry.js) | +126,652 | +35,447 |
+| `latticegate/testing`: in addition (testing.js, http.js, issuer.js, jwks.js, keycache.js, telemetry.js) | +128,085 | +35,921 |
 | `latticegate`, where the runtime has ML-DSA or ML-KEM: the self-test vectors (selftest-vectors.js, loaded on first use) | +52,372 | +34,577 |
-| `latticegate/client` alone (client.js, errors.js; no root entry, no glue, no module) | 38,100 | 11,244 |
+| `latticegate/client` alone (client.js, errors.js; no root entry, no glue, no module) | 38,301 | 11,303 |
 
 The auth kit's subpaths are loaded only when imported; `import "latticegate"`
 loads none of them (`scripts/test-exports.mjs` checks this). Their sizes are
@@ -2717,9 +2720,10 @@ and no `.wasm` file.
 The module is one file for everything (ML-DSA, ML-KEM, JOSE, the policy
 engine with its six profiles and limits table); it is not split per
 algorithm, and it is never inlined into JavaScript. A Vite production build
-of the browser test page, which uses the whole API, emitted 28,339 bytes of
-minified JavaScript plus the `.wasm` asset. Load it lazily (a dynamic `import()`) on pages that
-do not need it.
+of the browser test page, which uses the root entry, emitted 111,239 bytes
+of minified JavaScript, all chunks together, plus the `.wasm` asset
+(`scripts/test-browser.mjs` prints both). Load it lazily (a dynamic
+`import()`) on pages that do not need it.
 
 The module and the glue include the functions that split token signing
 and verification around the runtime's primitive (the runtime path, new in
@@ -4488,11 +4492,10 @@ one built from equal settings is another one. The comparison is between
 middleware of the claims type the handler asks for (`Auth<T>`): app data built
 with another claims type is not consulted.
 
-> [!note] Not in 0.2.0
-> This is on `main` and comes in 0.2.1. In 0.2.0, `Auth` takes the token that
-> the middleware in front of the route verified and does not look at the app
-> data: put the stricter middleware in front of its scope with `.wrap(..)`
-> as well.
+> [!note] New in 0.2.1
+> In 0.2.0, `Auth` takes the token that the middleware in front of the route
+> verified and does not look at the app data: upgrade, or put the stricter
+> middleware in front of its scope with `.wrap(..)` as well.
 
 Neither form takes as verified a `VerifiedToken` that other middleware put
 into the request extensions: `Auth` reads a value only this crate can make.
@@ -5347,13 +5350,13 @@ until nothing changes), and upper or lower case. If any reading falls under
 a prefix, the request needs a token. The cost is a 401 for a public path that
 only looks like a protected one, such as `/API/` next to `/api/`.
 
-> [!note] Not in 0.2.0
-> These rules are on `main` and come in 0.2.1. 0.2.0 compares the path as
-> the server hands it over: behind gunicorn, `//api/orders` gets past
-> `paths=["/api/"]`, and on waitress or Werkzeug's own server a request line
-> without a leading slash gets past the middleware even without `paths`.
-> With 0.2.0, read the token in every protected view (`current_auth()` in
-> Flask), which fails for a request the middleware did not check.
+> [!note] New in 0.2.1
+> 0.2.0 compares the path as the server hands it over: behind gunicorn,
+> `//api/orders` gets past `paths=["/api/"]`, and on waitress or Werkzeug's
+> own server a request line without a leading slash gets past the middleware
+> even without `paths`. With 0.2.0, read the token in every protected view
+> (`current_auth()` in Flask), which fails for a request the middleware did
+> not check.
 
 What reaches a WSGI (or Django) application is the server's choice:
 gunicorn, Werkzeug, waitress and Django's ASGI handler join repeated
@@ -10171,8 +10174,8 @@ or `auth.protect(fn)` around one handler), `latticegate/astro` (an
 `onRequest` middleware) and `latticegate/react-router` (`auth.protect(fn)`
 around a loader or an action, or `auth.middleware`). In SvelteKit and
 Astro, where one hook sees every request, `requireAuth(options).under("/api")`
-is the hook for `/api` and the routes below it only (not in 0.2.0: it comes
-in 0.2.1). The package's README says what such a prefix does not cover:
+is the hook for `/api` and the routes below it only (new in 0.2.1: 0.2.0 has
+no `under`). The package's README says what such a prefix does not cover:
 a route with a required parameter in front of it, and what the framework
 serves at a path of its own or before any hook (Astro's actions and server
 islands, prerendered pages, a cache in front of the app).

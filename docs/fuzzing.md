@@ -205,6 +205,31 @@ features reached, from the seed corpus at the start.
 > for release 0.2.0 (both below). The record of 2026-12-08 at the end is of
 > the earlier tree.
 
+### 2026-12-23, five minutes per target, release 0.2.1
+
+Tree: `05c7f6e7f492`, the tree of the release commit of 0.2.1 before this
+record was added to it. The run began at 02:52 UTC. Machine: Apple M2 Ultra
+(24 cores, 64 GB), macOS 26.5.1, `aarch64-apple-darwin`, also in use for
+other work at the time. Toolchain: `rustc 1.102.0-nightly (75a3786af
+2026-11-30)` (`nightly-2026-12-01`), cargo-fuzz 0.13.2, libfuzzer-sys
+0.4.13; `cargo fuzz build -O --debug-assertions` (AddressSanitizer).
+`fuzz/run.sh --seconds 300`: the ten targets, four at a time, one process
+each, from the seed corpus that the build writes, with their dictionaries.
+Nothing was found in that time.
+
+| Target | Seconds | Executions | cov | ft | Corpus at the end | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| `bearer` | 302 | 5,789,961 | 5,561 | 8,120 | 836 | nothing found |
+| `exchange` | 302 | 3,281,809 | 8,663 | 14,573 | 1,015 | nothing found |
+| `json_parity` | 303 | 4,223,824 | 7,315 | 15,218 | 2,127 | nothing found |
+| `jwk` | 303 | 1,588,294 | 3,765 | 10,909 | 1,305 | nothing found |
+| `jws` | 301 | 2,494,800 | 7,267 | 15,359 | 1,831 | nothing found |
+| `mldsa` | 302 | 740,088 | 4,052 | 6,339 | 393 | nothing found |
+| `mlkem` | 301 | 2,873,245 | 2,477 | 3,696 | 93 | nothing found |
+| `pkix` | 302 | 431,245 | 6,389 | 12,079 | 544 | nothing found |
+| `policy` | 302 | 1,990,323 | 6,210 | 24,645 | 3,387 | nothing found |
+| `slhdsa` | 301 | 88,479 | 1,795 | 2,806 | 224 | nothing found |
+
 ### 2026-12-10, five minutes per target, release 0.2.0
 
 Tree: `d234b02bcc68`, the tree of the release commit of 0.2.0 before this

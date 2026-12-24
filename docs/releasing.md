@@ -300,14 +300,18 @@ and the steps that submit the fuzz targets to OSS-Fuzz, are in
    `bindings/wasm`, `bindings/python`, `interop`, `fuzz`, `tools/*` and the
    tools under `crates/*/`): each moves only those path packages. Then
    `pnpm install` (pnpm 10, as CI); move the
-   "Unreleased" entries of `CHANGELOG.md` into a section `## [x.y.z] - date`.
+   "Unreleased" entries of `CHANGELOG.md` into a section `## [x.y.z] - date`
+   under an empty "Unreleased", and give the section its link definition at
+   the end of the file (`[Unreleased]` then compares with the new tag).
    `python3 scripts/check-release-version.py vx.y.z` checks all of it.
    A minor release (`0.1` → `0.2`) also changes the version in the
    `Cargo.toml` snippets of the documentation (`latticegate-jose = "0.2"`)
    and in [versioning.md](versioning.md), since `"0.1"` never selects 0.2.
    Then take out what marked the release's contents as unreleased: the
    "Not in …" notes in the READMEs, recipes and quick starts
-   (`grep -rn "Not in 0\." --include="*.md" --include="start.manifest.ts" .`;
+   (`grep -rni "not in 0\." --include="*.md" --include="start.manifest.ts" .`,
+   in any case: some sit inside a sentence, and "comes in x.y.z" is another
+   wording to look for;
    the quick starts' note on the examples is in `runnable` in
    `site/start.manifest.ts`, and the READMEs of `examples/<framework>/`
    are generated, so take the note out of their template,

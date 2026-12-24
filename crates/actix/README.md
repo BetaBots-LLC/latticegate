@@ -167,11 +167,10 @@ one built from equal settings is another one. The comparison is between
 middleware of the claims type the handler asks for (`Auth<T>`): app data built
 with another claims type is not consulted.
 
-> [!note] Not in 0.2.0
-> This is on `main` and comes in 0.2.1. In 0.2.0, `Auth` takes the token that
-> the middleware in front of the route verified and does not look at the app
-> data: put the stricter middleware in front of its scope with `.wrap(..)`
-> as well.
+> [!note] New in 0.2.1
+> In 0.2.0, `Auth` takes the token that the middleware in front of the route
+> verified and does not look at the app data: upgrade, or put the stricter
+> middleware in front of its scope with `.wrap(..)` as well.
 
 Neither form takes as verified a `VerifiedToken` that other middleware put
 into the request extensions: `Auth` reads a value only this crate can make.

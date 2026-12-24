@@ -10,7 +10,7 @@
     "token": "tsx --env-file=.latticegate/issuer.env src/latticegate/token.ts"
   },
   "dependencies": {
-    "latticegate": "^0.2.0"
+    "latticegate": "^0.2.1"
   },
   "devDependencies": {
     "@sveltejs/kit": "^3.5.0",

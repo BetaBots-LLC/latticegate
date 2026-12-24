@@ -229,13 +229,13 @@ export const frameworks: Framework[] = [
     dependency: "@sveltejs/kit",
     protect: {
       file: kit("sveltekit"),
-      text: "`requireAuth` from `latticegate/sveltekit` is a `handle` hook for SvelteKit 3: export it from `src/hooks.server.ts`, or put it in SvelteKit's `sequence(...)`. A `+server.ts` handler, `load` function or form action reads the verified token from `event.locals.auth`. Exported as it is, the hook asks every request for a token; `requireAuth(options).under(\"/api\")` asks only for `/api` and the routes below it, by the route SvelteKit matched: do not compare `event.url.pathname` yourself (`/%61pi/orders` is `/api/orders` to SvelteKit). It does not cover a route with a required parameter in front of the prefix (`[lang]/api/orders`: put the fixed part first, `api/[lang]/orders`) or a prerendered page, and with remote functions on it asks every remote function call a client makes for a token. **Not in 0.2.0:** `under` comes in 0.2.1; with 0.2.0, export the hook for every request, or read the token in each protected route with `auth.from(event)`, which throws for a request the hook did not check. SvelteKit's own CSRF check answers a `POST` without a `Content-Type` from another origin before any hook: send `Content-Type: application/json` from API clients.",
+      text: "`requireAuth` from `latticegate/sveltekit` is a `handle` hook for SvelteKit 3: export it from `src/hooks.server.ts`, or put it in SvelteKit's `sequence(...)`. A `+server.ts` handler, `load` function or form action reads the verified token from `event.locals.auth`. Exported as it is, the hook asks every request for a token; `requireAuth(options).under(\"/api\")` asks only for `/api` and the routes below it, by the route SvelteKit matched: do not compare `event.url.pathname` yourself (`/%61pi/orders` is `/api/orders` to SvelteKit). It does not cover a route with a required parameter in front of the prefix (`[lang]/api/orders`: put the fixed part first, `api/[lang]/orders`) or a prerendered page, and with remote functions on it asks every remote function call a client makes for a token. `under` is new in 0.2.1; with 0.2.0, export the hook for every request, or read the token in each protected route with `auth.from(event)`, which throws for a request the hook did not check. SvelteKit's own CSRF check answers a `POST` without a `Content-Type` from another origin before any hook: send `Content-Type: application/json` from API clients.",
     },
     test: {
       file: kit("testing-sveltekit"),
       text: "`createTestIssuer` from `latticegate/testing` signs real ML-DSA tokens with a key that exists only in the test process, and gives the hook under test its options: no identity provider, no network. The test calls the hook as SvelteKit does, with the request, its `locals` and `resolve`; run the file with [Vitest](https://vitest.dev).",
     },
-    example: `${runnable("sveltekit")} **Not in 0.2.0:** the example needs latticegate 0.2.1, which is not released yet; until then it runs in the repository's CI.`,
+    example: runnable("sveltekit"),
   },
   {
     id: "h3",
@@ -258,13 +258,13 @@ export const frameworks: Framework[] = [
     dependency: "astro",
     protect: {
       file: kit("astro"),
-      text: '`requireAuth` from `latticegate/astro` is an `onRequest` middleware for Astro 7: export it from `src/middleware.ts`, or put it in Astro\'s `sequence(...)`. Endpoints and pages rendered on demand (`export const prerender = false`) read the verified token from `context.locals.auth`; a prerendered page is a file that no middleware protects. Exported as it is, the middleware asks every request for a token; `requireAuth(options).under("/api")` asks only for `/api` and the routes below it, by the route Astro matched as well as by the path: do not compare `context.url.pathname` yourself. Actions and server islands have paths of their own (add `"/_actions"` or `"/_server-islands"` to cover them), and a route with a required parameter in front of the prefix (`[lang]/api/orders`) is not below it. Where Astro\'s route cache is on, the middleware turns it off for a request that is asked for a token and takes the fields it stores by off the answer; do not ask for the cache on a route behind a token. **Not in 0.2.0:** `under` comes in 0.2.1; with 0.2.0, export the middleware for every request, or read the token in each protected endpoint with `auth.from(context)`, which throws for a request the middleware did not check.',
+      text: '`requireAuth` from `latticegate/astro` is an `onRequest` middleware for Astro 7: export it from `src/middleware.ts`, or put it in Astro\'s `sequence(...)`. Endpoints and pages rendered on demand (`export const prerender = false`) read the verified token from `context.locals.auth`; a prerendered page is a file that no middleware protects. Exported as it is, the middleware asks every request for a token; `requireAuth(options).under("/api")` asks only for `/api` and the routes below it, by the route Astro matched as well as by the path: do not compare `context.url.pathname` yourself. Actions and server islands have paths of their own (add `"/_actions"` or `"/_server-islands"` to cover them), and a route with a required parameter in front of the prefix (`[lang]/api/orders`) is not below it. Where Astro\'s route cache is on, the middleware turns it off for a request that is asked for a token and takes the fields it stores by off the answer; do not ask for the cache on a route behind a token. `under` is new in 0.2.1; with 0.2.0, export the middleware for every request, or read the token in each protected endpoint with `auth.from(context)`, which throws for a request the middleware did not check.',
     },
     test: {
       file: kit("testing-astro"),
       text: "`createTestIssuer` from `latticegate/testing` signs real ML-DSA tokens with a key that exists only in the test process, and gives the middleware under test its options: no identity provider, no network. The test calls the middleware as Astro does, with the request, its `locals` and `next`; run the file with [Vitest](https://vitest.dev).",
     },
-    example: `${runnable("astro")} **Not in 0.2.0:** the example needs latticegate 0.2.1, which is not released yet; until then it runs in the repository's CI.`,
+    example: runnable("astro"),
   },
   {
     id: "react-router",

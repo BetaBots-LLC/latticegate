@@ -1444,7 +1444,7 @@ checksum = "d4345964bb142484797b161f473a503a434de77149dd8c7427788c6e13379388"
 
 [[package]]
 name = "latticegate"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aws-lc-rs",
  "base64ct",
@@ -1464,7 +1464,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-actix"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "actix-web",
  "http 1.6.0",
@@ -1477,7 +1477,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aes-gcm",
  "base64ct",
@@ -1509,18 +1509,18 @@ dependencies = [
 
 [[package]]
 name = "latticegate-ct"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "latticegate-ct-grind",
 ]
 
 [[package]]
 name = "latticegate-ct-grind"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "latticegate-dit"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "latticegate-example-axum"
@@ -1535,7 +1535,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-jose"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64ct",
  "curve25519-dalek",
@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-keccak"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hex",
  "serde",
@@ -1565,7 +1565,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-mldsa"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hex",
  "latticegate-ct",
@@ -1581,7 +1581,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-mlkem"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hex",
  "latticegate-ct",
@@ -1597,7 +1597,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-policy"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "toml",
@@ -1605,14 +1605,14 @@ dependencies = [
 
 [[package]]
 name = "latticegate-rng"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "getrandom 0.4.4",
 ]
 
 [[package]]
 name = "latticegate-slhdsa"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "hex",
  "latticegate-ct",
@@ -1628,7 +1628,7 @@ dependencies = [
 
 [[package]]
 name = "latticegate-tower"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arc-swap",
  "axum",
