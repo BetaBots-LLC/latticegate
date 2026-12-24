@@ -403,7 +403,7 @@ const fn group(
 
 // Groups are kept by code point: `NamedGroup::from` gives rustls's
 // constant where it has one (it compares groups by variant) and
-// `NamedGroup::Unknown` for SecP384r1MLKEM1024, which it has none for.
+// `NamedGroup::Unknown` for a code point it has none for.
 pub(crate) static X25519MLKEM768: Group = group(
     0x11EC,
     "X25519MLKEM768",
@@ -458,6 +458,16 @@ pub(crate) static POST_QUANTUM_GROUPS: [&Group; 6] = [
     &MLKEM1024,
     &MLKEM512,
 ];
+
+/// The classical part of the hybrid group `name`; `None` for every other
+/// group and for a name that is not in the table.
+pub(crate) fn classical_half(name: NamedGroup) -> Option<NamedGroup> {
+    let group = ALL_GROUPS
+        .iter()
+        .find(|g| NamedGroup::from(g.code) == name)?;
+    group.mlkem?;
+    group.classical.map(ClassicalGroup::named)
+}
 
 /// The name of a group code point, for the report (IANA TLS Supported
 /// Groups registry, 2026-11-05).

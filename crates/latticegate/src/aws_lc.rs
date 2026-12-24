@@ -23,7 +23,8 @@
 //! 1.19.0) are in the decision record.
 //!
 //! The import checks this crate documents rely on how AWS-LC behaves, which
-//! was established for `aws-lc-sys` 0.47.0 (AWS-LC 5.12.0). Before the first
+//! was established for `aws-lc-sys` 0.47.0 (AWS-LC 5.12.0); the tests run
+//! with 0.48.0 (AWS-LC 5.16.0). Before the first
 //! ML-DSA or ML-KEM key of a process, a self-test per family
 //! (`selftest.rs`) runs known answers and known-bad keys through this
 //! module; if the linked AWS-LC fails it, every operation of that family is
@@ -60,7 +61,8 @@ pub(crate) fn awslc_version() -> &'static str {
 /// AWS-LC-FIPS build (`aws-lc-fips-sys`) that the `fips` feature of
 /// aws-lc-rs selects, which any crate of the build can enable (for example
 /// `rustls/fips`). A mode of the library; it says nothing about validation,
-/// and this crate was tested only with the non-FIPS `aws-lc-sys` 0.47.0.
+/// and this crate was tested only with the non-FIPS `aws-lc-sys` (0.47.0
+/// and 0.48.0).
 pub(crate) fn fips_mode() -> bool {
     aws_lc_rs::try_fips_mode().is_ok()
 }

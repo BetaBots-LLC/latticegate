@@ -16,8 +16,7 @@ use latticegate_jose::{
     Algorithm, Error, FixedClock, Issuer, JwkSet, SigningKey, Verifier, VerifyingKey,
 };
 use serde_json::{Map, Value, json};
-use sha3::Shake256;
-use sha3::digest::{ExtendableOutput, Update, XofReader};
+use shake::{ExtendableOutput, Shake256, Update, XofReader};
 
 const CASES_FORMAT: &str = "latticegate-token-cases/v1";
 const RESULTS_FORMAT: &str = "latticegate-token-results/v1";

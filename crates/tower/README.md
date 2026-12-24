@@ -802,15 +802,18 @@ and how a `RemoteJwks` runs on an executor other than Tokio: give it a
 
 ## TLS of the built-in client (feature `fetch`)
 
-`HttpsFetcher` is one HTTP/1.1 `GET` with hyper 1 over rustls 0.23.48 with
-its aws-lc-rs provider (aws-lc-rs 1.19.0, aws-lc-sys 0.47.0), TLS 1.3 only,
+`HttpsFetcher` is one HTTP/1.1 `GET` with hyper 1 over rustls 0.23.49 with
+its aws-lc-rs provider (aws-lc-rs 1.20.0, aws-lc-sys 0.48.0), TLS 1.3 only,
 with the operating system's root certificates (`rustls-native-certs`), or
 only the roots you pass to `HttpsFetcher::with_root_certificates_pem`.
 
 Its ClientHello lists the groups X25519MLKEM768, P-384, X25519, P-256 in
-that order and sends key shares for X25519MLKEM768 and X25519. Checked by
-`tests/fetch.rs` against rustls servers, and against OpenSSL `s_server`
-(3.6.5 on 2026-12-05) by a test that needs `openssl` on the PATH:
+that order and sends key shares for X25519MLKEM768 and X25519: the fetcher
+chooses the two itself, since rustls 0.23.49 would send one for P-384 in
+place of X25519. Checked by `tests/fetch.rs`, which reads the ClientHello
+off the wire and runs against rustls servers, and against OpenSSL `s_server`
+(3.6.5 on 2026-12-05 and 2026-12-22) by a test that needs `openssl` on the
+PATH:
 `cargo test -p latticegate-tower --features fetch --test fetch -- --ignored openssl`.
 
 | Server offers | Negotiated |
@@ -856,7 +859,7 @@ fn jwks() -> Result<RemoteJwks, ConfigError> {
 
 | Feature | Default | Adds |
 | --- | --- | --- |
-| `fetch` | off | `HttpsFetcher` and `RemoteJwks::new`: hyper 1 (HTTP/1.1 client), rustls 0.23.48 with aws-lc-rs, tokio-rustls, rustls-native-certs. Without it the crate pulls in no HTTP client and no TLS library; give `RemoteJwks` a `JwksFetcher`, or use static keys. |
+| `fetch` | off | `HttpsFetcher` and `RemoteJwks::new`: hyper 1 (HTTP/1.1 client), rustls 0.23.49 with aws-lc-rs, tokio-rustls, rustls-native-certs. Without it the crate pulls in no HTTP client and no TLS library; give `RemoteJwks` a `JwksFetcher`, or use static keys. |
 | `axum` | off | The `Auth` extractor and the `ServeJwks` route, through axum-core 0.5 (axum 0.8). |
 | `testing` | off | `TestIssuer`, for testing protected routes. No dependency; for `[dev-dependencies]` only. |
 | `aws-lc` | off | Verification (and the signing of `AccessTokenIssuer` and `TestIssuer`) in AWS-LC, through the `aws-lc` backend of `latticegate` ([ADR 0016](https://latticegate.dev/docs/project/decisions/0016-a-second-backend-aws-lc)); needs a C compiler. A shortcut for `latticegate/aws-lc`, which has the same effect wherever in the build it is enabled. With `fetch`, rustls and the backend share one `aws-lc-rs`. The API and the tokens are the same as without it. |

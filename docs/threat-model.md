@@ -77,9 +77,11 @@ and [research/G4-side-channel-evaluation-and-masking-sota.md](research/G4-side-c
    whole, has its PK.root recomputed (its SK.prf cannot be checked).
    Signature and hint encodings are parsed strictly; lengths are exact.
 5. **Randomness failures are errors**, never silent fallbacks, and every
-   random value comes from the operating system on each call (no generator
-   state in the process to be duplicated by `fork` or a virtual-machine
-   snapshot).
+   random value comes from the operating system's interface on each call:
+   latticegate keeps no generator state of its own for `fork` or a
+   virtual-machine snapshot to duplicate. Where that interface runs its
+   generator inside the process (Windows, Apple's systems, browsers), that
+   state is the system's to protect.
 6. **Signing is hedged**: fresh randomness is mixed into every signature, as
    FIPS 204 recommends. Deterministic signing exists only for known-answer
    tests.

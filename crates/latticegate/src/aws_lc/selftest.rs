@@ -5,8 +5,8 @@
 //! an encapsulation, the Section 7.3 hash check only inside a
 //! decapsulation, and the consistency checks of an expanded ML-DSA key
 //! inside `pk_from_sk`. That behaviour was established for `aws-lc-sys`
-//! 0.47.0 (AWS-LC 5.12.0); another AWS-LC can be linked without this crate
-//! knowing: a later aws-lc-rs 1.x, or the AWS-LC-FIPS build that the `fips`
+//! 0.47.0 (AWS-LC 5.12.0), and this crate's tests run with 0.48.0 (AWS-LC
+//! 5.16.0); another AWS-LC can be linked without this crate knowing: a later aws-lc-rs 1.x, or the AWS-LC-FIPS build that the `fips`
 //! feature of aws-lc-rs selects when any crate of the build enables it.
 //!
 //! So, once per process and family, before the first key of that family,
@@ -193,7 +193,7 @@ macro_rules! dsa_failure {
             "ML-DSA, because the linked AWS-LC does not behave as latticegate requires: its \
              self-test found ",
             $what,
-            " (latticegate was tested with aws-lc-sys 0.47.0, AWS-LC 5.12.0)"
+            " (latticegate is tested with aws-lc-sys 0.48.0, AWS-LC 5.16.0)"
         )
     };
 }
@@ -205,7 +205,7 @@ macro_rules! kem_failure {
             "ML-KEM, because the linked AWS-LC does not behave as latticegate requires: its \
              self-test found ",
             $what,
-            " (latticegate was tested with aws-lc-sys 0.47.0, AWS-LC 5.12.0)"
+            " (latticegate is tested with aws-lc-sys 0.48.0, AWS-LC 5.16.0)"
         )
     };
 }
@@ -448,7 +448,7 @@ mod tests {
     fn a_failure_names_what_was_found() {
         assert!(DSA_TR.starts_with("ML-DSA, because the linked AWS-LC"));
         assert!(DSA_TR.contains("wrong tr"));
-        assert!(KEM_HASH.contains("aws-lc-sys 0.47.0"));
+        assert!(KEM_HASH.contains("aws-lc-sys 0.48.0"));
         let error = super::super::refuse::<()>(KEM_HASH)
             .unwrap_err()
             .to_string();

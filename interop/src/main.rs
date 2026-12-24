@@ -51,14 +51,14 @@ const SLH_STACK: usize = 32 << 20;
 
 const VERSIONS: &str = "\
 Implementations compared with latticegate-mlkem, latticegate-mldsa and latticegate-slhdsa (exact versions, Cargo.lock):
-  RustCrypto ml-kem 0.3.4, RustCrypto ml-dsa 0.1.2, RustCrypto slh-dsa 0.2.0
+  RustCrypto ml-kem 0.3.5, RustCrypto ml-dsa 0.1.3, RustCrypto slh-dsa 0.2.0
   libcrux-ml-kem 0.0.12, libcrux-ml-dsa 0.0.12 (Cryspen; portable code, no SIMD features)
-  fips203 0.5.0, fips204 0.5.0, fips205 0.5.0 (integritychain)
-  aws-lc-rs 1.19.0 with aws-lc-sys 0.47.0 (AWS-LC; ML-KEM from mlkem-native, ML-DSA from mldsa-native)
+  fips203 0.5.0, fips204 0.5.2, fips205 0.5.0 (integritychain)
+  aws-lc-rs 1.20.0 with aws-lc-sys 0.48.0 (AWS-LC; ML-KEM from mlkem-native, ML-DSA from mldsa-native)
   Go standard library crypto/mlkem and Cloudflare circl sign/slhdsa (versions printed by interop/go; circl pinned in interop/go/go.mod)
   Node.js node:crypto (versions of Node and OpenSSL printed by interop/node)
-Input streams: SHAKE256 from RustCrypto sha3 0.10.9.
-HashML-DSA and HashSLH-DSA pre-hash table of the harness: RustCrypto sha2 0.10.9 and sha3 0.10.9.
+Input streams: SHAKE256 from RustCrypto shake 0.1.0.
+HashML-DSA and HashSLH-DSA pre-hash table of the harness: RustCrypto sha2 0.11.0, sha3 0.12.0 and shake 0.1.0.
 Wycheproof ML-DSA verify vectors: vectors/wycheproof (commit pinned in vectors/README.md).
 The `backend` step: the public API of the latticegate crate, with the backend this binary was built with (feature backend-aws-lc: AWS-LC through aws-lc-rs).";
 

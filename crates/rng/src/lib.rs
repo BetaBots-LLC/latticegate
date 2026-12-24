@@ -13,9 +13,13 @@
 //!
 //! # Choosing a source
 //!
-//! Use [`SystemRandom`]. It asks the operating system on every call and keeps
-//! no state in the process, so it remains safe across `fork` and
-//! virtual-machine snapshots, which user-space generators are not.
+//! Use [`SystemRandom`]. It keeps no generator state of its own: every call
+//! goes to the interface the operating system provides for random bytes.
+//! Some of those interfaces run their generator inside the process (the
+//! per-process generators of Windows and of Apple's systems, a browser's
+//! `crypto.getRandomValues`); keeping that state safe across `fork` and
+//! virtual-machine snapshots is then the system's work, which an
+//! application's own user-space generator would have to do itself.
 //!
 //! Implement [`SecureRandom`] yourself only to connect a hardware generator
 //! or a validated DRBG. Deterministic test inputs do not belong behind this
@@ -66,10 +70,11 @@ impl<R: SecureRandom + ?Sized> SecureRandom for &mut R {
 
 /// The operating system's random number generator.
 ///
-/// Every call goes to the system interface (`getrandom(2)`, `getentropy(2)`,
-/// `ProcessPrng`, `crypto.getRandomValues`, …, as selected by the
-/// [`getrandom`](https://docs.rs/getrandom) crate for the target). No state is
-/// cached in the process.
+/// Every call goes to the system interface (`getrandom(2)`,
+/// `CCRandomGenerateBytes`, `ProcessPrng`, `crypto.getRandomValues`, …, as
+/// selected by the [`getrandom`](https://docs.rs/getrandom) crate for the
+/// target). This crate caches nothing; some of those interfaces keep their
+/// generator's state in the process.
 #[cfg(feature = "getrandom")]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemRandom;

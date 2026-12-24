@@ -29,7 +29,7 @@
         "dir": "src/latticegate",
         "dependencies": {
           "@hono/node-server": "^2.1.11",
-          "hono": "^4.13.23"
+          "hono": "^4.13.26"
         },
         "devDependencies": {
           "@types/node": "^26.6.6",
@@ -230,7 +230,7 @@
       "app": {
         "dir": "src/latticegate",
         "dependencies": {
-          "koa": "^3.3.0"
+          "koa": "^3.3.1"
         },
         "devDependencies": {
           "@types/koa": "^3.0.4",

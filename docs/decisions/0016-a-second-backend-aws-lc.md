@@ -327,3 +327,12 @@ this backend. What AWS's own documentation says, attributed:
   injectable random source: the corresponding refusals are replaced.
 - A deployment needs X25519MLKEM768 on AWS-LC.
 - The release binaries' backend is decided.
+
+*2026-12-22.* The lockfiles hold `aws-lc-rs` 1.20.0 with `aws-lc-sys`
+0.48.0 (AWS-LC 5.16.0) now, and the backend's tests, its self-test and the
+differential tests pass with it unchanged. 1.20.0 adds
+`PqdsaKeyPair::sign_with_context`, `verify_with_context` and a seed
+accessor (`PqdsaKeyPair::seed`): the second point above has come for
+contexts. The backend goes on refusing a non-empty context, and the
+requirement stays `1.19`, until that is decided and built; HashML-DSA,
+external μ and ML-KEM seeds are still not there.

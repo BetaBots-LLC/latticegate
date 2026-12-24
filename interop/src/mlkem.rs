@@ -33,13 +33,13 @@ use crate::report::Report;
 use crate::stream::{CaseRng, Cases};
 
 /// RustCrypto `ml-kem`.
-pub const RUSTCRYPTO: &str = "RustCrypto ml-kem 0.3.4";
+pub const RUSTCRYPTO: &str = "RustCrypto ml-kem 0.3.5";
 /// Cryspen `libcrux-ml-kem` (portable code; no SIMD feature enabled).
 pub const LIBCRUX: &str = "libcrux-ml-kem 0.0.12";
 /// integritychain `fips203`.
 pub const FIPS203: &str = "fips203 0.5.0";
 /// AWS-LC through `aws-lc-rs`.
-pub const AWS_LC: &str = "aws-lc-rs 1.19.0 (AWS-LC via aws-lc-sys 0.47.0)";
+pub const AWS_LC: &str = "aws-lc-rs 1.20.0 (AWS-LC via aws-lc-sys 0.48.0)";
 /// The checks of FIPS 203 Sections 7.2 and 7.3, computed by this harness
 /// from the text of the standard (plus latticegate's three documented extra
 /// checks where marked).
@@ -306,11 +306,11 @@ fn multiply_ntts(f: &[i64; 256], g: &[i64; 256]) -> [i64; 256] {
     h
 }
 
-/// FIPS 203, Algorithm 7 (SampleNTT) of `ρ‖j‖i`, with RustCrypto `sha3`.
+/// FIPS 203, Algorithm 7 (SampleNTT) of `ρ‖j‖i`, with RustCrypto `shake`.
 fn sample_ntt(rho: &[u8], j: usize, i: usize) -> [i64; 256] {
-    use sha3::digest::{ExtendableOutput, Update, XofReader};
+    use shake::{ExtendableOutput, Update, XofReader};
     let q = i64::from(Q);
-    let mut xof = sha3::Shake128::default();
+    let mut xof = shake::Shake128::default();
     xof.update(rho);
     xof.update(&[u8::try_from(j).unwrap_or(0), u8::try_from(i).unwrap_or(0)]);
     let mut reader = xof.finalize_xof();
