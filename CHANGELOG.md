@@ -13,7 +13,7 @@ maturity label means.
 
 ## [Unreleased]
 
-## [0.2.1] - 2026-12-23
+## [0.2.1] - 2026-12-24
 
 Fixes for 0.2.0. Some of them close ways past the middleware, so read
 "Security" first: some of its entries need an edit in your own code or a
