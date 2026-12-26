@@ -46,7 +46,7 @@ latticegate-jose = { path = "../crates/jose" }
 latticegate = { path = "../crates/latticegate" }
 
 # Oracles. Exact versions: a silent upgrade would change what was compared.
-ml-kem = { version = "=0.3.5", features = ["hazmat"] }
+ml-kem = { version = "=0.3.7", features = ["hazmat"] }
 ml-dsa = { version = "=0.1.3" }
 libcrux-ml-kem = { version = "=0.0.12" }
 libcrux-ml-dsa = { version = "=0.0.12", features = ["acvp"] }
